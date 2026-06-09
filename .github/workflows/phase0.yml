@@ -29,6 +29,10 @@ jobs:
       - name: Validate shell syntax
         run: find build/scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 
+  # Full Firefox builds require ~16GB RAM and ~50GB disk — beyond GitHub-hosted
+  # runners. This job is intended for a self-hosted runner labeled
+  # `openbook-build`; the `runs-on` matrix here is a placeholder until that
+  # infrastructure is provisioned. See docs/DECISIONS.md ADR-0019.
   build-path:
     name: Unmodified Firefox build path (${{ matrix.target }})
     needs: static-checks
@@ -62,9 +66,17 @@ jobs:
           keyring="$RUNNER_TEMP/mozilla-release-signing.gpg"
           printf '%s' "$MOZILLA_RELEASE_KEYRING_B64" | base64 -d > "$keyring"
           echo "OPENBOOK_UPSTREAM_GPG_KEYRING=$keyring" >> "$GITHUB_ENV"
-      - name: Fetch, verify, and build unmodified Firefox
+      - name: Fetch, verify, and apply patches to Firefox source
         shell: bash
         run: |
           build/scripts/fetch-verify-upstream.sh --dest "$RUNNER_TEMP/openbook-upstream"
           build/scripts/apply-patches.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2"
+      - name: Bootstrap Firefox build toolchain
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2"
+          ./mach --no-interactive bootstrap --application-choice browser
+      - name: Build Firefox (${{ matrix.target }})
+        shell: bash
+        run: |
           build/scripts/build.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2" --target "${{ matrix.target }}"
