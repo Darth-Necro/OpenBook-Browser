@@ -5,8 +5,9 @@ Phase 3 per-profile proxy with **fail-closed** enforcement and the four
 mandatory leak controls (build plan §6). A bundled, first-party WebExtension.
 
 - Manifest: V2, id `proxy-manager@openbook.browser`, Firefox 145+.
-- Permissions: `proxy`, `privacy`, `webRequest`, `webRequestBlocking`, `dns`,
-  `storage`, `<all_urls>`.
+- Permissions: `proxy`, `privacy`, `webRequest`, `webRequestBlocking`,
+  `storage`, `<all_urls>`. (DNS is handled via `proxyDNS` in `proxy.onRequest`,
+  not the `dns` API, so no `dns` permission is requested — least privilege.)
 - No telemetry. No outbound connections except the health-check probe, which
   goes **through the configured proxy**.
 

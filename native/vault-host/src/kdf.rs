@@ -31,6 +31,10 @@ use crate::error::{VaultError, Result};
 /// ambiguity. Changing this is a breaking change to existing vaults.
 pub const KEK_INFO: &[u8] = b"openbook-vault-kek-v1";
 
+/// HKDF `info` string for the policy-authentication MAC key (domain-separated
+/// from the KEK so the two derived keys are independent).
+pub const POLICY_MAC_INFO: &[u8] = b"openbook-vault-policy-mac-v1";
+
 /// Length of every key in this module: 256 bits.
 pub const KEY_LEN: usize = 32;
 
@@ -129,6 +133,26 @@ pub fn derive_kek(
     hk.expand(KEK_INFO, kek.as_mut())
         .map_err(|_| VaultError::internal("hkdf expand failed"))?;
     Ok(kek)
+}
+
+/// Derive the 32-byte key used to authenticate the lockout policy (the
+/// security-critical `vault.json` fields: max_attempts, erased, params, salt,
+/// wrapped MK) via HMAC-SHA256.
+///
+/// The key is derived from the hardware secret ALONE (not the user passphrase),
+/// because the policy must be verifiable before the user authenticates — the
+/// attempt budget is consulted on every unlock try. In hardware-backed mode the
+/// hardware secret is sealed and non-extractable, so an offline attacker who
+/// edits `vault.json` (e.g. to raise `maxAttempts`) cannot recompute a matching
+/// MAC, and the tampering fails closed. In software-fallback mode the attacker
+/// can read the secret file, so this is defense-in-depth only — but it makes the
+/// design correct for when a real hardware provider lands.
+pub fn derive_policy_mac_key(hardware_secret: &[u8; KEY_LEN]) -> Zeroizing<[u8; KEY_LEN]> {
+    let hk = Hkdf::<Sha256>::new(None, hardware_secret);
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    hk.expand(POLICY_MAC_INFO, out.as_mut())
+        .expect("KEY_LEN is a valid HKDF-SHA256 output length");
+    out
 }
 
 #[cfg(test)]

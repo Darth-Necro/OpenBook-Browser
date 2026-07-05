@@ -88,14 +88,26 @@ async function handleUiMessage(msg: UiMessage): Promise<unknown> {
   }
 }
 
-browser.runtime.onMessage.addListener((message: unknown) => {
-  // Return a promise so Firefox treats this as an async responder.
-  return handleUiMessage(message as UiMessage).catch((e: unknown) => ({
-    ok: false,
-    error: "internal",
-    message: e instanceof Error ? e.message : String(e)
-  }));
-});
+browser.runtime.onMessage.addListener(
+  (message: unknown, sender: browser.runtime.MessageSender) => {
+    // Privileged relay guard: only THIS extension's own pages may drive
+    // setup/unlock/erase. onMessage does not receive cross-extension messages
+    // (those go to onMessageExternal, which we deliberately do not listen on),
+    // but we still assert the sender identity as defense in depth so that a
+    // future content script, or another bundled extension, can never reach the
+    // native host through this relay. A foreign/unknown sender is refused
+    // without touching the vault.
+    if (sender.id !== browser.runtime.id) {
+      return Promise.resolve({ ok: false, error: "forbidden" });
+    }
+    // Return a promise so Firefox treats this as an async responder.
+    return handleUiMessage(message as UiMessage).catch((e: unknown) => ({
+      ok: false,
+      error: "internal",
+      message: e instanceof Error ? e.message : String(e)
+    }));
+  }
+);
 
 browser.idle.onStateChanged.addListener(onIdleStateChanged);
 

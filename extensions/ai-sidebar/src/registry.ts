@@ -110,3 +110,36 @@ export function getActiveProvider(
 export function networkAllowed(settings: AssistantSettings): boolean {
   return getActiveProvider(settings) !== null;
 }
+
+/**
+ * The optional host permissions a provider needs, as WebExtension match
+ * patterns. PURE. Returns `[]` when no valid host can be derived — the caller
+ * MUST treat an empty result as "cannot enable", NEVER as "request everything".
+ *
+ * An earlier version fell back to a wildcard over EVERY https host when the BYOK
+ * base URL failed to parse, so a scheme-less entry like `api.example.com/v1`
+ * requested access to every https site (and then didn't even work). We now
+ * request only the exact host, or nothing. Match-pattern hosts must not carry a
+ * port, so `hostname`
+ * (portless) is used — it matches the endpoint on whatever port it uses and
+ * keeps non-default-port endpoints grantable.
+ */
+export function originsFor(providerId: string, baseUrl: string): string[] {
+  if (providerId === "ollama") {
+    // Local daemon only.
+    return ["http://localhost/*", "http://127.0.0.1/*"];
+  }
+  if (providerId === "byok") {
+    let u: URL;
+    try {
+      u = new URL(baseUrl);
+    } catch {
+      return []; // unparseable -> request NOTHING (never broaden to all hosts)
+    }
+    if (u.protocol !== "https:" && u.protocol !== "http:") {
+      return []; // only http(s) endpoints are addressable
+    }
+    return [`${u.protocol}//${u.hostname}/*`];
+  }
+  return [];
+}

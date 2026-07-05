@@ -33,6 +33,16 @@ use crate::vault::Vault;
 /// software mode cannot, so we force entropy via length (and block all-digits).
 pub const MIN_SOFTWARE_SECRET_LEN: usize = 12;
 
+/// Upper bound on the configurable attempt budget. High enough for any sane
+/// policy, low enough that the lockout still actually fires. An unbounded budget
+/// silently disables cryptographic erasure.
+pub const MAX_ATTEMPTS_LIMIT: u32 = 1000;
+
+/// Minimum number of DISTINCT characters a software-mode passphrase must contain.
+/// Blocks trivial low-entropy strings that pass a raw length check
+/// (e.g. "aaaaaaaaaaaa").
+pub const MIN_SOFTWARE_SECRET_DISTINCT: usize = 5;
+
 /// High-level vault state, reported on the wire as `state`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -198,6 +208,8 @@ impl Engine {
         max_attempts: u32,
         acknowledge_no_recovery: bool,
     ) -> Result<Value> {
+        // Serialize against concurrent setup/unlock/erase on the same vault dir.
+        let _lock = self.vault.lock_exclusive()?;
         // Already initialized (and not erased) -> reject. An erased vault is
         // also "already been set up"; require an explicit fresh start only via a
         // clean directory, so we reject setup over an erased vault too with
@@ -221,8 +233,13 @@ impl Engine {
         }
 
         // Sanity-bound max_attempts. 0 would mean "erase on first try"; reject.
-        if max_attempts == 0 {
-            return Err(VaultError::invalid_request("maxAttempts must be >= 1"));
+        // Also cap it: an unbounded budget (e.g. u32::MAX) turns the lockout into
+        // "effectively never erase", quietly defeating the control — reject that
+        // rather than accept an attacker-friendly (or fat-fingered) value.
+        if max_attempts == 0 || max_attempts > MAX_ATTEMPTS_LIMIT {
+            return Err(VaultError::invalid_request(format!(
+                "maxAttempts must be between 1 and {MAX_ATTEMPTS_LIMIT}"
+            )));
         }
 
         // Weak-secret check ONLY in software-fallback mode (hardware enforces
@@ -267,10 +284,47 @@ impl Engine {
             State::Unlocked | State::Locked => {}
         }
 
+        // Serialize the whole attempt against other concurrently-spawned host
+        // processes so the counter read-modify-write cannot be raced (many real
+        // guesses consuming one budget slot). Held until this function returns.
+        let _lock = self.vault.lock_exclusive()?;
+
         let meta = self
             .vault
             .load_meta()?
             .ok_or_else(VaultError::not_initialized)?;
+
+        // Authenticate the lockout policy BEFORE acting on max_attempts. In
+        // hardware mode the MAC key is sealed, so a tampered vault.json (e.g. an
+        // inflated attempt budget) is detected and we fail closed. A gone secret
+        // surfaces as Erased and is finalized like any other erased read.
+        match self.vault.verify_policy_mac(&meta, self.provider.as_ref()) {
+            Ok(()) => {}
+            Err(e) if e.code == ErrorCode::Erased => {
+                self.finalize_erase()?;
+                return Ok(json!({
+                    "id": id,
+                    "ok": false,
+                    "error": "erased",
+                    "state": State::Erased.as_str()
+                }));
+            }
+            Err(e) => return Err(e), // tamper -> refuse, no unlock, no budget change
+        }
+
+        // The counter is written at setup and only removed by tampering/FS loss.
+        // A configured vault whose counter has vanished must NOT be handed a
+        // fresh budget (the rollback the counter exists to prevent): fail closed,
+        // same posture as a corrupt counter.
+        if !self.provider.counter_present() {
+            self.finalize_erase()?;
+            return Ok(json!({
+                "id": id,
+                "ok": false,
+                "error": "erased",
+                "state": State::Erased.as_str()
+            }));
+        }
 
         // COUNTER POLICY: increment BEFORE the attempt and persist immediately.
         // A corrupt/tampered counter reads as Erased (fail closed); complete
@@ -361,6 +415,9 @@ impl Engine {
         if !confirm {
             return Err(VaultError::invalid_request("erase requires confirm == true"));
         }
+        // Serialize against concurrent unlock/setup so an erase cannot interleave
+        // with a counter update on the same vault dir.
+        let _lock = self.vault.lock_exclusive()?;
         match self.current_state()? {
             State::Uninitialized => {
                 // Nothing to erase. Be lenient: report erased state (the goal,
@@ -378,11 +435,16 @@ impl Engine {
         }
     }
 
-    /// Perform cryptographic erasure and update session state. Zeroizes the MK
-    /// AFTER the provider invalidation (order per §5.1: invalidate first).
+    /// Perform cryptographic erasure and update session state.
+    ///
+    /// The in-memory MK is dropped FIRST and UNCONDITIONALLY: an erase must never
+    /// leave a usable key in memory (or the session reporting `unlocked`), even
+    /// if the on-disk erase steps below error out. `erased_session` is only set
+    /// once `vault.erase` reports success, so a genuine erase failure surfaces as
+    /// an error and the state does not falsely claim `erased`.
     fn finalize_erase(&mut self) -> Result<()> {
-        self.vault.erase(self.provider.as_ref())?;
         self.mk = None; // Zeroizing drop wipes the key bytes.
+        self.vault.erase(self.provider.as_ref())?;
         self.erased_session = true;
         Ok(())
     }
@@ -395,17 +457,54 @@ impl Engine {
 /// without a non-extractable hardware secret, an offline attacker's only cost is
 /// Argon2id per guess, so the passphrase MUST carry real entropy.
 pub fn check_software_secret_strength(secret: &str) -> Result<()> {
-    if secret.chars().count() < MIN_SOFTWARE_SECRET_LEN {
+    let chars: Vec<char> = secret.chars().collect();
+    if chars.len() < MIN_SOFTWARE_SECRET_LEN {
         return Err(VaultError::weak_secret(format!(
             "software-mode secret must be at least {MIN_SOFTWARE_SECRET_LEN} characters (no hardware rate-limiting)"
         )));
     }
-    if !secret.is_empty() && secret.chars().all(|c| c.is_ascii_digit()) {
+    if !secret.is_empty() && chars.iter().all(|c| c.is_ascii_digit()) {
         return Err(VaultError::weak_secret(
             "software-mode secret must not be all digits (a numeric PIN is offline-guessable)",
         ));
     }
+    // Too few distinct characters => very low entropy despite the length
+    // (e.g. "aaaaaaaaaaaa", "abababababab").
+    let distinct: std::collections::BTreeSet<char> = chars.iter().copied().collect();
+    if distinct.len() < MIN_SOFTWARE_SECRET_DISTINCT {
+        return Err(VaultError::weak_secret(format!(
+            "software-mode secret is too repetitive (needs at least {MIN_SOFTWARE_SECRET_DISTINCT} distinct characters)"
+        )));
+    }
+    // Reject a fully periodic string (a short block repeated to length), e.g.
+    // "qwertyqwerty" or "abcabcabcabc": doubling the string and searching for it
+    // offset by one finds the original iff its period is shorter than its length.
+    if is_periodic(secret) {
+        return Err(VaultError::weak_secret(
+            "software-mode secret is a repeated pattern; use a non-repeating passphrase",
+        ));
+    }
+    // HONEST LIMIT: this catches structural weakness (short, all-digit,
+    // low-distinct, periodic) but NOT dictionary words or leaked passwords
+    // (e.g. "password1234") — that needs a wordlist/zxcvbn-class estimator,
+    // tracked as a follow-up. The primary defense remains Argon2id cost.
     Ok(())
+}
+
+/// True if `s` is a non-trivial repetition of a shorter block (period < len).
+fn is_periodic(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let doubled = format!("{s}{s}");
+    // Strip the first and last byte, then search for `s`: it reappears only when
+    // `s` has a period strictly less than its length. Byte-slicing is safe here
+    // because we only trim one byte off each end of a valid concatenation and
+    // `contains` operates on bytes/char-boundaries via the substring search.
+    doubled
+        .get(1..doubled.len().saturating_sub(1))
+        .map(|mid| mid.contains(s))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -429,7 +528,80 @@ mod tests {
         assert!(check_software_secret_strength("123456").is_err()); // short + digits
         assert!(check_software_secret_strength("1234567890123").is_err()); // all digits
         assert!(check_software_secret_strength("short").is_err()); // too short
+        // Low-entropy despite adequate length:
+        assert!(check_software_secret_strength("aaaaaaaaaaaa").is_err()); // 1 distinct char
+        assert!(check_software_secret_strength("abababababab").is_err()); // 2 distinct + periodic
+        assert!(check_software_secret_strength("qwertyqwerty").is_err()); // repeated block
         assert!(check_software_secret_strength(GOOD).is_ok());
+        assert!(check_software_secret_strength("correct horse battery").is_ok());
+    }
+
+    #[test]
+    fn periodicity_detector() {
+        assert!(is_periodic("abcabcabc"));
+        assert!(is_periodic("xxxxxx"));
+        assert!(!is_periodic("abcabca")); // not a whole repetition
+        assert!(!is_periodic("a strong enough passphrase"));
+        assert!(!is_periodic(""));
+    }
+
+    #[test]
+    fn setup_rejects_unbounded_max_attempts() {
+        let d = tempdir().unwrap();
+        let mut e = engine(d.path());
+        let r = e.handle_json_bytes(
+            format!(
+                r#"{{"type":"setup","id":1,"secret":"{GOOD}","acknowledgeNoRecovery":true,"maxAttempts":4000000000}}"#
+            )
+            .as_bytes(),
+        );
+        assert_eq!(r["error"], "invalid-request");
+    }
+
+    #[test]
+    fn tampered_policy_metadata_fails_closed_on_unlock() {
+        // An attacker inflates maxAttempts in vault.json to defeat the lockout.
+        // The policy MAC (keyed by the hardware secret) must catch it and refuse
+        // to act on the tampered budget.
+        let d = tempdir().unwrap();
+        let mut e = engine(d.path());
+        e.handle_json_bytes(
+            format!(r#"{{"type":"setup","id":1,"secret":"{GOOD}","acknowledgeNoRecovery":true,"maxAttempts":3}}"#)
+                .as_bytes(),
+        );
+        // Rewrite maxAttempts directly on disk (leaving the MAC stale).
+        let meta_path = d.path().join("vault.json");
+        let raw = std::fs::read_to_string(&meta_path).unwrap();
+        let mut meta: Value = serde_json::from_str(&raw).unwrap();
+        meta["maxAttempts"] = serde_json::json!(4_000_000_000u64);
+        std::fs::write(&meta_path, serde_json::to_vec(&meta).unwrap()).unwrap();
+
+        // Unlock must refuse (integrity failure), not proceed on the inflated
+        // budget.
+        let r = e.handle_json_bytes(br#"{"type":"unlock","id":2,"secret":"nope nope nope"}"#);
+        assert_eq!(r["ok"], false, "tampered metadata must not unlock: {r}");
+        assert_eq!(r["error"], "internal");
+    }
+
+    #[test]
+    fn deleting_the_counter_after_setup_fails_closed() {
+        // Deleting counter.bin to wipe accumulated failed attempts must NOT hand
+        // back a fresh budget; a configured vault with a missing counter fails
+        // closed (into erasure, same posture as a corrupt counter).
+        let d = tempdir().unwrap();
+        let mut e = engine(d.path());
+        e.handle_json_bytes(
+            format!(r#"{{"type":"setup","id":1,"secret":"{GOOD}","acknowledgeNoRecovery":true,"maxAttempts":3}}"#)
+                .as_bytes(),
+        );
+        std::fs::remove_file(d.path().join("counter.bin")).unwrap();
+
+        let r = e.handle_json_bytes(
+            format!(r#"{{"type":"unlock","id":2,"secret":"{GOOD}"}}"#).as_bytes(),
+        );
+        assert_eq!(r["ok"], false, "missing counter must fail closed: {r}");
+        assert_eq!(r["error"], "erased");
+        assert_eq!(r["state"], "erased");
     }
 
     #[test]

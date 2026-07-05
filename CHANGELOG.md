@@ -15,10 +15,11 @@ First OpenBook release line, over pinned and verified Firefox 145.0.2
 ### Browser layer
 
 - Ordered patch series: branding (OpenBook brand directory, neutral default
-  bookmarks/start page), privacy (telemetry endpoints removed, Pocket
-  component disabled), features (bundled system extensions, native messaging
-  host registration).
-- AutoConfig hardening layer (`openbook.cfg`, 113 prefs): telemetry, data
+  bookmarks/start page), privacy (default telemetry endpoints removed —
+  `patches/privacy/0001-remove-default-telemetry-endpoints.patch`), features
+  (bundled system extensions, native messaging host registration). Pocket and
+  other services are disabled in the AutoConfig layer, not via a patch.
+- AutoConfig hardening layer (`openbook.cfg`, 126 prefs): telemetry, data
   reporting, Normandy, studies, and captive-portal phone-home off and locked;
   `privacy.resistFingerprinting` on by default but user-changeable
   (ADR-0014); DoH default; SOCKS remote DNS.

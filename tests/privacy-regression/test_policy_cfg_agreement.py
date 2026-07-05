@@ -7,8 +7,12 @@ import json
 import re
 from pathlib import Path
 
+from cfgparse import strip_js_comments
+
 ROOT = Path(__file__).resolve().parents[2]
-CFG = (ROOT / "config/autoconfig/openbook.cfg").read_text(encoding="utf-8")
+# Strip comments so a commented-out lock (e.g. `// lockPref("...telemetry...")`)
+# does NOT satisfy the agreement check — previously the raw-text regex matched it.
+CFG = strip_js_comments((ROOT / "config/autoconfig/openbook.cfg").read_text(encoding="utf-8"))
 POL = json.loads((ROOT / "config/policies/policies.json").read_text(encoding="utf-8"))
 POLICIES = POL.get("policies", POL)
 

@@ -27,8 +27,10 @@ These are invoked by the pipeline but live with the build/test layers:
 
 ## Invariants these gates protect
 
-- **Zero telemetry / no unexpected egress** — enforced by the privacy-regression
-  and first-run egress tests (run in the pipeline; see `release-pipeline.md`).
+- **Zero telemetry / no unexpected egress** — enforced today by the static
+  privacy-regression gates; the first-run egress test (`FIRST_RUN_EGRESS.md`) is
+  a specified release-blocking gate that needs a full browser build and is **not
+  yet automated** in the pipeline (see `release-pipeline.md`).
 - **Fail-closed proxy/VPN** — `tests/leak/failclosed_sim.py` (logic) +
   `leak_assertions.py` (config) + the live harness.
 - **Signing keys never in repo/CI plaintext** — `build/scripts/sign.sh` references

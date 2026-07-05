@@ -59,7 +59,11 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
 - `Permissions` — Location requests blocked by default (matches `geo.enabled`
   off in the `.cfg`); Camera/Microphone/Notifications left to per-site prompts;
   Autoplay `block-audio-video`.
-- `DisableAppUpdate: false` — **updates are kept on** (security patches matter).
+- `DisableAppUpdate: true` — the in-app updater is **OFF** (ADR-0018): OpenBook
+  runs no update server, so leaving it on would poll Mozilla's endpoint
+  (unsolicited egress) and could serve stock Firefox MARs. Security updates flow
+  via the signed package channels (deb/rpm/Flatpak/winget/Homebrew), MFSA-tracked
+  on a 1–2 day SLA. Mirrors `app.update.auto` locked off in `openbook.cfg` §11.
 
 ## Validation
 

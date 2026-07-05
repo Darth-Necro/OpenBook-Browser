@@ -17,7 +17,10 @@
 # Secure Enclave system libraries are installed, matching the offline-of-hardware
 # default build contract.
 
-FROM rust:1.94-slim
+# Pinned to match the reproducible-build images and the release native-host
+# toolchain (RUST_VERSION=1.83.0); keeps the harness on the same compiler the
+# shipped binaries are built with.
+FROM rust:1.83-slim
 
 # No network access is needed at runtime; the build downloads crates. Keep the
 # image minimal. (pkg-config/libssl are not required by the default feature set.)

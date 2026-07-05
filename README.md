@@ -11,7 +11,9 @@ cryptographically verified upstream Firefox source tarball.
 
 ## What OpenBook is for
 
-- **Zero telemetry.** No unsolicited outbound connections; CI includes a first-run egress test.
+- **Zero telemetry.** No unsolicited outbound connections; a first-run egress test is a
+  release-blocking gate (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`; it needs a
+  full browser build and is not yet automated in CI — the offline gates that DO run are static).
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -25,7 +27,8 @@ cryptographically verified upstream Firefox source tarball.
 These are enforced across all phases and are release blockers if violated. See `CLAUDE.md` and
 `docs/SECURITY.md`.
 
-1. Zero telemetry / no unsolicited egress (proven by patch + policy + CI egress test).
+1. Zero telemetry / no unsolicited egress (patch + policy today; a first-run egress test is a
+   release-blocking checklist gate, pending CI automation).
 2. Proxy/VPN fails **closed** — tunnel loss blocks traffic, never silent direct fallback.
 3. Erasure = cryptographic erasure (invalidate keys); deletion/overwrite is not the guarantee.
 4. Lockout counters hardware-enforced (TPM 2.0 / Secure Enclave) where available; otherwise a strong

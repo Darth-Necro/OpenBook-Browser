@@ -38,7 +38,7 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 | Adversary | Capability | Mitigation |
 |---|---|---|
-| Default telemetry / phone-home | Browser emits data without consent | Telemetry/Normandy/data-reporting prefs `lockPref`-off in `openbook.cfg`, duplicated in `policies.json` (defense in depth), and proven by the CI first-run egress test. |
+| Default telemetry / phone-home | Browser emits data without consent | Telemetry/Normandy/data-reporting prefs `lockPref`-off in `openbook.cfg`, duplicated in `policies.json` (defense in depth); a first-run egress test is a release-blocking gate (specified in `FIRST_RUN_EGRESS.md`, not yet automated in CI — it needs a full browser build). |
 | Fingerprinter | Correlates users across sites | `resistFingerprinting` (unlocked default, ADR-0014), `fingerprintingProtection`, tracking protection, cookie partitioning. |
 | Local privilege escalation | Writes privileged JS into a user-writable install dir | **Permissions invariant (§11):** `openbook.cfg` and `defaults/pref/*.js` ship root-owned, not user-writable. Treated as a release blocker. |
 | Pref/policy drift | New upstream pref re-opens a leak | Privacy-regression suite asserts the hardened values; rebased and re-run on every upstream stable. |
@@ -81,7 +81,7 @@ The leak suite (`tests/leak/`) must be green on all four vectors including on tu
 |---|---|---|
 | Unwanted data exposure | Browsing context sent to a third party | Off by default; local-first (Ollama on localhost); no provider/network/host-permission until explicit opt-in; BYO-key path surfaces the egress implication. |
 | Prompt injection | Malicious page content steers the assistant | Page content is wrapped as untrusted data, not instructions; assistant is read-only by default; **every action requires explicit per-action confirmation**; model output is never auto-executed. |
-| Telemetry creep | Assistant phones home | Zero telemetry; verified by the egress test with the feature enabled. |
+| Telemetry creep | Assistant phones home | Zero telemetry; the assistant makes no network call until opt-in (unit-tested), and the first-run egress test (release-gated, feature enabled) is specified to confirm it. |
 
 Prompt injection is a live, unsolved attack class — the mitigation is containment (read-only +
 confirmation), not a claim of prevention.

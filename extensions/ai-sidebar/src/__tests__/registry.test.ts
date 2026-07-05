@@ -5,6 +5,7 @@ import {
   getActiveProvider,
   isLoopbackBaseUrl,
   networkAllowed,
+  originsFor,
   DEFAULT_SETTINGS,
   type AssistantSettings
 } from '../registry.js';
@@ -148,5 +149,41 @@ describe('BYOK activation requires explicit egress acknowledgement', () => {
         })
       )
     ).toBeNull();
+  });
+});
+
+describe('originsFor (least-privilege host permissions)', () => {
+  it('ollama requests loopback only', () => {
+    expect(originsFor('ollama', '')).toEqual([
+      'http://localhost/*',
+      'http://127.0.0.1/*'
+    ]);
+  });
+
+  it('byok requests ONLY the exact host (never a wildcard)', () => {
+    expect(originsFor('byok', 'https://api.example.com/v1')).toEqual([
+      'https://api.example.com/*'
+    ]);
+  });
+
+  it('byok strips the port from the match pattern', () => {
+    expect(originsFor('byok', 'https://api.example.com:8443/v1')).toEqual([
+      'https://api.example.com/*'
+    ]);
+  });
+
+  it('byok returns [] for an unparseable (scheme-less) URL — NEVER https://*/*', () => {
+    const got = originsFor('byok', 'api.example.com/v1');
+    expect(got).toEqual([]);
+    expect(got).not.toContain('https://*/*');
+  });
+
+  it('byok returns [] for a non-http(s) scheme', () => {
+    expect(originsFor('byok', 'ftp://example.com/')).toEqual([]);
+    expect(originsFor('byok', 'file:///etc/passwd')).toEqual([]);
+  });
+
+  it('unknown provider requests nothing', () => {
+    expect(originsFor('mystery', 'https://x/')).toEqual([]);
   });
 });

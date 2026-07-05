@@ -24,7 +24,8 @@
 #   ci/mfsa-track.sh -h
 #
 # Exit codes: 0 normal (including graceful offline skip); 2 usage error;
-# 3 retrieved data could not be parsed.
+# 3 retrieved data could not be parsed; 4 the feed URL answered with an HTTP
+# error (wrong/moved endpoint) — a real tracking gap, NOT a transient skip.
 
 set -euo pipefail
 
@@ -93,15 +94,33 @@ fi
 SRC_URL="${URL_OVERRIDE:-$MFSA_JSON_URL}"
 info "fetching advisories from: $SRC_URL"
 
-# Fetch with a short timeout. --fail makes HTTP errors nonzero; we catch all of
-# it and treat connectivity failure as a graceful skip.
+# Fetch with a short timeout. Discriminate a genuine no-network condition (a
+# graceful skip) from a SERVER error such as a permanent 404. Previously ANY
+# curl failure — including a 404 from a wrong/moved feed URL — was swallowed as
+# "offline, exit 0", so a broken endpoint reported nothing forever while exiting
+# green. curl's exit code tells them apart.
 RAW=""
-if RAW="$(curl --fail --silent --show-error --location --max-time 20 "$SRC_URL" 2>/dev/null)"; then
-  : # got data
-else
-  warn "could not retrieve $SRC_URL (network/DNS/HTTP failure)."
-  info "network unavailable — run this in CI with network for real MFSA coverage. (exit 0)"
-  exit 0
+curl_rc=0
+RAW="$(curl --fail --silent --show-error --location --proto '=https' --max-time 20 "$SRC_URL" 2>/dev/null)" || curl_rc=$?
+if [[ "$curl_rc" -ne 0 ]]; then
+  case "$curl_rc" in
+    6|7|28|35)
+      # 6 DNS, 7 connect, 28 timeout, 35 TLS handshake — genuinely no network.
+      warn "network unavailable (curl exit $curl_rc)."
+      info "run this in CI with network for real MFSA coverage. (exit 0)"
+      exit 0 ;;
+    22)
+      # HTTP >= 400 with --fail: the server ANSWERED with an error. A permanent
+      # 404 means the feed URL is wrong or moved — a real coverage gap that must
+      # be fixed, not silently skipped. Fail loudly.
+      warn "advisory feed returned an HTTP error (curl exit 22) for $SRC_URL."
+      warn "the MFSA source URL is wrong or moved — fix MFSA_JSON_URL / pass --url."
+      info "manual index for review: $MFSA_HTML_URL"
+      exit 4 ;;
+    *)
+      warn "could not retrieve $SRC_URL (curl exit $curl_rc)."
+      exit 4 ;;
+  esac
 fi
 
 if [[ -z "$RAW" ]]; then

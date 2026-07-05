@@ -85,6 +85,12 @@ pub trait HardwareSecretProvider {
     fn increment_counter(&self) -> Result<u32>;
     fn reset_counter(&self) -> Result<()>;
     fn invalidate(&self) -> Result<()>;
+    /// Whether the counter has been initialized/exists. Setup writes the counter,
+    /// so once a vault is configured this MUST be true; a configured vault whose
+    /// counter has vanished is a rollback/tamper signal the engine fails closed
+    /// on, rather than handing back a fresh attempt budget (a hardware NV counter
+    /// cannot be deleted, so this only bites the software fallback).
+    fn counter_present(&self) -> bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,7 +147,7 @@ impl SoftwareFallback {
         if path.exists() {
             return Ok(());
         }
-        fs::create_dir_all(&self.dir)?;
+        create_dir_private(&self.dir)?;
         let mut secret = Zeroizing::new([0u8; KEY_LEN]);
         rand::rngs::OsRng.fill_bytes(secret.as_mut());
         write_file_restricted(&path, secret.as_ref())?;
@@ -217,7 +223,7 @@ impl HardwareSecretProvider for SoftwareFallback {
 
     fn increment_counter(&self) -> Result<u32> {
         let next = self.read_counter()?.saturating_add(1);
-        fs::create_dir_all(&self.dir)?;
+        create_dir_private(&self.dir)?;
         // Persist durably BEFORE returning so a crash/power loss right after an
         // attempt cannot roll the counter back.
         write_file_durable(&self.counter_path(), &next.to_le_bytes())?;
@@ -225,7 +231,7 @@ impl HardwareSecretProvider for SoftwareFallback {
     }
 
     fn reset_counter(&self) -> Result<()> {
-        fs::create_dir_all(&self.dir)?;
+        create_dir_private(&self.dir)?;
         write_file_durable(&self.counter_path(), &0u32.to_le_bytes())?;
         Ok(())
     }
@@ -246,8 +252,17 @@ impl HardwareSecretProvider for SoftwareFallback {
                 let _ = f.sync_all();
             }
             fs::remove_file(&path)?;
+            // Make the unlink DURABLE. Without fsyncing the parent directory, a
+            // power loss right after we ACK "erased" can replay the journal and
+            // resurrect the secret file — and with it a fully unlockable vault
+            // (invariant 3: the erase must be durable before it is reported).
+            sync_parent_dir(&path);
         }
         Ok(())
+    }
+
+    fn counter_present(&self) -> bool {
+        self.counter_path().exists()
     }
 }
 
@@ -262,7 +277,7 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// itself durable. Directory handles are not openable on all platforms
 /// (Windows), so failures are ignored — the rename has already happened and
 /// the worst case is the pre-rename file after power loss, never a partial one.
-fn sync_parent_dir(path: &Path) {
+pub(crate) fn sync_parent_dir(path: &Path) {
     if let Some(parent) = path.parent() {
         if let Ok(d) = fs::File::open(parent) {
             let _ = d.sync_all();
@@ -270,13 +285,37 @@ fn sync_parent_dir(path: &Path) {
     }
 }
 
+/// Create `dir` (and parents) and, on Unix, tighten it to owner-only (0700) so
+/// the ciphertext container and metadata are not world-readable in a shared
+/// location. On non-Unix the installer-level permissions invariant (§11) governs
+/// ownership/ACLs. Idempotent.
+pub(crate) fn create_dir_private(dir: &Path) -> Result<()> {
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Only tighten if it is not already at most 0700, to avoid surprising a
+        // deliberately-relaxed deployment; but default installs get 0700.
+        let meta = fs::metadata(dir)?;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
+}
+
 /// Write `data` to `path`, creating it with owner-only permissions where the
 /// platform supports it (Unix: 0o600). On non-Unix we fall back to a plain
 /// write; the installer-level permissions invariant (§11) still applies to the
 /// vault directory. Atomic: written to a temp sibling, fsynced, then renamed
 /// into place, so the file is only ever absent, old, or complete.
+pub(crate) fn write_file_restricted(path: &Path, data: &[u8]) -> Result<()> {
+    write_file_restricted_impl(path, data)
+}
+
 #[cfg(unix)]
-fn write_file_restricted(path: &Path, data: &[u8]) -> Result<()> {
+fn write_file_restricted_impl(path: &Path, data: &[u8]) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let tmp = tmp_path(path);
     // Remove any stale temp left by a previous crash, then create EXCLUSIVELY
@@ -304,7 +343,7 @@ fn write_file_restricted(path: &Path, data: &[u8]) -> Result<()> {
 /// plain durable write. The installer-level permissions invariant (§11) still
 /// governs the vault directory's ownership/ACLs on these platforms.
 #[cfg(not(unix))]
-fn write_file_restricted(path: &Path, data: &[u8]) -> Result<()> {
+fn write_file_restricted_impl(path: &Path, data: &[u8]) -> Result<()> {
     write_file_durable(path, data)
 }
 
@@ -317,7 +356,7 @@ fn write_file_restricted(path: &Path, data: &[u8]) -> Result<()> {
 /// zero-length file must fail closed (see `read_counter`), which would have
 /// turned a badly-timed power loss into an erased vault. Temp + rename means a
 /// crash yields either the old value or the new value, never a partial file.
-fn write_file_durable(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_file_durable(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = tmp_path(path);
     // Exclusive create (O_CREAT|O_EXCL) after clearing any stale temp: O_EXCL
     // refuses to follow a pre-planted symlink at the predictable .tmp path, so
@@ -404,6 +443,9 @@ mod tpm {
         fn invalidate(&self) -> Result<()> {
             Err(VaultError::hardware_unavailable("TPM evict/undefine not implemented"))
         }
+        fn counter_present(&self) -> bool {
+            false // skeleton: no NV counter defined
+        }
     }
 }
 
@@ -461,6 +503,9 @@ mod secure_enclave {
         }
         fn invalidate(&self) -> Result<()> {
             Err(VaultError::hardware_unavailable("SE key delete not implemented"))
+        }
+        fn counter_present(&self) -> bool {
+            false // skeleton: no SE-backed counter yet
         }
     }
 }
@@ -545,6 +590,28 @@ mod tests {
         let p = SoftwareFallback::new(d.path());
         // Never created a secret; invalidate must still succeed.
         p.invalidate().unwrap();
+    }
+
+    #[test]
+    fn counter_present_reflects_file_state() {
+        let d = tempdir().unwrap();
+        let p = SoftwareFallback::new(d.path());
+        assert!(!p.counter_present(), "no counter before any write");
+        p.reset_counter().unwrap();
+        assert!(p.counter_present(), "counter present after reset/setup");
+        std::fs::remove_file(d.path().join(SW_COUNTER_FILE)).unwrap();
+        assert!(!p.counter_present(), "deletion is observable");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn vault_dir_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempdir().unwrap();
+        let sub = d.path().join("vault");
+        create_dir_private(&sub).unwrap();
+        let mode = std::fs::metadata(&sub).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "vault dir must be owner-only");
     }
 
     #[test]
