@@ -15,6 +15,7 @@
 // The pure helpers (`webrtcPolicyFor`, `ipv6WarningFor`) are unit-testable.
 
 import { type ProxyManagerState } from "./types.js";
+import { decideRequest } from "./failclosed.js";
 
 /** WebRTC enforcement we apply via browser.privacy.network. */
 export interface WebRtcPolicy {
@@ -43,7 +44,15 @@ export interface WebRtcPolicy {
  */
 export function webrtcPolicyFor(state: ProxyManagerState): WebRtcPolicy {
   const proxyActive = state.proxyEnabled && state.proxy !== null;
-  if (proxyActive || state.killSwitch) {
+  // Derive from the same fail-closed decision that gates ordinary requests.
+  // WebRTC/ICE bypasses webRequest and proxy.onRequest, so it must be disabled
+  // in EVERY state where traffic is blocked or proxied — not merely when a
+  // proxy object is present. Keying the old check on `proxy !== null` left a
+  // gap: the state {proxyEnabled:true, proxy:null, killSwitch:false} blocks all
+  // ordinary traffic (decideRequest → cancel) yet left peer connections enabled,
+  // so WebRTC could still leak the real IP while the UI showed "blocked".
+  const blocked = decideRequest(state).cancel;
+  if (proxyActive || blocked || state.killSwitch) {
     return {
       peerConnectionEnabled: false,
       webRTCIPHandlingPolicy: "disable_non_proxied_udp"

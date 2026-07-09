@@ -16,7 +16,12 @@ import {
   type ProbeResult,
   DEFAULT_STATE
 } from "./types.js";
-import { decideRequest, isProbeRequest, nextHealthState } from "./failclosed.js";
+import {
+  decideRequest,
+  isProbeRequest,
+  nextHealthState,
+  rejectProxyConfig
+} from "./failclosed.js";
 import { installProxyHandler } from "./proxy.js";
 import { applyWebRtcPolicy, webrtcPolicyFor } from "./leakcontrols.js";
 
@@ -202,7 +207,14 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
   switch (msg.cmd) {
     case "getState":
       return { ok: true, state };
-    case "setProxy":
+    case "setProxy": {
+      // The background is the authority: re-validate the incoming config rather
+      // than trusting the popup's validation. Reject fail-open before mutating
+      // any state.
+      const reason = rejectProxyConfig(msg.proxy);
+      if (reason !== null) {
+        return { ok: false, error: reason, state };
+      }
       // New config epoch: invalidate any in-flight probe (it measured the old
       // proxy) and cancel it so the new path is probed promptly.
       configEpoch++;
@@ -220,6 +232,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       await applyState();
       void runProbe();
       return { ok: true, state };
+    }
     case "setKillSwitch":
       state = { ...state, killSwitch: msg.killSwitch };
       await persist();
@@ -233,12 +246,22 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
   }
 }
 
-browser.runtime.onMessage.addListener((message: unknown) =>
-  handleMessage(message as PopupMessage).catch((e: unknown) => ({
-    ok: false,
-    error: "internal",
-    message: e instanceof Error ? e.message : String(e)
-  }))
+browser.runtime.onMessage.addListener(
+  (message: unknown, sender: browser.runtime.MessageSender) => {
+    // Only accept messages from this extension's own pages (the popup). The
+    // extension ships no content scripts and no externally_connectable, but
+    // defense-in-depth: a message that mutates the fail-closed state
+    // (setProxy/setKillSwitch) must never be honored from a content script or a
+    // second extension. sender.id is set by the browser and unforgeable.
+    if (sender.id !== browser.runtime.id) {
+      return Promise.resolve({ ok: false, error: "forbidden" });
+    }
+    return handleMessage(message as PopupMessage).catch((e: unknown) => ({
+      ok: false,
+      error: "internal",
+      message: e instanceof Error ? e.message : String(e)
+    }));
+  }
 );
 
 // --- Boot -------------------------------------------------------------------

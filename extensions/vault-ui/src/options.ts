@@ -70,7 +70,10 @@ async function onErase(): Promise<void> {
   const checked = byId<HTMLInputElement>("erase-confirm")?.checked ?? false;
   if (token !== ERASE_TOKEN || !checked) return;
   setText("action-message", "Erasing…");
-  const res = await sendCmd<EraseOkResponse | ErrorResponse>({ cmd: "erase" });
+  const res = await sendCmd<EraseOkResponse | ErrorResponse>({
+    cmd: "erase",
+    confirm: ERASE_TOKEN
+  });
   if (isErrorResponse(res)) {
     setText("action-message", `Erase failed: ${res.error}`);
   } else {

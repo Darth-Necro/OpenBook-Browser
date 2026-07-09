@@ -7,7 +7,8 @@ import {
   isValidCheckUrl,
   nextHealthState,
   displayStatus,
-  isValidEndpoint
+  isValidEndpoint,
+  rejectProxyConfig
 } from '../failclosed';
 import {
   type ProxyManagerState,
@@ -197,5 +198,42 @@ describe('isProbeRequest (the single fail-closed exemption)', () => {
     expect(
       isProbeRequest({ url: 'https://example.org/?openbook-probe=other', tabId: -1 }, probeUrl)
     ).toBe(false);
+  });
+});
+
+describe('rejectProxyConfig (background re-validation, never trust the popup)', () => {
+  it('accepts a null proxy (proxy disabled)', () => {
+    expect(rejectProxyConfig(null)).toBeNull();
+  });
+  it('accepts a valid SOCKS config with an https checkUrl', () => {
+    const p: ProxyConfig = {
+      type: 'socks',
+      host: '10.0.0.2',
+      port: 1080,
+      proxyDNS: true,
+      checkUrl: 'https://example.org/health'
+    };
+    expect(rejectProxyConfig(p)).toBeNull();
+  });
+  it('rejects an out-of-range port', () => {
+    expect(
+      rejectProxyConfig({ type: 'socks', host: '10.0.0.2', port: 70000, proxyDNS: true })
+    ).toBe('invalid-endpoint');
+  });
+  it('rejects a scheme-prefixed / non-bare host', () => {
+    expect(
+      rejectProxyConfig({ type: 'socks', host: 'socks://10.0.0.2', port: 1080, proxyDNS: true })
+    ).toBe('invalid-endpoint');
+  });
+  it('rejects a downgradable (http) checkUrl even if the endpoint is valid', () => {
+    expect(
+      rejectProxyConfig({
+        type: 'socks',
+        host: '10.0.0.2',
+        port: 1080,
+        proxyDNS: true,
+        checkUrl: 'http://example.org/health'
+      })
+    ).toBe('invalid-check-url');
   });
 });
