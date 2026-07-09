@@ -10,6 +10,7 @@ pytest-discoverable.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -101,7 +102,15 @@ def test_firefox_home_no_sponsored_or_pocket() -> None:
     assert fh.get("SponsoredPocket") is False
 
 
-def test_search_engine_privacy_default() -> None:
+def test_search_engine_privacy_default_declared() -> None:
+    # NOTE (ADR-0019): the SearchEngines policy is honored ONLY on Firefox ESR /
+    # enterprise builds, NOT on the rapid-release channel OpenBook pins — so on
+    # the shipped stable build this DECLARATION silently no-ops and does not set
+    # the runtime default engine. This static check asserts the policy declares
+    # DuckDuckGo (kept for ESR parity + intent); it CANNOT verify the effective
+    # runtime default. The stable-channel default-engine mechanism (a build-host
+    # search-config override) and a real-build acceptance check are tracked as a
+    # release blocker in docs/RELEASE-CHECKLIST.md.
     se = P.get("SearchEngines")
     assert isinstance(se, dict)
     assert se.get("Default") == "DuckDuckGo"
@@ -124,10 +133,47 @@ def test_bundled_extensions_allowed() -> None:
     assert ext["*"].get("installation_mode") in ("allowed", "blocked")
 
 
+# The pinned privacy resolver. The default DNS provider is a privacy-relevant
+# choice, so it is asserted explicitly (not merely "enabled").
+EXPECTED_DOH_PROVIDER = "https://dns.quad9.net/dns-query"
+
+
 def test_dns_over_https_present() -> None:
     doh = P.get("DNSOverHTTPS")
     assert isinstance(doh, dict)
     assert doh.get("Enabled") is True
+    # Assert the RESOLVER, not just that DoH is on: a swap to an attacker- or
+    # logging-resolver would otherwise ship green (the old test only checked
+    # Enabled). ProviderURL must be the pinned privacy resolver.
+    assert doh.get("ProviderURL") == EXPECTED_DOH_PROVIDER, (
+        f"DoH ProviderURL must be {EXPECTED_DOH_PROVIDER}, got {doh.get('ProviderURL')!r}"
+    )
+
+
+def _cfg_trr_uri() -> str:
+    """Extract network.trr.uri from the AutoConfig cfg (comments stripped)."""
+    from cfgparse import strip_js_comments
+
+    cfg = ROOT / "config" / "autoconfig" / "openbook.cfg"
+    body = strip_js_comments(cfg.read_text(encoding="utf-8"))
+    m = re.search(
+        r"""(?:lockPref|defaultPref|pref)\s*\(\s*["']network\.trr\.uri["']\s*,\s*"""
+        r"""["']([^"']+)["']\s*\)""",
+        body,
+    )
+    assert m, "network.trr.uri not found in openbook.cfg"
+    return m.group(1)
+
+
+def test_doh_provider_agrees_with_cfg() -> None:
+    """The enterprise policy and the AutoConfig cfg independently set the DoH
+    resolver; they MUST name the same host. A disagreement (one swapped, one not)
+    is a whole class of misconfig the per-file checks miss on their own."""
+    doh = P.get("DNSOverHTTPS", {})
+    assert doh.get("ProviderURL") == _cfg_trr_uri(), (
+        "policy DNSOverHTTPS.ProviderURL must equal cfg network.trr.uri "
+        f"({doh.get('ProviderURL')!r} != {_cfg_trr_uri()!r})"
+    )
 
 
 def main() -> None:

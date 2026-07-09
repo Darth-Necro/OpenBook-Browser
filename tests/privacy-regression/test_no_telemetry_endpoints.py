@@ -28,6 +28,8 @@ import json
 import re
 from pathlib import Path
 
+from cfgparse import strip_js_comments
+
 ROOT = Path(__file__).resolve().parents[2]
 CFG = ROOT / "config" / "autoconfig" / "openbook.cfg"
 POLICIES = ROOT / "config" / "policies" / "policies.json"
@@ -59,14 +61,17 @@ _CALL = re.compile(
 
 
 def _cfg_code_lines() -> list[str]:
-    """cfg lines with the ignored first line dropped and // comments stripped."""
-    lines = CFG.read_text(encoding="utf-8").splitlines()[1:]
-    out = []
-    for raw in lines:
-        code = raw.split("//", 1)[0]
-        if code.strip():
-            out.append(code)
-    return out
+    """cfg lines with the ignored first line dropped and JS comments stripped.
+
+    Uses the shared comment lexer (cfgparse.strip_js_comments), NOT a naive
+    ``split("//")``. The old split truncated any value containing "//" — every
+    ``https://`` telemetry endpoint URL — before the hostname, so a re-enabled
+    endpoint on any pref outside SERVER_PREFS slipped past this catch-all. The
+    lexer preserves string-literal contents (URLs) while dropping real comments.
+    """
+    body = "\n".join(CFG.read_text(encoding="utf-8").splitlines()[1:])
+    stripped = strip_js_comments(body)
+    return [ln for ln in stripped.splitlines() if ln.strip()]
 
 
 def _cfg_prefs() -> dict[str, str]:

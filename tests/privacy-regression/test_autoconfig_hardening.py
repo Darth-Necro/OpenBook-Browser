@@ -167,6 +167,29 @@ def test_sponsored_and_firstrun_off() -> None:
     assert _val("browser.aboutwelcome.enabled") == "false"
 
 
+# Firefox's OWN built-in AI/ML features (distinct from OpenBook's opt-in
+# ai-sidebar extension). Invariant #5 (AI off by default) applies to Gecko's ML
+# too: each must be false AND lockPref'd, so a profile cannot re-enable it and a
+# downgrade of lockPref→defaultPref (which would let a profile turn it on) is
+# caught. Previously only a bare presence substring-check existed (phase1), which
+# a `lockPref("browser.ml.enable", true)` would have satisfied.
+AI_ML_PREFS = (
+    "browser.ml.enable",
+    "browser.ml.chat.enabled",
+    "browser.ml.chat.menu",
+    "browser.ml.linkPreview.enabled",
+    "extensions.ml.enabled",
+)
+
+
+def test_ai_features_off_and_locked() -> None:
+    for name in AI_ML_PREFS:
+        assert _val(name) == "false", f"{name} must be false (AI off by default), got {_val(name)!r}"
+        assert _func(name) == "lockPref", (
+            f"{name} must be lockPref (a profile must not re-enable Gecko AI), got {_func(name)!r}"
+        )
+
+
 def test_search_suggestions_default_off() -> None:
     assert _val("browser.search.suggest.enabled") == "false"
     assert _func("browser.search.suggest.enabled") == "defaultPref"

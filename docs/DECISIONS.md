@@ -169,3 +169,30 @@
   precise contract. Supersedes the earlier "keep updates on" posture in the
   cfg/policy tests, whose security goal (patches keep flowing) is met by the
   package channels instead.
+
+## ADR-0019 — Default search engine on stable: `SearchEngines` policy is ESR-only
+
+- **Date:** 2026-07-09
+- **Decision:** Treat the enterprise `SearchEngines` policy (which sets
+  `Default: "DuckDuckGo"`) as **advisory/ESR-only** and NOT the mechanism that
+  sets the default search engine on the shipped build. The `SearchEngines` policy
+  group is honored only on Firefox ESR / enterprise channels; OpenBook pins Firefox
+  **stable** (ADR-0001), where the policy silently no-ops and Firefox's built-in
+  default engine applies. The effective default engine on stable is delivered by a
+  **build-host search-configuration override** (a bundled search default /
+  `search.json.mozlz4` or a source patch to the built-in search defaults, in the
+  LibreWolf model), tracked as a **release blocker** in
+  `docs/RELEASE-CHECKLIST.md` §3 and confirmed by a real-build acceptance check.
+  The `SearchEngines` policy is retained for parity with any ESR rebuild.
+- **Options considered:** (a) rely on the `SearchEngines` policy (rejected: proven
+  no-op on stable — a privacy browser silently defaulting to Google); (b) move the
+  source pin to ESR so the policy takes effect (rejected here: revisiting ADR-0001
+  is a larger decision; stable tracks security fixes faster); (c) ship the default
+  via a build-host search-config override on stable (**chosen**).
+- **Why this is an ADR:** a static, schema-valid `policies.json` gave false
+  confidence — the JSON test and schema validation both pass while the policy has
+  zero runtime effect on the shipped channel. Surfaced by the config-layer security
+  audit (2026-07). The docs/tests are corrected to state the ESR-only caveat
+  explicitly (`config/policies/README.md`, `tests/privacy-regression/test_policies_json.py`),
+  and the effective-default check is now a release-blocking, real-build gate rather
+  than an assumed consequence of the policy file.
