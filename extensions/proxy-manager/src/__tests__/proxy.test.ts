@@ -67,5 +67,10 @@ describe('resolveProxyInfo (fail-closed proxy answer)', () => {
     expect(BLACKHOLE_PROXY.type).toBe('socks');
     expect(BLACKHOLE_PROXY.host).toBe('127.0.0.1');
     expect(BLACKHOLE_PROXY.proxyDNS).toBe(true);
+    // The port MUST be the discard port (9): the whole fail-closed backstop for
+    // browser-initiated traffic (OCSP/cert fetches that reach proxy.onRequest
+    // but not webRequest) depends on the endpoint being dead. A live local port
+    // here would forward instead of dropping.
+    expect(BLACKHOLE_PROXY.port).toBe(9);
   });
 });

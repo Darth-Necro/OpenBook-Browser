@@ -15,12 +15,17 @@ on:
         required: false
         default: "false"
 
+# Least privilege: read-only. This workflow validates config/branding and (on
+# demand) fetches upstream to smoke-test the patch series; it never writes.
+permissions:
+  contents: read
+
 jobs:
   config-checks:
     name: "Phase 1 config checks"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: "Phase 1 structure validation"
         run: python3 tests/phase1/test_phase1_config.py
@@ -50,7 +55,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.run_patch_apply_smoke == 'true' || inputs.run_full_firefox_build == 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - name: "Materialize Mozilla release signing keyring"
         shell: bash
         env:
@@ -86,7 +91,7 @@ jobs:
           - target: macos-universal
             runner: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
       - name: "Materialize Mozilla release signing keyring"
         shell: bash

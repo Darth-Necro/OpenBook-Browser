@@ -255,29 +255,68 @@ def check_failclosed(res, src):
             "- fail-closed source check skipped"
         )
         return
-    # Tolerant: any recognizable fail-closed enforcement signal counts. The
-    # canonical Firefox mechanism is a proxy.onRequest handler that never returns
-    # DIRECT, or an explicit failClosed/blocking flag.
-    # Code-level enforcement signals, not prose. Dropped the bare `\bblock\b`
-    # (matched comments). These are the actual fail-closed mechanisms.
-    patterns = [
-        r"fail[\s_-]?clos",              # fail-closed / failClosed / fail_closed
-        r"decideRequest",               # the pure fail-closed decision core
-        r"onBeforeRequest",             # blocking webRequest listener
-        r"onRequest",                   # proxy.onRequest enforcement point
-        r"cancel\s*:\s*true",           # explicit request cancellation
-        r"BLACKHOLE_PROXY|blockingResponse",
-    ]
-    matched = [p for p in patterns if re.search(p, src["proxy_manager"], re.IGNORECASE)]
-    if matched:
-        res.ok(
-            f"fail-closed enforcement signal found in proxy-manager source ({len(matched)} indicator(s))"
-        )
+    # STRUCTURAL check on CODE (comments stripped), not a word-grep over prose.
+    # The old version searched the RAW source for signals like "fail[\s_-]?clos"
+    # and the function NAME "decideRequest" — both of which are satisfied by the
+    # file's comments/identifiers even if resolveProxyInfo were rewritten to
+    # `return { type: "direct" }` for every state (fail OPEN). So it proved
+    # nothing about behavior. The behavioral authority is the jest suite
+    # (proxy.test.ts / failclosed.test.ts, run in CI); this static gate asserts
+    # the load-bearing STRUCTURE so a source regression is caught even before jest.
+    proxy_ts = os.path.join(PROXY_MANAGER_DIR, "src", "proxy.ts")
+    if not os.path.isfile(proxy_ts):
+        res.fail("proxy-manager/src/proxy.ts missing — cannot verify the fail-closed proxy answer")
+        return
+    code = strip_js_comments(_read_text(proxy_ts))
+    problems = []
+
+    # 1. BLACKHOLE_PROXY is a real dead-end SOCKS endpoint with remote DNS — never
+    #    "direct". This is what a cancelled request is routed to.
+    m = re.search(r"BLACKHOLE_PROXY[^=]*=\s*\{(?P<body>.*?)\}", code, re.DOTALL)
+    if not m:
+        problems.append("BLACKHOLE_PROXY constant is not defined")
     else:
-        res.fail(
-            "no fail-closed enforcement found in proxy-manager source "
-            "(expected a proxy.onRequest handler that never returns DIRECT, or an explicit "
-            "fail-closed/blocking path)"
+        body = m.group("body")
+        if re.search(r'type\s*:\s*["\']direct["\']', body):
+            problems.append("BLACKHOLE_PROXY must NOT be type 'direct'")
+        if not re.search(r'type\s*:\s*["\']socks', body):
+            problems.append("BLACKHOLE_PROXY must be a SOCKS proxy (so DNS can go remote)")
+        if not re.search(r"proxyDNS\s*:\s*true", body):
+            problems.append("BLACKHOLE_PROXY must set proxyDNS:true (no DNS leak to the OS resolver)")
+
+    # 2. resolveProxyInfo routes a CANCELLED request to BLACKHOLE_PROXY, never
+    #    direct, and derives the decision from the fail-closed core decideRequest.
+    fn = re.search(r"function\s+resolveProxyInfo\b[\s\S]*?\n\}", code)
+    if not fn:
+        problems.append("resolveProxyInfo() not found")
+    else:
+        fbody = fn.group(0)
+        if "decideRequest" not in fbody:
+            problems.append("resolveProxyInfo must derive the block decision from decideRequest()")
+        cancel = re.search(r"\.cancel[\s\S]*?return\s+([A-Za-z_][A-Za-z0-9_]*)", fbody)
+        if not cancel or cancel.group(1) != "BLACKHOLE_PROXY":
+            got = cancel.group(1) if cancel else "<none>"
+            problems.append(
+                f"resolveProxyInfo must return BLACKHOLE_PROXY when the decision cancels (returns {got})"
+            )
+
+    # 3. The behavioral authority (jest) must exist and actually assert the
+    #    never-direct / blackhole property — so this gate points at real coverage.
+    fc_test = os.path.join(PROXY_MANAGER_DIR, "src", "__tests__", "proxy.test.ts")
+    if not os.path.isfile(fc_test):
+        problems.append("proxy.test.ts (behavioral fail-closed authority) is missing")
+    else:
+        t = _read_text(fc_test)
+        if "BLACKHOLE_PROXY" not in t or "direct" not in t:
+            problems.append("proxy.test.ts must assert the never-direct / blackhole behavior")
+
+    if problems:
+        res.fail("fail-closed structure broken in proxy-manager: " + "; ".join(problems))
+    else:
+        res.ok(
+            "fail-closed proxy answer verified structurally: BLACKHOLE_PROXY is a "
+            "non-direct SOCKS+proxyDNS endpoint, resolveProxyInfo routes cancels to it "
+            "via decideRequest(), and proxy.test.ts is the behavioral authority"
         )
 
 

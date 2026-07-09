@@ -182,11 +182,21 @@ impl Engine {
         };
         let attempts_remaining = if matches!(state, State::Locked | State::Unlocked) {
             // A counter that cannot be read trustworthily must not be reported
-            // as a fresh budget: fail closed to 0 remaining (the unlock path
-            // itself fails closed to erasure on a corrupt counter).
-            match self.provider.read_counter() {
-                Ok(used) => max_attempts.saturating_sub(used),
-                Err(_) => 0,
+            // as a fresh budget: fail closed to 0 remaining. This has to match
+            // the unlock path's posture exactly. `read_counter()` returns Ok(0)
+            // for a *deleted* counter (never-written and missing-after-setup look
+            // identical to it), but `handle_unlock` treats a missing counter on an
+            // initialized vault as tamper and erases (see `counter_present()` gate
+            // below). Reporting `max_attempts - 0 = full budget` there would make
+            // the status indicator advertise a fresh budget for a vault the next
+            // unlock will irreversibly erase. Gate on presence first, then value.
+            if !self.provider.counter_present() {
+                0
+            } else {
+                match self.provider.read_counter() {
+                    Ok(used) => max_attempts.saturating_sub(used),
+                    Err(_) => 0,
+                }
             }
         } else {
             0
@@ -294,6 +304,23 @@ impl Engine {
             .load_meta()?
             .ok_or_else(VaultError::not_initialized)?;
 
+        // Re-check erasure under the lock. The pre-lock `current_state()` check
+        // above is advisory: a second host process on the same vault dir can
+        // erase during the window between that check and acquiring the exclusive
+        // lock. If it did, `meta.erased` is now set — finalize and report the
+        // true `erased` state rather than proceeding into the attempt path (which
+        // would burn a counter increment on an already-dead vault and surface a
+        // misleading `internal` error).
+        if meta.erased {
+            self.finalize_erase()?;
+            return Ok(json!({
+                "id": id,
+                "ok": false,
+                "error": "erased",
+                "state": State::Erased.as_str()
+            }));
+        }
+
         // Authenticate the lockout policy BEFORE acting on max_attempts. In
         // hardware mode the MAC key is sealed, so a tampered vault.json (e.g. an
         // inflated attempt budget) is detected and we fail closed. A gone secret
@@ -347,21 +374,29 @@ impl Engine {
         // Try to unwrap the MK.
         match self.vault.unwrap_mk(&meta, secret.as_bytes(), self.provider.as_ref()) {
             Ok(mk) => {
-                // Success: load the container into memory (proves the MK is good
-                // end-to-end) and reset the counter.
+                // The MK unwrapped under an authenticated AEAD, so knowledge of
+                // the secret is cryptographically proven RIGHT HERE. Reset the
+                // counter first, before touching the container: proving the
+                // secret is the event the budget exists to gate, so a subsequent
+                // container read that fails (truncated/corrupt `container.enc`)
+                // must NOT burn budget on a user who demonstrably knows the
+                // secret — otherwise repeated correct unlocks against a corrupt
+                // container would walk the counter to the limit and erase.
+                //
+                // Resetting unconditionally on success is INTENTIONAL, whatever
+                // the counter's prior value. In software mode the counter file
+                // offers no offline protection anyway (a disk imager restores it
+                // at will — see SoftwareFallback's warning); only hardware modes
+                // make the budget non-bypassable.
+                self.provider.reset_counter()?;
+                // Load the container into memory (proves the MK is good
+                // end-to-end). A failure here is surfaced as-is (a non-budget
+                // error) with the counter already reset.
                 let _profile = self.vault.read_container(&mk)?;
                 // (_profile holds the decrypted profile blob; in the full
                 // product vault-ui/host would expose it to Gecko via the chosen
                 // container mechanism. v1 keeps it in memory then drops it,
                 // zeroized, since we don't mount a FS here.)
-                //
-                // Resetting unconditionally on success is INTENTIONAL, whatever
-                // the counter's prior value: proving knowledge of the secret is
-                // the event the budget exists to gate. In software mode the
-                // counter file offers no offline protection anyway (a disk
-                // imager restores it at will — see SoftwareFallback's warning);
-                // only hardware modes make the budget non-bypassable.
-                self.provider.reset_counter()?;
                 self.mk = Some(mk);
                 Ok(json!({"id": id, "ok": true, "state": State::Unlocked.as_str()}))
             }
@@ -492,19 +527,22 @@ pub fn check_software_secret_strength(secret: &str) -> Result<()> {
 }
 
 /// True if `s` is a non-trivial repetition of a shorter block (period < len).
+///
+/// Operates on Unicode scalar values, not bytes: the earlier byte-doubling
+/// implementation trimmed one *byte* off each end and would silently return
+/// `false` when the first or last character was multi-byte UTF-8 (the byte
+/// offset landed mid-character, `str::get` returned `None`), so a fully periodic
+/// non-ASCII passphrase like "ééééééééééé…" bypassed the periodicity filter.
 fn is_periodic(s: &str) -> bool {
-    if s.is_empty() {
+    let chars: Vec<char> = s.chars().collect();
+    let n = chars.len();
+    if n < 2 {
         return false;
     }
-    let doubled = format!("{s}{s}");
-    // Strip the first and last byte, then search for `s`: it reappears only when
-    // `s` has a period strictly less than its length. Byte-slicing is safe here
-    // because we only trim one byte off each end of a valid concatenation and
-    // `contains` operates on bytes/char-boundaries via the substring search.
-    doubled
-        .get(1..doubled.len().saturating_sub(1))
-        .map(|mid| mid.contains(s))
-        .unwrap_or(false)
+    // `s` has a period p (< n) iff `s` reappears in `s+s` at some offset 1..n.
+    let mut doubled = chars.clone();
+    doubled.extend_from_slice(&chars);
+    (1..n).any(|start| doubled[start..start + n] == chars[..])
 }
 
 #[cfg(test)]
@@ -532,6 +570,10 @@ mod tests {
         assert!(check_software_secret_strength("aaaaaaaaaaaa").is_err()); // 1 distinct char
         assert!(check_software_secret_strength("abababababab").is_err()); // 2 distinct + periodic
         assert!(check_software_secret_strength("qwertyqwerty").is_err()); // repeated block
+        // Multibyte, high-distinct, adequate length, but still a repeated block:
+        // only the periodicity check can reject it, and it must not be defeated by
+        // the leading multi-byte character. (Byte-offset trimming used to skip it.)
+        assert!(check_software_secret_strength("αβγδεζαβγδεζ").is_err());
         assert!(check_software_secret_strength(GOOD).is_ok());
         assert!(check_software_secret_strength("correct horse battery").is_ok());
     }
@@ -543,6 +585,12 @@ mod tests {
         assert!(!is_periodic("abcabca")); // not a whole repetition
         assert!(!is_periodic("a strong enough passphrase"));
         assert!(!is_periodic(""));
+        // Multibyte / non-ASCII: the detector must operate on scalar values, not
+        // bytes. A leading multi-byte char used to make byte-trimming return false.
+        assert!(is_periodic("éééééé")); // period 1, multi-byte
+        assert!(is_periodic("αβγδεζαβγδεζ")); // period 6, multi-byte
+        assert!(is_periodic("😀🎈😀🎈😀🎈")); // period 2, 4-byte chars
+        assert!(!is_periodic("é strong enough")); // non-periodic, multi-byte lead
     }
 
     #[test]
@@ -559,10 +607,21 @@ mod tests {
     }
 
     #[test]
-    fn tampered_policy_metadata_fails_closed_on_unlock() {
-        // An attacker inflates maxAttempts in vault.json to defeat the lockout.
-        // The policy MAC (keyed by the hardware secret) must catch it and refuse
-        // to act on the tampered budget.
+    fn naive_policy_metadata_tamper_is_detected_on_unlock() {
+        // An attacker inflates maxAttempts in vault.json WITHOUT recomputing the
+        // policy MAC. The MAC catches the mismatch and refuses to act on the
+        // inflated budget.
+        //
+        // HONEST SCOPE: this proves detection of a NAIVE edit only. In SOFTWARE
+        // mode the MAC key is derived from the on-disk secret material (there is
+        // no sealed hardware key), so a local attacker who can read the vault dir
+        // can recompute a VALID MAC over their inflated budget — this test does
+        // NOT prove resistance to that, and software mode explicitly offers no
+        // offline protection (see the reset-on-success note in handle_unlock and
+        // SoftwareFallback's warning). The property is only load-bearing where a
+        // hardware-sealed MAC key exists (TPM/Secure Enclave), which is gated off
+        // in the default CI feature set. Renamed from the former
+        // `..._fails_closed_on_unlock` so the name does not overclaim.
         let d = tempdir().unwrap();
         let mut e = engine(d.path());
         e.handle_json_bytes(
@@ -602,6 +661,59 @@ mod tests {
         assert_eq!(r["ok"], false, "missing counter must fail closed: {r}");
         assert_eq!(r["error"], "erased");
         assert_eq!(r["state"], "erased");
+    }
+
+    #[test]
+    fn status_reports_zero_budget_when_counter_missing_after_setup() {
+        // A configured vault whose counter.bin has been deleted must NOT be
+        // advertised by `status` as having a fresh budget: the very next unlock
+        // treats the missing counter as tamper and erases, so the indicator must
+        // fail closed to 0 remaining (matching the unlock path's posture).
+        let d = tempdir().unwrap();
+        let mut e = engine(d.path());
+        e.handle_json_bytes(
+            format!(r#"{{"type":"setup","id":1,"secret":"{GOOD}","acknowledgeNoRecovery":true,"maxAttempts":6}}"#)
+                .as_bytes(),
+        );
+        std::fs::remove_file(d.path().join("counter.bin")).unwrap();
+
+        let r = e.handle_json_bytes(br#"{"type":"status","id":2}"#);
+        assert_eq!(r["state"], "locked");
+        assert_eq!(
+            r["attemptsRemaining"], 0,
+            "status must not advertise a fresh budget for a vault the next unlock will erase: {r}"
+        );
+    }
+
+    #[test]
+    fn correct_secret_with_corrupt_container_does_not_burn_budget() {
+        // If container.enc is truncated/corrupt but the secret is correct, the MK
+        // unwraps (secret is cryptographically proven) — the counter must reset,
+        // never walk toward erasure. Repeated correct unlocks against a corrupt
+        // container must never erase the vault or consume budget.
+        let d = tempdir().unwrap();
+        let mut e = engine(d.path());
+        e.handle_json_bytes(
+            format!(r#"{{"type":"setup","id":1,"secret":"{GOOD}","acknowledgeNoRecovery":true,"maxAttempts":2}}"#)
+                .as_bytes(),
+        );
+        // Burn one attempt so the counter is non-zero going in.
+        e.handle_json_bytes(br#"{"type":"unlock","id":2,"secret":"wrong passphrase!!"}"#);
+        // Corrupt the container.
+        std::fs::write(d.path().join("container.enc"), b"garbage").unwrap();
+
+        for i in 0..4 {
+            let r = e.handle_json_bytes(
+                format!(r#"{{"type":"unlock","id":{},"secret":"{GOOD}"}}"#, 10 + i).as_bytes(),
+            );
+            assert_eq!(r["ok"], false, "corrupt container yields an error: {r}");
+            assert_ne!(r["error"], "erased", "a correct secret must never erase: {r}");
+            assert_ne!(r["error"], "bad-secret", "the secret is correct: {r}");
+        }
+        // The vault is still alive and the budget was reset (not consumed).
+        let r = e.handle_json_bytes(br#"{"type":"status","id":99}"#);
+        assert_eq!(r["state"], "locked");
+        assert_eq!(r["attemptsRemaining"], 2, "budget must be reset, not burned: {r}");
     }
 
     #[test]

@@ -82,3 +82,42 @@ First OpenBook release line, over pinned and verified Firefox 145.0.2
   `distribution/extensions/`); patch application enforces `--fuzz=0`; the
   AutoConfig sandbox stays enabled (least privilege); §11 permission checks
   cover parent directories.
+
+### Security fixes from the second pre-release audit
+
+- vault-host: `status` no longer reports a fresh attempt budget when
+  `counter.bin` is missing after setup (it now fails closed to 0 remaining,
+  matching the unlock path that erases on that state); a correct secret against
+  a corrupt/truncated `container.enc` resets the counter the moment the MK is
+  proven, so it can never walk the budget to erasure; the erased state is
+  re-checked under the exclusive lock (a concurrent erase reports `erased`, not
+  `internal`); the weak-secret periodicity filter operates on Unicode scalar
+  values, so a periodic non-ASCII passphrase can no longer bypass it.
+- ai-sidebar: removed the blanket `https://*/*` optional host permission (a
+  latent grantable all-HTTPS capability); host access is now a curated,
+  least-privilege provider allowlist plus loopback, with a clear message when a
+  BYOK host is outside it. A manifest regression test forbids any all-hosts
+  pattern.
+- proxy-manager: the WebRTC leak control is derived from the fail-closed block
+  decision (not merely `proxy !== null`), closing a state where traffic was
+  blocked yet peer connections stayed enabled; the background message relay
+  rejects non-self senders and re-validates any incoming proxy config.
+- vault-ui: the irreversible erase relay requires an explicit confirmation
+  token in the message, never a bare `{cmd:"erase"}`.
+- Build/CI/supply chain: all GitHub Actions are SHA-pinned (incl.
+  `dtolnay/rust-toolchain`, no longer a moving branch); phase workflows are
+  `contents: read`; a Dependabot config is added; `apply-patches.sh` fails
+  closed on an empty patch set; the §11 packaging gate verifies the shipped
+  archive's recorded ownership (root-owned, not user-writable) and is no longer
+  bypassable by default (the env override is replaced by an explicit `--dev`
+  flag); Docker base images are pinned by digest and CI asserts it; the Node and
+  Rust toolchains install from checksum-verified artifacts (no `curl | bash`);
+  the MFSA tracker fails closed on feed schema drift; `SOURCE_DATE_EPOCH`
+  derivation is consistent across the build and component packagers.
+- Config/tests: the telemetry-endpoint and DoH-resolver gates now use the
+  string-aware comment lexer and assert the resolver URL (a re-enabled `https://`
+  telemetry endpoint or a resolver swap previously passed green); Gecko's
+  built-in AI/ML prefs are asserted off **and** `lockPref`'d; the fail-closed
+  leak gate asserts the real `resolveProxyInfo`/`BLACKHOLE_PROXY` structure
+  instead of grepping comments; the ESR-only `SearchEngines` policy no-op on the
+  stable channel is documented (ADR-0019) with a real-build acceptance gate.

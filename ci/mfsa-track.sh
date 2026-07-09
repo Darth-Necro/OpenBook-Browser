@@ -155,7 +155,7 @@ if command -v jq >/dev/null 2>&1; then
   # comparison in jq (the feed mixes formats); instead we surface entries and let
   # the maintainer confirm coverage relative to $FIREFOX_PIN. Where an explicit
   # 'fixed_in'/'firefox' field exists we include it for quick scanning.
-  printf '%s' "$RAW" | jq -r --arg pin "$FIREFOX_PIN" '
+  if ! REPORT="$(printf '%s' "$RAW" | jq -r --arg pin "$FIREFOX_PIN" '
     def entries:
       if type == "array" then .
       elif has("mfsa") then [.mfsa[]?]
@@ -169,17 +169,38 @@ if command -v jq >/dev/null 2>&1; then
         date: (.date // .announced // null)
       }
     | "  \(.id)  [\(.fixed_in // "fixed-in n/a")]  \(.date // "")  \(.title)"
-  ' 2>/dev/null || {
+  ' 2>/dev/null)"; then
       warn "could not interpret the advisory JSON schema with the built-in jq filter."
       info "dump it with --json and inspect, or review the index: $MFSA_HTML_URL"
       exit 3
-    }
+  fi
+  # FAIL CLOSED on schema drift: a 200 response of valid JSON that parses to ZERO
+  # advisory entries almost certainly means the feed schema changed under us (the
+  # MFSA feed is never legitimately empty). Reporting "0 advisories" as a clean
+  # exit 0 would be a false all-clear on the one signal this tracker exists to
+  # provide, so treat an empty parse as a hard error the maintainer must resolve.
+  entry_count="$(printf '%s\n' "$REPORT" | grep -c 'MFSA' || true)"
+  if [[ "${entry_count:-0}" -eq 0 ]]; then
+    warn "advisory feed parsed to ZERO entries — the schema has almost certainly changed."
+    info "update the jq 'entries' filter against the current feed and re-run: $MFSA_HTML_URL"
+    exit 3
+  fi
+  printf '%s\n' "$REPORT"
+  info "parsed $entry_count advisory entries."
   info "NOTE: confirm each advisory's 'Fixed in' against the pin ($FIREFOX_PIN). Anything"
   info "fixed AFTER $FIREFOX_PIN is a CVE your current build does NOT yet contain — rebase (§9)."
 else
   warn "jq not found; emitting a raw grep over the feed (install jq in CI for a clean report)."
-  # Best-effort: surface lines that look like MFSA identifiers.
-  printf '%s\n' "$RAW" | grep -oE 'MFSA[ -][0-9]{4}-[0-9]+' 2>/dev/null | sort -u | sed 's/^/  /' || true
+  # Best-effort: surface lines that look like MFSA identifiers. FAIL CLOSED if the
+  # grep finds none — with data retrieved, zero matches means the format changed
+  # and we CANNOT produce a report, which must not read as a clean all-clear.
+  ids="$(printf '%s\n' "$RAW" | grep -oE 'MFSA[ -][0-9]{4}-[0-9]+' 2>/dev/null | sort -u || true)"
+  if [[ -z "$ids" ]]; then
+    warn "no MFSA identifiers found in the retrieved feed — the format may have changed."
+    info "install jq in CI for a structured report, or review the index: $MFSA_HTML_URL"
+    exit 3
+  fi
+  printf '%s\n' "$ids" | sed 's/^/  /'
   info "Install jq in CI for a structured 'fixed-in vs pin' report. Manual index: $MFSA_HTML_URL"
 fi
 

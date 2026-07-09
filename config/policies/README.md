@@ -50,6 +50,16 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
   suggestions; no per-keystroke suggestion egress by default.
 - `SearchEngines.Default: "DuckDuckGo"` — a privacy-respecting default. **Users
   can change it** (`PreventInstalls: false`); this is a default, not a lock.
+  **Channel caveat (ADR-0019):** the entire `SearchEngines` policy group is
+  honored **only on Firefox ESR / enterprise** builds, not on the rapid-release
+  (stable) channel that OpenBook pins (ADR-0001). On the shipped stable build
+  this policy **silently no-ops** and the built-in default engine applies. The
+  effective default engine on stable is therefore delivered by a build-host
+  search-configuration override (LibreWolf-style), tracked as a **release
+  blocker** in `docs/RELEASE-CHECKLIST.md`; a real-build acceptance check must
+  confirm the effective default is DuckDuckGo. The policy is kept for ESR-rebuild
+  parity. The static JSON test asserts the policy DECLARES DuckDuckGo — it cannot
+  detect the ESR-only runtime gate.
 - `DNSOverHTTPS` — DoH on with a neutral provider and fallback; not locked.
 - `ExtensionSettings` — the three first-party OpenBook extensions
   (`vault-ui@openbook.browser`, `proxy-manager@openbook.browser`,
@@ -73,6 +83,13 @@ policy schema (`policies-schema.json`) and the
 [mozilla/policy-templates](https://github.com/mozilla/policy-templates)
 documentation. Notably, only real policies are used (e.g. there is no
 `DisableTelemetryCoordinator` — that is not a policy).
+
+> **Schema-valid ≠ runtime-effective.** The policy schema does not encode which
+> policies are gated to the ESR/enterprise channel. `SearchEngines` in
+> particular is **ESR-only** and no-ops on the pinned rapid-release build
+> (ADR-0019); schema validation and the static JSON test both pass while it has
+> zero runtime effect. Anything channel-gated must be confirmed by a real-build
+> acceptance check, not by the static gates alone.
 
 Validate locally:
 

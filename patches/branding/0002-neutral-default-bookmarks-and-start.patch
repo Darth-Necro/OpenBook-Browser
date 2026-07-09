@@ -1,7 +1,7 @@
 From 1a0002000000000000000000000000000000ob02 Mon Sep 17 00:00:00 2001
 From: OpenBook Maintainers <159497079+Darth-Necro@users.noreply.github.com>
 Date: Sun, 8 Jun 2026 00:00:01 +0000
-Subject: [PATCH 2/6] branding: neutralize default bookmarks and start content
+Subject: [PATCH 2/4] branding: neutralize default bookmarks and start content
 
 SPDX-License-Identifier: MPL-2.0
 

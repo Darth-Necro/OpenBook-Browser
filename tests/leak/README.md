@@ -63,8 +63,21 @@ Resolution policy per control:
 - satisfied by **none**, and the owning source **has** landed content → **FAIL**
   (a real, complete gap before release).
 
-Assertions are **tolerant** (they search for the relevant keys/intent, not exact
-values) so they survive reasonable changes by the other tracks.
+Assertions are **tolerant** for the WebRTC/DNS/IPv6 controls (they search for the
+relevant keys/intent, not exact values) so they survive reasonable changes by the
+other tracks — each is backstopped by an exact-value pin in
+`tests/privacy-regression/test_autoconfig_hardening.py`.
+
+The **fail-closed control (#4)** is NOT a tolerant word-grep: `leak_assertions.py`
+now asserts the load-bearing *structure* of `proxy-manager/src/proxy.ts` (the
+`BLACKHOLE_PROXY` endpoint is a non-direct SOCKS proxy with `proxyDNS:true`, and
+`resolveProxyInfo` routes a cancelled decision to it via `decideRequest`, never
+`direct`). The **behavioral authority** for control #4 is the jest suite
+(`proxy-manager/src/__tests__/proxy.test.ts` and `failclosed.test.ts`), which
+exercises the actual decision function; the static gate points at it and fails if
+it is missing. (Earlier this gate merely grepped for the strings "fail-closed"
+and "decideRequest", which the file's own comments/identifiers satisfied even if
+the code were flipped to fail open — that hole is closed.)
 
 ```sh
 python3 tests/leak/leak_assertions.py    # exits 0 on pass or graceful skip

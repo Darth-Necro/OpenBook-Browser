@@ -1,7 +1,7 @@
 From 1a0006000000000000000000000000000000ob06 Mon Sep 17 00:00:00 2001
 From: OpenBook Maintainers <159497079+Darth-Necro@users.noreply.github.com>
 Date: Sun, 8 Jun 2026 00:00:05 +0000
-Subject: [PATCH 6/6] features: package the OpenBook hardening layer + native hosts
+Subject: [PATCH 4/4] features: package the OpenBook hardening layer + native hosts
 
 SPDX-License-Identifier: MPL-2.0
 

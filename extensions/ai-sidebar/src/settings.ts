@@ -31,6 +31,25 @@ function show(id: string, visible: boolean): void {
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
 
 /**
+ * True when every requested origin is covered by a host pattern the manifest
+ * actually declares in `optional_permissions`. Firefox only grants a runtime
+ * `permissions.request()` for origins declared there, so a BYOK host outside
+ * OpenBook's curated provider allowlist (see manifest.json) is not grantable —
+ * we detect that up front and explain it, rather than surfacing an opaque
+ * request rejection. The manifest deliberately declares NO blanket all-HTTPS
+ * host pattern, so this is the least-privilege boundary, read straight from the
+ * manifest so code and manifest can never drift.
+ */
+function originsAreDeclared(origins: string[]): boolean {
+  const declared = (browser.runtime.getManifest().optional_permissions ?? [])
+    .filter((p) => p.includes("://"));
+  const declaredSet = new Set(declared);
+  // originsFor() emits canonical `proto://host/*` patterns, matched exactly
+  // against the manifest's declared patterns.
+  return origins.length > 0 && origins.every((o) => declaredSet.has(o));
+}
+
+/**
  * Remove every granted optional host origin that is NOT in `keep`. Used to
  * enforce least privilege: switching providers/endpoints or disabling the
  * assistant must not leave a stale grant (including a legacy broad all-https-
@@ -129,6 +148,15 @@ async function onSave(): Promise<void> {
       // No valid host could be derived (e.g. a scheme-less or non-http(s) BYOK
       // URL). Fail closed: do not enable, and never request a broad grant.
       setText("status", "That base URL isn't a valid http(s) endpoint; fix it before enabling.");
+      candidate.enabled = false;
+    } else if (!originsAreDeclared(origins)) {
+      // The derived host is a valid endpoint but is not in OpenBook's curated
+      // provider allowlist, so it cannot be granted under least privilege.
+      // Fail closed with a clear explanation instead of an opaque rejection.
+      setText(
+        "status",
+        "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama."
+      );
       candidate.enabled = false;
     } else {
       try {

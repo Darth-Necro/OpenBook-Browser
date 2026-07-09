@@ -46,6 +46,12 @@ file; the release workflow refuses a tag that does not match it.
 - [ ] Live first-run egress test on each built browser
       (`tests/privacy-regression/FIRST_RUN_EGRESS.md`): **zero** unexpected
       outbound connections.
+- [ ] **Effective default search engine is DuckDuckGo** on the built stable
+      browser (ADR-0019). The `SearchEngines` policy is ESR-only and no-ops on
+      the pinned rapid-release channel, so this MUST be verified against a real
+      build (open a fresh profile, confirm the address-bar default), not assumed
+      from the static policy check. If it is not DuckDuckGo, land the
+      build-host search-configuration override before shipping.
 - [ ] Live leak harness on a built browser (`tests/leak/README.md`): WebRTC,
       DNS, IPv6, and tunnel-failure vectors all hold, including fail-closed on
       proxy drop.
