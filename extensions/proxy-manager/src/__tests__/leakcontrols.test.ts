@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Unit tests for the pure leak-control helpers (WebRTC, IPv6) and proxy info.
 
-import { resolveProxyInfo } from '../proxy';
+import { resolveProxyInfo, BLACKHOLE_PROXY } from '../proxy';
 import { webrtcPolicyFor, ipv6WarningFor } from '../leakcontrols';
 import { type ProxyManagerState, type ProxyConfig, DEFAULT_STATE } from '../types';
 
@@ -31,13 +31,15 @@ describe('resolveProxyInfo (DNS leak control)', () => {
     expect(info.proxyDNS).toBeUndefined();
   });
 
-  it('returns direct (never a half-config) when fail-closed would block', () => {
-    // proxy enabled but failing => decideRequest cancels => defensive direct.
+  it('routes to the blackhole proxy (NEVER direct) when fail-closed would block', () => {
+    // proxy enabled but failing => decideRequest cancels. Returning "direct"
+    // here would leak browser-initiated traffic that bypasses webRequest, so
+    // the answer must be the dead-end proxy instead.
     const info = resolveProxyInfo(
       state({ proxyEnabled: true, proxy: socks, health: 'failing' })
     );
-    expect(info.type).toBe('direct');
-    expect(info.host).toBeUndefined();
+    expect(info).toEqual(BLACKHOLE_PROXY);
+    expect(info.type).not.toBe('direct');
   });
 
   it('returns direct when proxy disabled and kill-switch off', () => {
@@ -58,12 +60,15 @@ describe('resolveProxyInfo (DNS leak control)', () => {
     expect(info.proxyDNS).toBe(true);
   });
 
-  it('probe flag changes nothing when no proxy is configured (no direct leak)', () => {
+  it('probe flag changes nothing when no proxy is configured (blackhole, no direct leak)', () => {
+    // isProbe only routes through a configured proxy; with none, the kill-switch
+    // still blocks, so the answer is the blackhole (not direct).
     const info = resolveProxyInfo(
       state({ proxyEnabled: false, killSwitch: true, proxy: null }),
       { isProbe: true }
     );
-    expect(info.type).toBe('direct'); // and the blocking listener cancels it
+    expect(info).toEqual(BLACKHOLE_PROXY);
+    expect(info.type).not.toBe('direct');
   });
 });
 

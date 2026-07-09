@@ -79,7 +79,13 @@ def main() -> None:
             assert_executable(script)
 
     assert_contains("build/scripts/fetch-verify-upstream.sh", 'FIREFOX_VERSION="145.0.2"')
-    assert_contains("build/scripts/fetch-verify-upstream.sh", "gpgv --keyring")
+    # gpgv with an explicit keyring (not gpg --verify against the ambient keyring).
+    assert_contains("build/scripts/fetch-verify-upstream.sh", "gpgv")
+    assert_contains("build/scripts/fetch-verify-upstream.sh", "--keyring")
+    # The Mozilla release signing key fingerprint must be pinned and asserted, so
+    # a swapped/compromised keyring cannot silently re-root source trust.
+    assert_contains("build/scripts/fetch-verify-upstream.sh", "MOZ_RELEASE_KEY_FPR")
+    assert_contains("build/scripts/fetch-verify-upstream.sh", "VALIDSIG")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "sha256sum --check --strict")
     assert_contains(".github/workflows/phase0.yml", "linux-x64")
     assert_contains(".github/workflows/phase0.yml", "win-x64")

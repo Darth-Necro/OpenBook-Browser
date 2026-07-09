@@ -34,6 +34,15 @@ let probeTimer: ReturnType<typeof setInterval> | null = null;
  * (isProbeRequest) — and the proxy handler still routes it through the proxy.
  */
 let activeProbeUrl: string | null = null;
+/** AbortController of the in-flight probe, so a config change can cancel it. */
+let activeProbeController: AbortController | null = null;
+/**
+ * Bumped whenever the proxy config changes. A probe captures the epoch when it
+ * starts; if it changes before the probe resolves, the result is discarded so
+ * an OLD proxy's probe can never mark a freshly-configured proxy "healthy"
+ * (stale-probe race). Invariant 2.
+ */
+let configEpoch = 0;
 
 function getState(): ProxyManagerState {
   return state;
@@ -43,7 +52,13 @@ async function loadState(): Promise<void> {
   try {
     const got = await browser.storage.local.get(STORAGE_KEY);
     const saved = got[STORAGE_KEY] as Partial<ProxyManagerState> | undefined;
-    if (saved) state = { ...DEFAULT_STATE, ...saved };
+    // NEVER trust a persisted "healthy": the proxy may have died while the
+    // browser was closed. Force health back to "unknown" (fail-closed blocks
+    // until init() re-probes and proves the path). consecutiveFailures resets
+    // too — the prior count measured a since-ended session.
+    if (saved) {
+      state = { ...DEFAULT_STATE, ...saved, health: "unknown", consecutiveFailures: 0 };
+    }
   } catch {
     state = { ...DEFAULT_STATE };
   }
@@ -92,6 +107,9 @@ async function runProbe(): Promise<void> {
   if (activeProbeUrl !== null) {
     return; // one probe at a time; the nonce exemption is single-use
   }
+  // Snapshot the config epoch: if it changes while this probe is in flight, the
+  // probe measured a now-replaced proxy and its result must be discarded.
+  const epoch = configEpoch;
   // Per-probe random nonce: makes the exempted URL unguessable by pages and
   // doubles as a cache-buster.
   const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
@@ -113,6 +131,7 @@ async function runProbe(): Promise<void> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   activeProbeUrl = probeUrl;
+  activeProbeController = controller;
   try {
     const res = await fetch(probeUrl, {
       method: "HEAD",
@@ -124,7 +143,15 @@ async function runProbe(): Promise<void> {
     errored = true;
   } finally {
     activeProbeUrl = null;
+    activeProbeController = null;
     clearTimeout(t);
+  }
+  // Stale-probe guard: the proxy config was replaced while this probe ran, so
+  // it measured the OLD path. Discard the result (never let it mark the new
+  // config healthy) and re-probe the CURRENT config.
+  if (epoch !== configEpoch) {
+    void runProbe();
+    return;
   }
   const probe = classifyProbe(ok, errored);
   const next = nextHealthState(state, probe);
@@ -176,6 +203,10 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
     case "getState":
       return { ok: true, state };
     case "setProxy":
+      // New config epoch: invalidate any in-flight probe (it measured the old
+      // proxy) and cancel it so the new path is probed promptly.
+      configEpoch++;
+      if (activeProbeController) activeProbeController.abort();
       state = {
         ...state,
         proxy: msg.proxy,
@@ -223,6 +254,10 @@ installFailClosed();
 async function init(): Promise<void> {
   await loadState();
   await applyState();
+  // Prove the path NOW rather than trusting persisted health or waiting a full
+  // PROBE_INTERVAL_MS. Until this resolves, health is "unknown" and fail-closed
+  // blocks — so there is no window where stale "healthy" permits traffic.
+  await runProbe();
   startProbeLoop();
 }
 

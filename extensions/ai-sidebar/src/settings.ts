@@ -9,7 +9,8 @@
 import {
   type AssistantSettings,
   DEFAULT_SETTINGS,
-  getActiveProvider
+  getActiveProvider,
+  originsFor
 } from "./registry.js";
 import { type ProviderConfig } from "./providers/provider.js";
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL } from "./providers/ollama.js";
@@ -29,21 +30,24 @@ function show(id: string, visible: boolean): void {
 
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
 
-/** Map the selected provider id to the optional host permissions it needs. */
-function originsFor(providerId: string, baseUrl: string): string[] {
-  if (providerId === "ollama") {
-    // Local daemon only.
-    return ["http://localhost/*", "http://127.0.0.1/*"];
-  }
-  if (providerId === "byok") {
-    try {
-      const u = new URL(baseUrl);
-      return [`${u.protocol}//${u.host}/*`];
-    } catch {
-      return ["https://*/*"];
+/**
+ * Remove every granted optional host origin that is NOT in `keep`. Used to
+ * enforce least privilege: switching providers/endpoints or disabling the
+ * assistant must not leave a stale grant (including a legacy broad all-https-
+ * hosts grant from an older build) in place. Best-effort; a failure never widens
+ * access. Does not require a user gesture (only permissions.request does).
+ */
+async function pruneStaleOrigins(keep: string[]): Promise<void> {
+  try {
+    const all = await browser.permissions.getAll();
+    const granted = all.origins ?? [];
+    const stale = granted.filter((o) => !keep.includes(o));
+    if (stale.length > 0) {
+      await browser.permissions.remove({ origins: stale });
     }
+  } catch {
+    /* best effort — never fail open */
   }
-  return [];
 }
 
 function readForm(): { providerId: string; cfg: ProviderConfig; baseUrl: string } {
@@ -78,6 +82,9 @@ async function onEnableChange(): Promise<void> {
     // chosen provider config but flip enabled=false so no calls happen.
     settings = { ...settings, enabled: false };
     await saveSettings(settings);
+    // Least privilege: relinquish every optional host grant while off, so a
+    // disabled assistant holds no residual access to any origin.
+    await pruneStaleOrigins([]);
     setText("status", "Assistant disabled. No provider will be contacted.");
     renderActiveLine();
     return;
@@ -118,19 +125,32 @@ async function onSave(): Promise<void> {
   // Request optional host permissions only when actually enabling.
   if (enabled) {
     const origins = originsFor(providerId, baseUrl);
-    try {
-      const granted = await browser.permissions.request({ origins });
-      if (!granted) {
-        setText(
-          "status",
-          "Host permission was denied; the assistant stays off until granted."
-        );
-        // Do not enable without the permission.
-        candidate.enabled = false;
-      }
-    } catch {
+    if (origins.length === 0) {
+      // No valid host could be derived (e.g. a scheme-less or non-http(s) BYOK
+      // URL). Fail closed: do not enable, and never request a broad grant.
+      setText("status", "That base URL isn't a valid http(s) endpoint; fix it before enabling.");
       candidate.enabled = false;
-      setText("status", "Could not request host permission; staying off.");
+    } else {
+      try {
+        // Request FIRST while the click's user-gesture is still fresh (Firefox
+        // requires permissions.request inside a user input handler).
+        const granted = await browser.permissions.request({ origins });
+        if (!granted) {
+          setText(
+            "status",
+            "Host permission was denied; the assistant stays off until granted."
+          );
+          // Do not enable without the permission.
+          candidate.enabled = false;
+        } else {
+          // Least privilege: drop any previously-granted origins we no longer
+          // need (e.g. after switching providers or endpoints).
+          await pruneStaleOrigins(origins);
+        }
+      } catch {
+        candidate.enabled = false;
+        setText("status", "Could not request host permission; staying off.");
+      }
     }
   }
 

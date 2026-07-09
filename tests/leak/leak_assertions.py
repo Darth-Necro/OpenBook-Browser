@@ -64,6 +64,13 @@ def find_repo_root(start):
 
 REPO_ROOT = find_repo_root(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
+# Reuse the string-aware JS comment stripper so a control can only PASS on an
+# actual (uncommented) pref, never on a mention in a comment. Previously this
+# gate searched raw file text and passed on the word "webrtc"/"ipv6" that appears
+# ONLY in cfg comments — it would go green against a fully commented-out config.
+sys.path.insert(0, os.path.join(REPO_ROOT, "tests", "privacy-regression"))
+from cfgparse import strip_js_comments  # noqa: E402
+
 CFG_PATH = os.path.join(REPO_ROOT, "config", "autoconfig", "openbook.cfg")
 POLICIES_PATH = os.path.join(REPO_ROOT, "config", "policies", "policies.json")
 PROXY_MANAGER_DIR = os.path.join(REPO_ROOT, "extensions", "proxy-manager")
@@ -126,7 +133,8 @@ def _load_sources():
     Returns a dict with the raw texts and presence flags. Each is independently
     optional; absent inputs are simply empty and flagged.
     """
-    cfg_text = _read_text(CFG_PATH) if os.path.isfile(CFG_PATH) else ""
+    # Strip cfg comments so only real pref assignments count (not comment prose).
+    cfg_text = strip_js_comments(_read_text(CFG_PATH)) if os.path.isfile(CFG_PATH) else ""
     policies_text = _read_text(POLICIES_PATH) if os.path.isfile(POLICIES_PATH) else ""
     pm_text = _gather_source_text(PROXY_MANAGER_DIR) if os.path.isdir(PROXY_MANAGER_DIR) else ""
     return {
@@ -163,13 +171,15 @@ def check_policies_parse(res, src):
 
 
 def check_webrtc(res, src):
+    # Real pref names / API identifiers only — NOT the bare words "webrtc" /
+    # "peerconnection", which appear in cfg comments and would pass vacuously.
     patterns = [
         r"media\.peerconnection\.ice\.default_address_only",
         r"media\.peerconnection\.ice\.no_host",
         r"media\.peerconnection\.ice\.proxy_only",
         r"media\.peerconnection\.enabled",
-        r"webrtc",
-        r"peerconnection",
+        r"peerConnectionEnabled",        # proxy-manager via browser.privacy API
+        r"webRTCIPHandlingPolicy",       # proxy-manager ICE policy
     ]
     hay = src["settings"] + "\n" + src["proxy_manager"]
     if _search_any(hay, patterns):
@@ -206,10 +216,12 @@ def check_ipv6(res, src):
     # IPv6 stance: an explicit disable pref, OR a documented IPv6 handling note.
     # Like WebRTC, the "disable v6 when the tunnel is v4-only" decision is
     # tunnel-state-dependent and may legitimately live in proxy-manager.
+    # Real identifiers only — not the bare word "ipv6" (cfg comment prose).
     patterns = [
         r"network\.dns\.disableIPv6",
         r"disableIPv6",
-        r"ipv6",
+        r"tunnelCoversIPv6",   # proxy-manager IPv6 leak-control state
+        r"ipv6WarningFor",     # proxy-manager IPv6 handling
     ]
     settings_has = _search_any(src["settings"], patterns)
     pm_has = _search_any(src["proxy_manager"], patterns)
@@ -246,12 +258,15 @@ def check_failclosed(res, src):
     # Tolerant: any recognizable fail-closed enforcement signal counts. The
     # canonical Firefox mechanism is a proxy.onRequest handler that never returns
     # DIRECT, or an explicit failClosed/blocking flag.
+    # Code-level enforcement signals, not prose. Dropped the bare `\bblock\b`
+    # (matched comments). These are the actual fail-closed mechanisms.
     patterns = [
-        r"fail[\s_-]?clos",          # fail-closed / failClosed / fail_closed
-        r"\bDIRECT\b",               # discussing/forbidding direct routing
-        r"onRequest",                # proxy.onRequest enforcement point
-        r"proxy\.settings",
-        r"blockingResponse|cancel\s*:\s*true|\bblock\b",
+        r"fail[\s_-]?clos",              # fail-closed / failClosed / fail_closed
+        r"decideRequest",               # the pure fail-closed decision core
+        r"onBeforeRequest",             # blocking webRequest listener
+        r"onRequest",                   # proxy.onRequest enforcement point
+        r"cancel\s*:\s*true",           # explicit request cancellation
+        r"BLACKHOLE_PROXY|blockingResponse",
     ]
     matched = [p for p in patterns if re.search(p, src["proxy_manager"], re.IGNORECASE)]
     if matched:

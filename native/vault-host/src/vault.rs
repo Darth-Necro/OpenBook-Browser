@@ -30,13 +30,24 @@ use std::path::{Path, PathBuf};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use hmac::{Hmac, Mac};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::error::{ErrorCode, Result, VaultError};
-use crate::hardware::{HardwareKind, HardwareSecretProvider};
+use crate::hardware::{
+    create_dir_private, write_file_restricted, HardwareKind, HardwareSecretProvider,
+};
 use crate::kdf::{self, Argon2Params, KEY_LEN};
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Lock file (in the vault dir) used to serialize the attempt-counter
+/// read-modify-write across concurrently-spawned host processes.
+const LOCK_FILE: &str = ".vault.lock";
 
 /// Current on-disk metadata version.
 pub const VAULT_FORMAT_VERSION: u32 = 1;
@@ -84,6 +95,16 @@ pub struct VaultMeta {
     /// wrapped MK is meaningless (the hardware secret is gone) and we refuse to
     /// transition out of this state.
     pub erased: bool,
+    /// HMAC-SHA256 over the security-critical fields above (see
+    /// `policy_mac_input`), keyed by a key derived from the hardware secret.
+    /// Binds `max_attempts`/`erased`/params/wrapped-MK to the hardware so a
+    /// tampered `vault.json` (e.g. an inflated attempt budget) is detected and
+    /// fails closed in hardware-backed mode. Empty on the erased marker (the
+    /// secret is already gone; `erased` is authoritative there). `#[serde(default)]`
+    /// so a metadata file predating this field still deserializes (and then
+    /// fails verification, i.e. fails closed).
+    #[serde(default)]
+    pub policy_mac_hex: String,
 }
 
 impl VaultMeta {
@@ -102,6 +123,38 @@ impl VaultMeta {
     fn wrapped_mk(&self) -> Result<Vec<u8>> {
         hex::decode(&self.wrapped_mk_hex)
             .map_err(|_| VaultError::internal("corrupt vault metadata: wrapped mk"))
+    }
+
+    /// Canonical byte string fed to the policy MAC. Length-prefixes every field
+    /// so no two distinct field sets can serialize to the same input (no
+    /// concatenation ambiguity). Excludes `policy_mac_hex` itself.
+    fn policy_mac_input(&self) -> Vec<u8> {
+        let mut m = Vec::new();
+        let mut put = |b: &[u8]| {
+            m.extend_from_slice(&(b.len() as u64).to_le_bytes());
+            m.extend_from_slice(b);
+        };
+        put(b"openbook-vault-policy-v1");
+        put(&self.version.to_le_bytes());
+        put(self.hardware.as_str().as_bytes());
+        put(&self.argon2.m_cost_kib.to_le_bytes());
+        put(&self.argon2.t_cost.to_le_bytes());
+        put(&self.argon2.p_cost.to_le_bytes());
+        put(self.salt_hex.as_bytes());
+        put(self.wrap_nonce_hex.as_bytes());
+        put(self.wrapped_mk_hex.as_bytes());
+        put(&self.max_attempts.to_le_bytes());
+        put(self.container_ref.as_bytes());
+        put(&[self.erased as u8]);
+        m
+    }
+
+    /// Compute the policy MAC hex under `mac_key`.
+    fn compute_policy_mac(&self, mac_key: &[u8; KEY_LEN]) -> String {
+        let mut mac = <HmacSha256 as Mac>::new_from_slice(mac_key)
+            .expect("HMAC accepts a 32-byte key");
+        mac.update(&self.policy_mac_input());
+        hex::encode(mac.finalize().into_bytes())
     }
 }
 
@@ -133,6 +186,55 @@ impl Vault {
         self.meta_path().exists()
     }
 
+    /// Acquire an exclusive, cross-process advisory lock on the vault directory
+    /// for the duration of a counter-mutating operation. Firefox spawns one host
+    /// process per `connectNative`, so without this two concurrent unlock
+    /// attempts could each read counter=n and write n+1, consuming one budget
+    /// slot for many real guesses. The returned file guard releases the lock on
+    /// drop (and on process death — flock/LockFileEx semantics).
+    pub fn lock_exclusive(&self) -> Result<fs::File> {
+        use fs4::fs_std::FileExt;
+        create_dir_private(&self.dir)?;
+        let f = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false) // a lock file, not a data file: never truncate
+            .open(self.dir.join(LOCK_FILE))?;
+        f.lock_exclusive()
+            .map_err(|e| VaultError::internal(format!("vault lock failed: {e}")))?;
+        Ok(f)
+    }
+
+    /// Verify the policy MAC binding `vault.json`'s security fields to the
+    /// hardware secret. Called before the engine acts on `max_attempts`. A
+    /// mismatch means the metadata was tampered (in hardware mode, unforgeably
+    /// so): fail closed and refuse to operate rather than trust it. If the
+    /// hardware secret is gone the vault is effectively erased (propagated as
+    /// `Erased`). Erased vaults skip verification (the flag is authoritative and
+    /// the secret is already gone).
+    pub fn verify_policy_mac(
+        &self,
+        meta: &VaultMeta,
+        provider: &dyn HardwareSecretProvider,
+    ) -> Result<()> {
+        if meta.erased {
+            return Ok(());
+        }
+        let hw = provider.hardware_secret()?; // Err(Erased) if secret gone
+        let mac_key = kdf::derive_policy_mac_key(&hw);
+        let expected = meta.compute_policy_mac(&mac_key);
+        // Constant-time compare of the two hex strings' bytes.
+        if bool::from(expected.as_bytes().ct_eq(meta.policy_mac_hex.as_bytes())) {
+            Ok(())
+        } else {
+            Err(VaultError::new(
+                ErrorCode::Internal,
+                "vault metadata failed its integrity check (tampered); refusing to operate",
+            ))
+        }
+    }
+
     /// Load metadata, or `None` if the vault has never been set up.
     pub fn load_meta(&self) -> Result<Option<VaultMeta>> {
         let path = self.meta_path();
@@ -152,23 +254,14 @@ impl Vault {
     }
 
     fn write_meta(&self, meta: &VaultMeta) -> Result<()> {
-        fs::create_dir_all(&self.dir)?;
+        create_dir_private(&self.dir)?;
         let bytes = serde_json::to_vec_pretty(meta)?;
-        // Durable write so metadata (incl. the erased flag) survives a crash.
-        let path = self.meta_path();
-        let tmp = self.dir.join(format!("{META_FILE}.tmp"));
-        {
-            use std::io::Write as _;
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&tmp)?;
-            f.write_all(&bytes)?;
-            f.flush()?;
-            f.sync_all()?;
-        }
-        fs::rename(&tmp, &path)?;
+        // Restricted, durable, symlink-safe write: temp sibling created O_EXCL at
+        // 0600 (so a pre-planted symlink at the predictable .tmp path cannot
+        // redirect the write), fsynced, renamed into place, parent dir fsynced.
+        // Previously this used create+truncate with no O_EXCL and umask-default
+        // 0644 — a TOCTOU/permission gap the counter path had already closed.
+        write_file_restricted(&self.meta_path(), &bytes)?;
         Ok(())
     }
 
@@ -184,7 +277,7 @@ impl Vault {
         params: Argon2Params,
         provider: &dyn HardwareSecretProvider,
     ) -> Result<VaultMeta> {
-        fs::create_dir_all(&self.dir)?;
+        create_dir_private(&self.dir)?;
 
         // 1. Fresh random salt.
         let mut salt = [0u8; 16];
@@ -209,8 +302,9 @@ impl Vault {
         //    and lock has a place to write. Encrypt zero-length plaintext.
         self.write_container(&mk, &[])?;
 
-        // 7. Persist metadata.
-        let meta = VaultMeta {
+        // 7. Persist metadata, authenticated under a MAC key derived from the
+        //    hardware secret (`hw` fetched at step 2).
+        let mut meta = VaultMeta {
             version: VAULT_FORMAT_VERSION,
             hardware: provider.kind(),
             argon2: params,
@@ -220,7 +314,10 @@ impl Vault {
             max_attempts,
             container_ref: CONTAINER_FILE.to_string(),
             erased: false,
+            policy_mac_hex: String::new(),
         };
+        let mac_key = kdf::derive_policy_mac_key(&hw);
+        meta.policy_mac_hex = meta.compute_policy_mac(&mac_key);
         self.write_meta(&meta)?;
 
         // Reset the attempt counter to a clean slate at setup.
@@ -244,8 +341,13 @@ impl Vault {
         let kek = kdf::derive_kek(secret, &salt, &hw, meta.argon2)?;
         let nonce = meta.wrap_nonce()?;
         let wrapped = meta.wrapped_mk()?;
-        let pt = aead_decrypt(kek.as_ref(), nonce.as_slice(), &wrapped, WRAP_AAD)
-            .map_err(|_| VaultError::new(ErrorCode::BadSecret, "incorrect secret"))?;
+        // Wrap the decrypted plaintext in Zeroizing immediately so the MK bytes
+        // are wiped on drop even on the error path — a raw Vec here would leave
+        // the master key on the heap after this function returns.
+        let pt = Zeroizing::new(
+            aead_decrypt(kek.as_ref(), nonce.as_slice(), &wrapped, WRAP_AAD)
+                .map_err(|_| VaultError::new(ErrorCode::BadSecret, "incorrect secret"))?,
+        );
         if pt.len() != KEY_LEN {
             return Err(VaultError::internal("unwrapped key has wrong length"));
         }
@@ -279,20 +381,10 @@ impl Vault {
         out.extend_from_slice(&nonce);
         out.extend_from_slice(&ct);
 
-        use std::io::Write as _;
-        let path = self.container_path();
-        let tmp = self.dir.join(format!("{CONTAINER_FILE}.tmp"));
-        {
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&tmp)?;
-            f.write_all(&out)?;
-            f.flush()?;
-            f.sync_all()?;
-        }
-        fs::rename(&tmp, &path)?;
+        // Restricted, durable, symlink-safe write (see write_meta). The container
+        // is ciphertext, but 0600 + O_EXCL temp is defense-in-depth and closes
+        // the same TOCTOU the plain create+truncate left open.
+        write_file_restricted(&self.container_path(), &out)?;
         Ok(())
     }
 
@@ -324,6 +416,10 @@ impl Vault {
             meta.erased = true;
             meta.wrapped_mk_hex.clear();
             meta.wrap_nonce_hex.clear();
+            // The hardware secret is gone (step 1), so no valid MAC can be
+            // recomputed; clear it. `erased == true` is authoritative and skips
+            // MAC verification, so the erased marker needs no MAC.
+            meta.policy_mac_hex.clear();
             self.write_meta(&meta)?;
         } else {
             // No metadata yet (erase before setup): write a minimal erased
@@ -338,6 +434,7 @@ impl Vault {
                 max_attempts: 0,
                 container_ref: CONTAINER_FILE.to_string(),
                 erased: true,
+                policy_mac_hex: String::new(),
             };
             self.write_meta(&marker)?;
         }
@@ -446,6 +543,58 @@ mod tests {
 
         // Container ciphertext is gone too.
         assert!(!v.container_path().exists());
+    }
+
+    #[test]
+    fn policy_mac_detects_metadata_tampering() {
+        let d = tempdir().unwrap();
+        let v = Vault::new(d.path());
+        let p = provider(d.path());
+        let params = Argon2Params::testing_cheap();
+        v.create(b"correct passphrase value", 6, params, &p).unwrap();
+
+        let good = v.load_meta().unwrap().unwrap();
+        assert!(v.verify_policy_mac(&good, &p).is_ok(), "fresh MAC verifies");
+
+        // Inflate the attempt budget in memory: the stale MAC must not verify.
+        let mut tampered = good.clone();
+        tampered.max_attempts = 4_000_000_000;
+        assert!(
+            v.verify_policy_mac(&tampered, &p).is_err(),
+            "raising maxAttempts must break the policy MAC"
+        );
+
+        // Blanking the MAC also fails closed.
+        let mut blanked = good.clone();
+        blanked.policy_mac_hex.clear();
+        assert!(v.verify_policy_mac(&blanked, &p).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn meta_and_container_are_owner_only_and_symlink_safe() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = tempdir().unwrap();
+        let v = Vault::new(d.path());
+        let p = provider(d.path());
+        v.create(b"correct passphrase value", 6, Argon2Params::testing_cheap(), &p)
+            .unwrap();
+
+        for f in [META_FILE, CONTAINER_FILE] {
+            let mode = fs::metadata(d.path().join(f)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{f} must be owner-only");
+        }
+
+        // A symlink pre-planted at the predictable container temp path must not
+        // be followed into a victim file.
+        let victim = d.path().join("victim");
+        fs::write(&victim, b"original").unwrap();
+        let tmp = d.path().join(format!("{CONTAINER_FILE}.tmp"));
+        symlink(&victim, &tmp).unwrap();
+        let meta = v.load_meta().unwrap().unwrap();
+        let mk = v.unwrap_mk(&meta, b"correct passphrase value", &p).unwrap();
+        v.write_container(&mk, b"new secret bytes").unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"original", "symlink was followed");
     }
 
     #[test]

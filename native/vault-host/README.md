@@ -165,13 +165,23 @@ dictionary-attack lockout independent of this advisory schedule.
 - **`SoftwareFallback`** (default build; always compiled). The "hardware" secret
   and counter live in plain files (`hw_secret.bin`, `counter.bin`, mode `0600` on
   Unix) inside the vault directory.
-  - **Honest limits:** this defeats a *casual finder* of a running/locked app. It
-    does **not** defeat an *offline disk-imaging* adversary, because the secret
-    file is on the same image they copy, and the counter can be rolled back by
-    restoring the file. The only remaining offline cost is Argon2id over the
-    passphrase. Therefore software mode **requires a strong passphrase** (blocks
-    all-digit secrets and anything shorter than 12 characters) and `vault-ui`
-    must label the attempt limit as **advisory** against disk imaging.
+  - **Honest limits:** this defeats a *casual finder* of a running/locked app
+    (a deleted `counter.bin` fails closed rather than resetting the budget, and
+    concurrent host processes are serialized by an advisory lock so the counter
+    cannot be raced). It does **not** defeat an *offline disk-imaging* adversary,
+    because the secret file is on the same image they copy, so they can recompute
+    any MAC and roll the counter back at will. The only remaining offline cost is
+    Argon2id over the passphrase. Therefore software mode **requires a strong
+    passphrase** (blocks all-digit, fewer-than-5-distinct-character, periodic, and
+    sub-12-character secrets) and `vault-ui` must label the attempt limit as
+    **advisory** against disk imaging.
+  - **Policy authentication:** the security-critical `vault.json` fields
+    (`maxAttempts`, `erased`, KDF params, wrapped MK) carry an HMAC-SHA256 keyed
+    by a value derived from the hardware secret. In software mode the attacker has
+    that secret, so this is defense-in-depth; in a hardware backing (below) the
+    key is sealed, so editing `vault.json` to inflate the attempt budget is
+    detected and fails closed. `maxAttempts` is also capped (≤ 1000) so an
+    unbounded budget can't silently disable the lockout.
 - **`TpmProvider`** (`--features tpm`, OFF by default; needs `libtss2`/`tpm2-tss`).
   Documented **skeleton**: sealed 32-byte secret + NV-index monotonic counter +
   TPM dictionary-attack lockout; `invalidate()` undefines/evicts the secret.

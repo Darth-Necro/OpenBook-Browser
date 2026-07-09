@@ -179,7 +179,22 @@ case "$FORMAT" in
     require_tool tar "Install GNU tar (coreutils/tar package)."
     require_tool xz "Install xz-utils for .tar.xz compression."
     echo "$PROG: 'mach package' already emits the .tar.xz base artifact for this target."
-    echo "$PROG: (no extra step required; verify dist/ for the openbook-*.tar.xz)"
+    # §11 (RELEASE BLOCKER): the privileged files in the staged dist must be
+    # root-owned and not user-writable. Run the verifier here — previously this
+    # branch exited success WITHOUT running it, so a tarball with a user-writable
+    # openbook.cfg / host manifest passed every gate (a local-privilege-escalation
+    # hole). On a real release host the staged tree is root-owned and this passes;
+    # a non-root dev/CI build cannot satisfy it, so we FAIL CLOSED by default and
+    # only proceed on an explicit, loud dev override — never a silent skip.
+    if "$VERIFY_PERMS" --root "$dist_dir"; then
+      echo "$PROG: §11 permissions verified on $dist_dir"
+    elif [[ "${OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE:-0}" == "1" ]]; then
+      echo "$PROG: WARNING: §11 permissions NOT satisfied on $dist_dir." >&2
+      echo "$PROG: WARNING: OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE=1 set — proceeding." >&2
+      echo "$PROG: WARNING: this artifact is DEV/TEST ONLY and MUST NOT be released." >&2
+    else
+      die 6 "§11 permissions check failed on $dist_dir — privileged files must be root-owned and not user-writable before packaging. For a dev-only build, set OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE=1."
+    fi
     ;;
 
   deb)

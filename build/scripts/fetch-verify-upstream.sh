@@ -7,6 +7,13 @@ set -euo pipefail
 # before extracting. It intentionally fails if signature verification cannot run.
 
 FIREFOX_VERSION="145.0.2"
+# Mozilla "Software Releases" signing key — PINNED primary fingerprint.
+# gpgv proves the manifest signature matches SOME key in the supplied keyring,
+# but the keyring itself is operator/CI-supplied (an env-provided secret), so on
+# its own that only means "signed by whatever key was installed". Pinning the
+# fingerprint here means a swapped or compromised keyring cannot silently re-root
+# source trust. Update ONLY for a documented Mozilla key rotation.
+MOZ_RELEASE_KEY_FPR="14F26682D0916CDD81E37B6D61B7B526D98F0353"
 BASE_URL="https://ftp.mozilla.org/pub/firefox/releases/${FIREFOX_VERSION}"
 SOURCE_NAME="firefox-${FIREFOX_VERSION}.source.tar.xz"
 DEST_DIR="${OPENBOOK_UPSTREAM_DIR:-$(pwd)/upstream}"
@@ -91,7 +98,10 @@ cd "$DEST_DIR"
 download() {
   local url="$1"
   local out="$2"
-  curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 --output "${out}.tmp" "$url"
+  # --proto-redir '=https' pins redirects to HTTPS too (--proto only constrains
+  # the initial URL); integrity is still enforced by GPG+SHA256, but this keeps
+  # even the fetch off a downgraded transport.
+  curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-delay 2 --output "${out}.tmp" "$url"
   mv "${out}.tmp" "$out"
 }
 
@@ -100,8 +110,20 @@ download "${BASE_URL}/source/${SOURCE_NAME}" "$SOURCE_NAME"
 download "${BASE_URL}/SHA256SUMS" SHA256SUMS
 download "${BASE_URL}/SHA256SUMS.asc" SHA256SUMS.asc
 
-echo "Verifying Mozilla SHA256 manifest signature."
-gpgv --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" SHA256SUMS.asc SHA256SUMS
+echo "Verifying Mozilla SHA256 manifest signature (pinned key ${MOZ_RELEASE_KEY_FPR})."
+# Capture gpgv's machine-readable status so we can assert WHICH key signed, not
+# just that the signature is good against the keyring. gpgv exits nonzero on a
+# bad/absent signature (caught here); we then require the pinned Mozilla primary
+# fingerprint to appear in the VALIDSIG line before trusting the manifest.
+gpgv_status="$(gpgv --status-fd 1 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" SHA256SUMS.asc SHA256SUMS)" || {
+  echo "GPG signature verification of SHA256SUMS FAILED." >&2
+  exit 3
+}
+if ! printf '%s\n' "$gpgv_status" | grep -Eq "^\[GNUPG:\] VALIDSIG .*${MOZ_RELEASE_KEY_FPR}"; then
+  echo "SHA256SUMS did NOT verify against the pinned Mozilla release key (${MOZ_RELEASE_KEY_FPR})." >&2
+  echo "The supplied keyring may be wrong/compromised, or the key rotated — refusing to trust the source." >&2
+  exit 3
+fi
 
 echo "Verifying source tarball checksum."
 expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' SHA256SUMS)"
