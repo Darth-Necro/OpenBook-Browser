@@ -50,7 +50,7 @@ hkdf = "0.12"
 # a key derived from the hardware secret, so tampered metadata is detected in
 # hardware-backed mode. Same digest generation as sha2/hkdf; pure Rust, no libs.
 hmac = "0.12"
-sha2 = "0.10"
+sha2 = "0.11"
 # Cross-platform advisory file locking (flock / LockFileEx) to serialize the
 # attempt-counter read-modify-write across concurrently-spawned host processes.
 fs4 = "0.13"
