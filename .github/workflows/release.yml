@@ -37,7 +37,7 @@ jobs:
     name: Tag ↔ VERSION consistency (fail hard)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
       - name: VERSION format and upstream-pin agreement
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
@@ -74,8 +74,8 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
       - name: All offline Python gates
@@ -97,9 +97,10 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
+          toolchain: stable
           components: clippy
       - name: vault-host + vpn-helper — test + clippy
         run: |
@@ -117,8 +118,8 @@ jobs:
       matrix:
         ext: [vault-ui, proxy-manager, ai-sidebar]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Install, build, test
@@ -135,15 +136,17 @@ jobs:
     permissions:
       contents: write # draft-release creation only
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       # Pinned toolchain for RELEASE binaries (supply chain §11). MUST match the
       # reproducible-build images (build/docker/{repro,build.linux}.Dockerfile,
       # RUST_VERSION=1.83.0) or a clean-room rebuild can never byte-match the
       # published native hosts. Deps are already pinned by the committed lockfiles.
-      - uses: dtolnay/rust-toolchain@1.83.0
+      - uses: dtolnay/rust-toolchain@ea97e5fa4a3035db12de05183294bf160e98c2d2 # 1.83.0 branch
+        with:
+          toolchain: 1.83.0
       - name: Build all extensions
         run: |
           for ext in vault-ui proxy-manager ai-sidebar; do
@@ -173,7 +176,7 @@ jobs:
           diff -u "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
           echo "deterministic: XPIs + settings overlay are byte-identical across independent runs"
       - name: Upload artifact set (always, incl. dry-runs)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: openbook-components
           path: dist/release/

@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MPL-2.0
+# Surface CVE-driven dependency bumps for a supply-chain-critical repo. Lockfiles
+# and toolchains are pinned; Dependabot proposes updates for review (it does not
+# auto-merge). Grouped to keep noise low.
+version: 2
+updates:
+  # GitHub Actions used by the workflows (kept SHA-pinned; Dependabot bumps the
+  # pin + version comment together).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Extension toolchains (TypeScript/jest/web-ext) — one entry per package root.
+  - package-ecosystem: "npm"
+    directory: "/extensions/vault-ui"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/extensions/proxy-manager"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/extensions/ai-sidebar"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+
+  # Rust native hosts — the crates that handle keys and parse untrusted IPC.
+  - package-ecosystem: "cargo"
+    directory: "/native/vault-host"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "cargo"
+    directory: "/native/vpn-helper"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

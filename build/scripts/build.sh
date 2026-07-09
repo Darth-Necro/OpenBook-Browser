@@ -104,7 +104,24 @@ cp -R "$branding_src/." "$branding_dst/"
 
 cd "$SOURCE_DIR"
 export MOZCONFIG="$MOZCONFIG_PATH"
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1735689600}"
+# Deterministic timestamp — MUST agree with build/scripts/package-components.sh
+# so the browser build and the component artifacts share one epoch (a divergent
+# default would break cross-artifact reproducibility). Precedence, identical to
+# package-components.sh: an explicit SOURCE_DATE_EPOCH wins; otherwise the repo's
+# HEAD commit time. A release build should pass SOURCE_DATE_EPOCH explicitly (the
+# published upstream release commit time) so every step matches; we derive HEAD
+# time only as an internally-consistent fallback rather than a fixed epoch that
+# would silently disagree with the component packager.
+if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
+  if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+    SOURCE_DATE_EPOCH="$(git -C "$REPO_ROOT" log -1 --format=%ct)"
+    echo "SOURCE_DATE_EPOCH not set; defaulting to HEAD commit time: $SOURCE_DATE_EPOCH" >&2
+  else
+    echo "SOURCE_DATE_EPOCH unset and no git history available — set it explicitly for a deterministic build." >&2
+    exit 4
+  fi
+fi
+export SOURCE_DATE_EPOCH
 
 echo "Building target ${TARGET} with MOZCONFIG=${MOZCONFIG}."
 ./mach build

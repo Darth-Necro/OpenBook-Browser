@@ -23,12 +23,13 @@
 # the disk/RAM headroom; a full (non-artifact) build compiles for hours.
 
 # --- pinned base ------------------------------------------------------------
-# Ubuntu 24.04 LTS. Pin by digest for determinism. The placeholder digest below
-# MUST be set to a real, verified digest before use (CI verifies the pin).
-#   docker pull ubuntu:24.04 && docker inspect --format='{{index .RepoDigests 0}}' ubuntu:24.04
-ARG BASE_IMAGE=ubuntu:24.04
-# Example of the digest-pinned form to switch to once verified:
-#   ARG BASE_IMAGE=ubuntu@sha256:<64-hex-digest>
+# Ubuntu 24.04 LTS, pinned BY DIGEST (not the moving "24.04" tag) so the image is
+# deterministic. tests/repro/test_docker_base_pinned.py asserts this default is
+# digest-pinned (and not the all-zeros placeholder); it runs in CI (ci.yml
+# python-gates), so a regression to a floating tag fails the build. Refresh the
+# digest when intentionally bumping the base and record it in docs/DECISIONS.md:
+#   docker inspect --format='{{index .RepoDigests 0}}' ubuntu:24.04
+ARG BASE_IMAGE=ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
 FROM ${BASE_IMAGE}
 
 # Make apt non-interactive and builds reproducible-friendly.
@@ -40,11 +41,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
     RUSTUP_HOME=/opt/rustup \
     PATH=/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
 
-# --- pinned toolchain versions ----------------------------------------------
+# --- pinned toolchain versions + installer checksums ------------------------
 # Bump deliberately; these are the contract. RUST_VERSION must satisfy the
-# crates' rust-version (>= 1.74) AND upstream Firefox 145's minimum.
+# crates' rust-version (>= 1.74) AND upstream Firefox 145's minimum. Every
+# toolchain is fetched by EXACT version and sha256-verified before it runs — no
+# `curl | bash` of an unpinned installer. Node major (22) matches the release
+# workflow that builds the extension XPIs.
 ARG RUST_VERSION=1.83.0
-ARG NODE_MAJOR=20
+ARG RUSTUP_VERSION=1.27.1
+ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
+ARG NODE_VERSION=22.11.0
+ARG NODE_SHA256=83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72
 
 # --- OS build dependencies --------------------------------------------------
 # mach bootstrap pulls most Gecko build deps, but the base set below is needed to
@@ -63,20 +70,30 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*
 
 # --- Node.js (for web-ext / extension builds) -------------------------------
+# Exact version, checksum-verified official tarball (no NodeSource curl|bash).
 RUN set -eux; \
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesetup.sh; \
-    bash /tmp/nodesetup.sh; \
-    apt-get install -y --no-install-recommends nodejs; \
-    rm -f /tmp/nodesetup.sh; \
-    rm -rf /var/lib/apt/lists/*; \
+    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/node.tar.xz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+        --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md; \
+    rm -f /tmp/node.tar.xz; \
     node --version; npm --version
 
-# --- Rust toolchain (pinned, via rustup) ------------------------------------
+# --- Rust toolchain (pinned) ------------------------------------------------
+# Checksum-verified rustup-init binary (pinned rustup version), then the exact
+# pinned toolchain. No `curl | sh` of an unpinned installer script.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/bin:$PATH
 RUN set -eux; \
-    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh; \
-    sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"; \
+    echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal \
        --default-toolchain "${RUST_VERSION}"; \
-    rm -f /tmp/rustup-init.sh; \
+    rm -f /tmp/rustup-init; \
     rustc --version; cargo --version
 
 # Optional CycloneDX SBOM generator for ci/sbom.sh (best-effort; pinned).
