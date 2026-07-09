@@ -139,9 +139,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      # Pinned toolchain for RELEASE binaries (supply chain §11): matches the
-      # vault-harness image; deps are already pinned by the committed lockfiles.
-      - uses: dtolnay/rust-toolchain@1.94
+      # Pinned toolchain for RELEASE binaries (supply chain §11). MUST match the
+      # reproducible-build images (build/docker/{repro,build.linux}.Dockerfile,
+      # RUST_VERSION=1.83.0) or a clean-room rebuild can never byte-match the
+      # published native hosts. Deps are already pinned by the committed lockfiles.
+      - uses: dtolnay/rust-toolchain@1.83.0
       - name: Build all extensions
         run: |
           for ext in vault-ui proxy-manager ai-sidebar; do

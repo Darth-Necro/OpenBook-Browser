@@ -18,8 +18,10 @@ A release is blocked if any of these is not satisfied:
 
 1. **Source integrity.** Upstream Firefox source is hash- and signature-verified before patching or
    building; patch application fails hard on conflict.
-2. **Zero telemetry.** No unsolicited telemetry or first-run network egress — proven by the AutoConfig
-   locks, the `policies.json` duplicates, and the CI first-run egress test.
+2. **Zero telemetry.** No unsolicited telemetry or first-run network egress — enforced by the
+   AutoConfig locks and the `policies.json` duplicates today, with a first-run egress test specified
+   as a release-blocking gate (`tests/privacy-regression/FIRST_RUN_EGRESS.md`; not yet automated in
+   CI — it requires a full browser build).
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
    fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or

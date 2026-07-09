@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from cfgparse import strip_js_comments
+
 ROOT = Path(__file__).resolve().parents[2]
 CFG = ROOT / "config" / "autoconfig" / "openbook.cfg"
 
@@ -31,28 +33,21 @@ _CALL = re.compile(
 )
 
 
-def _body_lines() -> list[str]:
-    """All lines of the cfg EXCEPT the always-ignored first line."""
-    text = CFG.read_text(encoding="utf-8")
-    return text.splitlines()[1:]
-
-
 def parse_prefs() -> dict[str, tuple[str, str]]:
     """Return {pref_name: (func, raw_value_literal)} for the last assignment
-    of each pref. Comments (// ...) are stripped first so commented-out example
-    prefs never count as set. The first line is excluded per AutoConfig rules."""
+    of each pref. JS comments (both // and /* */) are stripped first — via a
+    string-aware lexer, so a "//" INSIDE a value (e.g. a DoH resolver URL) is
+    preserved and URL-valued prefs are parsed correctly — so neither a
+    commented-out example pref nor a truncated URL value skews the result. The
+    always-ignored first line is excluded per AutoConfig rules."""
+    text = CFG.read_text(encoding="utf-8")
+    body = "\n".join(text.splitlines()[1:])
+    code = strip_js_comments(body)
     result: dict[str, tuple[str, str]] = {}
-    for raw in _body_lines():
-        line = raw.strip()
-        if line.startswith("//"):
-            continue
-        # Drop a trailing line comment but keep string contents intact enough
-        # for our literal checks (our prefs do not embed "//" in values).
-        code = line.split("//", 1)[0]
-        for m in _CALL.finditer(code):
-            name = m.group("name")
-            value = (m.group("value") or "").strip()
-            result[name] = (m.group("func"), value)
+    for m in _CALL.finditer(code):
+        name = m.group("name")
+        value = (m.group("value") or "").strip()
+        result[name] = (m.group("func"), value)
     return result
 
 
@@ -144,6 +139,14 @@ def test_dns_and_connection_hardening() -> None:
     # DoH default mode 2 (preferred + fallback), user-changeable.
     assert _val("network.trr.mode") == "2"
     assert _func("network.trr.mode") == "defaultPref"
+    # The DoH resolver URI must be the vetted default. This is the assertion the
+    # old "//"-splitting parser could not make (it truncated the URL value), so a
+    # silent swap to a hostile resolver went unnoticed. Now it fails closed.
+    assert _val("network.trr.uri") == '"https://dns.quad9.net/dns-query"', (
+        "DoH resolver URI changed from the vetted Quad9 default"
+    )
+    assert _func("network.trr.uri") == "defaultPref"
+    assert _val("network.trr.default_provider_uri") == '"https://dns.quad9.net/dns-query"'
     # SOCKS remote DNS must be locked true (no DNS leak around a SOCKS proxy).
     assert _val("network.proxy.socks_remote_dns") == "true"
     assert _func("network.proxy.socks_remote_dns") == "lockPref"

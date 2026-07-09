@@ -63,8 +63,10 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    - Native (Rust): `cargo test` for `native/vault-host` and `native/vpn-helper`
      (+ the fuzz/property targets where configured).
    - Extensions (TS): jest unit + web-ext/Marionette/Playwright-Firefox integration.
-   - Privacy regression: telemetry-off, RFP-on, and the **first-run egress test**
-     (fails on any unexpected outbound connection).
+   - Privacy regression: telemetry-off, RFP-on (static gates, automated today).
+   - **First-run egress test** (fails on any unexpected outbound connection):
+     *planned* — needs a full browser build; specified in `FIRST_RUN_EGRESS.md`,
+     currently a manual release-checklist gate, not yet automated here.
    - Leak suite: `tests/leak/failclosed_sim.py` and `tests/leak/leak_assertions.py`
      offline gates now; the live WebRTC/DNS/IPv6/tunnel-failure harness on a real
      build (see `tests/leak/README.md`).
@@ -122,7 +124,8 @@ and managing MAR signing keys in HSM). This is the v2 distribution track.
 |---|---|
 | Source hash/signature verify | **Abort the release** (nonzero). |
 | Patch series apply | **Abort + alert** on any conflict (no partial apply). |
-| Privacy/egress tests | **Fail the build** on any unexpected outbound connection. |
+| Privacy static gates | **Fail the build** on a missing/regressed hardening pref. |
+| First-run egress test (planned) | **Fail the build** on any unexpected outbound connection (once automated; manual release-checklist gate until then). |
 | Packaging prerequisite missing | **Fail closed** (no half-package). |
 | Signing key handle missing | **Refuse** (nonzero); keys only in HSM. |
 | Reproducible-build diff | **Fail** on MISMATCH; investigate before publish. |

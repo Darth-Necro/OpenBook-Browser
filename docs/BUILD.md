@@ -79,8 +79,10 @@ comment; values must be **real JS literals** (`false`, not `"false"`). `config/p
 is the enterprise-policy layer (validate against `github.com/mozilla/policy-templates`).
 
 The privacy-regression suite (above) statically asserts these are hardened. The **first-run egress
-test** that fails on any unexpected outbound connection runs in CI against a real build — see
-`tests/privacy-regression/FIRST_RUN_EGRESS.md`.
+test** that fails on any unexpected outbound connection is *specified* in
+`tests/privacy-regression/FIRST_RUN_EGRESS.md` as a release-blocking gate; it requires a real browser
+build and is **not yet automated in CI** — until it is, first-run egress is covered only by the static
+config gates plus a manual release-checklist step.
 
 ## Fetch and verify upstream Firefox source
 
