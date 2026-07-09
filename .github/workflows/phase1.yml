@@ -25,7 +25,7 @@ jobs:
     name: "Phase 1 config checks"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: "Phase 1 structure validation"
         run: python3 tests/phase1/test_phase1_config.py
@@ -55,7 +55,7 @@ jobs:
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.run_patch_apply_smoke == 'true' || inputs.run_full_firefox_build == 'true') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - name: "Materialize Mozilla release signing keyring"
         shell: bash
         env:
@@ -91,7 +91,7 @@ jobs:
           - target: macos-universal
             runner: macos-latest
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       - name: "Materialize Mozilla release signing keyring"
         shell: bash
