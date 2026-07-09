@@ -1,7 +1,7 @@
 From 1a0003000000000000000000000000000000ob03 Mon Sep 17 00:00:00 2001
 From: OpenBook Maintainers <goodhackersolutions@gmail.com>
 Date: Sun, 8 Jun 2026 00:00:02 +0000
-Subject: [PATCH 3/6] privacy: neutralize compiled-in telemetry/Normandy endpoints
+Subject: [PATCH 3/4] privacy: neutralize compiled-in telemetry/Normandy endpoints
 
 SPDX-License-Identifier: MPL-2.0
 

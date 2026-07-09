@@ -23,15 +23,25 @@
 
 # --- pinned base (BY DIGEST) ------------------------------------------------
 # A reproducible build REQUIRES a digest pin; a tag like "24.04" moves and breaks
-# determinism. Set DIGEST to the verified digest before use. CI must assert that
-# BASE_IMAGE is in the digest form (contains '@sha256:') for the repro image.
+# determinism. Pinned to a real ubuntu:24.04 index digest below.
+# tests/repro/test_docker_base_pinned.py asserts BASE_IMAGE is in digest form
+# (contains '@sha256:' with 64 hex, and is NOT the all-zeros placeholder) and
+# runs in CI (ci.yml python-gates). Refresh when intentionally bumping the base:
 #   docker inspect --format='{{index .RepoDigests 0}}' ubuntu:24.04
-ARG BASE_IMAGE=ubuntu@sha256:0000000000000000000000000000000000000000000000000000000000000000
+ARG BASE_IMAGE=ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
 FROM ${BASE_IMAGE}
 
-# --- pinned toolchain versions (exact) --------------------------------------
+# --- pinned toolchain versions (exact) + installer checksums ----------------
+# Every toolchain is fetched by EXACT version and verified against a pinned
+# sha256 before it runs — no `curl | bash` of an unpinned installer (which would
+# undermine the determinism this image exists to provide). Node is pinned to the
+# same major (22) the release workflow builds the extension XPIs with, so a
+# clean-room rebuild matches the published artifacts.
 ARG RUST_VERSION=1.83.0
-ARG NODE_MAJOR=20
+ARG RUSTUP_VERSION=1.27.1
+ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
+ARG NODE_VERSION=22.11.0
+ARG NODE_SHA256=83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72
 # The Firefox source pin this image is built to reproduce. Keep in lockstep with
 # build/scripts/fetch-verify-upstream.sh and ci/mfsa-track.sh.
 ARG FIREFOX_PIN=145.0.2
@@ -66,20 +76,30 @@ RUN set -eux; \
       ; \
     rm -rf /var/lib/apt/lists/*
 
-# Node.js pinned major (for extension builds participating in the artifact set).
+# Node.js: exact version, checksum-verified official tarball (no NodeSource
+# curl|bash). Installed into /usr/local so `node`/`npm` are on PATH.
 RUN set -eux; \
-    curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" -o /tmp/nodesetup.sh; \
-    bash /tmp/nodesetup.sh; \
-    apt-get install -y --no-install-recommends nodejs; \
-    rm -f /tmp/nodesetup.sh; rm -rf /var/lib/apt/lists/*; \
+    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/node.tar.xz \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c -; \
+    tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+        --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md; \
+    rm -f /tmp/node.tar.xz; \
     node --version; npm --version
 
-# Rust pinned exactly (minimal profile).
+# Rust: checksum-verified rustup-init BINARY (pinned rustup version), then the
+# exact pinned toolchain (minimal profile). No `curl | sh` of an unpinned script.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:/usr/local/bin:$PATH
 RUN set -eux; \
-    curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh; \
-    sh /tmp/rustup-init.sh -y --no-modify-path --profile minimal \
+    curl --proto '=https' --tlsv1.2 -fsSLo /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init"; \
+    echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod +x /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal \
        --default-toolchain "${RUST_VERSION}"; \
-    rm -f /tmp/rustup-init.sh; \
+    rm -f /tmp/rustup-init; \
     rustc --version; cargo --version
 
 # SOURCE_DATE_EPOCH: callers MUST pass -e SOURCE_DATE_EPOCH=<published value> at

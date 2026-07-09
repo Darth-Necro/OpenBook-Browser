@@ -43,6 +43,10 @@ Options:
   --source DIR   Built Firefox source tree containing an executable 'mach'.
   --target       linux-x64 | win-x64 | macos-universal
   --format       tar.xz | deb | rpm | flatpak | appimage | dmg | pkg | exe | msi
+  --dev          Explicit dev/unprivileged build: downgrade the §11 privileged-
+                 file permission gate from fatal to a loud warning and mark the
+                 artifact dev-only. NEVER pass this in release CI. (Default is
+                 release mode: the §11 gate is a hard, non-bypassable blocker.)
 
 Notes:
   * Release packaging must run on the matching per-OS build host / CI runner.
@@ -71,6 +75,12 @@ require_tool() {
 SOURCE_DIR=""
 TARGET=""
 FORMAT=""
+# Release mode is the default. The §11 privileged-file permission check is a
+# HARD, non-bypassable gate in release mode. `--dev` is the ONLY way to relax it
+# (for local unprivileged builds); it is explicit on the command line — never an
+# ambient environment variable a CI job could inherit by accident — and it loudly
+# marks the artifact as dev-only.
+RELEASE_MODE=1
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -89,6 +99,10 @@ while [[ $# -gt 0 ]]; do
       FORMAT="$2"
       shift 2
       ;;
+    --dev)
+      RELEASE_MODE=0
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -98,6 +112,12 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Guard against the removed env override silently expecting the old behavior: if
+# a caller still sets it, fail loudly rather than pretend it does anything.
+if [[ -n "${OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE:-}" ]]; then
+  die 2 "OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE is no longer honored; pass --dev on the command line for an explicit dev/unprivileged build (never in release CI)."
+fi
 
 # --- validate inputs --------------------------------------------------------
 
@@ -179,21 +199,35 @@ case "$FORMAT" in
     require_tool tar "Install GNU tar (coreutils/tar package)."
     require_tool xz "Install xz-utils for .tar.xz compression."
     echo "$PROG: 'mach package' already emits the .tar.xz base artifact for this target."
-    # §11 (RELEASE BLOCKER): the privileged files in the staged dist must be
-    # root-owned and not user-writable. Run the verifier here — previously this
-    # branch exited success WITHOUT running it, so a tarball with a user-writable
-    # openbook.cfg / host manifest passed every gate (a local-privilege-escalation
-    # hole). On a real release host the staged tree is root-owned and this passes;
-    # a non-root dev/CI build cannot satisfy it, so we FAIL CLOSED by default and
-    # only proceed on an explicit, loud dev override — never a silent skip.
-    if "$VERIFY_PERMS" --root "$dist_dir"; then
-      echo "$PROG: §11 permissions verified on $dist_dir"
-    elif [[ "${OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE:-0}" == "1" ]]; then
-      echo "$PROG: WARNING: §11 permissions NOT satisfied on $dist_dir." >&2
-      echo "$PROG: WARNING: OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE=1 set — proceeding." >&2
-      echo "$PROG: WARNING: this artifact is DEV/TEST ONLY and MUST NOT be released." >&2
+    # §11 (RELEASE BLOCKER): the privileged files that SHIP must be root-owned
+    # and not user-writable. Verify what actually ships — the produced archive's
+    # recorded ownership (uid/gid 0), not the live ownership of the build tree,
+    # which on a non-root build host is the build user regardless of how the
+    # release is assembled. Previously this branch verified the build tree and,
+    # because that is never root-owned on an unprivileged build, fell through to
+    # an env-var override that exited 0 — so the gate was defeated by default.
+    #
+    # Prefer the archive check; fall back to the staged-tree check only if the
+    # archive can't be located. In RELEASE mode a failure is FATAL with no
+    # bypass. `--dev` downgrades it to a loud warning and marks the artifact
+    # dev-only.
+    OB_ARCHIVE="$(find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f \
+      \( -name '*.tar.xz' -o -name '*.tar.bz2' -o -name '*.tar.gz' \) 2>/dev/null | LC_ALL=C sort | head -n1 || true)"
+    perms_ok=0
+    if [[ -n "$OB_ARCHIVE" ]]; then
+      echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
+      "$VERIFY_PERMS" --archive "$OB_ARCHIVE" && perms_ok=1 || perms_ok=0
     else
-      die 6 "§11 permissions check failed on $dist_dir — privileged files must be root-owned and not user-writable before packaging. For a dev-only build, set OPENBOOK_ALLOW_UNPRIVILEGED_PACKAGE=1."
+      echo "$PROG: no archive found under $SOURCE_DIR/$objdir/dist; falling back to staged-tree check on $dist_dir" >&2
+      "$VERIFY_PERMS" --root "$dist_dir" && perms_ok=1 || perms_ok=0
+    fi
+    if [[ "$perms_ok" -eq 1 ]]; then
+      echo "$PROG: §11 permissions verified"
+    elif [[ "$RELEASE_MODE" -eq 0 ]]; then
+      echo "$PROG: WARNING: §11 permissions NOT satisfied." >&2
+      echo "$PROG: WARNING: --dev set — proceeding. This artifact is DEV/TEST ONLY and MUST NOT be released." >&2
+    else
+      die 6 "§11 permissions check failed — privileged files must be root-owned and not user-writable in the shipped package. This is a release blocker; for an explicit dev-only build pass --dev."
     fi
     ;;
 

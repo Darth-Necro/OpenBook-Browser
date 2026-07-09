@@ -17,6 +17,16 @@ import { VaultClient, isErrorResponse } from "./protocol.js";
 const DEFAULT_IDLE_LOCK_SECONDS = 300;
 const IDLE_PREF_KEY = "idleLockSeconds";
 
+/**
+ * Confirmation token the erase message must carry. The irreversible,
+ * cryptographic-erasure command must never be a bare relay: even from an
+ * in-extension page, the destructive path requires this explicit token in the
+ * message body, so a stray/buggy `{cmd:"erase"}` (or any future code path that
+ * reaches this relay) cannot trigger permanent data loss without intending to.
+ * Kept in sync with the options page's typed-token double-confirm.
+ */
+const ERASE_CONFIRM_TOKEN = "ERASE";
+
 const client = new VaultClient();
 
 /** Internal messages exchanged between UI pages and this background. */
@@ -25,7 +35,7 @@ type UiMessage =
   | { cmd: "setup"; secret: string; maxAttempts?: number }
   | { cmd: "unlock"; secret: string }
   | { cmd: "lock" }
-  | { cmd: "erase" }
+  | { cmd: "erase"; confirm: string }
   | { cmd: "getIdleSeconds" }
   | { cmd: "setIdleSeconds"; seconds: number };
 
@@ -74,6 +84,10 @@ async function handleUiMessage(msg: UiMessage): Promise<unknown> {
     case "lock":
       return client.lock();
     case "erase":
+      // Never relay an unconfirmed erase. The token must be present and exact.
+      if (msg.confirm !== ERASE_CONFIRM_TOKEN) {
+        return { ok: false, error: "erase-not-confirmed" };
+      }
       return client.erase();
     case "getIdleSeconds":
       return { ok: true, seconds: await loadIdleSeconds() };

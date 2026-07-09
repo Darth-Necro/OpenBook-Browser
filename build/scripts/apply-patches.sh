@@ -3,12 +3,18 @@ set -euo pipefail
 
 SOURCE_DIR=""
 PATCH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/patches"
+ALLOW_EMPTY=0
 
 usage() {
   cat <<USAGE
-Usage: $0 --source DIR [--patch-root DIR]
+Usage: $0 --source DIR [--patch-root DIR] [--allow-empty]
 
 Applies ordered patches from branding, privacy, and features subdirectories.
+
+  --allow-empty   Do not fail if the patch set is empty. WITHOUT this flag an
+                  empty set is an ERROR (fail closed): the OpenBook series is
+                  expected, so a misconfigured --patch-root or a lost series
+                  must not silently produce an unpatched (unhardened) build.
 USAGE
 }
 
@@ -32,6 +38,10 @@ while [[ $# -gt 0 ]]; do
       require_value "$1" "$#" "${2:-}"
       PATCH_ROOT="$2"
       shift 2
+      ;;
+    --allow-empty)
+      ALLOW_EMPTY=1
+      shift
       ;;
     -h|--help)
       usage
@@ -71,8 +81,17 @@ for phase in "${patch_phase_dirs[@]}"; do
   done < <(find "$PATCH_ROOT/$phase" -type f \( -name '*.patch' -o -name '*.diff' \) | LC_ALL=C sort)
 done
 if [[ "${#patches[@]}" -eq 0 ]]; then
-  echo "No patches found under ${PATCH_ROOT}; upstream source remains unmodified."
-  exit 0
+  if [[ "$ALLOW_EMPTY" -eq 1 ]]; then
+    echo "No patches found under ${PATCH_ROOT}; --allow-empty set, upstream source remains unmodified."
+    exit 0
+  fi
+  # FAIL CLOSED: the OpenBook series (branding/privacy/features) is expected. An
+  # empty set almost always means a wrong --patch-root or a lost series, and
+  # silently shipping an unpatched, unhardened build is a security regression.
+  echo "No patches found under ${PATCH_ROOT}." >&2
+  echo "Refusing to report success on an empty patch set (fail closed)." >&2
+  echo "If an unpatched tree is genuinely intended, pass --allow-empty." >&2
+  exit 4
 fi
 
 cd "$SOURCE_DIR"

@@ -7,6 +7,7 @@
 
 import {
   type ProxyManagerState,
+  type ProxyConfig,
   type ProbeResult,
   type HealthState,
   type DisplayStatus,
@@ -106,6 +107,24 @@ export function displayStatus(state: ProxyManagerState): DisplayStatus {
   if (hasProxy && state.health === "healthy") return "protected";
   // not cancelling and not proxied => plain direct browsing
   return state.killSwitch ? "leaky" : "direct";
+}
+
+/**
+ * Re-validate a full proxy config before it is allowed to mutate the
+ * fail-closed state. PURE. The background is the authority and must never trust
+ * the popup's client-side validation: a message that reaches the relay
+ * (defense-in-depth for a future content script / second extension) could carry
+ * a malformed config — e.g. an HTTP (downgradable) `checkUrl` or an
+ * out-of-range port. A null proxy (proxy disabled) is acceptable. Returns null
+ * when the config is acceptable, or a stable reason string when it is not.
+ */
+export function rejectProxyConfig(proxy: ProxyConfig | null): string | null {
+  if (proxy === null) return null;
+  if (!isValidEndpoint(proxy.host, proxy.port)) return "invalid-endpoint";
+  if (proxy.checkUrl !== undefined && !isValidCheckUrl(proxy.checkUrl)) {
+    return "invalid-check-url";
+  }
+  return null;
 }
 
 /** Validate a host:port pair for a proxy config. PURE. */

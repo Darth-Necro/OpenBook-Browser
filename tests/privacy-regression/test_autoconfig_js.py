@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from cfgparse import strip_js_comments
+
 ROOT = Path(__file__).resolve().parents[2]
 JS = ROOT / "config" / "autoconfig" / "autoconfig.js"
 
@@ -21,9 +23,10 @@ _PREF = re.compile(
 
 
 def _prefs() -> dict[str, str]:
+    # Strip comments with the shared lexer (not a naive split("//"), which would
+    # truncate any value containing "//" — e.g. a URL — before the regex sees it).
     out: dict[str, str] = {}
-    for raw in JS.read_text(encoding="utf-8").splitlines():
-        line = raw.split("//", 1)[0]
+    for line in strip_js_comments(JS.read_text(encoding="utf-8")).splitlines():
         m = _PREF.search(line)
         if m:
             out[m.group("name")] = m.group("value").strip()

@@ -89,6 +89,22 @@ describe('webrtcPolicyFor (WebRTC leak control)', () => {
     expect(p.peerConnectionEnabled).toBe(true);
     expect(p.webRTCIPHandlingPolicy).toBe('default');
   });
+
+  it('disables peer connections whenever traffic is blocked, even with proxy=null', () => {
+    // Regression: this state blocks all ordinary traffic (decideRequest cancels)
+    // but the old policy keyed on `proxy !== null` left WebRTC ENABLED, so ICE
+    // could leak the real IP while the UI showed "blocked". WebRTC must track the
+    // block decision, not the presence of a proxy object.
+    const s = state({ proxyEnabled: true, proxy: null, killSwitch: false });
+    const p = webrtcPolicyFor(s);
+    expect(p.peerConnectionEnabled).toBe(false);
+    expect(p.webRTCIPHandlingPolicy).toBe('disable_non_proxied_udp');
+  });
+
+  it('disables peer connections when a configured proxy is unhealthy (blocked)', () => {
+    const p = webrtcPolicyFor(state({ proxyEnabled: true, proxy: socks, health: 'failing' }));
+    expect(p.peerConnectionEnabled).toBe(false);
+  });
 });
 
 describe('ipv6WarningFor (IPv6 leak control)', () => {

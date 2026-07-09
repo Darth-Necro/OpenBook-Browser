@@ -58,16 +58,27 @@ exercised, are:
   OpenBook runs no update server and the compiled-in endpoint is Mozilla's.
   ANY `aus*.mozilla.org` contact is now a hard failure. Updates ship via the
   signed package channels (ADR-0013).
-- The **documented exceptions** in `openbook.cfg` §12 (Remote Settings/OneCRL,
-  Safe Browsing list updates, GMP fetches, AMO update checks for user-installed
-  extensions) — each only when the run actually exercises the feature and only
-  to its named host; a bare no-navigation first run should observe **none** of
-  them inside the settle window.
+- The **documented exceptions** in `openbook.cfg` §12, split by how they fire:
+  - **Startup / background-timer security services — permitted within the settle
+    window even on a no-navigation run, each ONLY to its named host and carrying
+    no browsing history** (the accepted ADR-0018 trade):
+    - Remote Settings / OneCRL — `firefox.settings.services.mozilla.com`
+      (certificate-revocation and security state).
+    - Safe Browsing list updates — the configured Safe Browsing provider host
+      (hash-prefix model, no URLs sent). Safe Browsing is on by default and its
+      list fetch is timer-driven, not navigation-gated, so it legitimately
+      appears on a bare first run. (Reconciled with §12; earlier drafts of this
+      doc contradicted §12 by listing it as a hard failure.)
+  - **Feature-triggered exceptions — must NOT appear on a bare no-navigation run**
+    (only when the feature is actually exercised, and only to its named host):
+    GMP/codec fetches (`aus*`-free Widevine/OpenH264 pull only on demand) and
+    AMO update checks for user-installed extensions.
 
-Everything else — `*.telemetry.mozilla.org`, `normandy.*`, `*.services.mozilla.com`,
-`detectportal.firefox.com`, `*.googleapis.com`, Safe Browsing update hosts during
-a no-navigation run, Pocket, snippets, "what's new" — appearing in the capture is
-a **hard failure**.
+Everything else — `*.telemetry.mozilla.org`, `normandy.*`, any
+`*.services.mozilla.com` host **other than** the named Remote Settings host,
+`detectportal.firefox.com`, any `*.googleapis.com` host **other than** the named
+Safe Browsing provider, `aus*.mozilla.org`, Pocket, snippets, "what's new" —
+appearing in the capture is a **hard failure**.
 
 ## Relationship to the static tests
 
