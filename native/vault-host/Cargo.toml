@@ -55,7 +55,7 @@ sha2 = "0.10"
 # attempt-counter read-modify-write across concurrently-spawned host processes.
 fs4 = "0.13"
 rand = "0.8"
-getrandom = "0.2"
+getrandom = "0.4"
 zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"
 thiserror = "2"
