@@ -7,7 +7,7 @@ set -euo pipefail
 # to a known Mozilla release-signing key, and verifies the source tarball
 # checksum before extracting. It fails closed if any step cannot run.
 
-FIREFOX_VERSION="145.0.2"
+FIREFOX_VERSION="155.0.1"
 # Mozilla "Software Releases" signing key — PINNED primary fingerprint.
 # gpgv proves the manifest signature matches SOME key in the supplied keyring,
 # but the keyring itself is operator/CI-supplied (an env-provided secret), so on
