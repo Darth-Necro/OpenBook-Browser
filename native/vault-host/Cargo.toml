@@ -12,7 +12,7 @@
 name = "openbook-vault-host"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.74"
+rust-version = "1.89"
 license = "MPL-2.0"
 description = "OpenBook Browser cryptographic-lockout native messaging host (data-at-rest protection)."
 repository = "https://github.com/openbook-browser/openbook"
@@ -44,17 +44,14 @@ serde_json = "1"
 # RustCrypto stack. These versions share a compatible digest/crypto-common
 # generation and interoperate (verified by build). Let cargo resolve patch levels.
 argon2 = "0.5"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = "0.11"
 hkdf = "0.12"
 # HMAC-SHA256 authenticates the lockout policy (vault.json security fields) under
 # a key derived from the hardware secret, so tampered metadata is detected in
 # hardware-backed mode. Same digest generation as sha2/hkdf; pure Rust, no libs.
 hmac = "0.12"
 sha2 = "0.10"
-# Cross-platform advisory file locking (flock / LockFileEx) to serialize the
-# attempt-counter read-modify-write across concurrently-spawned host processes.
-fs4 = "0.13"
-rand = "0.8"
+rand = "0.10"
 getrandom = "0.4"
 zeroize = { version = "1.8", features = ["derive"] }
 subtle = "2.6"

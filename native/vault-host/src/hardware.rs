@@ -27,7 +27,6 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use rand::RngCore;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -149,7 +148,7 @@ impl SoftwareFallback {
         }
         create_dir_private(&self.dir)?;
         let mut secret = Zeroizing::new([0u8; KEY_LEN]);
-        rand::rngs::OsRng.fill_bytes(secret.as_mut());
+        getrandom::fill(secret.as_mut()).expect("OS random failed");
         write_file_restricted(&path, secret.as_ref())?;
         Ok(())
     }
