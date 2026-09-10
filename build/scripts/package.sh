@@ -213,15 +213,16 @@ case "$FORMAT" in
     # dev-only.
     OB_ARCHIVE="$(find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f \
       \( -name '*.tar.xz' -o -name '*.tar.bz2' -o -name '*.tar.gz' \) 2>/dev/null | LC_ALL=C sort | head -n1 || true)"
-    perms_ok=0
-    if [[ -n "$OB_ARCHIVE" ]]; then
-      echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
-      "$VERIFY_PERMS" --archive "$OB_ARCHIVE" && perms_ok=1 || perms_ok=0
-    else
-      echo "$PROG: no archive found under $SOURCE_DIR/$objdir/dist; falling back to staged-tree check on $dist_dir" >&2
-      "$VERIFY_PERMS" --root "$dist_dir" && perms_ok=1 || perms_ok=0
+    # Require the archive to exist: a staged directory is not a package. If mach
+    # package exits 0 but produced no archive, something went wrong (wrong objdir,
+    # wrong mozconfig, clean build missing). Do NOT fall back to a staged-tree check
+    # and silently succeed — that is exactly how a downstream caller (or CI) would
+    # believe a package was produced when none was.
+    if [[ -z "$OB_ARCHIVE" ]]; then
+      die 6 "'mach package' exited 0 but produced no .tar.xz/.tar.bz2/.tar.gz archive under $SOURCE_DIR/$objdir/dist — packaging failed. Verify the build completed and objdir matches the mozconfig."
     fi
-    if [[ "$perms_ok" -eq 1 ]]; then
+    echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
+    if "$VERIFY_PERMS" --archive "$OB_ARCHIVE"; then
       echo "$PROG: §11 permissions verified"
     elif [[ "$RELEASE_MODE" -eq 0 ]]; then
       echo "$PROG: WARNING: §11 permissions NOT satisfied." >&2

@@ -63,15 +63,29 @@ if [[ -n "$ARCHIVE" ]]; then
   # Privileged basenames that must be root-owned and not group/other-writable
   # wherever they appear in the package layout.
   priv_re='(^|/)(openbook\.cfg|autoconfig\.js|policies\.json|org\.openbook\.[a-z_]+\.json|openbook-vault-host|openbook-vpn-helper)$'
+  # Track presence of each required hardening file.
   saw_cfg=0
+  saw_autoconfig=0
+  saw_policies=0
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     perms="$(awk '{print $1}' <<<"$line")"
     ownergroup="$(awk '{print $2}' <<<"$line")"
     name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$line")"
-    # Only inspect the privileged files.
+    # Check ALL defaults/pref/*.js files for writability — not just the known
+    # privileged ones — because any writable JS in that directory can override
+    # the AutoConfig loader and subvert the hardening layer.
+    if [[ "$name" =~ defaults/pref/[^/]+\.js$ ]]; then
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: group/other-writable defaults/pref JS ($perms) in archive: $name" >&2; arc=5
+      fi
+    fi
+    # Only ownership-check the specific privileged files.
     [[ "$name" =~ $priv_re ]] || continue
     [[ "$name" =~ openbook\.cfg$ ]] && saw_cfg=1
+    [[ "$name" =~ autoconfig\.js$ ]] && saw_autoconfig=1
+    [[ "$name" =~ policies\.json$ ]] && saw_policies=1
     uid="${ownergroup%%/*}"; gid="${ownergroup##*/}"
     if [[ "$uid" != "0" || "$gid" != "0" ]]; then
       echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
@@ -84,6 +98,14 @@ if [[ -n "$ARCHIVE" ]]; then
   done <<<"$listing"
   if [[ "$saw_cfg" -eq 0 ]]; then
     echo "$PROG: openbook.cfg not present in archive — refusing to pass an unhardened package: $ARCHIVE" >&2
+    arc=3
+  fi
+  if [[ "$saw_autoconfig" -eq 0 ]]; then
+    echo "$PROG: defaults/pref/autoconfig.js not present in archive — AutoConfig loader missing: $ARCHIVE" >&2
+    arc=3
+  fi
+  if [[ "$saw_policies" -eq 0 ]]; then
+    echo "$PROG: distribution/policies.json not present in archive — enterprise policy missing: $ARCHIVE" >&2
     arc=3
   fi
   if [[ "$arc" -eq 0 ]]; then
