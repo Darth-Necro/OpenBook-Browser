@@ -46,6 +46,13 @@ export interface ProxyManagerState {
   health: HealthState;
   /** Consecutive probe failures (drives degraded -> failing). */
   consecutiveFailures: number;
+  /**
+   * True when the last applyWebRtcPolicy() call returned false (the policy
+   * could not be confirmed applied). displayStatus() downgrades "protected" to
+   * "leaky" when this is set — we cannot claim full protection if WebRTC leak
+   * control is unverified. Reset to false on each applyState() success.
+   */
+  webRtcControlFailed: boolean;
 }
 
 /**
@@ -70,7 +77,8 @@ export const DEFAULT_STATE: ProxyManagerState = {
   proxy: null,
   killSwitch: true, // fail-closed by default: safer to block than to leak
   health: "unknown",
-  consecutiveFailures: 0
+  consecutiveFailures: 0,
+  webRtcControlFailed: false
 };
 
 /** Failures tolerated before health flips from degraded to failing. */

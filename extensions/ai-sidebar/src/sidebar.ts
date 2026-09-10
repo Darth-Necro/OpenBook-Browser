@@ -51,17 +51,30 @@ const copyToClipboardAction: Action<string> = {
 function domConfirm(request: ActionRequest): Promise<boolean> {
   // Show an inline overlay requiring explicit approval before the action runs.
   // This is the per-action confirmation gate mandated by CLAUDE.md invariant 5.
+  //
+  // Pending-action lock: if a confirmation dialog is already visible, deny the
+  // concurrent request immediately rather than stacking { once: true } listeners
+  // on the same buttons. Without the lock, two concurrent callers would both
+  // register listeners; a single click would resolve BOTH promises with the same
+  // approval, executing two actions from one visible confirmation.
   return new Promise((resolve) => {
+    if (actionPending) {
+      resolve(false);
+      return;
+    }
+    actionPending = true;
     const overlay = byId("action-confirm-overlay");
     const summary = byId("action-confirm-summary");
     if (!overlay || !summary) {
       // No overlay in the DOM — deny rather than silently auto-approve.
+      actionPending = false;
       resolve(false);
       return;
     }
     summary.textContent = request.summary;
     overlay.hidden = false;
     const cleanup = (approved: boolean): void => {
+      actionPending = false;
       overlay.hidden = true;
       summary.textContent = "";
       resolve(approved);
@@ -73,6 +86,8 @@ function domConfirm(request: ActionRequest): Promise<boolean> {
 
 let settings: AssistantSettings;
 let inFlight: AbortController | null = null;
+/** True while the action-confirm overlay is visible; prevents concurrent confirmations. */
+let actionPending = false;
 
 async function consumeToOutput(
   out: AsyncIterable<string> | Promise<string>
@@ -119,11 +134,20 @@ async function onAsk(): Promise<void> {
   };
   try {
     await consumeToOutput(provider.complete(req));
-    setText("status", "Done.");
-    // Reveal the copy-response button so the user can copy output through the
-    // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
-    show("copy-response", true);
+    // Guard: only update UI if we are still the current request. A newer onAsk()
+    // call aborts us and sets inFlight to its own controller; our completion
+    // arriving after that must not overwrite the newer request's output.
+    if (inFlight === ctrl) {
+      setText("status", "Done.");
+      // Reveal the copy-response button so the user can copy output through the
+      // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
+      show("copy-response", true);
+    }
   } catch (e) {
+    // Same ownership guard for the error path. Without this, request A's
+    // AbortError catch (triggered when request B aborts A) runs AFTER B has
+    // set inFlight to B's controller, and A's catch would overwrite B's status.
+    if (inFlight !== ctrl) return;
     if ((e as { name?: string }).name === "AbortError") {
       setText("status", "Request cancelled.");
     } else {

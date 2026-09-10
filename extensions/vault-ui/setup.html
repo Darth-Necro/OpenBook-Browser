@@ -11,10 +11,12 @@
     <main>
       <h1>Set up the OpenBook Vault</h1>
       <p>
-        The vault encrypts your profile at rest. Unlocking requires your
-        passphrase. After too many failed attempts the encryption key is
-        <strong>cryptographically erased</strong> and the data becomes
-        permanently unrecoverable.
+        The vault protects access to your profile with a passphrase and a
+        hardware-backed (TPM 2.0 / Secure Enclave) or Argon2id-protected
+        encryption key. After too many failed attempts the vault's
+        <strong>encryption key is cryptographically erased</strong> and the
+        vault can no longer be unlocked. Any data protected exclusively by this
+        vault key becomes inaccessible.
       </p>
 
       <dl class="status-grid" aria-label="Hardware backing">

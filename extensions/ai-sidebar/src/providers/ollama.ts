@@ -66,40 +66,59 @@ export class LocalOllamaProvider implements Provider {
     // Cap in-memory buffer: a daemon that sends one enormous line with no
     // newline would otherwise grow the buffer without bound.
     const MAX_BUFFER_BYTES = 4_194_304; // 4 MiB (larger for local models)
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > MAX_BUFFER_BYTES) {
-        reader.cancel().catch(() => undefined);
-        throw new Error("Ollama response buffer exceeded 4 MiB without a line delimiter — aborting");
-      }
-      // Ollama emits newline-delimited JSON objects.
-      let nl: number;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl).trim();
-        buffer = buffer.slice(nl + 1);
-        if (!line) continue;
-        let chunk: OllamaChatChunk;
-        try {
-          chunk = JSON.parse(line) as OllamaChatChunk;
-        } catch {
-          continue; // malformed line — skip without crashing the generator
+    // Always release the reader in all exit paths (normal end, done:true, buffer
+    // overflow, abort) so the response body is not held open indefinitely.
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_BUFFER_BYTES) {
+          throw new Error("Ollama response buffer exceeded 4 MiB without a line delimiter — aborting");
         }
-        const piece = chunk.message?.content;
-        if (piece) yield piece;
-        if (chunk.done) return;
+        // Ollama emits newline-delimited JSON objects.
+        let nl: number;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          if (!line) continue;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            continue; // malformed line — skip without crashing the generator
+          }
+          // Runtime shape validation: JSON.parse can return null, a number, etc.
+          // Accessing .message on a non-object causes an uncaught TypeError.
+          if (parsed === null || typeof parsed !== "object") continue;
+          const chunk = parsed as Record<string, unknown>;
+          // Ollama signals errors via {"error":"..."} frames — surface them.
+          if (typeof chunk["error"] === "string") {
+            throw new Error(`Ollama error: ${chunk["error"]}`);
+          }
+          const msg = chunk["message"];
+          if (msg !== null && typeof msg === "object") {
+            const piece = (msg as Record<string, unknown>)["content"];
+            if (typeof piece === "string" && piece) yield piece;
+          }
+          if (chunk["done"] === true) return;
+        }
       }
-    }
-    const rest = buffer.trim();
-    if (rest) {
-      let chunk: OllamaChatChunk;
-      try {
-        chunk = JSON.parse(rest) as OllamaChatChunk;
-        if (chunk.message?.content) yield chunk.message.content;
-      } catch {
-        // trailing malformed data — ignore
+      const rest = buffer.trim();
+      if (rest) {
+        let parsed: unknown;
+        try { parsed = JSON.parse(rest); } catch { parsed = null; }
+        if (parsed !== null && typeof parsed === "object") {
+          const chunk = parsed as Record<string, unknown>;
+          const msg = chunk["message"];
+          if (msg !== null && typeof msg === "object") {
+            const piece = (msg as Record<string, unknown>)["content"];
+            if (typeof piece === "string" && piece) yield piece;
+          }
+        }
       }
+    } finally {
+      reader.cancel().catch(() => undefined);
     }
   }
 }

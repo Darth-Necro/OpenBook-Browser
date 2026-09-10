@@ -71,33 +71,57 @@ export class BringYourOwnKeyProvider implements Provider {
     // Cap the in-memory buffer: a server that sends one enormous line with no
     // newline would otherwise grow the buffer without bound and OOM the tab.
     const MAX_BUFFER_BYTES = 1_048_576; // 1 MiB
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > MAX_BUFFER_BYTES) {
-        reader.cancel().catch(() => undefined);
-        throw new Error("Response buffer exceeded 1 MiB without a line delimiter — aborting");
-      }
-      // Server-Sent Events: lines prefixed with "data: ".
-      let nl: number;
-      while ((nl = buffer.indexOf("\n")) >= 0) {
-        const line = buffer.slice(0, nl).trim();
-        buffer = buffer.slice(nl + 1);
-        if (!line || !line.startsWith("data:")) continue;
-        const payload = line.slice(5).trim();
-        if (payload === "[DONE]") return;
-        let chunk: OpenAiStreamChunk;
-        try {
-          chunk = JSON.parse(payload) as OpenAiStreamChunk;
-        } catch {
-          // A malformed SSE chunk from the endpoint must not crash the generator
-          // or bypass cleanup in the caller's try/finally. Skip and continue.
-          continue;
+    // Always release the reader: on normal stream end, on [DONE], on buffer
+    // overflow, and on abort — so the response body is not held open.
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.length > MAX_BUFFER_BYTES) {
+          throw new Error("Response buffer exceeded 1 MiB without a line delimiter — aborting");
         }
-        const piece = chunk.choices?.[0]?.delta?.content;
-        if (piece) yield piece;
+        // Server-Sent Events: lines prefixed with "data: ".
+        let nl: number;
+        while ((nl = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          if (!line || !line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (payload === "[DONE]") return;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(payload);
+          } catch {
+            // Malformed SSE chunk — skip without crashing the generator.
+            continue;
+          }
+          // Runtime shape validation: JSON.parse can produce null, a number, a
+          // string, etc. — none of which have .choices. Accessing .choices on
+          // null causes a TypeError that would escape the generator uncaught.
+          if (parsed === null || typeof parsed !== "object") continue;
+          const chunk = parsed as Record<string, unknown>;
+          // Surface provider-side error frames so callers see a meaningful error
+          // rather than an empty stream that silently ends.
+          if (chunk["error"] !== undefined) {
+            const errObj = chunk["error"];
+            const errMsg =
+              errObj !== null && typeof errObj === "object"
+                ? (errObj as Record<string, unknown>)["message"] ?? "provider error"
+                : String(errObj);
+            throw new Error(`Provider error: ${String(errMsg)}`);
+          }
+          const choices = chunk["choices"];
+          if (!Array.isArray(choices) || choices.length === 0) continue;
+          const first = choices[0] as Record<string, unknown>;
+          const delta = first["delta"];
+          if (delta === null || typeof delta !== "object") continue;
+          const piece = (delta as Record<string, unknown>)["content"];
+          if (typeof piece === "string" && piece) yield piece;
+        }
       }
+    } finally {
+      reader.cancel().catch(() => undefined);
     }
   }
 }
