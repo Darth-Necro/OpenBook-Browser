@@ -107,6 +107,11 @@ export function displayStatus(state: ProxyManagerState): DisplayStatus {
   if (decision.cancel) return "blocked";
   const hasProxy = state.proxyEnabled && state.proxy !== null;
   if (hasProxy && state.health === "healthy") {
+    // If WebRTC leak control was not successfully applied, we cannot claim full
+    // protection: a peer connection could expose the real IP via ICE even while
+    // traffic is routed through the proxy. Downgrade from protected to "leaky"
+    // so the user knows something requires attention.
+    if (state.webRtcControlFailed) return "leaky";
     // SOCKS and SOCKS4 support proxyDNS:true, routing DNS through the tunnel.
     // HTTP and HTTPS CONNECT proxies do NOT carry DNS — the OS resolver is always
     // used first, and proxyDNS:true is silently ignored for these types. Showing

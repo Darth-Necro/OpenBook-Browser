@@ -176,10 +176,16 @@ MOZCONFIG_FILE="$REPO_ROOT/build/mozconfig/mozconfig.${TARGET}"
 [[ -f "$MOZCONFIG_FILE" ]] || die 3 "mozconfig not found for target: $MOZCONFIG_FILE"
 
 echo "$PROG: running './mach package' (base package, MOZCONFIG=$MOZCONFIG_FILE)"
+# Record a sentinel timestamp immediately before `mach package` so we can
+# verify the archive it produces is genuinely fresh (not a pre-existing stale
+# artifact from a previous run). Without this, `find … | head -n1` on the dist
+# directory would silently accept an old archive, leading a caller to believe
+# the current build was packaged when it was not.
+_BEFORE_PACKAGE_STAMP="$(mktemp /tmp/openbook-package-stamp.XXXXXX)"
 (
   cd "$SOURCE_DIR"
   MOZCONFIG="$MOZCONFIG_FILE" ./mach package
-) || die 6 "'mach package' failed"
+) || { rm -f "$_BEFORE_PACKAGE_STAMP"; die 6 "'mach package' failed"; }
 
 # The §11 permissions invariant is enforced on the staged tree by
 # verify-release-permissions.sh; each format branch below must run it against
@@ -211,15 +217,21 @@ case "$FORMAT" in
     # archive can't be located. In RELEASE mode a failure is FATAL with no
     # bypass. `--dev` downgrades it to a loud warning and marks the artifact
     # dev-only.
-    OB_ARCHIVE="$(find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f \
+    # Find archives that are strictly newer than the stamp file we created just
+    # before running `mach package`. A pre-existing stale archive (from a prior
+    # run) will be older than the stamp and is rejected. This prevents silently
+    # re-publishing an old artifact when the current build failed to produce one.
+    OB_ARCHIVE="$(find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f -newer "$_BEFORE_PACKAGE_STAMP" \
       \( -name '*.tar.xz' -o -name '*.tar.bz2' -o -name '*.tar.gz' \) 2>/dev/null | LC_ALL=C sort | head -n1 || true)"
-    # Require the archive to exist: a staged directory is not a package. If mach
-    # package exits 0 but produced no archive, something went wrong (wrong objdir,
-    # wrong mozconfig, clean build missing). Do NOT fall back to a staged-tree check
-    # and silently succeed — that is exactly how a downstream caller (or CI) would
-    # believe a package was produced when none was.
+    rm -f "$_BEFORE_PACKAGE_STAMP"
+    # Require the archive to exist and be fresh: a staged directory is not a
+    # package. If mach package exits 0 but produced no fresh archive, something
+    # went wrong (wrong objdir, wrong mozconfig, clean build missing, or the dist
+    # already had a stale archive from a prior run). Do NOT fall back to a
+    # staged-tree check — that is exactly how a downstream caller would believe a
+    # package was produced when none was.
     if [[ -z "$OB_ARCHIVE" ]]; then
-      die 6 "'mach package' exited 0 but produced no .tar.xz/.tar.bz2/.tar.gz archive under $SOURCE_DIR/$objdir/dist — packaging failed. Verify the build completed and objdir matches the mozconfig."
+      die 6 "'mach package' exited 0 but produced no fresh .tar.xz/.tar.bz2/.tar.gz archive under $SOURCE_DIR/$objdir/dist — packaging failed or a stale archive exists from a prior run. Verify the build completed and objdir matches the mozconfig."
     fi
     echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
     if "$VERIFY_PERMS" --archive "$OB_ARCHIVE"; then

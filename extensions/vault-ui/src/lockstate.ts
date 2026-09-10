@@ -23,21 +23,24 @@ export function attemptWarning(attemptsRemaining: number): AttemptWarning {
   if (attemptsRemaining <= 0) {
     return {
       level: "critical",
+      // Accurate: the vault erases its own key material, not the Firefox profile
+      // directly. Do not claim "profile data erased" — that overstates what the
+      // vault currently implements.
       message:
-        "No attempts remain. The profile data has been cryptographically erased and is unrecoverable."
+        "No attempts remain. The vault's encryption key material has been erased. The vault cannot be unlocked."
     };
   }
   if (attemptsRemaining === 1) {
     return {
       level: "critical",
       message:
-        "1 attempt remaining. The NEXT failed attempt will cryptographically erase this profile. This cannot be undone."
+        "1 attempt remaining. The NEXT failed attempt will erase the vault's encryption key. This cannot be undone."
     };
   }
   if (attemptsRemaining <= ERASE_WARNING_THRESHOLD) {
     return {
       level: "warn",
-      message: `${attemptsRemaining} attempts remaining before the profile is cryptographically erased.`
+      message: `${attemptsRemaining} attempts remaining before the vault's encryption key is erased.`
     };
   }
   return {
