@@ -93,18 +93,29 @@ export function nextHealthState(
 
 /**
  * Map state to the user-facing status shown in the popup. PURE.
- *   - protected: proxy on + healthy (and not blocking).
- *   - blocked:   fail-closed is actively cancelling traffic.
- *   - leaky:     proxy off but kill-switch also off (ordinary direct — only
- *                "leaky" relative to an expectation of proxying; surfaced so the
- *                user is never misled into thinking they are protected).
- *   - direct:    explicit direct with nothing engaged.
+ *   - protected:         SOCKS proxy on + healthy; DNS resolved at proxy (fully private).
+ *   - proxied-dns-local: HTTP/HTTPS proxy on + healthy; TCP proxied but DNS
+ *                        is resolved by the local OS resolver — NOT private. Firefox
+ *                        does not support DNS-over-HTTP-CONNECT, so proxyDNS has no
+ *                        effect for these types. The user must know the difference.
+ *   - blocked:           fail-closed is actively cancelling traffic.
+ *   - leaky:             proxy off but kill-switch on; direct would leak.
+ *   - direct:            explicit direct with nothing engaged.
  */
 export function displayStatus(state: ProxyManagerState): DisplayStatus {
   const decision = decideRequest(state);
   if (decision.cancel) return "blocked";
   const hasProxy = state.proxyEnabled && state.proxy !== null;
-  if (hasProxy && state.health === "healthy") return "protected";
+  if (hasProxy && state.health === "healthy") {
+    // SOCKS and SOCKS4 support proxyDNS:true, routing DNS through the tunnel.
+    // HTTP and HTTPS CONNECT proxies do NOT carry DNS — the OS resolver is always
+    // used first, and proxyDNS:true is silently ignored for these types. Showing
+    // "protected" for an HTTP proxy would mislead the user: their DNS queries go
+    // to whatever the OS resolver is (ISP, local network) in plaintext.
+    const dnsProxied =
+      state.proxy!.type === "socks" || state.proxy!.type === "socks4";
+    return dnsProxied ? "protected" : "proxied-dns-local";
+  }
   // not cancelling and not proxied => plain direct browsing
   return state.killSwitch ? "leaky" : "direct";
 }

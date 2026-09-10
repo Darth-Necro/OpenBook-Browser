@@ -45,11 +45,17 @@ export class LocalOllamaProvider implements Provider {
       options:
         req.temperature !== undefined ? { temperature: req.temperature } : undefined
     });
+    // Wall-clock timeout so a stalled local Ollama daemon cannot hang the
+    // request indefinitely. Compose with the caller's AbortSignal.
+    const timeout = AbortSignal.timeout(300_000); // 5-minute hard limit for local models
+    const signal = req.signal
+      ? AbortSignal.any([req.signal, timeout])
+      : timeout;
     const res = await this.fetchImpl(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
-      signal: req.signal
+      signal
     });
     if (!res.ok || !res.body) {
       throw new Error(`Ollama request failed: ${res.status}`);
@@ -57,17 +63,29 @@ export class LocalOllamaProvider implements Provider {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    // Cap in-memory buffer: a daemon that sends one enormous line with no
+    // newline would otherwise grow the buffer without bound.
+    const MAX_BUFFER_BYTES = 4_194_304; // 4 MiB (larger for local models)
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_BUFFER_BYTES) {
+        reader.cancel().catch(() => undefined);
+        throw new Error("Ollama response buffer exceeded 4 MiB without a line delimiter — aborting");
+      }
       // Ollama emits newline-delimited JSON objects.
       let nl: number;
       while ((nl = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, nl).trim();
         buffer = buffer.slice(nl + 1);
         if (!line) continue;
-        const chunk = JSON.parse(line) as OllamaChatChunk;
+        let chunk: OllamaChatChunk;
+        try {
+          chunk = JSON.parse(line) as OllamaChatChunk;
+        } catch {
+          continue; // malformed line — skip without crashing the generator
+        }
         const piece = chunk.message?.content;
         if (piece) yield piece;
         if (chunk.done) return;
@@ -75,8 +93,13 @@ export class LocalOllamaProvider implements Provider {
     }
     const rest = buffer.trim();
     if (rest) {
-      const chunk = JSON.parse(rest) as OllamaChatChunk;
-      if (chunk.message?.content) yield chunk.message.content;
+      let chunk: OllamaChatChunk;
+      try {
+        chunk = JSON.parse(rest) as OllamaChatChunk;
+        if (chunk.message?.content) yield chunk.message.content;
+      } catch {
+        // trailing malformed data — ignore
+      }
     }
   }
 }
