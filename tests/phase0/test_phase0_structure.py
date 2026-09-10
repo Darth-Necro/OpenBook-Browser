@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import os
 import stat
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -82,14 +81,16 @@ def main() -> None:
     # gpgv with an explicit keyring (not gpg --verify against the ambient keyring).
     assert_contains("build/scripts/fetch-verify-upstream.sh", "gpgv")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "--keyring")
-    # The Mozilla release signing key fingerprint must be pinned and asserted, so
-    # a swapped/compromised keyring cannot silently re-root source trust.
+    # The Mozilla release signing key fingerprint must be pinned as an allowlist
+    # so a swapped/compromised keyring cannot silently re-root source trust.
     assert_contains("build/scripts/fetch-verify-upstream.sh", "MOZ_RELEASE_KEY_FPR")
+    assert_contains("build/scripts/fetch-verify-upstream.sh", "EXPECTED_KEY_FPRS")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "VALIDSIG")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "sha256sum --check --strict")
     assert_contains(".github/workflows/phase0.yml", "linux-x64")
     assert_contains(".github/workflows/phase0.yml", "win-x64")
     assert_contains(".github/workflows/phase0.yml", "macos-universal")
+    assert_contains(".github/workflows/phase0.yml", "permissions:")
 
 
 if __name__ == "__main__":
