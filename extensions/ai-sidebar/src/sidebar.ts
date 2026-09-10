@@ -10,6 +10,11 @@ import { getActiveProvider, type AssistantSettings } from "./registry.js";
 import { guardedMessages } from "./promptguard.js";
 import { loadSettings } from "./storage.js";
 import { type CompletionRequest } from "./providers/provider.js";
+import {
+  performAction,
+  type Action,
+  type ActionRequest
+} from "./actions.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -21,6 +26,49 @@ function setText(id: string, text: string): void {
 function show(id: string, visible: boolean): void {
   const el = byId(id);
   if (el) el.hidden = !visible;
+}
+
+// --- Action gate (CLAUDE.md invariant 5) ------------------------------------
+// The copy-to-clipboard action is the first concrete action wired through the
+// performAction gate. The gate enforces per-action human confirmation before any
+// side effect runs. The model's output is NEVER auto-applied: requiresConfirmation
+// is always true (enforced at the type level in actions.ts) and `domConfirm`
+// creates a blocking overlay that the user must explicitly approve or cancel.
+
+const copyToClipboardAction: Action<string> = {
+  kind: "copy-to-clipboard",
+  requiresConfirmation: true,
+  async run(text: string): Promise<{ ok: boolean; message: string }> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return { ok: true, message: "Response copied to clipboard." };
+    } catch (e) {
+      return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+};
+
+function domConfirm(request: ActionRequest): Promise<boolean> {
+  // Show an inline overlay requiring explicit approval before the action runs.
+  // This is the per-action confirmation gate mandated by CLAUDE.md invariant 5.
+  return new Promise((resolve) => {
+    const overlay = byId("action-confirm-overlay");
+    const summary = byId("action-confirm-summary");
+    if (!overlay || !summary) {
+      // No overlay in the DOM — deny rather than silently auto-approve.
+      resolve(false);
+      return;
+    }
+    summary.textContent = request.summary;
+    overlay.hidden = false;
+    const cleanup = (approved: boolean): void => {
+      overlay.hidden = true;
+      summary.textContent = "";
+      resolve(approved);
+    };
+    byId("action-approve")?.addEventListener("click", () => cleanup(true), { once: true });
+    byId("action-deny")?.addEventListener("click", () => cleanup(false), { once: true });
+  });
 }
 
 let settings: AssistantSettings;
@@ -56,6 +104,7 @@ async function onAsk(): Promise<void> {
     return;
   }
   setText("status", provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…");
+  show("copy-response", false);
 
   inFlight?.abort();
   // Capture the controller so the finally block can guard against clearing a
@@ -71,6 +120,9 @@ async function onAsk(): Promise<void> {
   try {
     await consumeToOutput(provider.complete(req));
     setText("status", "Done.");
+    // Reveal the copy-response button so the user can copy output through the
+    // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
+    show("copy-response", true);
   } catch (e) {
     if ((e as { name?: string }).name === "AbortError") {
       setText("status", "Request cancelled.");
@@ -105,6 +157,25 @@ async function init(): Promise<void> {
   });
   byId<HTMLButtonElement>("open-settings")?.addEventListener("click", () => {
     void browser.runtime.openOptionsPage();
+  });
+  byId<HTMLButtonElement>("copy-response")?.addEventListener("click", () => {
+    const text = byId("output")?.textContent ?? "";
+    if (!text) return;
+    const charCount = text.length;
+    const req: ActionRequest = {
+      kind: "copy-to-clipboard",
+      summary: `Copy ${charCount} character${charCount === 1 ? "" : "s"} of assistant response to clipboard`,
+      payload: text
+    };
+    void performAction(copyToClipboardAction, req, domConfirm).then((outcome) => {
+      if (outcome.status === "executed") {
+        setText("status", outcome.result.message);
+      } else if (outcome.status === "declined") {
+        setText("status", "Copy cancelled.");
+      } else if (outcome.status === "error") {
+        setText("status", `Copy failed: ${outcome.message}`);
+      }
+    });
   });
   // Re-read settings when they change (opt-in toggled in the settings page).
   browser.storage.onChanged.addListener((_changes, area) => {
