@@ -70,13 +70,13 @@ jobs:
         shell: bash
         run: |
           build/scripts/fetch-verify-upstream.sh --dest "$RUNNER_TEMP/openbook-upstream"
-          build/scripts/apply-patches.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2"
+          build/scripts/apply-patches.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1"
       - name: Bootstrap Firefox build toolchain
         shell: bash
         run: |
-          cd "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2"
+          cd "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1"
           ./mach --no-interactive bootstrap --application-choice browser
       - name: Build Firefox (${{ matrix.target }})
         shell: bash
         run: |
-          build/scripts/build.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-145.0.2" --target "${{ matrix.target }}"
+          build/scripts/build.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1" --target "${{ matrix.target }}"

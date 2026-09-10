@@ -32,7 +32,7 @@ set -euo pipefail
 PROG="$(basename "$0")"
 
 # --- the pin (single source of truth) ---------------------------------------
-FIREFOX_PIN="145.0.2"
+FIREFOX_PIN="155.0.1"
 
 # Mozilla publishes advisories at this index. There is also a per-product JSON
 # feed; we try the JSON feed first (machine-readable) and fall back to noting the
