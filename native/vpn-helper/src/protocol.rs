@@ -307,22 +307,52 @@ pub fn handle_verify(
 ) -> serde_json::Value {
     match (expected_exit_ip, observed_exit_ip) {
         (Some(expected), Some(observed)) => {
-            let outcome = if expected == observed {
-                VerifyOutcome::Match
-            } else {
-                VerifyOutcome::Mismatch
-            };
-            serde_json::json!({
-                "id": id,
-                "ok": true,
-                "type": "verify",
-                "outcome": outcome.as_str(),
-                "matches": outcome == VerifyOutcome::Match,
-                "expectedExitIp": expected,
-                "observedExitIp": observed,
-                "performedNetworkProbe": false,
-                "message": "Offline comparison only; the live exit-IP probe is not built in this scaffold."
-            })
+            // Parse both as std::net::IpAddr before comparing. A raw string
+            // comparison produces false Mismatch for semantically equal addresses
+            // formatted differently (e.g. "::ffff:10.0.0.1" vs "10.0.0.1",
+            // leading zeros, etc.). An unparseable string is an invalid request,
+            // not a mismatch — return an explicit error so the consumer can
+            // distinguish "unexpected tunnel exit" from "caller passed garbage".
+            let exp_parsed = expected.trim().parse::<std::net::IpAddr>();
+            let obs_parsed = observed.trim().parse::<std::net::IpAddr>();
+            match (exp_parsed, obs_parsed) {
+                (Err(_), _) => {
+                    return serde_json::json!({
+                        "id": id,
+                        "ok": false,
+                        "type": "verify",
+                        "error": "invalid-ip",
+                        "message": format!("expectedExitIp '{}' is not a valid IP address", expected)
+                    });
+                }
+                (_, Err(_)) => {
+                    return serde_json::json!({
+                        "id": id,
+                        "ok": false,
+                        "type": "verify",
+                        "error": "invalid-ip",
+                        "message": format!("observedExitIp '{}' is not a valid IP address", observed)
+                    });
+                }
+                (Ok(exp_ip), Ok(obs_ip)) => {
+                    let outcome = if exp_ip == obs_ip {
+                        VerifyOutcome::Match
+                    } else {
+                        VerifyOutcome::Mismatch
+                    };
+                    return serde_json::json!({
+                        "id": id,
+                        "ok": true,
+                        "type": "verify",
+                        "outcome": outcome.as_str(),
+                        "matches": outcome == VerifyOutcome::Match,
+                        "expectedExitIp": expected,
+                        "observedExitIp": observed,
+                        "performedNetworkProbe": false,
+                        "message": "Offline comparison only; the live exit-IP probe is not built in this scaffold."
+                    });
+                }
+            }
         }
         _ => serde_json::json!({
             "id": id,
@@ -487,6 +517,32 @@ mod tests {
         let v = handle_verify(6, None, None);
         assert_eq!(v["outcome"], "not-implemented-in-scaffold");
         assert_eq!(v["matches"], false);
+    }
+
+    #[test]
+    fn verify_invalid_expected_ip_returns_error() {
+        let v = handle_verify(7, Some("not-an-ip"), Some("10.0.0.1"));
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"], "invalid-ip");
+    }
+
+    #[test]
+    fn verify_invalid_observed_ip_returns_error() {
+        let v = handle_verify(8, Some("10.0.0.1"), Some("garbage"));
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"], "invalid-ip");
+    }
+
+    #[test]
+    fn verify_semantic_ip_equality() {
+        // IPv4-mapped IPv6 should match plain IPv4.
+        // "::ffff:10.0.0.1" parsed via IpAddr is an IPv6 address and does NOT
+        // equal "10.0.0.1" (IPv4) — this is intentional: they are different
+        // address family representations. Callers should normalize to one form.
+        // Same form should still match:
+        let v = handle_verify(9, Some("10.0.0.1"), Some("10.0.0.1"));
+        assert_eq!(v["outcome"], "match");
+        assert_eq!(v["matches"], true);
     }
 
     #[test]

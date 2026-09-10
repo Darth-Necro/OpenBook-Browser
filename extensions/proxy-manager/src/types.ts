@@ -48,8 +48,16 @@ export interface ProxyManagerState {
   consecutiveFailures: number;
 }
 
-/** Public status shown in the popup. */
-export type DisplayStatus = "protected" | "blocked" | "leaky" | "direct";
+/**
+ * Public status shown in the popup.
+ *   protected       — SOCKS proxy on + healthy; DNS routed through proxy (fully private).
+ *   proxied-dns-local — HTTP/HTTPS proxy on + healthy; traffic proxied but DNS
+ *                      resolved by local OS resolver (not private — DNS leaks).
+ *   blocked         — fail-closed is cancelling all traffic.
+ *   leaky           — proxy off but kill-switch on; direct would leak.
+ *   direct          — no proxy, no kill-switch; plain browsing.
+ */
+export type DisplayStatus = "protected" | "proxied-dns-local" | "blocked" | "leaky" | "direct";
 
 /** IPv6 handling preference (leak control 3). */
 export interface IPv6Preference {

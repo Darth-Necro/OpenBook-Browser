@@ -3,7 +3,7 @@
     "DisableTelemetry": true,
     "DisableFirefoxStudies": true,
     "DisablePocket": true,
-    "DisableFirefoxAccounts": false,
+    "DisableFirefoxAccounts": true,
     "DisableFormHistory": false,
     "DisableFirefoxScreenshots": false,
     "DisableDefaultBrowserAgent": true,
