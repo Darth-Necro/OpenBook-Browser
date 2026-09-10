@@ -100,23 +100,47 @@ export const SOCKS_REMOTE_DNS_PREF = "network.proxy.socks_remote_dns";
 export const DISABLE_IPV6_PREF = "network.dns.disableIPv6";
 
 /**
- * Apply the WebRTC policy via browser.privacy.network. Side-effecting; the
- * decision itself is `webrtcPolicyFor`.
+ * Apply the WebRTC policy via browser.privacy.network. Returns true when all
+ * settings were applied or confirmed locked by policy; returns false when a
+ * setting was rejected for an unknown reason (API unavailable, conflicting
+ * extension, or an unsafe effective value). Side-effecting; the decision itself
+ * is `webrtcPolicyFor`. Callers that gate the "protected" label should treat a
+ * false return as unverified leak-control coverage.
  */
-export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<void> {
-  // Both settings are best-effort: a setting may be locked by policy, in which
-  // case set() rejects and we swallow (policy is the stronger control anyway).
+export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> {
+  let ok = true;
+
   try {
     await browser.privacy.network.peerConnectionEnabled.set({
       value: policy.peerConnectionEnabled
     });
-  } catch {
-    /* locked by policy or unavailable */
+  } catch (e) {
+    // Acceptable only when the setting is policy-locked (the policy is the
+    // stronger control). Verify: read back the effective level.
+    try {
+      const detail = await browser.privacy.network.peerConnectionEnabled.get({});
+      if (detail.levelOfControl === "not_controllable" || detail.levelOfControl === "controlled_by_other_extensions") {
+        // Another extension or policy controls this — only safe if the effective
+        // value matches what we need.
+        if (detail.value !== policy.peerConnectionEnabled) {
+          ok = false;
+        }
+      } else {
+        // Rejected for an unknown reason — cannot confirm the setting is safe.
+        ok = false;
+      }
+    } catch {
+      ok = false;
+    }
   }
+
   try {
     // Not all builds expose this typed; guard defensively.
     const net = browser.privacy.network as unknown as {
-      webRTCIPHandlingPolicy?: { set(d: { value: string }): Promise<void> };
+      webRTCIPHandlingPolicy?: {
+        set(d: { value: string }): Promise<void>;
+        get(d: Record<string, never>): Promise<{ value: string; levelOfControl: string }>;
+      };
     };
     if (net.webRTCIPHandlingPolicy) {
       await net.webRTCIPHandlingPolicy.set({
@@ -124,6 +148,11 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<void> {
       });
     }
   } catch {
-    /* locked by policy or unavailable */
+    // Swallow: webRTCIPHandlingPolicy is defense-in-depth on top of
+    // peerConnectionEnabled=false (the primary leak control). A missing or
+    // locked handling policy is less critical than peerConnectionEnabled.
+    // Not counted as ok=false since peerConnectionEnabled is the decisive gate.
   }
+
+  return ok;
 }
