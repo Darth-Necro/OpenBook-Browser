@@ -46,6 +46,13 @@ export class BringYourOwnKeyProvider implements Provider {
       stream: true,
       temperature: req.temperature
     });
+    // Compose the caller's AbortSignal with a wall-clock timeout so a stalled
+    // server (hangs after 200, never terminates the SSE stream) cannot hold the
+    // request open indefinitely.
+    const timeout = AbortSignal.timeout(120_000); // 2-minute hard limit
+    const signal = req.signal
+      ? AbortSignal.any([req.signal, timeout])
+      : timeout;
     const res = await this.fetchImpl(url, {
       method: "POST",
       headers: {
@@ -53,7 +60,7 @@ export class BringYourOwnKeyProvider implements Provider {
         Authorization: `Bearer ${this.apiKey}`
       },
       body,
-      signal: req.signal
+      signal
     });
     if (!res.ok || !res.body) {
       throw new Error(`Provider request failed: ${res.status}`);
@@ -61,10 +68,17 @@ export class BringYourOwnKeyProvider implements Provider {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
+    // Cap the in-memory buffer: a server that sends one enormous line with no
+    // newline would otherwise grow the buffer without bound and OOM the tab.
+    const MAX_BUFFER_BYTES = 1_048_576; // 1 MiB
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_BUFFER_BYTES) {
+        reader.cancel().catch(() => undefined);
+        throw new Error("Response buffer exceeded 1 MiB without a line delimiter — aborting");
+      }
       // Server-Sent Events: lines prefixed with "data: ".
       let nl: number;
       while ((nl = buffer.indexOf("\n")) >= 0) {
@@ -73,7 +87,14 @@ export class BringYourOwnKeyProvider implements Provider {
         if (!line || !line.startsWith("data:")) continue;
         const payload = line.slice(5).trim();
         if (payload === "[DONE]") return;
-        const chunk = JSON.parse(payload) as OpenAiStreamChunk;
+        let chunk: OpenAiStreamChunk;
+        try {
+          chunk = JSON.parse(payload) as OpenAiStreamChunk;
+        } catch {
+          // A malformed SSE chunk from the endpoint must not crash the generator
+          // or bypass cleanup in the caller's try/finally. Skip and continue.
+          continue;
+        }
         const piece = chunk.choices?.[0]?.delta?.content;
         if (piece) yield piece;
       }

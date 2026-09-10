@@ -72,8 +72,11 @@ async function loadState(): Promise<void> {
 async function persist(): Promise<void> {
   try {
     await browser.storage.local.set({ [STORAGE_KEY]: state });
-  } catch {
-    /* storage failure must not open the gate; in-memory state still applies */
+  } catch (e) {
+    // A storage failure must never open the fail-closed gate: in-memory state
+    // continues to apply. Log so the user (or a developer) can diagnose why
+    // settings are not persisting across restarts.
+    console.warn("[openbook-proxy] state persist failed:", e);
   }
 }
 
