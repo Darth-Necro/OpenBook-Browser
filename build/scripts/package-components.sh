@@ -234,7 +234,15 @@ else
     local built="$crate_dir/target/release/$bin"
     [[ -f "$built" ]] || die 4 "expected release binary missing: $built"
     install -m 0755 "$built" "$OUT_DIR/openbook-$crate-$VERSION-linux-x64"
-    install -m 0644 "$crate_dir/manifests/$manifest" "$OUT_DIR/$manifest"
+    # The source manifest uses "<INSTALL_PREFIX>" as a path placeholder. Replace
+    # it with the standard installation prefix before shipping — a manifest with
+    # a literal placeholder path cannot be registered by Firefox and produces a
+    # non-functional native messaging host. Packagers (deb/rpm) that install to a
+    # non-standard prefix must patch the path field after installation.
+    # Standard Linux installation prefix: /usr/lib/openbook/
+    sed "s|<INSTALL_PREFIX>/lib/openbook/|/usr/lib/openbook/|g" \
+      "$crate_dir/manifests/$manifest" > "$OUT_DIR/$manifest"
+    chmod 0644 "$OUT_DIR/$manifest"
     # Normalize mtimes so SHA256SUMS inputs are stable file content; the
     # binary itself is only bit-reproducible inside the pinned container
     # (tests/repro/), which is where the repro gate runs.

@@ -22,8 +22,10 @@ function render(state: ProxyManagerState): void {
   const status = displayStatus(state);
   const statusEl = byId("status");
   if (statusEl) statusEl.className = `status status-${status}`;
-  const statusText: Record<string, string> = {
-    protected: "Protected (proxied)",
+  const statusText: Record<typeof status, string> = {
+    protected: "Protected (SOCKS — DNS proxied)",
+    "proxied-dns-local":
+      "Partial protection — HTTP/HTTPS proxy (traffic proxied, DNS leaks to local resolver)",
     blocked:
       state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
         ? "Blocked (fail-closed) — set a health-check URL so the proxy can be proven healthy"
