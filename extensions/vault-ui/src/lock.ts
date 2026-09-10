@@ -46,9 +46,14 @@ function enterErased(): void {
   }
   show("form", false);
   show("erased", true);
+  // Accurate claim: the vault erases its own KEY MATERIAL (container.enc,
+  // counter.bin). The Firefox profile itself is only inaccessible if it was
+  // actually encrypted with a key derived from this vault. Do not claim
+  // "profile data erased" — the vault-host manages a separate directory and
+  // full profile encryption requires integration not yet shipped.
   setText(
     "erased",
-    "This profile has been cryptographically erased after too many failed attempts. The data is permanently unrecoverable."
+    "The vault's encryption key material has been erased after too many failed unlock attempts. The vault cannot be unlocked. Any data protected exclusively by this vault key is now inaccessible."
   );
 }
 

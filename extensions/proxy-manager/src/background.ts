@@ -61,8 +61,25 @@ async function loadState(): Promise<void> {
     // browser was closed. Force health back to "unknown" (fail-closed blocks
     // until init() re-probes and proves the path). consecutiveFailures resets
     // too — the prior count measured a since-ended session.
+    // webRtcControlFailed resets to false: applyState() in init() will re-set it.
     if (saved) {
-      state = { ...DEFAULT_STATE, ...saved, health: "unknown", consecutiveFailures: 0 };
+      const loaded: ProxyManagerState = {
+        ...DEFAULT_STATE,
+        ...saved,
+        health: "unknown",
+        consecutiveFailures: 0,
+        webRtcControlFailed: false
+      };
+      // Re-validate the saved proxy config at the input boundary: a stored
+      // config from an older version (or a corrupted write) could carry an
+      // invalid type ("direct"), missing proxyDNS, or out-of-range port that
+      // would bypass the fail-closed invariant. Reject and null it out rather
+      // than let an unvalidated config reach the proxy handler.
+      if (loaded.proxy !== null && rejectProxyConfig(loaded.proxy) !== null) {
+        loaded.proxy = null;
+        loaded.proxyEnabled = false;
+      }
+      state = loaded;
     }
   } catch {
     state = { ...DEFAULT_STATE };
@@ -82,7 +99,13 @@ async function persist(): Promise<void> {
 
 /** Re-apply side effects that depend on state (WebRTC). */
 async function applyState(): Promise<void> {
-  await applyWebRtcPolicy(webrtcPolicyFor(state));
+  const ok = await applyWebRtcPolicy(webrtcPolicyFor(state));
+  // If WebRTC policy could not be confirmed applied, record the failure in state
+  // so displayStatus() can downgrade "protected" to "leaky" — we must not claim
+  // full protection when a leak control is unverified.
+  if (state.webRtcControlFailed !== !ok) {
+    state = { ...state, webRtcControlFailed: !ok };
+  }
 }
 
 /**

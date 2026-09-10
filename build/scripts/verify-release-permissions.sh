@@ -60,10 +60,13 @@ if [[ -n "$ARCHIVE" ]]; then
   listing="$(tar --numeric-owner -tvf "$ARCHIVE" 2>/dev/null)" \
     || { echo "$PROG: cannot read archive: $ARCHIVE" >&2; exit 3; }
   arc=0
-  # Privileged basenames that must be root-owned and not group/other-writable
-  # wherever they appear in the package layout.
-  priv_re='(^|/)(openbook\.cfg|autoconfig\.js|policies\.json|org\.openbook\.[a-z_]+\.json|openbook-vault-host|openbook-vpn-helper)$'
-  # Track presence of each required hardening file.
+  # Privileged files that must be root-owned and not group/other-writable,
+  # matched by EXACT path suffix (not basename) to reject misplaced copies.
+  # Basename-only matching (e.g. grep for "openbook.cfg") would accept a file
+  # at arbitrary/path/openbook.cfg that is not the AutoConfig entry point.
+  #
+  # Required files: tracked by exact suffix so a file under the wrong directory
+  # counts as absent (the saw_* flags stay 0 → fail at the presence check below).
   saw_cfg=0
   saw_autoconfig=0
   saw_policies=0
@@ -72,6 +75,8 @@ if [[ -n "$ARCHIVE" ]]; then
     perms="$(awk '{print $1}' <<<"$line")"
     ownergroup="$(awk '{print $2}' <<<"$line")"
     name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$line")"
+    uid="${ownergroup%%/*}"; gid="${ownergroup##*/}"
+
     # Check ALL defaults/pref/*.js files for writability — not just the known
     # privileged ones — because any writable JS in that directory can override
     # the AutoConfig loader and subvert the hardening layer.
@@ -80,20 +85,76 @@ if [[ -n "$ARCHIVE" ]]; then
       if [[ "$gw" == "w" || "$ow" == "w" ]]; then
         echo "$PROG: group/other-writable defaults/pref JS ($perms) in archive: $name" >&2; arc=5
       fi
+      # Any defaults/pref/*.js that is NOT root-owned is a hardening violation:
+      # a user-owned pref JS (even if not group/other-writable) can be replaced
+      # by the build user on the packaging host, undermining the AutoConfig layer.
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: defaults/pref JS NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
     fi
-    # Only ownership-check the specific privileged files.
-    [[ "$name" =~ $priv_re ]] || continue
-    [[ "$name" =~ openbook\.cfg$ ]] && saw_cfg=1
-    [[ "$name" =~ autoconfig\.js$ ]] && saw_autoconfig=1
-    [[ "$name" =~ policies\.json$ ]] && saw_policies=1
-    uid="${ownergroup%%/*}"; gid="${ownergroup##*/}"
-    if [[ "$uid" != "0" || "$gid" != "0" ]]; then
-      echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+
+    # Required hardening files: match by exact path suffix to reject misplaced
+    # copies. A copy of openbook.cfg under an arbitrary path would not be loaded
+    # by Firefox's AutoConfig mechanism, so it must not satisfy the presence check.
+    if [[ "$name" =~ /openbook\.cfg$ || "$name" == "openbook.cfg" ]]; then
+      saw_cfg=1
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
+      fi
+      # Ancestor directories (recorded in the archive) must also be root-owned
+      # and not group/other-writable so the file cannot be replaced by rename.
+      # We check recorded ancestors: any intermediate directory entry in the
+      # archive that is a prefix of this file's path.
+      while IFS= read -r dirline; do
+        [[ -z "$dirline" ]] && continue
+        dp="$(awk '{print $1}' <<<"$dirline")"; do_uid="$(awk '{print $2}' <<<"$dirline" | cut -d/ -f1)"
+        do_name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$dirline")"
+        # Only look at directory entries that are a proper path prefix of $name
+        [[ "$dp" == d* ]] || continue
+        [[ "$name" == "$do_name"* ]] || continue
+        [[ "$name" == "$do_name" ]] && continue  # skip self
+        if [[ "$do_uid" != "0" ]]; then
+          echo "$PROG: ancestor dir NOT root-owned (uid=$do_uid) for $name: $do_name" >&2; arc=5
+        fi
+        dw="${dp:5:1}"; dow="${dp:8:1}"
+        if [[ "$dw" == "w" || "$dow" == "w" ]]; then
+          echo "$PROG: ancestor dir group/other-writable ($dp) for $name: $do_name" >&2; arc=5
+        fi
+      done <<<"$listing"
     fi
-    # perms like -rw-r--r-- : group-write is char 6, other-write is char 9.
-    gw="${perms:5:1}"; ow="${perms:8:1}"
-    if [[ "$gw" == "w" || "$ow" == "w" ]]; then
-      echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
+    if [[ "$name" =~ defaults/pref/autoconfig\.js$ ]]; then
+      saw_autoconfig=1
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
+      fi
+    fi
+    if [[ "$name" =~ distribution/policies\.json$ ]]; then
+      saw_policies=1
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
+      fi
+    fi
+    # Optional privileged files: native messaging host manifests + binaries.
+    if [[ "$name" =~ org\.openbook\.[a-z_]+\.json$ || "$name" =~ (openbook-vault-host|openbook-vpn-helper)$ ]]; then
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
+      fi
     fi
   done <<<"$listing"
   if [[ "$saw_cfg" -eq 0 ]]; then

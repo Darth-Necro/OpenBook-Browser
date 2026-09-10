@@ -73,6 +73,11 @@ class CountingHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(407)  # Proxy Authentication Required — connection denied
         self.end_headers()
 
+    def do_PATCH(self):  # noqa: N802
+        self._record("PATCH")
+        self.send_response(204)
+        self.end_headers()
+
     def log_message(self, *_args, **_kwargs):
         return
 
@@ -143,7 +148,24 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 3
-            time.sleep(WINDOW_SECONDS - LIVENESS_SECONDS)
+            # Continuous liveness monitoring for the rest of the observation
+            # window. Without this, a process that crashes after the 5-second
+            # checkpoint but before the window closes still produces a pass — the
+            # test measured a dead browser for most of the window. Poll every
+            # second so a late crash is caught within one tick.
+            elapsed = LIVENESS_SECONDS
+            POLL_INTERVAL = 1
+            while elapsed < WINDOW_SECONDS:
+                time.sleep(POLL_INTERVAL)
+                elapsed += POLL_INTERVAL
+                late_exit = proc.poll()
+                if late_exit is not None:
+                    print(
+                        f"OPENBOOK_BIN exited at ~{elapsed}s into the observation window "
+                        f"(code {late_exit}); result from a dead browser is meaningless — FAIL.",
+                        file=sys.stderr,
+                    )
+                    return 3
         finally:
             proc.terminate()
             try:

@@ -190,9 +190,9 @@ def test_ai_features_off_and_locked() -> None:
         )
 
 
-def test_search_suggestions_default_off() -> None:
+def test_search_suggestions_locked_off() -> None:
     assert _val("browser.search.suggest.enabled") == "false"
-    assert _func("browser.search.suggest.enabled") == "defaultPref"
+    assert _func("browser.search.suggest.enabled") == "lockPref"
     assert _val("browser.urlbar.suggest.quicksuggest.sponsored") == "false"
 
 
