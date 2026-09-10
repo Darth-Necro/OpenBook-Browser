@@ -259,3 +259,27 @@
   (Renumbered from PR #4's ADR-0009, which collided with the existing ADR-0009;
   renumbered again from ADR-0021 to avoid collision with the SearchEngines ADR-0019;
   reconciled with the merged §4 SafeBrowsing and ADR-0014 RFP decisions.)
+
+## ADR-0023 — Hostile-audit security remediation (rounds 2 and 3, 2026-09-10)
+
+- **Date:** 2026-09-10
+- **Decision:** Apply two waves of fixes identified by a multi-agent hostile audit of the full codebase.
+- **Round 2 (PR #44) — 8 fixes:**
+  - **OB-02:** Rust toolchain bumped to 1.89.0 in release.yml and both Dockerfiles (vault-host MSRV is 1.89; `std::fs::File::lock()` stabilised there).
+  - **OB-10:** Egress test gains `do_CONNECT` (407 response), HEAD/PUT/DELETE/OPTIONS handlers, and a 5-second liveness check. HTTPS tunnels were previously uncounted and a crashed browser silently passed.
+  - **OB-11:** `verify-release-permissions.sh` archive mode now requires `autoconfig.js` and `policies.json` in the archive; checks all `defaults/pref/*.js` for group/other-writability.
+  - **OB-12:** `package.sh` — hard-fail if `mach package` exits 0 but produced no archive. The silent fallback to a staged-tree check let CI believe a package existed when none was produced.
+  - **OB-14:** `rejectProxyConfig()` validates `proxy.type` against `VALID_PROXY_TYPES`; rejects `"direct"` (would route without proxy while showing "protected") and enforces `proxyDNS:true` for SOCKS.
+  - **OB-15:** `applyWebRtcPolicy()` returns `boolean`; on failure reads back the effective level-of-control; returns `false` when the WebRTC setting is in an unsafe effective state.
+  - **OB-17:** AbortController race fixed in `sidebar.ts` (A's `finally` could clear B's controller); in-flight request is now aborted when AI is disabled via settings change.
+  - **OB-21:** DRM contradiction resolved — `defaultPref` → `lockPref` for EME prefs in `openbook.cfg`; `EncryptedMediaExtensions` set to `{Enabled:false, Locked:true}` in `policies.json`.
+- **Round 3 (PR #45) — 8 additional fixes:**
+  - **OB-22:** `displayStatus()` added `"proxied-dns-local"` variant. HTTP/HTTPS proxy was showing "protected" while DNS leaked to the local OS resolver (Firefox ignores `proxyDNS` for HTTP CONNECT). Only SOCKS/SOCKS4 with `proxyDNS:true` now shows "protected".
+  - **OB-25:** `package-components.sh` now replaces the `<INSTALL_PREFIX>` placeholder in native messaging manifests with `/usr/lib/openbook/` at assembly time. Shipping a literal placeholder made both native hosts non-functional.
+  - **OB-26:** `DisableFirefoxAccounts` set to `true` in `policies.json` (was `false`, allowing Firefox Sync egress to Mozilla auth servers — invariant 1 violation). Added FxA/Sync lockPrefs in `openbook.cfg` section 14 including blank `tokenServerURI`.
+  - **OB-27:** `byok.ts` and `ollama.ts` now compose `AbortSignal.timeout()` (2 min / 5 min) with the caller's signal; stalled servers no longer hang indefinitely.
+  - **OB-28:** SSE/NDJSON buffer capped at 1 MiB (BYOK) and 4 MiB (Ollama); reader is cancelled on overflow.
+  - **OB-29:** `JSON.parse` on untrusted SSE/NDJSON lines now wrapped in try/catch in both providers; malformed lines are skipped rather than propagating a SyntaxError.
+  - **OB-31:** `handle_verify()` now parses both IP addresses with `std::net::IpAddr` before comparing; raw string comparison produced false Mismatch for semantically equal addresses. Unparseable strings return `invalid-ip` error.
+  - **OB-32:** `background.ts` `persist()` failure now logs `console.warn` (was a silent empty catch); storage failures are now diagnosable.
+- **Rationale:** A zero-disclosure release requires no known security-invariant violations. Each finding was verified against the invariants in `CLAUDE.md` before applying the fix.
