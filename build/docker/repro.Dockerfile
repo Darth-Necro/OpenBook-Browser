@@ -37,7 +37,7 @@ FROM ${BASE_IMAGE}
 # undermine the determinism this image exists to provide). Node is pinned to the
 # same major (22) the release workflow builds the extension XPIs with, so a
 # clean-room rebuild matches the published artifacts.
-ARG RUST_VERSION=1.83.0
+ARG RUST_VERSION=1.89.0
 ARG RUSTUP_VERSION=1.27.1
 ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
 ARG NODE_VERSION=22.11.0
