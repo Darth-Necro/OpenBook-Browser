@@ -118,7 +118,8 @@ impl VaultMeta {
         if v.len() != XNONCE_LEN {
             return Err(VaultError::internal("corrupt vault metadata: nonce length"));
         }
-        Ok(*XNonce::from_slice(&v))
+        XNonce::try_from(v.as_slice())
+            .map_err(|_| VaultError::internal("corrupt vault metadata: nonce length"))
     }
     fn wrapped_mk(&self) -> Result<Vec<u8>> {
         hex::decode(&self.wrapped_mk_hex)
@@ -193,7 +194,7 @@ impl Vault {
     /// slot for many real guesses. The returned file guard releases the lock on
     /// drop (and on process death — flock/LockFileEx semantics).
     pub fn lock_exclusive(&self) -> Result<fs::File> {
-        use fs4::fs_std::FileExt;
+        use fs4::FileExt;
         create_dir_private(&self.dir)?;
         let f = fs::OpenOptions::new()
             .read(true)
@@ -451,9 +452,10 @@ fn aead_encrypt(key: &[u8], nonce: &[u8], pt: &[u8], aad: &[u8]) -> Result<Vec<u
     if nonce.len() != XNONCE_LEN {
         return Err(VaultError::internal("aead nonce wrong length"));
     }
-    let nonce = XNonce::from_slice(nonce);
+    let nonce = XNonce::try_from(nonce)
+        .map_err(|_| VaultError::internal("aead nonce wrong length"))?;
     cipher
-        .encrypt(nonce, Payload { msg: pt, aad })
+        .encrypt(&nonce, Payload { msg: pt, aad })
         .map_err(|_| VaultError::internal("aead encrypt failed"))
 }
 
@@ -465,9 +467,10 @@ fn aead_decrypt(key: &[u8], nonce: &[u8], ct: &[u8], aad: &[u8]) -> Result<Vec<u
     }
     let cipher = XChaCha20Poly1305::new_from_slice(key)
         .map_err(|_| VaultError::internal("aead key wrong length"))?;
-    let nonce = XNonce::from_slice(nonce);
+    let nonce = XNonce::try_from(nonce)
+        .map_err(|_| VaultError::internal("aead nonce wrong length"))?;
     cipher
-        .decrypt(nonce, Payload { msg: ct, aad })
+        .decrypt(&nonce, Payload { msg: ct, aad })
         .map_err(|_| VaultError::internal("aead decrypt failed"))
 }
 
