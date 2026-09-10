@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hmac::{Hmac, Mac};
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
@@ -194,7 +193,6 @@ impl Vault {
     /// slot for many real guesses. The returned file guard releases the lock on
     /// drop (and on process death — flock/LockFileEx semantics).
     pub fn lock_exclusive(&self) -> Result<fs::File> {
-        use fs4::FileExt;
         create_dir_private(&self.dir)?;
         let f = fs::OpenOptions::new()
             .read(true)
@@ -202,7 +200,7 @@ impl Vault {
             .create(true)
             .truncate(false) // a lock file, not a data file: never truncate
             .open(self.dir.join(LOCK_FILE))?;
-        f.lock_exclusive()
+        f.lock()
             .map_err(|e| VaultError::internal(format!("vault lock failed: {e}")))?;
         Ok(f)
     }
@@ -282,7 +280,7 @@ impl Vault {
 
         // 1. Fresh random salt.
         let mut salt = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        getrandom::fill(&mut salt).expect("OS random failed");
 
         // 2. Hardware secret (software fallback generates+persists on first use).
         let hw = provider.hardware_secret()?;
@@ -292,11 +290,11 @@ impl Vault {
 
         // 4. Generate the 256-bit Master Key.
         let mut mk = Zeroizing::new([0u8; KEY_LEN]);
-        rand::rngs::OsRng.fill_bytes(mk.as_mut());
+        getrandom::fill(mk.as_mut()).expect("OS random failed");
 
         // 5. Wrap MK under KEK with a random nonce.
         let mut wrap_nonce = [0u8; XNONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut wrap_nonce);
+        getrandom::fill(&mut wrap_nonce).expect("OS random failed");
         let wrapped = aead_encrypt(kek.as_ref(), &wrap_nonce, mk.as_ref(), WRAP_AAD)?;
 
         // 6. Initialize the (empty) container so unlock has something to decrypt
@@ -376,7 +374,7 @@ impl Vault {
     pub fn write_container(&self, mk: &Zeroizing<[u8; KEY_LEN]>, plaintext: &[u8]) -> Result<()> {
         fs::create_dir_all(&self.dir)?;
         let mut nonce = [0u8; XNONCE_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut nonce);
+        getrandom::fill(&mut nonce).expect("OS random failed");
         let ct = aead_encrypt(mk.as_ref(), &nonce, plaintext, CONTAINER_AAD)?;
         let mut out = Vec::with_capacity(XNONCE_LEN + ct.len());
         out.extend_from_slice(&nonce);

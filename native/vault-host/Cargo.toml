@@ -12,7 +12,7 @@
 name = "openbook-vault-host"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.74"
+rust-version = "1.82"
 license = "MPL-2.0"
 description = "OpenBook Browser cryptographic-lockout native messaging host (data-at-rest protection)."
 repository = "https://github.com/openbook-browser/openbook"
@@ -51,9 +51,6 @@ hkdf = "0.12"
 # hardware-backed mode. Same digest generation as sha2/hkdf; pure Rust, no libs.
 hmac = "0.12"
 sha2 = "0.10"
-# Cross-platform advisory file locking (flock / LockFileEx) to serialize the
-# attempt-counter read-modify-write across concurrently-spawned host processes.
-fs4 = "1.1"
 rand = "0.10"
 getrandom = "0.4"
 zeroize = { version = "1.8", features = ["derive"] }
