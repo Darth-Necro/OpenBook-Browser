@@ -44,7 +44,8 @@ ARG NODE_VERSION=22.11.0
 ARG NODE_SHA256=83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72
 # The Firefox source pin this image is built to reproduce. Keep in lockstep with
 # build/scripts/fetch-verify-upstream.sh and ci/mfsa-track.sh.
-ARG FIREFOX_PIN=145.0.2
+# OB-01: bumped from 145.0.2 → 155.0.1 (2026-09-10).
+ARG FIREFOX_PIN=155.0.1
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
