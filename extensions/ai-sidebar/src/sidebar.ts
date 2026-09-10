@@ -58,18 +58,27 @@ async function onAsk(): Promise<void> {
   setText("status", provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…");
 
   inFlight?.abort();
-  inFlight = new AbortController();
+  // Capture the controller so the finally block can guard against clearing a
+  // NEWER request's controller (race: A aborted by B, then A's finally runs
+  // after B set inFlight — without the guard A's finally wipes B's controller
+  // and makes B un-abortable).
+  const ctrl = new AbortController();
+  inFlight = ctrl;
   const req: CompletionRequest = {
     messages: guardedMessages(question, context),
-    signal: inFlight.signal
+    signal: ctrl.signal
   };
   try {
     await consumeToOutput(provider.complete(req));
     setText("status", "Done.");
   } catch (e) {
-    setText("status", `Request failed: ${e instanceof Error ? e.message : String(e)}`);
+    if ((e as { name?: string }).name === "AbortError") {
+      setText("status", "Request cancelled.");
+    } else {
+      setText("status", `Request failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   } finally {
-    inFlight = null;
+    if (inFlight === ctrl) inFlight = null;
   }
 }
 
@@ -103,6 +112,12 @@ async function init(): Promise<void> {
       void loadSettings().then((s) => {
         settings = s;
         renderEnabledState();
+        // If AI was just disabled, abort any in-flight request immediately so
+        // the user is not surprised by a completion arriving after disabling.
+        if (!getActiveProvider(s)) {
+          inFlight?.abort();
+          inFlight = null;
+        }
       });
     }
   });

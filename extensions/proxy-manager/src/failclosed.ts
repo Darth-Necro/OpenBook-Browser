@@ -109,18 +109,29 @@ export function displayStatus(state: ProxyManagerState): DisplayStatus {
   return state.killSwitch ? "leaky" : "direct";
 }
 
+/** Proxy transport values that are actually meaningful routing choices. */
+const VALID_PROXY_TYPES: ReadonlySet<string> = new Set(["socks", "socks4", "http", "https"]);
+
 /**
  * Re-validate a full proxy config before it is allowed to mutate the
  * fail-closed state. PURE. The background is the authority and must never trust
  * the popup's client-side validation: a message that reaches the relay
  * (defense-in-depth for a future content script / second extension) could carry
- * a malformed config — e.g. an HTTP (downgradable) `checkUrl` or an
- * out-of-range port. A null proxy (proxy disabled) is acceptable. Returns null
- * when the config is acceptable, or a stable reason string when it is not.
+ * a malformed config — e.g. a "direct" type (which would bypass the proxy
+ * entirely while health shows "protected"), a false proxyDNS for SOCKS (leaking
+ * DNS to the OS resolver), an HTTP checkUrl (downgradable), or an out-of-range
+ * port. A null proxy (proxy disabled) is acceptable. Returns null when the
+ * config is acceptable, or a stable reason string when it is not.
  */
 export function rejectProxyConfig(proxy: ProxyConfig | null): string | null {
   if (proxy === null) return null;
+  if (typeof proxy.type !== "string" || !VALID_PROXY_TYPES.has(proxy.type)) {
+    return "invalid-type";
+  }
   if (!isValidEndpoint(proxy.host, proxy.port)) return "invalid-endpoint";
+  if ((proxy.type === "socks" || proxy.type === "socks4") && proxy.proxyDNS !== true) {
+    return "socks-requires-proxydns";
+  }
   if (proxy.checkUrl !== undefined && !isValidCheckUrl(proxy.checkUrl)) {
     return "invalid-check-url";
   }

@@ -32,14 +32,45 @@ SKIP_EXIT = 77
 class CountingHandler(http.server.BaseHTTPRequestHandler):
     hits: list[tuple[str, str]] = []
 
+    def _record(self, method: str) -> None:
+        CountingHandler.hits.append((method, self.path))
+
     def do_GET(self):  # noqa: N802
-        CountingHandler.hits.append(("GET", self.path))
+        self._record("GET")
         self.send_response(204)
         self.end_headers()
 
     def do_POST(self):  # noqa: N802
-        CountingHandler.hits.append(("POST", self.path))
+        self._record("POST")
         self.send_response(204)
+        self.end_headers()
+
+    def do_HEAD(self):  # noqa: N802
+        self._record("HEAD")
+        self.send_response(200)
+        self.end_headers()
+
+    def do_PUT(self):  # noqa: N802
+        self._record("PUT")
+        self.send_response(204)
+        self.end_headers()
+
+    def do_DELETE(self):  # noqa: N802
+        self._record("DELETE")
+        self.send_response(204)
+        self.end_headers()
+
+    def do_OPTIONS(self):  # noqa: N802
+        self._record("OPTIONS")
+        self.send_response(204)
+        self.end_headers()
+
+    def do_CONNECT(self):  # noqa: N802
+        # HTTPS CONNECT tunnel attempts must be counted as egress even though we
+        # cannot actually proxy the TLS: record it and refuse, which surfaces the
+        # hit in the failure output.
+        self._record("CONNECT")
+        self.send_response(407)  # Proxy Authentication Required — connection denied
         self.end_headers()
 
     def log_message(self, *_args, **_kwargs):
@@ -98,8 +129,21 @@ def main() -> int:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        liveness_exit: int | None = None
         try:
-            time.sleep(WINDOW_SECONDS)
+            # Brief liveness window: the browser must survive at least this long
+            # or the test result is meaningless (a crashed browser sends nothing).
+            LIVENESS_SECONDS = 5
+            time.sleep(LIVENESS_SECONDS)
+            liveness_exit = proc.poll()
+            if liveness_exit is not None:
+                print(
+                    f"OPENBOOK_BIN exited after {LIVENESS_SECONDS}s (code {liveness_exit}); "
+                    "test requires a running browser — FAIL.",
+                    file=sys.stderr,
+                )
+                return 3
+            time.sleep(WINDOW_SECONDS - LIVENESS_SECONDS)
         finally:
             proc.terminate()
             try:

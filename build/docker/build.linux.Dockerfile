@@ -43,11 +43,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # --- pinned toolchain versions + installer checksums ------------------------
 # Bump deliberately; these are the contract. RUST_VERSION must satisfy the
-# crates' rust-version (>= 1.74) AND upstream Firefox 145's minimum. Every
+# crates' rust-version (>= 1.89, vault-host uses std::fs::File::lock()) AND
+# upstream Firefox 145's minimum. Every
 # toolchain is fetched by EXACT version and sha256-verified before it runs — no
 # `curl | bash` of an unpinned installer. Node major (22) matches the release
 # workflow that builds the extension XPIs.
-ARG RUST_VERSION=1.83.0
+ARG RUST_VERSION=1.89.0
 ARG RUSTUP_VERSION=1.27.1
 ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
 ARG NODE_VERSION=22.11.0

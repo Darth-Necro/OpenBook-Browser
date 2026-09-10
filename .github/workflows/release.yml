@@ -142,11 +142,12 @@ jobs:
           node-version: "22"
       # Pinned toolchain for RELEASE binaries (supply chain §11). MUST match the
       # reproducible-build images (build/docker/{repro,build.linux}.Dockerfile,
-      # RUST_VERSION=1.83.0) or a clean-room rebuild can never byte-match the
-      # published native hosts. Deps are already pinned by the committed lockfiles.
-      - uses: dtolnay/rust-toolchain@ea97e5fa4a3035db12de05183294bf160e98c2d2 # 1.83.0 branch
+      # RUST_VERSION=1.89.0) or a clean-room rebuild can never byte-match the
+      # published native hosts. vault-host requires MSRV 1.89 (std::fs::File::lock()).
+      # Deps are already pinned by the committed lockfiles.
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
         with:
-          toolchain: 1.83.0
+          toolchain: 1.89.0
       - name: Build all extensions
         run: |
           for ext in vault-ui proxy-manager ai-sidebar; do

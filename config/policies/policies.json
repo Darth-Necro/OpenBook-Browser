@@ -113,8 +113,8 @@
       "StartPage": "homepage"
     },
     "EncryptedMediaExtensions": {
-      "Enabled": true,
-      "Locked": false
+      "Enabled": false,
+      "Locked": true
     },
     "PasswordManagerEnabled": true,
     "OfferToSaveLogins": true,
