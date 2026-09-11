@@ -11,9 +11,13 @@ cryptographically verified upstream Firefox source tarball.
 
 ## What OpenBook is for
 
-- **Zero telemetry.** No unsolicited outbound connections; a first-run egress test is a
-  release-blocking gate (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`; it needs a
-  full browser build and is not yet automated in CI — the offline gates that DO run are static).
+- **Zero telemetry and no tracking.** No usage analytics, crash reporters, advertising signals, or
+  fingerprinting endpoints. Background security services (Safe Browsing list updates, certificate
+  revocation, Remote Settings, resolver confirmation) are retained because they protect users and are
+  not telemetry; they are documented and auditable in `config/autoconfig/openbook.cfg`. A first-run
+  egress test is a release-blocking gate that verifies no prohibited connections occur
+  (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`; requires a full browser build and
+  is not yet automated in CI — the offline static gates that DO run do not substitute for this).
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -27,8 +31,9 @@ cryptographically verified upstream Firefox source tarball.
 These are enforced across all phases and are release blockers if violated. See `CLAUDE.md` and
 `docs/SECURITY.md`.
 
-1. Zero telemetry / no unsolicited egress (patch + policy today; a first-run egress test is a
-   release-blocking checklist gate, pending CI automation).
+1. Zero telemetry / no tracking egress (patch + policy today; background security services such as
+   Safe Browsing and revocation are permitted and documented; a first-run egress test that verifies
+   no prohibited connections occur is a release-blocking checklist gate, pending CI automation).
 2. Proxy/VPN fails **closed** — tunnel loss blocks traffic, never silent direct fallback.
 3. Erasure = cryptographic erasure (invalidate keys); deletion/overwrite is not the guarantee.
 4. Lockout counters hardware-enforced (TPM 2.0 / Secure Enclave) where available; otherwise a strong

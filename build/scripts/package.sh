@@ -176,11 +176,22 @@ MOZCONFIG_FILE="$REPO_ROOT/build/mozconfig/mozconfig.${TARGET}"
 [[ -f "$MOZCONFIG_FILE" ]] || die 3 "mozconfig not found for target: $MOZCONFIG_FILE"
 
 echo "$PROG: running './mach package' (base package, MOZCONFIG=$MOZCONFIG_FILE)"
-# Record a sentinel timestamp immediately before `mach package` so we can
-# verify the archive it produces is genuinely fresh (not a pre-existing stale
-# artifact from a previous run). Without this, `find … | head -n1` on the dist
-# directory would silently accept an old archive, leading a caller to believe
-# the current build was packaged when it was not.
+# Before packaging, remove any pre-existing archives of the target format from
+# dist/ so that a future-dated or timestamp-touched stale artifact cannot
+# satisfy the post-build freshness check. A -newer stamp alone does not prove
+# the selected archive came from this build: a pre-existing future-dated file
+# or one whose mtime was reset with `touch` would pass the stamp test without
+# the current build having produced anything.
+_DIST_PRE="$SOURCE_DIR/$objdir/dist"
+if [[ -d "$_DIST_PRE" ]]; then
+  while IFS= read -r _pre_arc; do
+    echo "$PROG: removing pre-existing archive before packaging: $_pre_arc"
+    rm -f "$_pre_arc"
+  done < <(find "$_DIST_PRE" -maxdepth 1 -type f \
+    \( -name '*.tar.xz' -o -name '*.tar.bz2' -o -name '*.tar.gz' \) 2>/dev/null)
+fi
+# Record a sentinel timestamp immediately before `mach package` as a secondary
+# freshness check (belt-and-suspenders with the pre-removal above).
 _BEFORE_PACKAGE_STAMP="$(mktemp /tmp/openbook-package-stamp.XXXXXX)"
 (
   cd "$SOURCE_DIR"
