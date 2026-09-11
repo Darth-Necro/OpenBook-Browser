@@ -12,11 +12,6 @@ import {
   type ChatMessage
 } from "./provider.js";
 
-/** Subset of an OpenAI-compatible streaming chunk. */
-interface OpenAiStreamChunk {
-  choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
-}
-
 export class BringYourOwnKeyProvider implements Provider {
   readonly id = "byok";
   readonly label = "Bring your own API key (OpenAI-compatible)";
@@ -71,8 +66,12 @@ export class BringYourOwnKeyProvider implements Provider {
     // Cap the in-memory buffer: a server that sends one enormous line with no
     // newline would otherwise grow the buffer without bound and OOM the tab.
     const MAX_BUFFER_BYTES = 1_048_576; // 1 MiB
-    // Always release the reader: on normal stream end, on [DONE], on buffer
-    // overflow, and on abort — so the response body is not held open.
+    // Cap total response output to defend against runaway generation.
+    const MAX_TOTAL_OUTPUT = 4_194_304; // 4 MiB across all yielded chunks
+    let totalYielded = 0;
+    // Always cancel and release the reader in all exit paths (normal end, [DONE],
+    // buffer overflow, abort) so the response body is not held open indefinitely.
+    // cancel() and releaseLock() are distinct operations per the Streams spec.
     try {
       for (;;) {
         const { value, done } = await reader.read();
@@ -113,15 +112,27 @@ export class BringYourOwnKeyProvider implements Provider {
           }
           const choices = chunk["choices"];
           if (!Array.isArray(choices) || choices.length === 0) continue;
-          const first = choices[0] as Record<string, unknown>;
-          const delta = first["delta"];
+          // choices[0] may itself be null (e.g. {"choices":[null]}) — validate
+          // before accessing its properties or a TypeError escapes the generator.
+          const first = choices[0];
+          if (first === null || typeof first !== "object") continue;
+          const delta = (first as Record<string, unknown>)["delta"];
           if (delta === null || typeof delta !== "object") continue;
           const piece = (delta as Record<string, unknown>)["content"];
-          if (typeof piece === "string" && piece) yield piece;
+          if (typeof piece === "string" && piece) {
+            totalYielded += piece.length;
+            if (totalYielded > MAX_TOTAL_OUTPUT) {
+              throw new Error("Total response exceeded 4 MiB — aborting");
+            }
+            yield piece;
+          }
         }
       }
     } finally {
+      // cancel() signals the server; releaseLock() releases the reader's hold
+      // on the stream. Both are needed: cancel() alone does not always release.
       reader.cancel().catch(() => undefined);
+      try { reader.releaseLock(); } catch { /* already released */ }
     }
   }
 }

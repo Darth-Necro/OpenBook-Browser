@@ -204,35 +204,50 @@ case "$FORMAT" in
   tar.xz)
     require_tool tar "Install GNU tar (coreutils/tar package)."
     require_tool xz "Install xz-utils for .tar.xz compression."
+    require_tool sha256sum "Install coreutils (provides sha256sum) for manifest generation."
     echo "$PROG: 'mach package' already emits the .tar.xz base artifact for this target."
     # §11 (RELEASE BLOCKER): the privileged files that SHIP must be root-owned
     # and not user-writable. Verify what actually ships — the produced archive's
     # recorded ownership (uid/gid 0), not the live ownership of the build tree,
     # which on a non-root build host is the build user regardless of how the
-    # release is assembled. Previously this branch verified the build tree and,
-    # because that is never root-owned on an unprivileged build, fell through to
-    # an env-var override that exited 0 — so the gate was defeated by default.
+    # release is assembled.
     #
-    # Prefer the archive check; fall back to the staged-tree check only if the
-    # archive can't be located. In RELEASE mode a failure is FATAL with no
-    # bypass. `--dev` downgrades it to a loud warning and marks the artifact
-    # dev-only.
     # Find archives that are strictly newer than the stamp file we created just
     # before running `mach package`. A pre-existing stale archive (from a prior
     # run) will be older than the stamp and is rejected. This prevents silently
     # re-publishing an old artifact when the current build failed to produce one.
-    OB_ARCHIVE="$(find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f -newer "$_BEFORE_PACKAGE_STAMP" \
-      \( -name '*.tar.xz' -o -name '*.tar.bz2' -o -name '*.tar.gz' \) 2>/dev/null | LC_ALL=C sort | head -n1 || true)"
+    #
+    # Only match the exact compression format requested: accepting .tar.gz when
+    # --format tar.xz was specified would mean the caller receives a different
+    # artifact than requested without warning — a silent format substitution.
+    mapfile -t _FRESH_ARCHIVES < <(
+      find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f -newer "$_BEFORE_PACKAGE_STAMP" \
+        -name "*.tar.xz" 2>/dev/null | LC_ALL=C sort
+    )
     rm -f "$_BEFORE_PACKAGE_STAMP"
-    # Require the archive to exist and be fresh: a staged directory is not a
-    # package. If mach package exits 0 but produced no fresh archive, something
-    # went wrong (wrong objdir, wrong mozconfig, clean build missing, or the dist
-    # already had a stale archive from a prior run). Do NOT fall back to a
-    # staged-tree check — that is exactly how a downstream caller would believe a
-    # package was produced when none was.
-    if [[ -z "$OB_ARCHIVE" ]]; then
-      die 6 "'mach package' exited 0 but produced no fresh .tar.xz/.tar.bz2/.tar.gz archive under $SOURCE_DIR/$objdir/dist — packaging failed or a stale archive exists from a prior run. Verify the build completed and objdir matches the mozconfig."
+    # Require exactly one fresh archive.
+    if [[ "${#_FRESH_ARCHIVES[@]}" -eq 0 ]]; then
+      die 6 "'mach package' exited 0 but produced no fresh .tar.xz under $SOURCE_DIR/$objdir/dist — packaging failed or the build is incomplete. (Only .tar.xz is accepted for --format tar.xz; a .tar.gz or .tar.bz2 would indicate a mozconfig mismatch.)"
     fi
+    if [[ "${#_FRESH_ARCHIVES[@]}" -gt 1 ]]; then
+      die 6 "'mach package' produced ${#_FRESH_ARCHIVES[@]} fresh .tar.xz archives — expected exactly one. Ambiguous output; aborting to avoid publishing the wrong artifact: ${_FRESH_ARCHIVES[*]}"
+    fi
+    OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
+    OB_ARCHIVE_NAME="$(basename "$OB_ARCHIVE")"
+
+    # Validate archive name encodes the expected target platform. mach package
+    # names artifacts using the Firefox convention (linux-x86_64, win64, mac).
+    # Reject archives whose names suggest a different platform from --target, so
+    # a cross-built artifact cannot silently satisfy this check.
+    case "$TARGET" in
+      linux-x64)     _EXPECTED_ARCH="linux-x86_64" ;;
+      win-x64)        _EXPECTED_ARCH="win64" ;;
+      macos-universal) _EXPECTED_ARCH="mac" ;;
+    esac
+    if [[ "$OB_ARCHIVE_NAME" != *"$_EXPECTED_ARCH"* ]]; then
+      die 6 "produced archive name '$OB_ARCHIVE_NAME' does not contain expected platform marker '$_EXPECTED_ARCH' for --target $TARGET — possible mozconfig/target mismatch"
+    fi
+
     echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
     if "$VERIFY_PERMS" --archive "$OB_ARCHIVE"; then
       echo "$PROG: §11 permissions verified"
@@ -242,6 +257,23 @@ case "$FORMAT" in
     else
       die 6 "§11 permissions check failed — privileged files must be root-owned and not user-writable in the shipped package. This is a release blocker; for an explicit dev-only build pass --dev."
     fi
+
+    # Write a release manifest binding archive name, format, target, and hash so
+    # downstream release automation can verify it received the exact artifact that
+    # was produced here. Without a manifest, a renamed or substituted archive is
+    # indistinguishable from the genuine output.
+    OB_SHA256="$(sha256sum "$OB_ARCHIVE" | awk '{print $1}')"
+    OB_MANIFEST="${OB_ARCHIVE%.tar.xz}.manifest.json"
+    cat >"$OB_MANIFEST" <<MANIFEST_JSON
+{
+  "format": "tar.xz",
+  "target": "$TARGET",
+  "archive": "$OB_ARCHIVE_NAME",
+  "sha256": "$OB_SHA256",
+  "dev_only": $([ "$RELEASE_MODE" -eq 0 ] && echo "true" || echo "false")
+}
+MANIFEST_JSON
+    echo "$PROG: manifest written: $OB_MANIFEST (sha256=$OB_SHA256)"
     ;;
 
   deb)

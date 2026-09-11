@@ -14,12 +14,6 @@ import {
 export const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434";
 export const DEFAULT_OLLAMA_MODEL = "llama3.1";
 
-/** Shape of the Ollama /api/chat streaming JSON lines (subset). */
-interface OllamaChatChunk {
-  message?: { role: string; content: string };
-  done?: boolean;
-}
-
 export class LocalOllamaProvider implements Provider {
   readonly id = "ollama";
   readonly label = "Local model (Ollama)";
@@ -66,8 +60,12 @@ export class LocalOllamaProvider implements Provider {
     // Cap in-memory buffer: a daemon that sends one enormous line with no
     // newline would otherwise grow the buffer without bound.
     const MAX_BUFFER_BYTES = 4_194_304; // 4 MiB (larger for local models)
-    // Always release the reader in all exit paths (normal end, done:true, buffer
-    // overflow, abort) so the response body is not held open indefinitely.
+    // Cap total response output to defend against runaway generation.
+    const MAX_TOTAL_OUTPUT = 16_777_216; // 16 MiB across all yielded chunks
+    let totalYielded = 0;
+    // Always cancel and release the reader in all exit paths (normal end, done:true,
+    // buffer overflow, abort) so the response body is not held open indefinitely.
+    // cancel() and releaseLock() are distinct operations per the Streams spec.
     try {
       for (;;) {
         const { value, done } = await reader.read();
@@ -99,17 +97,30 @@ export class LocalOllamaProvider implements Provider {
           const msg = chunk["message"];
           if (msg !== null && typeof msg === "object") {
             const piece = (msg as Record<string, unknown>)["content"];
-            if (typeof piece === "string" && piece) yield piece;
+            if (typeof piece === "string" && piece) {
+              totalYielded += piece.length;
+              if (totalYielded > MAX_TOTAL_OUTPUT) {
+                throw new Error("Total response exceeded 16 MiB — aborting");
+              }
+              yield piece;
+            }
           }
           if (chunk["done"] === true) return;
         }
       }
+      // Process any remaining buffered bytes through the same parser as normal
+      // lines so a trailing error frame ({"error":"tail failure"}) is not silently
+      // swallowed — consistent error handling regardless of stream framing.
       const rest = buffer.trim();
       if (rest) {
         let parsed: unknown;
         try { parsed = JSON.parse(rest); } catch { parsed = null; }
         if (parsed !== null && typeof parsed === "object") {
           const chunk = parsed as Record<string, unknown>;
+          // Surface trailing error frames via the same path as normal frames.
+          if (typeof chunk["error"] === "string") {
+            throw new Error(`Ollama error: ${chunk["error"]}`);
+          }
           const msg = chunk["message"];
           if (msg !== null && typeof msg === "object") {
             const piece = (msg as Record<string, unknown>)["content"];
@@ -118,7 +129,10 @@ export class LocalOllamaProvider implements Provider {
         }
       }
     } finally {
+      // cancel() signals the daemon; releaseLock() releases the reader's hold
+      // on the stream. Both are needed: cancel() alone does not always release.
       reader.cancel().catch(() => undefined);
+      try { reader.releaseLock(); } catch { /* already released */ }
     }
   }
 }

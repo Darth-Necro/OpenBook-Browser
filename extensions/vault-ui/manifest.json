@@ -3,7 +3,7 @@
   "name": "OpenBook Vault",
   "short_name": "Vault",
   "version": "0.1.0",
-  "description": "Cryptographic lockout for the OpenBook profile: setup, lock screen, and erasure controls backed by the org.openbook.vault_host native host.",
+  "description": "Vault key management for OpenBook: setup, lock screen, and erasure controls backed by the org.openbook.vault_host native host. Preview — Firefox profile encryption not yet implemented.",
   "browser_specific_settings": {
     "gecko": {
       "id": "vault-ui@openbook.browser",

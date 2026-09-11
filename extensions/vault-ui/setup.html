@@ -11,12 +11,16 @@
     <main>
       <h1>Set up the OpenBook Vault</h1>
       <p>
-        The vault protects access to your profile with a passphrase and a
-        hardware-backed (TPM 2.0 / Secure Enclave) or Argon2id-protected
-        encryption key. After too many failed attempts the vault's
-        <strong>encryption key is cryptographically erased</strong> and the
-        vault can no longer be unlocked. Any data protected exclusively by this
-        vault key becomes inaccessible.
+        The vault manages an encryption key protected by your passphrase, with
+        optional hardware backing (TPM 2.0 / Secure Enclave where available) or
+        Argon2id software derivation. After too many failed unlock attempts the
+        vault's <strong>encryption key is cryptographically destroyed</strong>
+        and the vault can no longer be unlocked.
+      </p>
+      <p class="banner banner-warn">
+        <strong>Preview limitation:</strong> full Firefox profile encryption
+        (history, cookies, sessions) is not yet implemented. This vault
+        controls access to the vault's own key material only.
       </p>
 
       <dl class="status-grid" aria-label="Hardware backing">

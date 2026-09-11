@@ -22,7 +22,8 @@ export interface RequestDecision {
     | "allow-direct" // proxy off, kill-switch off: ordinary direct browsing
     | "allow-proxied" // proxy on + healthy: routed through proxy
     | "block-killswitch-no-proxy" // kill-switch on but no usable proxy
-    | "block-health-failing"; // proxy enabled but health check failing
+    | "block-health-failing" // proxy enabled but health check failing
+    | "block-webrtc-uncontrolled"; // proxy healthy but WebRTC leak control unverified
 }
 
 /**
@@ -46,9 +47,15 @@ export function decideRequest(state: ProxyManagerState): RequestDecision {
     return { cancel: false, reason: "allow-direct" };
   }
 
-  // Proxy engaged and demonstrably healthy: allow (the onRequest handler routes
-  // it through the proxy; DNS goes remote via proxyDNS).
+  // Proxy engaged and demonstrably healthy: allow only if WebRTC leak control
+  // was also confirmed applied. If WebRTC control failed, traffic must still be
+  // blocked — a peer connection could expose the real IP via ICE even while
+  // HTTP traffic is proxied, so we cannot claim fail-closed with unverified
+  // WebRTC enforcement. The user must investigate and re-enable/repair.
   if (hasProxy && state.health === "healthy") {
+    if (state.webRtcControlFailed) {
+      return { cancel: true, reason: "block-webrtc-uncontrolled" };
+    }
     return { cancel: false, reason: "allow-proxied" };
   }
 
@@ -107,11 +114,10 @@ export function displayStatus(state: ProxyManagerState): DisplayStatus {
   if (decision.cancel) return "blocked";
   const hasProxy = state.proxyEnabled && state.proxy !== null;
   if (hasProxy && state.health === "healthy") {
-    // If WebRTC leak control was not successfully applied, we cannot claim full
-    // protection: a peer connection could expose the real IP via ICE even while
-    // traffic is routed through the proxy. Downgrade from protected to "leaky"
-    // so the user knows something requires attention.
-    if (state.webRtcControlFailed) return "leaky";
+    // Note: webRtcControlFailed is handled in decideRequest() — if WebRTC
+    // control failed, decideRequest() already returned cancel=true, so we
+    // never reach this branch for that state. displayStatus() only reaches
+    // here when decideRequest() returned cancel=false AND the proxy is healthy.
     // SOCKS and SOCKS4 support proxyDNS:true, routing DNS through the tunnel.
     // HTTP and HTTPS CONNECT proxies do NOT carry DNS — the OS resolver is always
     // used first, and proxyDNS:true is silently ignored for these types. Showing
