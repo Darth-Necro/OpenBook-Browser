@@ -90,18 +90,28 @@ let inFlight: AbortController | null = null;
 let actionPending = false;
 
 async function consumeToOutput(
+  ctrl: AbortController,
   out: AsyncIterable<string> | Promise<string>
 ): Promise<void> {
   const outputEl = byId("output");
   if (!outputEl) return;
+  // Guard before clearing: if this controller was already superseded, do not
+  // clobber the newer request's output.
+  if (inFlight !== ctrl) return;
   outputEl.textContent = "";
   if (typeof (out as AsyncIterable<string>)[Symbol.asyncIterator] === "function") {
     for await (const piece of out as AsyncIterable<string>) {
+      // Check ownership on every chunk: a late chunk delivered after abort must
+      // not append to whatever the newer request has already written.
+      if (inFlight !== ctrl) return;
       // textContent append => model output is never parsed as HTML/executed.
       outputEl.textContent += piece;
     }
   } else {
-    outputEl.textContent = await (out as Promise<string>);
+    const result = await (out as Promise<string>);
+    if (inFlight === ctrl) {
+      outputEl.textContent = result;
+    }
   }
 }
 
@@ -133,7 +143,7 @@ async function onAsk(): Promise<void> {
     signal: ctrl.signal
   };
   try {
-    await consumeToOutput(provider.complete(req));
+    await consumeToOutput(ctrl, provider.complete(req));
     // Guard: only update UI if we are still the current request. A newer onAsk()
     // call aborts us and sets inFlight to its own controller; our completion
     // arriving after that must not overwrite the newer request's output.
@@ -212,6 +222,12 @@ async function init(): Promise<void> {
         if (!getActiveProvider(s)) {
           inFlight?.abort();
           inFlight = null;
+          // Cancel any confirmation dialog that is still visible: a stale
+          // approval after the feature is disabled must not execute the pending
+          // action. Trigger the deny button so the overlay cleanup path runs.
+          if (actionPending) {
+            byId("action-deny")?.click();
+          }
         }
       });
     }
