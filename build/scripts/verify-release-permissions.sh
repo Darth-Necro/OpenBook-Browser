@@ -96,10 +96,15 @@ if [[ -n "$ARCHIVE" ]]; then
       edog="$(awk '{print $2}' <<<"$dirline")"
       do_name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$dirline")"
       do_uid="${edog%%/*}"
-      [[ "$dp" == d* ]] || continue
       # Must be a proper prefix (ancestor), not the entry itself.
       [[ "$ename" == "$do_name"/* || "$ename" == "$do_name" ]] || continue
       [[ "$ename" == "$do_name" ]] && continue
+      # A symlink recorded as an ancestor path allows bypass by replacing the
+      # target: reject any ancestor that is a symlink entry.
+      if [[ "$dp" == l* ]]; then
+        echo "$PROG: ancestor path is a symlink in archive for $ename: $do_name" >&2; arc=5; continue
+      fi
+      [[ "$dp" == d* ]] || continue
       if [[ "$do_uid" != "0" ]]; then
         echo "$PROG: ancestor dir NOT root-owned (uid=$do_uid) for $ename: $do_name" >&2; arc=5
       fi
@@ -115,6 +120,12 @@ if [[ -n "$ARCHIVE" ]]; then
   saw_cfg=0
   saw_autoconfig=0
   saw_policies=0
+  # Track the first path component (archive root) of each required file.
+  # All three must share the same root: files under different top-level
+  # directories cannot all be the hardening files for one installation.
+  _req_root_cfg="UNSET"
+  _req_root_autoconfig="UNSET"
+  _req_root_policies="UNSET"
 
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
@@ -159,6 +170,7 @@ if [[ -n "$ARCHIVE" ]]; then
       fi
       seen_required["$name"]=1
       saw_cfg=1
+      [[ "$name" == */* ]] && _req_root_cfg="${name%%/*}" || _req_root_cfg=""
       arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
 
@@ -169,6 +181,7 @@ if [[ -n "$ARCHIVE" ]]; then
       fi
       seen_required["$name"]=1
       saw_autoconfig=1
+      [[ "$name" == */* ]] && _req_root_autoconfig="${name%%/*}" || _req_root_autoconfig=""
       arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
 
@@ -179,6 +192,7 @@ if [[ -n "$ARCHIVE" ]]; then
       fi
       seen_required["$name"]=1
       saw_policies=1
+      [[ "$name" == */* ]] && _req_root_policies="${name%%/*}" || _req_root_policies=""
       arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
 
@@ -187,6 +201,20 @@ if [[ -n "$ARCHIVE" ]]; then
       arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
   done <<<"$listing"
+
+  # Single-root check: all three required files must share the same top-level
+  # archive directory. Files from different roots cannot belong to the same
+  # installation — a crafted archive can pass per-file checks while placing
+  # each required file in an independent, adversarially controlled directory.
+  if [[ "$saw_cfg" -eq 1 && "$saw_autoconfig" -eq 1 && "$saw_policies" -eq 1 ]]; then
+    if [[ "$_req_root_cfg" != "$_req_root_autoconfig" || "$_req_root_autoconfig" != "$_req_root_policies" ]]; then
+      echo "$PROG: required files span multiple archive roots — single install tree required" >&2
+      echo "$PROG:   openbook.cfg root='$_req_root_cfg'" >&2
+      echo "$PROG:   autoconfig.js root='$_req_root_autoconfig'" >&2
+      echo "$PROG:   policies.json root='$_req_root_policies'" >&2
+      arc=5
+    fi
+  fi
 
   if [[ "$saw_cfg" -eq 0 ]]; then
     echo "$PROG: openbook.cfg not present in archive — refusing to pass an unhardened package: $ARCHIVE" >&2
