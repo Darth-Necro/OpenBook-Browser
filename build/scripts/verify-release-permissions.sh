@@ -60,16 +60,62 @@ if [[ -n "$ARCHIVE" ]]; then
   listing="$(tar --numeric-owner -tvf "$ARCHIVE" 2>/dev/null)" \
     || { echo "$PROG: cannot read archive: $ARCHIVE" >&2; exit 3; }
   arc=0
-  # Privileged files that must be root-owned and not group/other-writable,
-  # matched by EXACT path suffix (not basename) to reject misplaced copies.
-  # Basename-only matching (e.g. grep for "openbook.cfg") would accept a file
-  # at arbitrary/path/openbook.cfg that is not the AutoConfig entry point.
-  #
-  # Required files: tracked by exact suffix so a file under the wrong directory
-  # counts as absent (the saw_* flags stay 0 → fail at the presence check below).
+
+  # --- Helper: check one privileged file entry from the listing.
+  # Args: perms ownergroup name
+  # Returns 0 and updates arc (via global) on violation; also checks ancestor dirs.
+  arc_check_privileged_file() {
+    local ep="$1" eog="$2" ename="$3"
+    local euid="${eog%%/*}" egid="${eog##*/}"
+    # Traversal: path components containing ".." can escape the install root.
+    if [[ "$ename" =~ (^|/)\.\.(/|$) ]]; then
+      echo "$PROG: path traversal (..) in archive entry: $ename" >&2; arc=5; return
+    fi
+    # Type: privileged files must be regular files, not FIFOs, symlinks, devices.
+    # tar perms start with: - regular, d directory, l symlink, p FIFO, c/b device.
+    local ftype="${ep:0:1}"
+    if [[ "$ftype" != "-" ]]; then
+      echo "$PROG: privileged entry is not a regular file (type='$ftype') in archive: $ename" >&2; arc=5; return
+    fi
+    # Ownership: must be root.
+    if [[ "$euid" != "0" || "$egid" != "0" ]]; then
+      echo "$PROG: NOT root-owned (owner=$eog) in archive: $ename" >&2; arc=5
+    fi
+    # Mode: group-write (char 6) or other-write (char 9) is forbidden.
+    local gw="${ep:5:1}" ow="${ep:8:1}"
+    if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+      echo "$PROG: group/other-writable ($ep) in archive: $ename" >&2; arc=5
+    fi
+    # Ancestor directories recorded in the archive must also be root-owned and
+    # not group/other-writable. A world/user-writable parent directory allows
+    # replacing this file by rename even if the file itself is locked down.
+    while IFS= read -r dirline; do
+      [[ -z "$dirline" ]] && continue
+      local dp edog do_name do_uid
+      dp="$(awk '{print $1}' <<<"$dirline")"
+      edog="$(awk '{print $2}' <<<"$dirline")"
+      do_name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$dirline")"
+      do_uid="${edog%%/*}"
+      [[ "$dp" == d* ]] || continue
+      # Must be a proper prefix (ancestor), not the entry itself.
+      [[ "$ename" == "$do_name"/* || "$ename" == "$do_name" ]] || continue
+      [[ "$ename" == "$do_name" ]] && continue
+      if [[ "$do_uid" != "0" ]]; then
+        echo "$PROG: ancestor dir NOT root-owned (uid=$do_uid) for $ename: $do_name" >&2; arc=5
+      fi
+      local dw="${dp:5:1}" dow="${dp:8:1}"
+      if [[ "$dw" == "w" || "$dow" == "w" ]]; then
+        echo "$PROG: ancestor dir group/other-writable ($dp) for $ename: $do_name" >&2; arc=5
+      fi
+    done <<<"$listing"
+  }
+
+  # Track seen required-file names to detect duplicates/symlink substitutions.
+  declare -A seen_required
   saw_cfg=0
   saw_autoconfig=0
   saw_policies=0
+
   while IFS= read -r line; do
     [[ -z "$line" ]] && continue
     perms="$(awk '{print $1}' <<<"$line")"
@@ -77,86 +123,71 @@ if [[ -n "$ARCHIVE" ]]; then
     name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$line")"
     uid="${ownergroup%%/*}"; gid="${ownergroup##*/}"
 
-    # Check ALL defaults/pref/*.js files for writability — not just the known
-    # privileged ones — because any writable JS in that directory can override
-    # the AutoConfig loader and subvert the hardening layer.
+    # Global: reject any entry with ../ traversal sequences.
+    if [[ "$name" =~ (^|/)\.\.(/|$) ]]; then
+      echo "$PROG: path traversal (..) in archive: $name" >&2; arc=5; continue
+    fi
+
+    # All defaults/pref/*.js — writability and ownership check.
+    # Any writable JS here overrides the AutoConfig loader and subverts hardening.
     if [[ "$name" =~ defaults/pref/[^/]+\.js$ ]]; then
       gw="${perms:5:1}"; ow="${perms:8:1}"
       if [[ "$gw" == "w" || "$ow" == "w" ]]; then
         echo "$PROG: group/other-writable defaults/pref JS ($perms) in archive: $name" >&2; arc=5
       fi
-      # Any defaults/pref/*.js that is NOT root-owned is a hardening violation:
-      # a user-owned pref JS (even if not group/other-writable) can be replaced
-      # by the build user on the packaging host, undermining the AutoConfig layer.
       if [[ "$uid" != "0" || "$gid" != "0" ]]; then
         echo "$PROG: defaults/pref JS NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
       fi
+      # Also check the defaults/pref directory entry itself if it appears.
     fi
 
-    # Required hardening files: match by exact path suffix to reject misplaced
-    # copies. A copy of openbook.cfg under an arbitrary path would not be loaded
-    # by Firefox's AutoConfig mechanism, so it must not satisfy the presence check.
+    # Check defaults/pref directory for write permissions.
+    if [[ "$name" =~ defaults/pref/?$ && "${perms:0:1}" == "d" ]]; then
+      gw="${perms:5:1}"; ow="${perms:8:1}"
+      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
+        echo "$PROG: defaults/pref directory is group/other-writable ($perms) in archive: $name" >&2; arc=5
+      fi
+      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
+        echo "$PROG: defaults/pref directory NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
+      fi
+    fi
+
+    # Required file: openbook.cfg — exact suffix match (not basename-only).
     if [[ "$name" =~ /openbook\.cfg$ || "$name" == "openbook.cfg" ]]; then
+      if [[ -n "${seen_required[$name]+x}" ]]; then
+        echo "$PROG: duplicate entry for $name in archive" >&2; arc=5
+      fi
+      seen_required["$name"]=1
       saw_cfg=1
-      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
-        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
-      fi
-      gw="${perms:5:1}"; ow="${perms:8:1}"
-      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
-        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
-      fi
-      # Ancestor directories (recorded in the archive) must also be root-owned
-      # and not group/other-writable so the file cannot be replaced by rename.
-      # We check recorded ancestors: any intermediate directory entry in the
-      # archive that is a prefix of this file's path.
-      while IFS= read -r dirline; do
-        [[ -z "$dirline" ]] && continue
-        dp="$(awk '{print $1}' <<<"$dirline")"; do_uid="$(awk '{print $2}' <<<"$dirline" | cut -d/ -f1)"
-        do_name="$(awk '{ $1=""; $2=""; $3=""; $4=""; $5=""; sub(/^ +/,""); print }' <<<"$dirline")"
-        # Only look at directory entries that are a proper path prefix of $name
-        [[ "$dp" == d* ]] || continue
-        [[ "$name" == "$do_name"* ]] || continue
-        [[ "$name" == "$do_name" ]] && continue  # skip self
-        if [[ "$do_uid" != "0" ]]; then
-          echo "$PROG: ancestor dir NOT root-owned (uid=$do_uid) for $name: $do_name" >&2; arc=5
-        fi
-        dw="${dp:5:1}"; dow="${dp:8:1}"
-        if [[ "$dw" == "w" || "$dow" == "w" ]]; then
-          echo "$PROG: ancestor dir group/other-writable ($dp) for $name: $do_name" >&2; arc=5
-        fi
-      done <<<"$listing"
+      arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
+
+    # Required file: defaults/pref/autoconfig.js — exact suffix.
     if [[ "$name" =~ defaults/pref/autoconfig\.js$ ]]; then
+      if [[ -n "${seen_required[$name]+x}" ]]; then
+        echo "$PROG: duplicate entry for $name in archive" >&2; arc=5
+      fi
+      seen_required["$name"]=1
       saw_autoconfig=1
-      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
-        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
-      fi
-      gw="${perms:5:1}"; ow="${perms:8:1}"
-      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
-        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
-      fi
+      arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
+
+    # Required file: distribution/policies.json — exact suffix.
     if [[ "$name" =~ distribution/policies\.json$ ]]; then
+      if [[ -n "${seen_required[$name]+x}" ]]; then
+        echo "$PROG: duplicate entry for $name in archive" >&2; arc=5
+      fi
+      seen_required["$name"]=1
       saw_policies=1
-      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
-        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
-      fi
-      gw="${perms:5:1}"; ow="${perms:8:1}"
-      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
-        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
-      fi
+      arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
+
     # Optional privileged files: native messaging host manifests + binaries.
     if [[ "$name" =~ org\.openbook\.[a-z_]+\.json$ || "$name" =~ (openbook-vault-host|openbook-vpn-helper)$ ]]; then
-      if [[ "$uid" != "0" || "$gid" != "0" ]]; then
-        echo "$PROG: NOT root-owned (owner=$ownergroup) in archive: $name" >&2; arc=5
-      fi
-      gw="${perms:5:1}"; ow="${perms:8:1}"
-      if [[ "$gw" == "w" || "$ow" == "w" ]]; then
-        echo "$PROG: group/other-writable ($perms) in archive: $name" >&2; arc=5
-      fi
+      arc_check_privileged_file "$perms" "$ownergroup" "$name"
     fi
   done <<<"$listing"
+
   if [[ "$saw_cfg" -eq 0 ]]; then
     echo "$PROG: openbook.cfg not present in archive — refusing to pass an unhardened package: $ARCHIVE" >&2
     arc=3

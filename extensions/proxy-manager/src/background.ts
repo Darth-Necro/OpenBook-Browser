@@ -78,6 +78,12 @@ async function loadState(): Promise<void> {
       if (loaded.proxy !== null && rejectProxyConfig(loaded.proxy) !== null) {
         loaded.proxy = null;
         loaded.proxyEnabled = false;
+        // A user who had proxyEnabled=true with killSwitch=false expected a
+        // proxy to be active. Silently nulling the proxy would authorize direct
+        // browsing without a new user decision — that is NOT what the saved
+        // kill-switch state represented. Force it closed: the user must
+        // explicitly choose direct mode after the config error is visible.
+        loaded.killSwitch = true;
       }
       state = loaded;
     }

@@ -110,28 +110,45 @@ export const DISABLE_IPV6_PREF = "network.dns.disableIPv6";
 export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> {
   let ok = true;
 
-  try {
-    await browser.privacy.network.peerConnectionEnabled.set({
-      value: policy.peerConnectionEnabled
-    });
-  } catch (e) {
-    // Acceptable only when the setting is policy-locked (the policy is the
-    // stronger control). Verify: read back the effective level.
+  // Shared readback: verify the effective value matches what we need.
+  // Called both on exception AND on false-return: Mozilla documents that
+  // BrowserSetting.set() may resolve false when the extension did not change
+  // the setting (e.g. the value was already correct, or a policy/extension
+  // holds precedence). Without this readback, a false return with an unsafe
+  // effective value would still show "Protected".
+  const verifyPeerConnectionReadback = async (): Promise<void> => {
     try {
       const detail = await browser.privacy.network.peerConnectionEnabled.get({});
-      if (detail.levelOfControl === "not_controllable" || detail.levelOfControl === "controlled_by_other_extensions") {
+      if (
+        detail.levelOfControl === "not_controllable" ||
+        detail.levelOfControl === "controlled_by_other_extensions"
+      ) {
         // Another extension or policy controls this — only safe if the effective
         // value matches what we need.
         if (detail.value !== policy.peerConnectionEnabled) {
           ok = false;
         }
-      } else {
-        // Rejected for an unknown reason — cannot confirm the setting is safe.
+      } else if (detail.value !== policy.peerConnectionEnabled) {
+        // Applied but the effective value still disagrees — unknown reason.
         ok = false;
       }
     } catch {
       ok = false;
     }
+  };
+
+  try {
+    const changed = await browser.privacy.network.peerConnectionEnabled.set({
+      value: policy.peerConnectionEnabled
+    });
+    // set() may resolve false when it did not change the setting (setting was
+    // already the requested value, policy holds precedence, or competing
+    // extension controls it). Verify the effective state is safe either way.
+    if (!changed) {
+      await verifyPeerConnectionReadback();
+    }
+  } catch {
+    await verifyPeerConnectionReadback();
   }
 
   try {
