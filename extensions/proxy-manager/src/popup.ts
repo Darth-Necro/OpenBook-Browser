@@ -26,14 +26,12 @@ function render(state: ProxyManagerState): void {
     protected: "Protected (SOCKS — DNS proxied)",
     "proxied-dns-local":
       "Partial protection — HTTP/HTTPS proxy (traffic proxied, DNS leaks to local resolver)",
-    blocked:
-      state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
+    blocked: state.webRtcControlFailed
+      ? "Blocked — WebRTC peer connection control could not be confirmed; traffic blocked until resolved"
+      : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
         ? "Blocked (fail-closed) — set a health-check URL so the proxy can be proven healthy"
         : "Blocked (fail-closed)",
-    leaky:
-      state.webRtcControlFailed && state.proxyEnabled && state.proxy !== null && state.health === "healthy"
-        ? "Proxy active — WebRTC peer connections NOT controlled (real IP may leak via ICE)"
-        : "No proxy — blocked by kill-switch",
+    leaky: "No proxy — blocked by kill-switch",
     direct: "Direct (no proxy)"
   };
   setText("status-text", statusText[status]);
