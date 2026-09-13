@@ -34,18 +34,36 @@ def check(cond: bool, msg: str) -> None:
         print(f"  FAIL: {msg}", file=sys.stderr)
 
 
-def make_fake_source(d: str) -> str:
+ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x02\x00" + b"\x3e\x00" + b"\x00" * 40
+APP_INI = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\nBuildID=20260904\n"
+INCLUDED_XPIS = ["proxy-manager@openbook.browser", "ai-sidebar@openbook.browser"]
+
+
+def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
+                     include_exts=True, extra_files=None) -> str:
+    """Stage a fake built dist. Defaults to a VALID payload (real ELF x86-64
+    openbook, Gecko runtime, correct application.ini, included extension XPIs).
+    Knobs let negative tests corrupt exactly one property."""
     src = os.path.join(d, "src")
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     os.makedirs(os.path.join(distbin, "defaults", "pref"))
-    os.makedirs(os.path.join(distbin, "distribution"))
+    os.makedirs(os.path.join(distbin, "distribution", "extensions"))
     Path(distbin, "openbook.cfg").write_text("// cfg\n")
     Path(distbin, "defaults", "pref", "autoconfig.js").write_text("// loader\n")
     Path(distbin, "distribution", "policies.json").write_text("{}\n")
-    ob = Path(distbin, "openbook")
-    ob.write_text("#!/bin/sh\necho openbook\n")
-    os.chmod(ob, 0o755)
-    Path(distbin, "libxul.so").write_text("stub\n")  # a payload file
+    Path(distbin, "application.ini").write_bytes(app_ini)
+    if binary is not None:
+        ob = Path(distbin, "openbook")
+        ob.write_bytes(binary)
+        os.chmod(ob, 0o755)
+    if libxul:
+        Path(distbin, "libxul.so").write_bytes(b"stub gecko runtime\n")
+    if include_exts:
+        for addon in INCLUDED_XPIS:
+            Path(distbin, "distribution", "extensions", addon + ".xpi").write_bytes(b"PK\x03\x04stub-xpi")
+    for rel, data in (extra_files or {}).items():
+        p = Path(distbin, rel); p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data if isinstance(data, bytes) else data.encode())
     mach = Path(src, "mach")
     mach.write_text("#!/usr/bin/env bash\nexit 0\n")  # deb path doesn't need a tar
     os.chmod(mach, os.stat(mach).st_mode | stat.S_IXUSR)
@@ -111,6 +129,59 @@ def test_deb_build_without_privilege_fails_closed() -> None:
         check(cp.returncode != 0, "deb build without root/fakeroot must fail closed")
         check("fakeroot" in cp.stderr or "chown" in cp.stderr,
               "failure must point the maintainer at fakeroot/root")
+
+
+def _deb_build_should_fail(label: str, **kw) -> None:
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        print(f"  SKIP ({label}): fakeroot/dpkg-deb unavailable"); return
+    with tempfile.TemporaryDirectory() as d:
+        src = make_fake_source(d, **kw)
+        cp = run_pkg(src, use_fakeroot=True)
+        check(cp.returncode != 0, f".deb build must FAIL for: {label}\n{cp.stderr[-400:]}")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-155.0.1-1-linux-x64.deb")
+        check(not deb.exists(), f"no .deb artifact should be produced for: {label}")
+
+
+def test_deb_rejects_shell_stub_binary() -> None:
+    _deb_build_should_fail("shell-script openbook stub", binary=b"#!/bin/sh\nexit 0\n")
+
+
+def test_deb_rejects_missing_libxul() -> None:
+    _deb_build_should_fail("missing Gecko runtime", libxul=False)
+
+
+def test_deb_rejects_wrong_product_identity() -> None:
+    _deb_build_should_fail("wrong application Name",
+                           app_ini=b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=155.0.1\n")
+
+
+def test_deb_rejects_missing_included_extension() -> None:
+    _deb_build_should_fail("missing included proxy/ai XPIs", include_exts=False)
+
+
+def test_deb_rejects_excluded_vault_leak() -> None:
+    # Poison the dist with excluded vault artifacts (T2-09): must be rejected.
+    _deb_build_should_fail(
+        "excluded vault-host + vault-ui.xpi leaked into dist",
+        extra_files={
+            "openbook-vault-host": ELF_X86_64,
+            "distribution/extensions/vault-ui@openbook.browser.xpi": b"PK\x03\x04",
+        },
+    )
+
+
+def test_deb_rejects_setuid_payload_file() -> None:
+    # A root-owned setuid extra file (T2-07) must be rejected by --full perms.
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        print("  SKIP: fakeroot/dpkg-deb unavailable"); return
+    with tempfile.TemporaryDirectory() as d:
+        src = make_fake_source(d, extra_files={"suspicious": b"x"})
+        # make it setuid after staging by injecting via extra? The recipe chmod -R
+        # go-w won't clear setuid; but we need the staged file setuid. Simulate a
+        # setuid file the recipe copies: set it here; cp -a preserves mode.
+        os.chmod(os.path.join(src, "obj-openbook-linux-x64", "dist", "bin", "suspicious"), 0o4755)
+        cp = run_pkg(src, use_fakeroot=True)
+        check(cp.returncode != 0, f".deb build must FAIL for a setuid payload file\n{cp.stderr[-400:]}")
 
 
 def main() -> int:

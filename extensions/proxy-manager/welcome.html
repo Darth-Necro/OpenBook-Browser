@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>Welcome to OpenBook</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Welcome to OpenBook</h1>
+      <p>Browse using your normal Internet connection with OpenBook's privacy settings.</p>
+      <button id="start-browsing" type="button">Start Browsing</button>
+      <p class="hint">Normal browsing is not a VPN and does not hide your IP address.</p>
+      <button id="configure-proxy" type="button">Configure Proxy</button>
+    </main>
+    <script src="dist/welcome.js"></script>
+  </body>
+</html>

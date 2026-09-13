@@ -25,8 +25,12 @@ fi
 # --experimental-transform-types (not strip-only): the sources use TypeScript
 # parameter properties (constructor(private x)) and other transform-requiring
 # forms that strip-only mode rejects. transform-types compiles them in-process.
+# --test-force-exit: some suites import the extension background module, which
+# starts a setInterval probe loop that would otherwise keep the process alive
+# after all tests finish. Force a clean exit once tests complete.
 exec node \
   --experimental-transform-types \
   --no-warnings \
+  --test-force-exit \
   --import "$SCRIPT_DIR/register.mjs" \
   --test "$@"

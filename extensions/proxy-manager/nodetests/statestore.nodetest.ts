@@ -89,6 +89,59 @@ test("migration: old shape without schemaVersion is upgraded", () => {
   assert.equal(r.state.connectionChoice, "unset"); // old profile had no explicit choice field
 });
 
+// --- T2-03 strict-validation regressions (auditor-reproduced) ----------------
+function assertBlockedNotDirect(r: ReturnType<typeof parseStoredState>, label: string): void {
+  assert.equal(r.corrupt, true, `${label}: must be corrupt`);
+  assert.equal(r.state.killSwitch, true, `${label}: must fail closed (killSwitch on)`);
+  assert.equal(r.state.proxyEnabled, false, `${label}: no proxy enabled`);
+  // decideRequest would block (never allow-direct).
+  assert.equal(connectionMode(r.state, r.corrupt), "config-error", `${label}: mode config-error`);
+}
+
+test("T2-03: proxyEnabled true with MISSING proxy + killSwitch false => blocked, not direct", () => {
+  assertBlockedNotDirect(
+    parseStoredState({ proxyEnabled: true, killSwitch: false }, true),
+    "enabled-without-proxy"
+  );
+});
+
+test("T2-03: non-boolean proxyEnabled ('yes') + killSwitch false => blocked, not direct", () => {
+  assertBlockedNotDirect(
+    parseStoredState({ proxyEnabled: "yes", killSwitch: false }, true),
+    "nonboolean-proxyEnabled"
+  );
+});
+
+test("T2-03: unknown schemaVersion + invalid connectionChoice + killSwitch false => blocked", () => {
+  assertBlockedNotDirect(
+    parseStoredState({ schemaVersion: 99, connectionChoice: "weird", killSwitch: false }, true),
+    "unknown-schema+bad-choice"
+  );
+});
+
+test("T2-03: non-boolean killSwitch => corrupt (not silently coerced)", () => {
+  assertBlockedNotDirect(
+    parseStoredState({ connectionChoice: "normal", killSwitch: "false" }, true),
+    "nonboolean-killSwitch"
+  );
+});
+
+test("T2-03: choice 'normal' but proxyEnabled true => inconsistent => blocked", () => {
+  assertBlockedNotDirect(
+    parseStoredState({ connectionChoice: "normal", proxyEnabled: true, killSwitch: false,
+                       proxy: { type: "socks", host: "127.0.0.1", port: 9050, proxyDNS: true } }, true),
+    "choice-normal-inconsistent"
+  );
+});
+
+test("T2-03: only an explicit, coherent 'normal' record yields direct", () => {
+  const r = parseStoredState({ schemaVersion: 2, connectionChoice: "normal", proxyEnabled: false,
+                               proxy: null, killSwitch: false }, true);
+  assert.equal(r.corrupt, false);
+  assert.equal(r.state.killSwitch, false);
+  assert.equal(connectionMode(r.state, r.corrupt), "normal");
+});
+
 test("connectionMode: proxy-active only when healthy AND webRtc verified", () => {
   const base = parseStoredState(
     { connectionChoice: "proxy", killSwitch: false, proxyEnabled: true, proxy: socks },

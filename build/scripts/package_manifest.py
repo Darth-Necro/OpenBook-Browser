@@ -46,8 +46,12 @@ EXIT_VIOLATION = 6
 # same-target synonym (e.g. a macOS artifact named "...macos..."/"...darwin..."
 # is fine; R4-03 red-team finding #7).
 TARGET_MARKERS = {
-    "linux-x64": {"linux-x86_64", "linux-i686"},
-    "win-x64": {"win64", "win32"},
+    # linux-x64 is 64-bit x86 ONLY: linux-i686 (32-bit) is a DIFFERENT arch and
+    # must be rejected for this target (T2-05).
+    "linux-x64": {"linux-x86_64", "linux64"},
+    "linux-i686": {"linux-i686", "linux32"},
+    "win-x64": {"win64"},
+    "win-x86": {"win32"},
     "macos-universal": {"mac", "macos", "darwin", "osx"},
 }
 ARCH_MARKERS = {  # primary marker recorded in the manifest
@@ -55,6 +59,26 @@ ARCH_MARKERS = {  # primary marker recorded in the manifest
     "win-x64": "win64",
     "macos-universal": "mac",
 }
+
+# The branded product identity baked into application.ini (branding/openbook/
+# configure.sh: MOZ_APP_DISPLAYNAME / MOZ_APP_VENDOR). Used to reject a payload
+# whose application.ini names a different product (T2-06).
+EXPECTED_APP_NAME = "OpenBook"
+EXPECTED_APP_VENDOR = "OpenBook"
+# The Gecko runtime shared library that a real Firefox/OpenBook build ships.
+GECKO_RUNTIME_FILE = "libxul.so"
+# The branded main executable (MOZ_APP_NAME).
+APP_BINARY = "openbook"
+
+
+def is_elf_x86_64(header: bytes) -> bool:
+    """True iff header is an ELF, 64-bit, little-endian, EM_X86_64 executable."""
+    if len(header) < 20 or header[:4] != b"\x7fELF":
+        return False
+    ei_class = header[4]   # 1=32-bit, 2=64-bit
+    ei_data = header[5]    # 1=little-endian
+    e_machine = int.from_bytes(header[18:20], "little")
+    return ei_class == 2 and ei_data == 1 and e_machine == 0x3E  # EM_X86_64
 
 # magic bytes -> compression name
 _MAGICS = [
@@ -147,7 +171,10 @@ def read_archive_identity(path: str, upstream_version: str) -> dict:
     members: list[str] = []
     required_present: set[str] = set()
     tops: set[str] = set()
-    app_inis: dict[str, str] = {}  # normalized path -> Version
+    app_ini_text: dict[str, str] = {}   # normalized path -> full text
+    binary_hdr: dict[str, bytes] = {}   # rel "openbook" -> first bytes (if regular)
+    binary_seen_nonreg: list[str] = []  # rel "openbook" entries that are NOT regular
+    libxul_regular = False
     try:
         with tarfile.open(path, mode="r:*") as tf:
             for ti in tf:
@@ -158,9 +185,6 @@ def read_archive_identity(path: str, upstream_version: str) -> dict:
                 parts = nm.split("/")
                 tops.add(parts[0])
                 rel = "/".join(parts[1:]) if len(parts) > 1 else parts[0]
-                # A required file must be a REGULAR file, never a symlink/hardlink
-                # (R4-03 red-team #4: a symlink named openbook.cfg escaping the
-                # tree must NOT satisfy the identity gate).
                 if rel in REQUIRED_FILES:
                     if ti.isreg():
                         required_present.add(rel)
@@ -168,13 +192,18 @@ def read_archive_identity(path: str, upstream_version: str) -> dict:
                         raise IdentityError(
                             f"required file {rel!r} is not a regular file (type-confusion): {nm}"
                         )
+                if rel == APP_BINARY:
+                    if ti.isreg():
+                        f = tf.extractfile(ti)
+                        binary_hdr[rel] = f.read(64) if f is not None else b""
+                    else:
+                        binary_seen_nonreg.append(nm)
+                if rel == GECKO_RUNTIME_FILE and ti.isreg():
+                    libxul_regular = True
                 if ti.isreg() and os.path.basename(nm) == "application.ini":
-                    f = tf.extractfile(ti)  # reads bytes in-memory; not written to disk
+                    f = tf.extractfile(ti)  # in-memory; never written to disk
                     if f is not None:
-                        text = f.read(65536).decode("utf-8", "replace")
-                        m = re.search(r"(?mi)^\s*Version\s*=\s*(.+?)\s*$", text)
-                        if m:
-                            app_inis[nm] = m.group(1).strip()
+                        app_ini_text[nm] = f.read(65536).decode("utf-8", "replace")
     except (tarfile.TarError, OSError, EOFError) as e:
         raise IdentityError(f"cannot read archive contents: {e}")
 
@@ -185,32 +214,73 @@ def read_archive_identity(path: str, upstream_version: str) -> dict:
         )
     top = next(iter(tops))
 
-    # application.ini must be at the CANONICAL <top>/application.ini, and there
-    # must be no OTHER application.ini (a decoy elsewhere, relying on tar member
-    # order, must not be picked — R4-03 red-team #8).
+    # application.ini at the CANONICAL <top>/application.ini, no decoys (#8).
     canonical = f"{top}/application.ini"
-    extras = sorted(p for p in app_inis if p != canonical)
+    extras = sorted(p for p in app_ini_text if p != canonical)
     if extras:
         raise IdentityError(f"unexpected extra application.ini present (possible decoy): {extras}")
-    if canonical not in app_inis:
+    if canonical not in app_ini_text:
         raise IdentityError(
             "no application.ini at the top-level app dir — not a browser package "
             "(inert/renamed payload). A real Firefox package ships <top>/application.ini."
         )
-    app_ini_version = app_inis[canonical]
-    if app_ini_version != upstream_version:
+    ident = _parse_app_ini(app_ini_text[canonical])
+    _assert_app_identity(ident, upstream_version)
+
+    # Real, correctly-architected browser executable (T2-06): reject a shell
+    # stub (#!), a Windows PE (MZ), or a wrong-arch/32-bit ELF.
+    if binary_seen_nonreg:
+        raise IdentityError(f"{APP_BINARY} executable is not a regular file: {binary_seen_nonreg}")
+    if APP_BINARY not in binary_hdr:
         raise IdentityError(
-            f"application.ini Version {app_ini_version!r} != expected upstream {upstream_version!r} "
-            "(wrong binary target)"
+            f"no {top}/{APP_BINARY} executable — not a browser payload (inert/stub)."
         )
+    if not is_elf_x86_64(binary_hdr[APP_BINARY]):
+        raise IdentityError(
+            f"{APP_BINARY} is not an ELF x86-64 executable (shell stub / PE / wrong arch)."
+        )
+    # Gecko runtime must be present.
+    if not libxul_regular:
+        raise IdentityError(f"missing Gecko runtime {top}/{GECKO_RUNTIME_FILE} — not a functioning browser payload.")
+
     missing = [r for r in REQUIRED_FILES if r not in required_present]
     if missing:
         raise IdentityError(f"required privileged files missing from archive: {', '.join(missing)}")
     return {
-        "application_ini_version": app_ini_version,
+        "application_ini_version": ident["Version"],
+        "application_name": ident["Name"],
+        "application_vendor": ident.get("Vendor", ""),
+        "binary_format": "elf-x86-64",
+        "gecko_runtime": GECKO_RUNTIME_FILE,
         "required_files_present": sorted(required_present),
         "entry_count": len(members),
     }
+
+
+def _parse_app_ini(text: str) -> dict:
+    """Parse application.ini [App] Name/Vendor/Version."""
+    fields = {}
+    for key in ("Name", "Vendor", "Version"):
+        m = re.search(rf"(?mi)^\s*{key}\s*=\s*(.+?)\s*$", text)
+        if m:
+            fields[key] = m.group(1).strip()
+    return fields
+
+
+def _assert_app_identity(ident: dict, upstream_version: str) -> None:
+    if ident.get("Version") != upstream_version:
+        raise IdentityError(
+            f"application.ini Version {ident.get('Version')!r} != expected upstream "
+            f"{upstream_version!r} (wrong binary target)"
+        )
+    if ident.get("Name") != EXPECTED_APP_NAME:
+        raise IdentityError(
+            f"application.ini Name {ident.get('Name')!r} != {EXPECTED_APP_NAME!r} (wrong product)"
+        )
+    if ident.get("Vendor") != EXPECTED_APP_VENDOR:
+        raise IdentityError(
+            f"application.ini Vendor {ident.get('Vendor')!r} != {EXPECTED_APP_VENDOR!r} (wrong product)"
+        )
 
 
 def sha256_file(path: str) -> str:

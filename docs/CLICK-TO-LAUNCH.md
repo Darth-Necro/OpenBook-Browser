@@ -28,16 +28,23 @@ normal/direct choice (`killSwitch:false`, `connectionChoice:"normal"`).
 `connectionMode()` derives `unconfigured / normal / proxy-connecting /
 proxy-active / proxy-blocked / config-error`.
 
-The first-launch **welcome surface** (one **Start Browsing** primary action +
-secondary **Configure Proxy**) and the proxy-failure recovery UI (Retry / Edit
-Proxy Settings / explicitly-confirmed Switch to Normal Browsing) are browser
-front-end surfaces wired to these messages. Required copy (verbatim):
+**IMPLEMENTED (code + tests):** the first-launch welcome surface
+`extensions/proxy-manager/welcome.html` + `src/welcome.ts` invokes the REAL
+`chooseNormal` background command for **Start Browsing** and opens proxy config
+for **Configure Proxy** (`nodetests/welcome.nodetest.ts`); `background.ts` opens
+it on first install (`onInstalled`, reason `install`). Required copy (verbatim,
+present in welcome.html):
 
 - Under Start Browsing: *"Normal browsing is not a VPN and does not hide your IP
   address."*
-- On proxy failure: *"Your proxy connection is unavailable. Browsing is paused to
-  prevent an unintended direct connection."* + Retry / Edit Proxy Settings /
-  Switch to Normal Browsing.
+
+**NOT YET IMPLEMENTED / BLOCKED:** the proxy-failure recovery UI (Retry / Edit
+Proxy Settings / explicitly-confirmed Switch to Normal Browsing) as a rendered
+surface, and the automatic on-first-launch DISPLAY of welcome.html in a *built*
+browser (needs a real build + GUI). The backend state transitions those buttons
+drive are implemented and tested (statestore/enforcement); the visual surfaces
+and their in-browser behavior are a BLOCKED acceptance item — do not read this
+section as "the screens are done".
 
 Ordinary browsing must not be gated on account/AI/vault/default-browser; prompts
 are skippable; later launches skip onboarding. A returning proxy user stays
@@ -45,13 +52,16 @@ blocked on failure and is never silently moved to direct.
 
 ## Local home / new-tab + user shortcuts (CTL-4 / proposal §6-7)
 
-Delivered as a small front-end fork patch (preferred over a new privileged
-extension). Requirements that are **security-critical and non-negotiable**:
+**IMPLEMENTED (code + tests):** the security-critical shortcut logic —
+`frontend/home/shortcuts.ts` (sanitizer + create/open/edit/reorder/delete),
+tested by `frontend/home/nodetests/shortcuts.nodetest.ts`. **NOT YET
+IMPLEMENTED / BLOCKED:** the local new-tab/home *page* itself (a Firefox
+front-end fork patch that renders the grid and consumes this module) and its
+in-browser behavior. The rules the module enforces:
 
 - User tiles accept a title + an **HTTP(S) URL only**. Reject `javascript:`,
-  `data:`, `file:`, `chrome:`, `about:`, and any non-http(s) scheme. Shortcut
-  names / imported bookmark labels / URLs are rendered as **text**, never as
-  privileged/executable markup.
+  `data:`, `file:`, `chrome:`, `about:`, `blob:`, and any non-http(s) scheme.
+  Shortcut names are rendered as **text** by the UI, never as executable markup.
 - New-tab open must NOT contact pinned sites, a third-party favicon service, an
   ad/analytics/wallpaper endpoint, or mine history. Use locally cached or
   generated fallback icons. Search sends a query only on explicit submission

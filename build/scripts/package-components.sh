@@ -148,14 +148,45 @@ info "writing artifacts to $OUT_DIR"
 # into the artifact — no dead XPI, native host, or SBOM entry ships (Gate A).
 SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
 [[ -f "$SCOPE_MANIFEST" ]] || die 5 "scope manifest not found: $SCOPE_MANIFEST (release/scope-manifest.json)"
-mapfile -t INCLUDED_EXTS < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));
-print("\n".join(c["id"] for c in d["preview"]["components"]["included"] if c.get("kind")=="extension"))' "$SCOPE_MANIFEST")
-mapfile -t INCLUDED_NATIVE < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));
-print("\n".join(c["id"] for c in d["preview"]["components"]["included"] if c.get("kind")=="native-host"))' "$SCOPE_MANIFEST")
+# Emit ONE id per line for the requested kind, validating each component
+# (reject empty ids and unknown kinds). Crucially: emit ZERO lines for an empty
+# list — printing an empty string would give bash's mapfile one "" element and
+# make an empty native scope look like a single nameless native host (T2-10:
+# spurious Cargo requirement; T2-20: a bogus rust-.cdx.json SBOM requirement).
+_scope_ids() {
+  python3 - "$SCOPE_MANIFEST" "$1" <<'PY'
+import json, sys
+scope = json.load(open(sys.argv[1])); want = sys.argv[2]
+KNOWN = {"browser", "config", "policy", "branding", "extension", "native-host"}
+comps = scope["preview"]["components"]
+for bucket in ("included", "excluded"):
+    for c in comps.get(bucket, []):
+        k = c.get("kind")
+        if k not in KNOWN:
+            sys.exit(f"scope manifest: unknown component kind {k!r}")
+        if not c.get("id"):
+            sys.exit("scope manifest: component with empty/missing id")
+for c in comps["included"]:
+    if c.get("kind") == want:
+        print(c["id"])   # one per line; nothing emitted when there are none
+PY
+}
+mapfile -t INCLUDED_EXTS < <(_scope_ids extension) || die 5 "scope manifest invalid (extensions)"
+mapfile -t INCLUDED_NATIVE < <(_scope_ids native-host) || die 5 "scope manifest invalid (native-hosts)"
+# Defensive: drop any empty element (belt-and-suspenders on the emit-zero rule).
+_f=(); for x in "${INCLUDED_EXTS[@]}"; do [[ -n "$x" ]] && _f+=("$x"); done; INCLUDED_EXTS=("${_f[@]}")
+_f=(); for x in "${INCLUDED_NATIVE[@]}"; do [[ -n "$x" ]] && _f+=("$x"); done; INCLUDED_NATIVE=("${_f[@]}")
 [[ "${#INCLUDED_EXTS[@]}" -ge 1 ]] || die 5 "scope manifest lists no included extensions"
 info "scope: extensions=[${INCLUDED_EXTS[*]}] native-hosts=[${INCLUDED_NATIVE[*]:-none}]"
 
 contains() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] && return 0; done; return 1; }
+
+# Reconcile the output directory to a CLEAN per-version artifact set (T2-13):
+# delete any prior/superseded OpenBook artifacts, checksums, and SBOMs so a
+# leftover (e.g. an old excluded vault-host binary) can never be re-checksummed
+# into this release. We assemble only the exact intended allowlist below.
+find "$OUT_DIR" -maxdepth 1 -type f \
+  \( -name 'openbook-*' -o -name 'SHA256SUMS*' -o -name '*.cdx.json' \) -delete 2>/dev/null || true
 
 # --- extension XPIs (deterministic zip) --------------------------------------
 # An XPI ships the manifest, the user-facing pages/styles, and the compiled
@@ -208,6 +239,45 @@ if "manifest.json" not in entries:
     sys.exit("manifest.json missing from ship set")
 if not any(e.startswith("dist/") for e in entries):
     sys.exit("no compiled dist/*.js in ship set")
+
+# T2-11: validate the manifest's declared ENTRYPOINTS actually ship — accepting
+# "any dist/*.js" is not enough. Every page/script the manifest references must
+# be present in the ship set, and every <script src>/<link href> those HTML
+# pages reference must resolve too (basic dependency closure).
+import json as _json, re as _re
+shipset = set(entries)
+man = _json.loads(open(os.path.join(ext_dir, "manifest.json"), encoding="utf-8").read())
+refs = []
+def _add(v):
+    if isinstance(v, str): refs.append(v)
+    elif isinstance(v, list):
+        for x in v: _add(x)
+bg = man.get("background", {})
+_add(bg.get("page")); _add(bg.get("scripts"))
+_add(man.get("sidebar_action", {}).get("default_panel"))
+_add(man.get("options_ui", {}).get("page"))
+_add((man.get("action") or man.get("browser_action") or {}).get("default_popup"))
+for cs in man.get("content_scripts", []) or []:
+    _add(cs.get("js")); _add(cs.get("css"))
+html_pages = []
+for r in refs:
+    r = r.lstrip("./")
+    if not r: continue
+    if r not in shipset:
+        sys.exit(f"manifest entrypoint not in ship set: {r}")
+    if r.endswith(".html"):
+        html_pages.append(r)
+# Closure: resources referenced by shipped HTML pages must also ship.
+for page in html_pages:
+    html = open(os.path.join(ext_dir, page), encoding="utf-8", errors="replace").read()
+    base = os.path.dirname(page)
+    for m in _re.finditer(r'(?:src|href)\s*=\s*["\']([^"\']+)["\']', html):
+        ref = m.group(1)
+        if ref.startswith(("http:", "https:", "data:", "#", "//")):
+            continue
+        norm = os.path.normpath(os.path.join(base, ref)).replace(os.sep, "/")
+        if norm not in shipset:
+            sys.exit(f"{page} references a resource that does not ship: {ref} -> {norm}")
 
 with zipfile.ZipFile(out_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
     for rel in sorted(entries):
@@ -294,6 +364,8 @@ tar --sort=name \
     branding \
     build/mozconfig \
     build/scripts \
+    release \
+    packaging \
   | xz -9 -T1 > "$OVERLAY"
 touch -d "@$SOURCE_DATE_EPOCH" "$OVERLAY"
 

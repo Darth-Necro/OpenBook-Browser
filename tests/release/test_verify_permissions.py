@@ -444,6 +444,58 @@ def test_archive_multistream_xz_rejected() -> None:
                 f"expected multi-stream reason, got: {_reasons(res)}")
 
 
+# --- T2-07 full-payload-integrity model tests -------------------------------
+def _full_inventory():
+    inv = vrp.Inventory()
+    inv.entries = [
+        _mk(("openbook",), kind="dir", mode=0o755),
+        _mk(("openbook", "openbook.cfg")),
+        _mk(("openbook", "defaults"), kind="dir", mode=0o755),
+        _mk(("openbook", "defaults", "pref"), kind="dir", mode=0o755),
+        _mk(("openbook", "defaults", "pref", "autoconfig.js")),
+        _mk(("openbook", "distribution"), kind="dir", mode=0o755),
+        _mk(("openbook", "distribution", "policies.json")),
+        _mk(("openbook", "openbook"), kind="file", mode=0o755),   # the binary
+        _mk(("openbook", "libxul.so"), kind="file", mode=0o644),  # a library
+    ]
+    return inv
+
+
+def test_full_mode_accepts_all_root_tree() -> None:
+    res = vrp.validate_inventory(_full_inventory(), require_all_present=True, full=True)
+    _expect(res.ok, f"all-root payload must PASS in --full: {_reasons(res)}")
+
+
+def test_full_mode_rejects_non_root_library() -> None:
+    inv = _full_inventory()
+    inv.entries = [e if e.parts != ("openbook", "libxul.so")
+                   else _mk(("openbook", "libxul.so"), kind="file", mode=0o644, uid=1000, gid=1000)
+                   for e in inv.entries]
+    res = vrp.validate_inventory(inv, require_all_present=True, full=True)
+    _expect(not res.ok, "non-root library must be REJECTED in --full (T2-07)")
+    _expect(any("not root-owned" in v and "libxul.so" in v for v in res.violations),
+            f"expected non-root library reason, got: {_reasons(res)}")
+
+
+def test_full_mode_rejects_setuid_binary() -> None:
+    inv = _full_inventory()
+    inv.entries = [e if e.parts != ("openbook", "openbook")
+                   else _mk(("openbook", "openbook"), kind="file", mode=0o4755)
+                   for e in inv.entries]
+    res = vrp.validate_inventory(inv, require_all_present=True, full=True)
+    _expect(not res.ok, "setuid browser binary must be REJECTED in --full")
+    _expect(any("setuid/setgid" in v for v in res.violations),
+            f"expected setuid reason, got: {_reasons(res)}")
+
+
+def test_full_mode_rejects_writable_extension() -> None:
+    inv = _full_inventory()
+    inv.entries.append(_mk(("openbook", "distribution", "extensions"), kind="dir", mode=0o755))
+    inv.entries.append(_mk(("openbook", "distribution", "extensions", "x.xpi"), kind="file", mode=0o666))
+    res = vrp.validate_inventory(inv, require_all_present=True, full=True)
+    _expect(not res.ok, "world-writable extension must be REJECTED in --full")
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

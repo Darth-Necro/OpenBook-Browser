@@ -36,6 +36,8 @@ FAILURES: list[str] = []
 CHECKS = 0
 
 APP_INI = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\nBuildID=20260904000000\n"
+# Minimal valid ELF x86-64 header (EI_CLASS=2, EI_DATA=1, e_machine=0x3E).
+ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x02\x00" + b"\x3e\x00" + b"\x00" * 40
 
 
 def _expect(cond: bool, msg: str) -> None:
@@ -68,6 +70,12 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
         add(tf, top, isdir=True)
         ini = APP_INI.replace(b"155.0.1", app_version.encode())
         add(tf, f"{top}/application.ini", ini)
+        # A positive-control payload carries a valid ELF x86-64 openbook binary
+        # and the Gecko runtime. It is NOT a functioning browser (runtime BLOCKED)
+        # but it passes the STATIC identity gate; negative fixtures below omit or
+        # corrupt these to prove the gate rejects non-browsers.
+        add(tf, f"{top}/{pm.APP_BINARY}", ELF_X86_64, mode=0o755)
+        add(tf, f"{top}/{pm.GECKO_RUNTIME_FILE}", b"stub gecko runtime\n")
         if include_required:
             add(tf, f"{top}/openbook.cfg", b"// cfg\n")
             add(tf, f"{top}/defaults", isdir=True)
@@ -363,6 +371,81 @@ def test_multistream_xz_rejected() -> None:
         out = os.path.join(d, "m.json")
         rc = run_manifest(arc, out)
         _expect(rc == pm.EXIT_VIOLATION, f"multi-stream xz must be REJECTED, got rc={rc}")
+
+
+# --- T2-05/06 payload-identity regressions -----------------------------------
+def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
+                  libxul=True, app_ini=APP_INI):
+    with tarfile.open(path, "w:xz") as tf:
+        def add(name, data=None, mode=0o644, isdir=False, kind="file"):
+            ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
+            if isdir:
+                ti.type = tarfile.DIRTYPE; ti.mode = 0o755; tf.addfile(ti)
+            elif kind == "symlink":
+                ti.type = tarfile.SYMTYPE; ti.linkname = "/bin/sh"; tf.addfile(ti)
+            else:
+                ti.type = tarfile.REGTYPE; ti.mode = mode; ti.size = len(data)
+                tf.addfile(ti, io.BytesIO(data))
+        add(top, isdir=True)
+        add(f"{top}/application.ini", app_ini)
+        if binary is not None:
+            add(f"{top}/{pm.APP_BINARY}", binary, mode=0o755, kind=binary_kind)
+        if libxul:
+            add(f"{top}/{pm.GECKO_RUNTIME_FILE}", b"rt\n")
+        add(f"{top}/openbook.cfg", b"//")
+        add(f"{top}/defaults", isdir=True); add(f"{top}/defaults/pref", isdir=True)
+        add(f"{top}/defaults/pref/autoconfig.js", b"//")
+        add(f"{top}/distribution", isdir=True); add(f"{top}/distribution/policies.json", b"{}")
+
+
+def _reject_custom(**kw) -> bool:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, **kw)
+        return run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION
+
+
+def test_shell_stub_binary_rejected() -> None:
+    _expect(_reject_custom(binary=b"#!/bin/sh\nexit 0\n"), "shell-script openbook stub must be REJECTED")
+
+
+def test_pe_mz_binary_rejected() -> None:
+    _expect(_reject_custom(binary=b"MZ\x90\x00" + b"\x00" * 60), "Windows PE (MZ) binary must be REJECTED")
+
+
+def test_32bit_elf_rejected() -> None:
+    elf32 = b"\x7fELF\x01\x01\x01\x00" + b"\x00" * 8 + b"\x02\x00" + b"\x03\x00" + b"\x00" * 40
+    _expect(_reject_custom(binary=elf32), "32-bit ELF must be REJECTED for linux-x64")
+
+
+def test_symlink_binary_rejected() -> None:
+    _expect(_reject_custom(binary=b"x", binary_kind="symlink"), "symlink openbook binary must be REJECTED")
+
+
+def test_missing_binary_rejected() -> None:
+    _expect(_reject_custom(binary=None), "missing openbook binary must be REJECTED")
+
+
+def test_missing_libxul_rejected() -> None:
+    _expect(_reject_custom(libxul=False), "missing Gecko runtime (libxul.so) must be REJECTED")
+
+
+def test_wrong_app_name_rejected() -> None:
+    wrong = b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=155.0.1\n"
+    _expect(_reject_custom(app_ini=wrong), "wrong application Name must be REJECTED")
+
+
+def test_wrong_app_vendor_rejected() -> None:
+    wrong = b"[App]\nVendor=Mozilla\nName=OpenBook\nVersion=155.0.1\n"
+    _expect(_reject_custom(app_ini=wrong), "wrong application Vendor must be REJECTED")
+
+
+def test_linux_i686_name_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-i686.tar.xz")
+        build_inert_archive(arc)  # valid payload, but 32-bit-arch NAME for a linux-x64 target
+        _expect(run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "linux-i686 name must be REJECTED for target linux-x64")
 
 
 def main() -> int:

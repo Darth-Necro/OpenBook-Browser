@@ -103,4 +103,5 @@ jobs:
         run: |
           tools/tsrun/run.sh \
             extensions/proxy-manager/nodetests/*.nodetest.ts \
-            extensions/ai-sidebar/nodetests/*.nodetest.ts
+            extensions/ai-sidebar/nodetests/*.nodetest.ts \
+            frontend/home/nodetests/*.nodetest.ts
