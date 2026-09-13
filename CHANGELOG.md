@@ -25,6 +25,24 @@ click-to-launch packaging work are detailed in `docs/R4-REMEDIATION.md`; per-gat
 PASS/FAIL/NOT-RUN/BLOCKED status is in `release/evidence-manifest.json` (no blanket
 "production ready" flag). Not production-ready; see `docs/RELEASE-CHECKLIST.md`.
 
+Tester4 (T4/OBT4-01..20) remediation (`docs/T4-REMEDIATION.md`): packaging now
+binds to a **verified build** — the build records artifact hashes
+(`build/scripts/build_provenance.py`) and release packaging rejects any bytes
+that do not match, so a 64-byte ELF stub or a renamed system binary can no longer
+be certified as the browser. Hardening/loader/XPI validation defeats commented-out
+and manifest-only fixtures; tar and installed-tree share one scope/permission
+contract incl. ordinary-user executability; the `.deb` path refuses null
+provenance. First-run persistence is transactional with a real options page; the
+local home/new-tab renderer landed. APT publication is atomic + fail-preserving
+with bounded `Valid-Until` freshness. The egress classifier enforces a typed
+protocol/resolver/trigger policy; the module-closure gate uses a comment-aware
+scanner and the exact-asset set rejects symlinks; a malformed SBOM scope fails
+closed. The locked `npm ci && npm run build && npm test` suite that prior rounds
+reported BLOCKED now **runs and passes** (proxy 52 + AI 43 + vault 32 Jest).
+Still NO-GO: independent egress capture (OBT4-12), installed extension trust
+(OBT4-17), and a built/installed/updatable candidate (OBT4-18) remain BLOCKED for
+lack of a build host / VM / signing keys — no candidate hash exists.
+
 ## 145.0.2-1 (superseded)
 
 First OpenBook release line, over pinned and verified Firefox 145.0.2
