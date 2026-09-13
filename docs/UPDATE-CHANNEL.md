@@ -52,6 +52,91 @@ bind to that hash, never to a mutable filename. Reject an update whose:
   Security Advisories for the pinned version; a security-relevant MFSA triggers a
   rebase + build bump. The maintainer named in `docs/SECURITY.md` owns this.
 
+## Metadata freshness and atomic publication (OBT4-09 / OBT4-10)
+
+The APT publisher (`build/scripts/make-apt-repo.sh`) enforces two properties a
+signed-metadata channel needs beyond a valid signature.
+
+### Bounded freshness — Valid-Until (OBT4-10)
+
+A signature alone does not prove freshness: without a bound, a correctly-signed
+but stale index (e.g. a 2020-dated `Release` replayed by a network attacker or a
+stuck mirror) is accepted by apt indefinitely, because apt's default
+`Acquire::Max-ValidTime` is *unlimited*. The `Release` therefore carries a
+`Valid-Until` in addition to `Date`:
+
+- **`Valid-Until` is anchored to PUBLICATION time, not build time.** `Date`
+  reflects the reproducible-build `SOURCE_DATE_EPOCH`; `Valid-Until` is
+  `publication-time + window`. Publication time defaults to "now" and is
+  overridable only for testing (`OPENBOOK_APT_PUBLISH_EPOCH`). The two are
+  deliberately distinct so a reproducible build does not pin freshness to a past
+  epoch.
+- **Window is configurable and bounded:** `--valid-seconds N` or
+  `OPENBOOK_APT_VALID_SECONDS` (default **7 days = 604800 s**). It must be a
+  positive integer; `0`/unset is rejected. Never disable it.
+
+**Client expectations (enroll alongside the key under `/etc/apt/keyrings`):**
+
+- Leave `Acquire::Check-Valid-Until "true"` (apt default). Do **not** set
+  `Check-Valid-Until "false"`, `[trusted=yes]`, or `--allow-insecure-repositories`
+  to work around an expired index — that reintroduces the very hole this closes.
+- **Max-age / refresh cadence:** the maintainer republishes (re-signs) at least
+  once per window so a healthy client always sees a `Valid-Until` in the future.
+  Practically: with the 7-day default, refresh on a cadence comfortably shorter
+  than 7 days (e.g. every 1–2 days, and on every security release). A client that
+  has not refreshed within the window will see apt **fail visibly** ("Release
+  file … is not valid yet / expired") rather than silently trust stale metadata.
+- **Recommended client override:** callers may additionally cap trust with
+  `Acquire::Max-ValidTime "604800";` (seconds) to bound acceptance even if a
+  future `Release` were mis-issued with an over-long window.
+
+### Key rotation
+
+- The signing key is the OpenBook release key held on maintainer hardware (never
+  in CI). Rotation publishes the **new** public key to clients (added under
+  `/etc/apt/keyrings`) *before* the first `Release` signed by it, with an overlap
+  period where both keys are trusted, then removes the old key. Because
+  `Valid-Until` bounds each signed `Release`, a revoked/rotated-out key's last
+  metadata naturally ages out rather than remaining trusted forever. A key
+  compromise is handled by an out-of-band advisory + immediate re-sign under a
+  fresh key and shortening/expiring the compromised window.
+
+### Offline / long-disconnected clients — recovery
+
+- A client offline longer than the freshness window will (correctly) refuse the
+  cached stale `Release` on its next `apt-get update`. Recovery is simply to
+  reach the repository and fetch current signed metadata; **no verification is
+  disabled** to recover. If the repository is unreachable, apt keeps using the
+  last still-valid metadata until it too expires, then fails closed. Package
+  bytes for indexes a client already holds remain fetchable: the publisher
+  **retains prior pool objects** across republishes (see below).
+
+### Atomic, fail-preserving publication (OBT4-09)
+
+Publication never destroys the live repository before a validated replacement
+exists:
+
+- The complete candidate snapshot (`dists/` + `pool/` + signed
+  `InRelease`/`Release.gpg`) is built and validated in `"$OUT/.snapshots/"`, on
+  the **same filesystem** as the live tree, without touching what is currently
+  served.
+- **Signing must succeed before promotion.** No key, a signing failure, or an
+  incomplete candidate ⇒ exit nonzero and publish nothing; the previously
+  published repo is left byte-for-byte intact.
+- Promotion flips a **single** `"$OUT/current"` symlink with one atomic same-fs
+  `rename(2)` (`mv -T`). The client-facing `"$OUT/dists"` and `"$OUT/pool"` are
+  stable symlinks *through* `current/`, so a client never observes a
+  half-updated tree (the previous two-`mv` scheme could leave `dists` present but
+  `pool` absent). A rename is atomic only within one filesystem, which is why the
+  snapshot is staged under `$OUT`.
+- **Pool retention:** objects from the prior snapshot are hard-linked forward, so
+  a client still holding an earlier valid, signed index can still fetch its
+  `.deb`s. The current and immediately-previous snapshots are kept; older ones
+  are pruned.
+- Any interrupted/failed swap leaves the prior `current` symlink and its snapshot
+  untouched. Returning a failure code *after* destroying prior output is not
+  acceptable and no longer happens.
+
 ## Maintainer checklist — BLOCKED here (requires infra)
 
 Each step lists the exact command / input / expected output. None were executed
