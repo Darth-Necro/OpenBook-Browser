@@ -1,24 +1,27 @@
 {
   "manifest_kind": "openbook-evidence-manifest",
   "schema_version": 1,
-  "generated_for": "R4 + T2 + tester3 (T3) remediation; scope + click-to-launch reconciliation",
+  "generated_for": "R4 + T2 + T3 + tester4 (T4/OBT4-01..20) remediation",
   "production_ready": false,
-  "overall": "NOT-GO for production. The three reproduced T3 P0s (welcome init, non-browser packaging, APT hash chain) and the T3 P1 defects are fixed with regression tests; the welcome caller + shortcut logic + egress classifier are real code. No built/installed/updatable browser candidate exists (no build host, VM, or signing keys); no candidate hash.",
+  "overall": "NOT-GO for production. The tester4 component/source defects are fixed with regression tests: packaging now binds to a verified build (build-provenance hash match) so a stub or renamed real ELF is rejected; hardening/loader/XPI validation defeats commented-out/manifest-only fixtures; tar and installed-tree share one scope/perms contract incl. ordinary-user executability; the .deb path refuses null provenance; first-run persistence is transactional with a real options page; APT publication is atomic + fail-preserving with bounded freshness; the egress classifier enforces a typed protocol/resolver/trigger policy; the module-closure gate uses a comment-aware scanner and the exact-asset set rejects symlinks; a malformed SBOM scope fails closed. The locked npm/Jest suite that prior rounds could not run now RUNS and PASSES. What remains BLOCKED is everything that needs a build host / VM / signing keys: independent egress packet capture (OBT4-12), installed extension-trust + lifecycle (OBT4-17), and a built/installed/updatable browser candidate (OBT4-18). No candidate hash exists — none was produced here.",
   "notes": [
     "Statuses are per gate. There is NO blanket 'production ready' flag and none is inferred from compilation or offline test success.",
-    "Dev-environment TypeScript behavior tests run the real sources via Node --experimental-transform-types + node:test with mocks (tools/tsrun). These are NOT the locked npm/Jest suite, NOT release extension builds, and NOT real-browser behavior.",
-    "A real candidate hash is intentionally ABSENT: no Firefox build was produced here."
+    "The build-provenance requirement (build_provenance.py) binds shipped bytes to the exact artifacts the build recorded; that manifest MUST be signed on maintainer hardware and signature-verified at the release gate. Signature verification needs the maintainer key and is BLOCKED here — only the hash-binding + structural checks run.",
+    "OBT4-19 scoped assurance: deterministic COMPONENT repacking (XPIs/overlay) is NOT full-browser reproducibility, and the scoped SBOM is a component inventory, NOT a complete shipped-runtime (Gecko) inventory. Both remain narrower claims bound to the component artifacts, not to a browser candidate.",
+    "Dev-transpile node:test suites run the real sources via Node --experimental-transform-types with mocks (tools/tsrun); they corroborate the authoritative locked npm/Jest suite but are not a substitute for real-browser behavior.",
+    "A real candidate hash is intentionally ABSENT: no Firefox build was produced here. Component-test PASS is not installed-candidate acceptance."
   ],
   "environment": {
     "python": "3.12",
     "node": "22.22.2",
-    "npm_registry": "unavailable (ENOTCACHED offline)",
+    "npm_registry": "available (locked npm ci + build + test ran green for all three extensions)",
     "cargo": "not installed",
     "firefox_build_host": "absent",
     "clean_vm": "absent",
     "signing_keys": "absent",
-    "node_tests": "69 pass",
-    "python_gates": "23 pass"
+    "node_tests": "92 pass",
+    "python_gates": "23 pass",
+    "locked_npm_jest": "PASS (proxy-manager, ai-sidebar, vault-ui)"
   },
   "gates": [
     {
@@ -71,12 +74,91 @@
     },
     {
       "id": "locked-npm-jest-extension-suite",
-      "finding": "R3-01,R4-12",
+      "finding": "R3-01,R4-12,OBT4-execution-limits",
+      "status": "PASS",
+      "command": "build/scripts/release-gate.sh (npm ci && npm run build && npm test per extension)",
+      "result": "proxy-manager 52 Jest + ai-sidebar 43 Jest + vault-ui 32 Jest, strict tsc clean. This gate was BLOCKED/never-run in every prior round; with registry access it now runs and passes. Fixed here: leakcontrols.ts void-truthiness compile error + two latent ai-sidebar test bugs.",
+      "kind": "locked-authoritative"
+    },
+    {
+      "id": "build-provenance-binding",
+      "finding": "OBT4-01,OBT4-02",
+      "status": "PASS",
+      "command": "python3 tests/release/test_package_identity.py",
+      "result": "66 checks/51 tests — 64-byte ELF stub, ET_REL, renamed real ELF not matching build-provenance, block-commented cfg, comment-only loader, manifest-only/missing-key XPI all REJECTED; release requires --build-provenance whose hashes match shipped bytes",
+      "kind": "offline-unit+integration(fake-mach,inert)"
+    },
+    {
+      "id": "release-provenance-signature",
+      "finding": "OBT4-01,OBT4-03",
       "status": "BLOCKED",
-      "command": "npm ci && npm run build && npm test (per extension)",
-      "reason": "offline npm registry ENOTCACHED; requires registry access",
-      "expected": "tsc build clean + Jest green for proxy-manager, ai-sidebar (and experimental vault-ui)",
-      "requires": "npm registry access"
+      "command": "build/scripts/sign.sh over the build-provenance manifest; verify at the release gate",
+      "reason": "the build-provenance manifest must be signed on maintainer hardware and signature-verified before promotion; the key is absent here (only hash-binding + structural checks run)",
+      "requires": "maintainer signing hardware"
+    },
+    {
+      "id": "unified-scope-perms-across-formats",
+      "finding": "OBT4-04,OBT4-05",
+      "status": "PASS",
+      "command": "python3 tests/release/test_package_identity.py && python3 tests/install-upgrade/test_deb_build.py",
+      "result": "required XPI outside canonical distribution/extensions/ rejected; excluded native-host filename in the tar rejected; root-owned 0744 (not world-executable) binary rejected — tar + installed-tree share one contract",
+      "kind": "offline-unit+integration(fakeroot)"
+    },
+    {
+      "id": "first-run-transactional-persistence",
+      "finding": "OBT4-06,OBT4-07",
+      "status": "PASS",
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/txnwrite.nodetest.ts txnstaleread.nodetest.ts options.nodetest.ts",
+      "result": "failed storage.set no longer returns ok:true; a stale initial read cannot clobber a newer committed choice; Configure Proxy opens the declared options page and surfaces a recoverable error. Rendered display in a built browser BLOCKED.",
+      "kind": "dev-transpile-unit(mocks)"
+    },
+    {
+      "id": "home-shortcuts-renderer",
+      "finding": "OBT4-08",
+      "status": "PARTIAL",
+      "command": "tools/tsrun/run.sh frontend/home/nodetests/home.nodetest.ts",
+      "result": "real local new-tab renderer + injectable storage adapter + migration + no-network-on-open trip-wire tested. Installed-browser rendering + restart/upgrade persistence + graphical error recovery remain BLOCKED (no build host).",
+      "kind": "dev-transpile-unit(mocks)"
+    },
+    {
+      "id": "atomic-apt-publication-freshness",
+      "finding": "OBT4-09,OBT4-10",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_apt_repo.py",
+      "result": "27 checks — candidate snapshot + atomic same-fs pointer swap; no-key / failed-promotion leave the prior signed repo intact; Valid-Until bounded freshness (publication-time anchored). Real apt-get enroll + N→N+1 upgrade remain BLOCKED.",
+      "kind": "integration(dpkg-deb,disposable-key)"
+    },
+    {
+      "id": "typed-egress-policy",
+      "finding": "OBT4-11",
+      "status": "PASS",
+      "command": "python3 tests/leak/test_egress_classifier.py",
+      "result": "25 checks — typed protocol/port/host/resolver/trigger policy; UDP-to-HTTPS-host, plaintext-DNS-to-DoH-host, arbitrary-resolver-on-DoH-outage, telemetry-tag, and mis-triggered GMP all DENIED; allowed+denied boundary per rule. Independent capture (OBT4-12) still BLOCKED (exit 77).",
+      "kind": "offline-unit"
+    },
+    {
+      "id": "module-closure-and-exact-asset-set",
+      "finding": "OBT4-13,OBT4-14",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_component_assembly.py",
+      "result": "17 checks — comment-aware scanner catches multiline / backtick-dynamic / bare-unresolved imports of missing modules; unexpected symlink in the output dir rejected; explicit ASSET-MANIFEST drives upload (no glob)",
+      "kind": "integration"
+    },
+    {
+      "id": "sbom-malformed-scope-fails-closed",
+      "finding": "OBT4-15",
+      "status": "PASS",
+      "command": "ci/sbom.sh --out <dir> (valid vs malformed scope)",
+      "result": "valid scope emits the scoped inventory; a present-but-malformed scope exits 6 instead of a silent empty SBOM. Full shipped-runtime SBOM remains a separate BLOCKED deliverable (OBT4-19).",
+      "kind": "offline"
+    },
+    {
+      "id": "gate-unification-and-classification",
+      "finding": "OBT4-16",
+      "status": "PASS",
+      "command": "build/scripts/release-gate.sh",
+      "result": "one authoritative matrix (CI now also runs phase1 + packaging/tools shell scan); a non-network npm ci failure is a FAIL, not excused as BLOCKED; per-run isolated log dir",
+      "kind": "offline-gate"
     },
     {
       "id": "rust-native-tests-clippy",
@@ -209,10 +291,10 @@
     },
     {
       "id": "independent-egress-observer",
-      "finding": "T2-15",
+      "finding": "T2-15,OBT4-12",
       "status": "BLOCKED",
       "command": "sudo OPENBOOK_BIN=<built> python3 tests/leak/netns_egress_observer.py",
-      "reason": "needs root + netns + packet capture + a real build",
+      "reason": "the typed classifier (OBT4-11) evaluates supplied flows; the independent capture pipeline is NOT implemented and returns exit 77 — it needs root + netns + packet capture + a real build. A classifier without capture cannot prove what the browser actually sent.",
       "requires": "root, netns, built browser"
     },
     {
@@ -265,11 +347,19 @@
     },
     {
       "id": "extension-trust-installed",
-      "finding": "T3-16/17",
+      "finding": "T3-16/17,OBT4-17",
       "status": "BLOCKED",
       "command": "installed-browser trust + lifecycle observation",
-      "reason": "needs a built browser + VM",
+      "reason": "an 'allowed' install policy is not installation/enforcement; startup-before-control, disable/crash/update, private windows, and signing/trust for the fork all need a built browser + VM",
       "requires": "built browser, VM"
+    },
+    {
+      "id": "installed-updatable-browser-candidate",
+      "finding": "OBT4-18",
+      "status": "BLOCKED",
+      "command": "full build -> package -> clean-VM graphical install -> ordinary-user launch/browse -> authenticated N->N+1 upgrade, all bound to one artifact hash",
+      "reason": "no build host / VM / signing keys in this environment; no evidence-bearing installed+updatable browser candidate has been produced. Component-test PASS is explicitly NOT this.",
+      "requires": "build host, clean VM, signing keys"
     }
   ]
 }

@@ -91,7 +91,9 @@ def main() -> int:
     # --- evidence manifest: no blanket production-ready ----------------------
     ev = json.loads(read("release/evidence-manifest.json"))
     check(ev.get("production_ready") is False, "evidence manifest must not claim production_ready")
-    valid_status = {"PASS", "FAIL", "NOT_RUN", "BLOCKED"}
+    # PARTIAL distinguishes "source fixed + component-tested" from "installed
+    # boundary accepted" — an OBT4-20 honesty requirement (don't over-label FIXED).
+    valid_status = {"PASS", "PARTIAL", "FAIL", "NOT_RUN", "BLOCKED"}
     for g in ev.get("gates", []):
         check(g.get("status") in valid_status, f"gate {g.get('id')} has invalid status {g.get('status')!r}")
 
