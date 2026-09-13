@@ -13,6 +13,18 @@ Upstream pin bumped from Firefox 145.0.2 to 155.0.1 (OB-01). Security audit
 remediation: 16 security-gap fixes across proxy leak controls, AI sidebar,
 build pipeline, CI, and configuration layers (ADR-0023).
 
+**Scope (developer preview, Linux x64):** defined in `release/scope-manifest.json`
+and enforced by `tests/release/test_scope_manifest.py`. Ships hardened Firefox +
+the fail-closed proxy manager + the opt-in, off-by-default AI assistant, plus one
+package/update path. **Excluded** (source retained but segregated, absent from the
+artifact/policy/permissions): the vault UI + native host and the VPN helper.
+**Unavailable in this preview:** Firefox profile encryption, TPM/Secure-Enclave
+lockout, destructive erasure, and VPN / system kill switch — the proxy is *not* a
+VPN. Fourth-audit (R4) remediation, red-team validator hardening, and the
+click-to-launch packaging work are detailed in `docs/R4-REMEDIATION.md`; per-gate
+PASS/FAIL/NOT-RUN/BLOCKED status is in `release/evidence-manifest.json` (no blanket
+"production ready" flag). Not production-ready; see `docs/RELEASE-CHECKLIST.md`.
+
 ## 145.0.2-1 (superseded)
 
 First OpenBook release line, over pinned and verified Firefox 145.0.2

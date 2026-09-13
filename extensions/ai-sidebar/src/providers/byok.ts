@@ -11,6 +11,57 @@ import {
   type CompletionRequest,
   type ChatMessage
 } from "./provider.js";
+import { OutputAccountant, assertBufferWithinLimit } from "./streaming.js";
+
+/** In-memory unparsed buffer guard, UTF-16 code units (memory bound). */
+const MAX_BUFFER_CHARS = 1_048_576;
+/** Total yielded output cap, UTF-8 bytes. */
+const MAX_TOTAL_OUTPUT_BYTES = 4_194_304;
+
+/**
+ * Parse ONE SSE frame (a delimited "data:" line OR the final residual). The
+ * SINGLE parser + accounting path for both (R4-06). Returns content to yield
+ * (already counted) and whether the stream is done ([DONE]). Throws on a
+ * provider error frame or when the byte cap is exceeded.
+ */
+function handleByokFrame(
+  text: string,
+  acct: OutputAccountant
+): { piece?: string; done?: boolean } {
+  const line = text.trim();
+  if (!line || !line.startsWith("data:")) return {};
+  const payload = line.slice(5).trim();
+  if (payload === "[DONE]") return { done: true };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return {}; // malformed SSE chunk — skip without crashing the generator
+  }
+  if (parsed === null || typeof parsed !== "object") return {};
+  const chunk = parsed as Record<string, unknown>;
+  // Surface provider-side error frames (normal + tail) rather than ending empty.
+  if (chunk["error"] !== undefined) {
+    const errObj = chunk["error"];
+    const errMsg =
+      errObj !== null && typeof errObj === "object"
+        ? (errObj as Record<string, unknown>)["message"] ?? "provider error"
+        : String(errObj);
+    throw new Error(`Provider error: ${String(errMsg)}`);
+  }
+  const choices = chunk["choices"];
+  if (!Array.isArray(choices) || choices.length === 0) return {};
+  const first = choices[0];
+  if (first === null || typeof first !== "object") return {};
+  const delta = (first as Record<string, unknown>)["delta"];
+  if (delta === null || typeof delta !== "object") return {};
+  const content = (delta as Record<string, unknown>)["content"];
+  let piece: string | undefined;
+  if (typeof content === "string" && content) {
+    piece = acct.admit(content); // counts UTF-8 bytes; throws on cap
+  }
+  return { piece };
+}
 
 export class BringYourOwnKeyProvider implements Provider {
   readonly id = "byok";
@@ -63,12 +114,8 @@ export class BringYourOwnKeyProvider implements Provider {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
-    // Cap the in-memory buffer: a server that sends one enormous line with no
-    // newline would otherwise grow the buffer without bound and OOM the tab.
-    const MAX_BUFFER_BYTES = 1_048_576; // 1 MiB
-    // Cap total response output to defend against runaway generation.
-    const MAX_TOTAL_OUTPUT = 4_194_304; // 4 MiB across all yielded chunks
-    let totalYielded = 0;
+    // ONE accountant shared by delimited frames AND the final frame (R4-06).
+    const acct = new OutputAccountant(MAX_TOTAL_OUTPUT_BYTES);
     // Always cancel and release the reader in all exit paths (normal end, [DONE],
     // buffer overflow, abort) so the response body is not held open indefinitely.
     // cancel() and releaseLock() are distinct operations per the Streams spec.
@@ -77,57 +124,21 @@ export class BringYourOwnKeyProvider implements Provider {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
-        if (buffer.length > MAX_BUFFER_BYTES) {
-          throw new Error("Response buffer exceeded 1 MiB without a line delimiter — aborting");
-        }
+        assertBufferWithinLimit(buffer, MAX_BUFFER_CHARS, "Provider");
         // Server-Sent Events: lines prefixed with "data: ".
         let nl: number;
         while ((nl = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, nl).trim();
+          const line = buffer.slice(0, nl);
           buffer = buffer.slice(nl + 1);
-          if (!line || !line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (payload === "[DONE]") return;
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(payload);
-          } catch {
-            // Malformed SSE chunk — skip without crashing the generator.
-            continue;
-          }
-          // Runtime shape validation: JSON.parse can produce null, a number, a
-          // string, etc. — none of which have .choices. Accessing .choices on
-          // null causes a TypeError that would escape the generator uncaught.
-          if (parsed === null || typeof parsed !== "object") continue;
-          const chunk = parsed as Record<string, unknown>;
-          // Surface provider-side error frames so callers see a meaningful error
-          // rather than an empty stream that silently ends.
-          if (chunk["error"] !== undefined) {
-            const errObj = chunk["error"];
-            const errMsg =
-              errObj !== null && typeof errObj === "object"
-                ? (errObj as Record<string, unknown>)["message"] ?? "provider error"
-                : String(errObj);
-            throw new Error(`Provider error: ${String(errMsg)}`);
-          }
-          const choices = chunk["choices"];
-          if (!Array.isArray(choices) || choices.length === 0) continue;
-          // choices[0] may itself be null (e.g. {"choices":[null]}) — validate
-          // before accessing its properties or a TypeError escapes the generator.
-          const first = choices[0];
-          if (first === null || typeof first !== "object") continue;
-          const delta = (first as Record<string, unknown>)["delta"];
-          if (delta === null || typeof delta !== "object") continue;
-          const piece = (delta as Record<string, unknown>)["content"];
-          if (typeof piece === "string" && piece) {
-            totalYielded += piece.length;
-            if (totalYielded > MAX_TOTAL_OUTPUT) {
-              throw new Error("Total response exceeded 4 MiB — aborting");
-            }
-            yield piece;
-          }
+          const r = handleByokFrame(line, acct);
+          if (r.piece) yield r.piece;
+          if (r.done) return;
         }
       }
+      // Final residual frame (a last "data:" line without a trailing newline):
+      // SAME parser + SAME accountant, so it is validated and counted too.
+      const tail = handleByokFrame(buffer, acct);
+      if (tail.piece) yield tail.piece;
     } finally {
       // cancel() signals the server; releaseLock() releases the reader's hold
       // on the stream. Both are needed: cancel() alone does not always release.

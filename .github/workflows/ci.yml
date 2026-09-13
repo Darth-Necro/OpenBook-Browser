@@ -28,8 +28,16 @@ jobs:
           for t in tests/privacy-regression/test_*.py; do
             echo "== $t"; python3 "$t"
           done
-      - name: Release-layer gate (VERSION/changelog/workflow consistency)
-        run: python3 tests/release/test_release_layer.py
+      - name: Release gates (layer, scope consistency, permission validator, package identity)
+        run: |
+          python3 tests/release/test_release_layer.py
+          python3 tests/release/test_scope_manifest.py
+          python3 tests/release/test_verify_permissions.py
+          python3 tests/release/test_package_identity.py
+      - name: Desktop-integration + Linux packaging gates
+        run: |
+          python3 tests/desktop-integration/test_desktop_and_launcher.py
+          python3 tests/install-upgrade/test_deb_build.py
       - name: Leak gates (fail-closed simulation + four-control assertions)
         run: |
           python3 tests/leak/failclosed_sim.py
@@ -78,3 +86,21 @@ jobs:
           npm ci
           npm run build
           npm test
+
+  node-logic-tests:
+    name: Extension logic (deps-free node:test)
+    # A dependency-free regression path for the R4-04/R4-06/R4-07 behavior tests:
+    # runs the real .ts sources via Node type-transform + node:test (tools/tsrun),
+    # so these regressions are enforced even when the npm registry is unavailable
+    # and cannot be satisfied by deleting a test (a failing assertion fails CI).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      - name: proxy-manager + ai-sidebar node:test regression suites
+        run: |
+          tools/tsrun/run.sh \
+            extensions/proxy-manager/nodetests/*.nodetest.ts \
+            extensions/ai-sidebar/nodetests/*.nodetest.ts

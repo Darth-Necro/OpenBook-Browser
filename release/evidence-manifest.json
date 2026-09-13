@@ -1,0 +1,42 @@
+{
+  "manifest_kind": "openbook-evidence-manifest",
+  "schema_version": 1,
+  "generated_for": "R4 remediation + click-to-launch scope reconciliation",
+  "production_ready": false,
+  "overall": "NOT-GO for production. Component-level security remediation with unit/gate evidence; no validated installed/updatable browser candidate exists (no build host, VM, or signing keys in this environment).",
+  "notes": [
+    "Statuses are per gate. There is NO blanket 'production ready' flag and none is inferred from compilation or offline test success.",
+    "Dev-environment TypeScript behavior tests run the real sources via Node --experimental-transform-types + node:test with mocks (tools/tsrun). These are NOT the locked npm/Jest suite, NOT release extension builds, and NOT real-browser behavior.",
+    "A real candidate hash is intentionally ABSENT: no Firefox build was produced here."
+  ],
+  "environment": {
+    "python": "3.12",
+    "node": "22.22.2",
+    "npm_registry": "unavailable (ENOTCACHED offline)",
+    "cargo": "not installed",
+    "firefox_build_host": "absent",
+    "clean_vm": "absent",
+    "signing_keys": "absent"
+  },
+  "gates": [
+    { "id": "archive-installed-permission-validator", "finding": "R4-01,R4-02", "status": "PASS", "command": "python3 tests/release/test_verify_permissions.py", "result": "20 tests / 36 checks pass; every unsafe fixture rejected for the intended reason", "kind": "offline-unit" },
+    { "id": "package-identity-and-manifest", "finding": "R4-03", "status": "PASS", "command": "python3 tests/release/test_package_identity.py", "result": "11 tests / 22 checks pass, incl. end-to-end package.sh staging (valid/gzip-renamed/ambiguous)", "kind": "offline-unit+integration(fake-mach,inert)" },
+    { "id": "proxy-enforcement-state-machine", "finding": "R4-04", "status": "PASS", "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/*.nodetest.ts", "result": "22 tests pass (stale-apply race, drift, false/rejected setters, schema/migration)", "kind": "dev-transpile-unit(mocks)" },
+    { "id": "ai-streaming-consent-permissions", "finding": "R4-06,R4-07", "status": "PASS", "command": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts", "result": "27 tests pass (tail cap, byte units, listener baseline, IPv6 rejection)", "kind": "dev-transpile-unit(mocks)" },
+    { "id": "scope-consistency", "finding": "R4-12,Gate-A", "status": "PASS", "command": "python3 tests/release/test_scope_manifest.py", "result": "scope manifest agrees with VERSION, policies, and packaging", "kind": "offline-gate" },
+    { "id": "existing-offline-python-gates", "finding": "R2-02,OB-13,OB-21", "status": "PASS", "command": "for t in tests/privacy-regression/test_*.py tests/phase0/*.py tests/release/test_release_layer.py; do python3 \"$t\"; done", "result": "green", "kind": "offline-gate" },
+    { "id": "locked-npm-jest-extension-suite", "finding": "R3-01,R4-12", "status": "BLOCKED", "command": "npm ci && npm run build && npm test (per extension)", "reason": "offline npm registry ENOTCACHED; requires registry access", "expected": "tsc build clean + Jest green for proxy-manager, ai-sidebar (and experimental vault-ui)", "requires": "npm registry access" },
+    { "id": "rust-native-tests-clippy", "finding": "OB-02", "status": "NOT_RUN", "command": "cargo test --locked --manifest-path native/<crate>/Cargo.toml && cargo clippy --locked ... -D warnings", "reason": "cargo/rustc not installed; native hosts are EXCLUDED from the preview artifact but still built+tested in CI", "requires": "Rust 1.89.0 toolchain" },
+    { "id": "upstream-fetch-verify-patch", "finding": "OB-01,R4-10", "status": "NOT_RUN", "command": "OPENBOOK_UPSTREAM_GPG_KEYRING=<keyring> build/scripts/fetch-verify-upstream.sh --dest <dir> && build/scripts/apply-patches.sh --source <dir>/firefox-155.0.1", "reason": "requires Mozilla release keyring + network", "expected": "Firefox 155.0.1 source verified against pinned key 14F26682D0916CDD81E37B6D61B7B526D98F0353; 4 patches apply", "requires": "Mozilla keyring, network, build host" },
+    { "id": "full-firefox-build", "finding": "R4-10,OB-03", "status": "NOT_RUN", "command": "build/scripts/build.sh --source <src> --target linux-x64", "reason": "no Firefox build host (mach/clang/rust build env) in this environment", "requires": "linux-x64 build host" },
+    { "id": "browser-package-tar-xz-identity", "finding": "R4-03,R4-10", "status": "NOT_RUN", "command": "build/scripts/package.sh --source <built-src> --target linux-x64 --format tar.xz", "reason": "requires a real built dist; validator logic proven on inert fixtures only", "requires": "built Firefox dist" },
+    { "id": "deb-package-real-browser", "finding": "R4-10,CTL-1", "status": "BLOCKED", "command": "build/scripts/package.sh --source <built-src> --target linux-x64 --format deb", "reason": "requires a built browser payload; recipe implemented + tested with an inert stub only", "requires": "built browser, dpkg-deb on a Debian/Ubuntu build host" },
+    { "id": "clean-vm-graphical-install-launch", "finding": "R4-10,CTL-5", "status": "BLOCKED", "command": "see docs/CLICK-TO-LAUNCH.md maintainer checklist", "reason": "requires a clean supported desktop VM + graphical installer + ordinary-user session", "requires": "clean VM, GUI desktop" },
+    { "id": "first-run-egress-live-capture", "finding": "R4-05,OB-10,OB-13", "status": "BLOCKED", "command": "OPENBOOK_BIN=<built> python3 tests/leak/test_first_run_egress.py (under an independent netns/VM observer)", "reason": "requires a built browser + independent network-namespace/VM observation; the loopback sink alone cannot establish the contract", "requires": "built browser, network-namespace/VM observer" },
+    { "id": "installed-proxy-leak-capture", "finding": "R4-04,R4-05", "status": "BLOCKED", "command": "see docs/CLICK-TO-LAUNCH.md / RELEASE-CHECKLIST.md leak matrix", "reason": "webRequest cancellation + component tests do not prove packet-level DNS/WebRTC/IPv6/direct-bypass behavior; needs installed browser packet capture", "requires": "built browser, VM, packet capture" },
+    { "id": "ai-provider-integration", "finding": "R4-06,R4-07", "status": "BLOCKED", "command": "installed-browser test of each accepted provider origin", "reason": "URL-string helpers verified; end-to-end Firefox permission/fetch integration needs a real build", "requires": "built browser" },
+    { "id": "signed-n-to-n1-update", "finding": "R4-11", "status": "BLOCKED", "command": "see docs/UPDATE-CHANNEL.md maintainer checklist", "reason": "requires two signed builds + signing keys + package channel", "requires": "signing keys, two builds, package repo" },
+    { "id": "signing-notarization", "finding": "R4-10,R4-11", "status": "NOT_RUN", "command": "build/scripts/sign.sh (maintainer hardware)", "reason": "keys live on maintainer HSM/hardware only; never in CI or this environment", "requires": "maintainer signing hardware" },
+    { "id": "reproducible-build-browser-diff", "finding": "OB-20,R4-12", "status": "NOT_RUN", "command": "ci/repro-diff.sh (pinned container)", "reason": "component-repacking determinism is a different, narrower claim; a full-browser byte-diff needs the pinned build container", "requires": "pinned repro container, build host" }
+  ]
+}

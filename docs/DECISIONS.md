@@ -283,3 +283,44 @@
   - **OB-31:** `handle_verify()` now parses both IP addresses with `std::net::IpAddr` before comparing; raw string comparison produced false Mismatch for semantically equal addresses. Unparseable strings return `invalid-ip` error.
   - **OB-32:** `background.ts` `persist()` failure now logs `console.warn` (was a silent empty catch); storage failures are now diagnosable.
 - **Rationale:** A zero-disclosure release requires no known security-invariant violations. Each finding was verified against the invariants in `CLAUDE.md` before applying the fix.
+
+## ADR-0024 — Fourth-audit (R4) remediation + Linux x64 preview scope + click-to-launch (2026-09-12)
+
+- **Date:** 2026-09-12
+- **Decision:** Scope the shipping product to a **Linux x64 developer preview** =
+  hardened Firefox + branding + one package/update path + the fail-closed proxy +
+  the opt-in (off-by-default) AI assistant. **Exclude** the vault UI/native host
+  and the VPN helper from the artifact, its UI, permissions, native-host
+  registration, and policy entries (source retained but segregated). Firefox
+  profile encryption, TPM/Secure-Enclave lockout, destructive erasure, and VPN /
+  system kill switch are **UNAVAILABLE** in the preview and stated as such.
+  `release/scope-manifest.json` is the single source of truth; documentation,
+  policies, and packaging consume it and `tests/release/test_scope_manifest.py`
+  enforces agreement.
+- **R4 fixes (implemented + unit/gate-tested):**
+  - **R4-01/02:** structured-metadata inventory validator (`verify_release_permissions.py`)
+    replaces `tar -tvf`+awk parsing; the `.sh` delegates. Enumerates all
+    `defaults/pref/*.js`; rejects unsafe types, duplicates, symlink/hardlink
+    substitution, unsafe ancestors, **setuid/setgid**, and **multi-stream xz**.
+  - **R4-03:** `package_manifest.py` — real-compression + exact name contract +
+    canonical `application.ini` + serializer manifest bound to `content_sha256`.
+  - **R4-04:** serialized epoch-versioned WebRTC enforcement + drift `onChange` +
+    schema-validated/migrated state (`enforcement.ts`, `statestore.ts`).
+  - **R4-06/07:** unified stream parser + byte-accurate output cap (`streaming.ts`);
+    symmetric-cleanup confirmation gate (`confirmgate.ts`); `[::1]` rejected to
+    match grantable permissions.
+  - **R4-12:** adversarial fixtures committed as CI-enforced tests incl. a
+    dependency-free `node:test` job (`tools/tsrun/`).
+- **Adversarial red-team:** a workflow attacking the rewritten validators found
+  **9 real bypasses** in the first implementation (setuid/setgid blindness,
+  symlink required-file confusion, a `startswith` version allowance, a `macos`
+  false-reject, a decoy `application.ini`, multi-stream xz); all fixed + locked.
+- **BLOCKED (require build host / clean VM / signing keys):** full Firefox build,
+  real package identity, clean-VM graphical install/launch, live egress + proxy
+  leak capture, AI provider integration, signed N→N+1 update, signing/notarization.
+  Tracked in `release/evidence-manifest.json`, `docs/UPDATE-CHANNEL.md`,
+  `docs/CLICK-TO-LAUNCH.md`. No candidate hash — none was produced.
+- **Rationale:** ship the smallest defensible artifact with honest, machine-checked
+  scope; never advertise or leave dead permissions for unimplemented capabilities;
+  prove enforcement with runnable tests rather than inferring readiness from green
+  offline checks.

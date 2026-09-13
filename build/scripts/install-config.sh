@@ -105,12 +105,33 @@ check_perms() {
   return 0
 }
 
+# Enumerate EVERY defaults/pref/*.js, not just the named AutoConfig loader
+# (R4-02): any writable/user-owned pref JS overrides the loader and subverts
+# hardening. The structured archive/staged validator
+# (verify_release_permissions.py) is the authoritative shared inventory model;
+# this on-disk enumeration mirrors its "all defaults/pref/*.js are privileged"
+# rule for the post-install / --verify path.
+pref_js_files() {
+  local pref_dir="$DIST/defaults/pref"
+  [[ -d "$pref_dir" ]] || return 0
+  # -maxdepth 1 real files only; lstat-style (no symlink target follow) so a
+  # symlinked pref is reported by check_perms' own stat, not silently followed.
+  find "$pref_dir" -maxdepth 1 -name '*.js' 2>/dev/null | LC_ALL=C sort
+}
+
 if [[ "$MODE" == "verify" ]]; then
   rc=0
   for f in "$dst_autoconfig" "$dst_cfg" "$dst_policies"; do
     if [[ ! -f "$f" ]]; then echo "$PROG: missing required config: $f" >&2; rc=1; continue; fi
     if [[ "$REQUIRE_ROOT" -eq 1 ]]; then check_perms "$f" || rc=1; fi
   done
+  if [[ "$REQUIRE_ROOT" -eq 1 ]]; then
+    while IFS= read -r extra_js; do
+      [[ -z "$extra_js" ]] && continue
+      [[ "$extra_js" == "$dst_autoconfig" ]] && continue  # already checked
+      check_perms "$extra_js" || rc=1
+    done < <(pref_js_files)
+  fi
   [[ "$rc" -eq 0 ]] && echo "$PROG: verified OpenBook config present in $DIST"
   exit "$rc"
 fi
@@ -136,6 +157,12 @@ install_file "$src_policies" "$dst_policies"
 if [[ "$REQUIRE_ROOT" -eq 1 ]]; then
   rc=0
   for f in "$dst_autoconfig" "$dst_cfg" "$dst_policies"; do check_perms "$f" || rc=1; done
+  # R4-02: also verify any OTHER defaults/pref/*.js present in the dist.
+  while IFS= read -r extra_js; do
+    [[ -z "$extra_js" ]] && continue
+    [[ "$extra_js" == "$dst_autoconfig" ]] && continue
+    check_perms "$extra_js" || rc=1
+  done < <(pref_js_files)
   [[ "$rc" -eq 0 ]] || { echo "$PROG: post-install permission check failed (§11)." >&2; exit 5; }
 fi
 

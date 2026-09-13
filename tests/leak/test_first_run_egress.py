@@ -10,6 +10,17 @@ Skip semantics: this test exits with code 77 (TAP "SKIP") when
 OPENBOOK_BIN is unset, so CI can wire it up before a build pipeline exists
 without failing the workflow. When OPENBOOK_BIN is set, the test runs and
 non-zero outbound traffic is a hard failure.
+
+R4-05 SCOPE LIMIT (read this): the loopback HTTP sink below only observes traffic
+that the OS proxy env routes to it. It CANNOT see direct DNS, direct TCP/UDP,
+IPv6, or proxy-bypass egress — so on its own it does not establish the network
+contract. The authoritative gate is an INDEPENDENT network-namespace / VM
+observer evaluating a real build against the versioned destination/protocol
+policy in release/egress-policy.json (telemetry prohibited; a documented set of
+security services allowed). That observer is BLOCKED here (needs a built browser
++ VM); this scaffold is a coverage aid and a liveness/method check, not the
+observed-Internet-leak verdict. See docs/CLICK-TO-LAUNCH.md for the maintainer
+procedure.
 """
 
 from __future__ import annotations

@@ -35,14 +35,22 @@ export const KNOWN_PROVIDER_IDS = ["ollama", "byok"] as const;
 export type KnownProviderId = (typeof KNOWN_PROVIDER_IDS)[number];
 
 /**
- * True when the URL's host is loopback (localhost, 127.0.0.0/8, [::1]). PURE.
+ * True when the URL's host is a loopback address we can BOTH validate and grant
+ * a host permission for: `localhost` or 127.0.0.0/8. PURE.
  *
  * The "local model" provider is labeled "nothing leaves the machine"
  * (sendsDataOffDevice=false) and is exempt from the egress acknowledgement —
- * so its endpoint MUST actually be local. Without this check, a remote
- * baseUrl on the ollama provider would ship page content off-device while
- * the UI says "local only" (and a lingering broad host-permission grant from
- * an earlier BYOK setup could let the fetch through).
+ * so its endpoint MUST actually be local AND must be coverable by a granted
+ * host permission. Without this check, a remote baseUrl on the ollama provider
+ * would ship page content off-device while the UI says "local only".
+ *
+ * IPv6 loopback ([::1]) is REJECTED on purpose (R4-07): WebExtension match
+ * patterns cannot express an IPv6-literal host, so `originsFor()` and the
+ * manifest can only grant `http://localhost/*` and `http://127.0.0.1/*`. If we
+ * accepted `http://[::1]:11434` here, endpoint acceptance would disagree with
+ * the permission grant — the provider would be constructed but its fetch would
+ * be blocked for lack of a matching host permission. Users should point Ollama
+ * at `localhost` or `127.0.0.1`. `isRejectedLoopback()` explains this to the UI.
  */
 export function isLoopbackBaseUrl(raw: string): boolean {
   let u: URL;
@@ -53,10 +61,27 @@ export function isLoopbackBaseUrl(raw: string): boolean {
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return false;
   const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host === "[::1]") return true;
+  if (host === "localhost") return true;
   const v4 = host.match(/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (!v4) return false;
   return v4.slice(1).every((o) => Number(o) <= 255);
+}
+
+/**
+ * True when the URL is an IPv6-loopback endpoint we deliberately reject (so the
+ * settings UI can show a specific, actionable message instead of a generic
+ * "disabled"). PURE. See isLoopbackBaseUrl for why [::1] is not grantable.
+ */
+export function isRejectedLoopback(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  const host = u.hostname.toLowerCase();
+  // URL.hostname returns "[::1]" with brackets for IPv6 literals.
+  return host === "[::1]" || host === "::1";
 }
 
 /**

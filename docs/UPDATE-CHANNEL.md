@@ -1,0 +1,70 @@
+# OpenBook authenticated update channel (R4-11)
+
+Status: **design + maintainer checklist.** The in-app Mozilla updater is disabled
+(`app.update.background.*` off, `DisableAppUpdate: true`) because it would poll
+`aus5.mozilla.org` (unsolicited egress) and could serve stock Firefox. This
+document defines the fork's own authenticated update route. A demonstrated
+N→N+1 upgrade is a **BLOCKED** release gate (needs two signed builds + signing
+keys); nothing here claims it has been executed.
+
+## Chosen route: signed system package channel (Linux first)
+
+OpenBook updates flow through the **same signed package mechanism the user
+installed from**, not a second privileged writer inside the browser:
+
+- **Linux (preview target):** an APT repository whose `Release` file is signed
+  with the OpenBook release key (detached `Release.gpg` + `InRelease`). The
+  user's normal `apt`/GUI updater fetches and verifies signatures; no
+  OpenBook-specific privileged updater runs. This reuses the OS trust path and
+  keeps "no terminal after install" (the desktop's Software updater applies it).
+- **Windows / macOS (later phases):** one authenticated installer/updater each —
+  an Authenticode-signed NSIS updater and a signed+notarized `.pkg`. Out of scope
+  for the Linux preview; do not advertise until their own gates pass.
+
+## Identity bound at every step
+
+The candidate is identified by the **content SHA-256** recorded in its
+`*.manifest.json` (see `build/scripts/package_manifest.py`), plus version,
+target, upstream version, and source revision. Signing and update publication
+bind to that hash, never to a mutable filename. Reject an update whose:
+
+- signature does not verify against the pinned OpenBook release key,
+- product/target/version identity does not match the installed product, or
+- content hash does not match the signed manifest.
+
+## Release identity, recovery, and advisory ownership
+
+- **Version scheme:** `<firefox-version>-<openbook-build>` (`VERSION`, ADR-0017).
+  N→N+1 is either an upstream bump (rebase the patch series) or an OpenBook build
+  bump; both re-run every gate in `docs/RELEASE-CHECKLIST.md`.
+- **Interrupted update / recovery:** rely on the package manager's atomic
+  replace + rollback (dpkg keeps the old package until the new one unpacks
+  successfully); never hand-delete or recreate a profile to make startup
+  "succeed". Profile, shortcuts, connection choice, and hardening must survive.
+- **Upstream advisory ownership:** `ci/mfsa-track.sh` tracks Mozilla Foundation
+  Security Advisories for the pinned version; a security-relevant MFSA triggers a
+  rebase + build bump. The maintainer named in `docs/SECURITY.md` owns this.
+
+## Maintainer checklist — BLOCKED here (requires infra)
+
+Each step lists the exact command / input / expected output. None were executed
+in this environment (no signing keys, no build host, no second build).
+
+1. **Build N and N+1** on the pinned build host:
+   `build/scripts/build.sh --source <src> --target linux-x64` for each; package
+   with `package.sh --format deb`. Expected: two `.deb`s + `*.manifest.json` with
+   distinct `content_sha256`.
+2. **Sign** on maintainer hardware (keys never in CI):
+   `build/scripts/sign.sh` over the artifacts + the APT `Release` file.
+   Expected: `Release.gpg`/`InRelease` verifying against the pinned key.
+3. **Publish N**, install on a clean VM (see docs/CLICK-TO-LAUNCH.md), create a
+   profile, choose Normal browsing, add a shortcut, configure a proxy.
+4. **Publish N+1**, run the graphical updater. Expected: upgrade applies;
+   profile + shortcuts + connection choice + policy enforcement + app identity
+   all preserved.
+5. **Negative gates:** offer an update signed by a wrong key → rejected; a
+   wrong-product/version package → rejected; interrupt mid-upgrade (kill during
+   unpack) → recover to a working N (no profile loss). Record each verdict.
+6. **Record evidence:** update `release/evidence-manifest.json` gate
+   `signed-n-to-n1-update` with the exact candidate hashes, test OS, and outputs.
+   Promote only the exact tested candidate hash.

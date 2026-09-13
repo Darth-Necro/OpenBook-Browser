@@ -118,19 +118,37 @@ def test_search_engine_privacy_default_declared() -> None:
     assert se.get("PreventInstalls") in (False, None)
 
 
-def test_bundled_extensions_allowed() -> None:
+def _scope_extension_ids() -> tuple[set[str], set[str]]:
+    """(included_addon_ids, excluded_addon_ids) from the scope manifest."""
+    scope = json.loads((ROOT / "release" / "scope-manifest.json").read_text(encoding="utf-8"))
+    comps = scope["preview"]["components"]
+    inc = {c["addon_id"] for c in comps["included"] if c.get("kind") == "extension"}
+    exc = {c["addon_id"] for c in comps["excluded"] if c.get("kind") == "extension"}
+    return inc, exc
+
+
+def test_bundled_extensions_match_scope() -> None:
+    # The shipped policy MUST allow exactly the extensions the scope manifest
+    # includes, and MUST NOT carry a dead ExtensionSettings entry for an excluded
+    # feature (Gate A: no dead permission for excluded features). Derived from the
+    # scope manifest so a scope change reconciles automatically.
     ext = P.get("ExtensionSettings")
     assert isinstance(ext, dict)
-    for ext_id in (
-        "vault-ui@openbook.browser",
-        "proxy-manager@openbook.browser",
-        "ai-sidebar@openbook.browser",
-    ):
-        assert ext_id in ext, f"missing ExtensionSettings entry for {ext_id}"
+    included, excluded = _scope_extension_ids()
+    assert included, "scope manifest lists no included extensions"
+    for ext_id in included:
+        assert ext_id in ext, f"included extension missing ExtensionSettings entry: {ext_id}"
         assert ext[ext_id].get("installation_mode") == "allowed"
+    for ext_id in excluded:
+        assert ext_id not in ext, (
+            f"EXCLUDED feature {ext_id} still has a policy entry — remove the dead permission (Gate A)"
+        )
     # Sane default for everything else.
     assert "*" in ext
     assert ext["*"].get("installation_mode") in ("allowed", "blocked")
+    # The blocked-install message must not advertise excluded features.
+    msg = ext["*"].get("blocked_install_message", "")
+    assert "vault" not in msg.lower(), "blocked_install_message advertises the excluded vault feature"
 
 
 # The pinned privacy resolver. The default DNS provider is a privacy-relevant
