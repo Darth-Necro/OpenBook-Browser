@@ -25,7 +25,11 @@ export interface ChooseNormalResponse {
 
 export interface WelcomeDeps {
   sendMessage: (msg: { cmd: "chooseNormal" }) => Promise<ChooseNormalResponse>;
-  openProxyConfig: () => void;
+  /** Navigate to the packaged proxy-settings page. May be async (the WebExtension
+   * openOptionsPage returns a Promise that REJECTS if the page is undeclared or
+   * navigation fails) — we AWAIT it and surface failures instead of discarding
+   * the promise into an unhandled rejection (OBT4-07). */
+  openProxyConfig: () => Promise<void> | void;
   done: () => void;
   onError: (message: string) => void;
   setPending: (pending: boolean) => void;
@@ -75,7 +79,19 @@ export function wireWelcome(root: WelcomeRoot, deps: WelcomeDeps): void {
       });
   });
   root.getButton("configure-proxy")?.addEventListener("click", () => {
-    deps.openProxyConfig();
+    // AWAIT the navigation (OBT4-07): openOptionsPage rejects against an
+    // undeclared/failed page. On failure keep the welcome page visible with a
+    // recoverable error rather than leaving an unhandled rejection and a dead
+    // button. A successful open navigates away, so no success handling is needed.
+    void Promise.resolve()
+      .then(() => deps.openProxyConfig())
+      .catch((e: unknown) => {
+        deps.onError(
+          e instanceof Error && e.message
+            ? `Could not open proxy settings: ${e.message}`
+            : "Could not open proxy settings. Please try again."
+        );
+      });
   });
 }
 
@@ -89,7 +105,9 @@ export function bootstrap(doc: Document, runtime: {
   const root: WelcomeRoot = { getButton: (id) => doc.getElementById(id) as Clickable | null };
   wireWelcome(root, {
     sendMessage: (m) => runtime.sendMessage(m) as Promise<ChooseNormalResponse>,
-    openProxyConfig: () => { void runtime.openOptionsPage(); },
+    // Return the promise so wireWelcome can AWAIT it and surface a rejection
+    // (undeclared/failed options page) rather than discarding it (OBT4-07).
+    openProxyConfig: () => runtime.openOptionsPage(),
     done: () => win.close(),
     onError: (msg) => {
       if (errEl) {

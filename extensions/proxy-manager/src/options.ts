@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: MPL-2.0
+// OpenBook Proxy — options page (OBT4-07). A REAL, manifest-declared settings
+// surface (options_ui in manifest.json -> options.html -> dist/options.js). It
+// is the recoverable destination of the welcome page's "Configure Proxy"
+// action: it must exist and be reachable so openOptionsPage() resolves instead
+// of rejecting against an undeclared page.
+//
+// Scope (minimum viable settings, per OBT4-07): view + edit the proxy endpoint
+// and the fail-closed kill switch, reflecting the PERSISTED background state via
+// the same authoritative message protocol the popup uses (getState / setProxy /
+// setKillSwitch). All mutations go through the background controller, which is
+// the single place that validates + transactionally persists (OBT4-06); the
+// options page never writes storage directly and never falls back to direct
+// browsing on its own.
+//
+// The rendering + wiring logic is factored into pure-ish functions with an
+// injected messaging port so it is unit-testable in node:test WITHOUT a browser
+// (mirrors welcome.ts). The page self-bootstraps only inside a real document.
+
+import { type ProxyManagerState, type ProxyConfig, type ProxyType } from "./types.js";
+
+/** The subset of the background responses the options page relies on. */
+export interface StateResponse {
+  ok?: boolean;
+  error?: string;
+  state?: ProxyManagerState;
+  mode?: string;
+  corrupt?: boolean;
+}
+
+/** Outbound message shapes (must match background.ts PopupMessage). */
+export type OptionsMessage =
+  | { cmd: "getState" }
+  | { cmd: "setProxy"; proxy: ProxyConfig | null; proxyEnabled: boolean }
+  | { cmd: "setKillSwitch"; killSwitch: boolean };
+
+/** Injected messaging port (browser.runtime.sendMessage in production). */
+export interface OptionsPort {
+  send(msg: OptionsMessage): Promise<StateResponse>;
+}
+
+/** Minimal field accessors the renderer needs — a thin, testable DOM view. */
+export interface OptionsView {
+  getValue(id: string): string;
+  setValue(id: string, value: string): void;
+  getChecked(id: string): boolean;
+  setChecked(id: string, checked: boolean): void;
+  setText(id: string, text: string): void;
+  /** Show/hide the error alert with a message. */
+  setError(message: string): void;
+  clearError(): void;
+  onSubmit(cb: () => void): void;
+  onKillSwitchToggle(cb: () => void): void;
+}
+
+const VALID_TYPES: ReadonlySet<string> = new Set(["socks", "socks4", "http", "https"]);
+
+/** Read the form into a proxy config + enabled flag (pure). Returns a typed
+ * validation error string, or the parsed value. Validation MIRRORS the
+ * background/failclosed rules only enough to give fast local feedback; the
+ * background remains the authoritative validator. */
+export function readForm(view: OptionsView):
+  | { ok: true; proxy: ProxyConfig | null; proxyEnabled: boolean }
+  | { ok: false; error: string } {
+  const typeRaw = view.getValue("type");
+  const type = (VALID_TYPES.has(typeRaw) ? typeRaw : "socks") as ProxyType;
+  const host = view.getValue("host").trim();
+  const portRaw = view.getValue("port").trim();
+  const checkUrl = view.getValue("checkurl").trim();
+  const proxyEnabled = view.getChecked("enabled");
+
+  if (!proxyEnabled && host === "" && portRaw === "") {
+    // Cleared + disabled: an explicit "no proxy" edit.
+    return { ok: true, proxy: null, proxyEnabled: false };
+  }
+  const port = Number(portRaw);
+  if (host === "" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, error: "Enter a valid host and a port between 1 and 65535." };
+  }
+  if (checkUrl !== "") {
+    try {
+      const u = new URL(checkUrl);
+      if (u.protocol !== "https:") return { ok: false, error: "The health-check URL must be https://." };
+    } catch {
+      return { ok: false, error: "The health-check URL must be a valid https:// URL." };
+    }
+  }
+  const proxy: ProxyConfig = {
+    type,
+    host,
+    port,
+    proxyDNS: type === "socks" || type === "socks4",
+    ...(checkUrl !== "" ? { checkUrl } : {})
+  };
+  return { ok: true, proxy, proxyEnabled };
+}
+
+/** Render the persisted state into the view (pure w.r.t. the view interface). */
+export function renderState(view: OptionsView, res: StateResponse): void {
+  const state = res.state;
+  if (!res.ok || !state) {
+    view.setError(res.error ? String(res.error) : "Could not load proxy settings.");
+    view.setText("mode", res.mode ? String(res.mode) : "unknown");
+    return;
+  }
+  view.clearError();
+  view.setText("mode", res.mode ? String(res.mode) : "unknown");
+  if (res.corrupt) {
+    // A corrupt saved state fails closed; make it explicit and DO NOT present it
+    // as normal/direct browsing.
+    view.setError(
+      "Saved settings could not be read and are being treated as unsafe (fail-closed). " +
+      "Re-enter your proxy or choose normal browsing from the welcome page — traffic stays blocked until then."
+    );
+  }
+  if (state.proxy) {
+    view.setValue("type", state.proxy.type);
+    view.setValue("host", state.proxy.host);
+    view.setValue("port", String(state.proxy.port));
+    view.setValue("checkurl", state.proxy.checkUrl ?? "");
+  } else {
+    view.setValue("host", "");
+    view.setValue("port", "");
+    view.setValue("checkurl", "");
+  }
+  view.setChecked("enabled", state.proxyEnabled);
+  view.setChecked("killswitch", state.killSwitch);
+  view.setText(
+    "health",
+    `Health: ${state.health} — kill-switch ${state.killSwitch ? "ON (fail-closed)" : "off"}`
+  );
+}
+
+/** Wire the options page: load state, save on submit, toggle kill switch. */
+export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): Promise<void> } {
+  const refresh = async (): Promise<void> => {
+    try {
+      const res = await port.send({ cmd: "getState" });
+      renderState(view, res);
+    } catch (e) {
+      view.setError(e instanceof Error ? e.message : "Could not load proxy settings.");
+    }
+  };
+
+  view.onSubmit(() => {
+    const parsed = readForm(view);
+    if (!parsed.ok) {
+      view.setError(parsed.error);
+      return;
+    }
+    view.clearError();
+    void port
+      .send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled })
+      .then((res) => {
+        if (!res.ok) {
+          view.setError(res.error ? String(res.error) : "Could not save proxy settings.");
+        } else {
+          renderState(view, res);
+        }
+      })
+      .catch((e: unknown) => {
+        view.setError(e instanceof Error ? e.message : "Could not save proxy settings.");
+      });
+  });
+
+  view.onKillSwitchToggle(() => {
+    const killSwitch = view.getChecked("killswitch");
+    void port
+      .send({ cmd: "setKillSwitch", killSwitch })
+      .then((res) => {
+        if (!res.ok) {
+          view.setError(res.error ? String(res.error) : "Could not update the kill switch.");
+        } else {
+          renderState(view, res);
+        }
+      })
+      .catch((e: unknown) => {
+        view.setError(e instanceof Error ? e.message : "Could not update the kill switch.");
+      });
+  });
+
+  return { refresh };
+}
+
+/** Build a real DOM-backed view from a document. */
+export function domView(doc: Document): OptionsView {
+  const el = (id: string) => doc.getElementById(id);
+  const err = () => doc.getElementById("options-error");
+  return {
+    getValue: (id) => (el(id) as HTMLInputElement | HTMLSelectElement | null)?.value ?? "",
+    setValue: (id, v) => {
+      const e = el(id) as HTMLInputElement | HTMLSelectElement | null;
+      if (e) e.value = v;
+    },
+    getChecked: (id) => (el(id) as HTMLInputElement | null)?.checked ?? false,
+    setChecked: (id, c) => {
+      const e = el(id) as HTMLInputElement | null;
+      if (e) e.checked = c;
+    },
+    setText: (id, t) => {
+      const e = el(id);
+      if (e) e.textContent = t;
+    },
+    setError: (m) => {
+      const e = err();
+      if (e) {
+        e.textContent = m;
+        (e as HTMLElement).hidden = false;
+      }
+    },
+    clearError: () => {
+      const e = err();
+      if (e) {
+        e.textContent = "";
+        (e as HTMLElement).hidden = true;
+      }
+    },
+    onSubmit: (cb) => {
+      const form = doc.getElementById("proxy-form");
+      form?.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        cb();
+      });
+    },
+    onKillSwitchToggle: (cb) => {
+      doc.getElementById("killswitch")?.addEventListener("change", () => cb());
+    }
+  };
+}
+
+/** Bootstrap in a real page: wire the DOM view to the runtime messaging port. */
+export function bootstrap(doc: Document, runtime: { sendMessage: (m: unknown) => Promise<unknown> }): void {
+  const view = domView(doc);
+  const port: OptionsPort = { send: (m) => runtime.sendMessage(m) as Promise<StateResponse> };
+  const ctl = wireOptions(view, port);
+  void ctl.refresh();
+}
+
+// Auto-bootstrap only inside a real browser page (node has no `document`).
+declare const browser: { runtime: { sendMessage: (m: unknown) => Promise<unknown> } };
+if (
+  typeof document !== "undefined" &&
+  typeof (globalThis as { browser?: unknown }).browser !== "undefined" &&
+  document.getElementById("proxy-form")
+) {
+  bootstrap(document, browser.runtime);
+}

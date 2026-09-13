@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- OpenBook Proxy options page (OBT4-07). Declared via options_ui in
+     manifest.json so browser.runtime.openOptionsPage() has a real, packaged
+     destination. Loads dist/options.js as an ES module (matching welcome.html /
+     popup.html). This is a genuine settings surface: view/edit the proxy
+     endpoint + fail-closed kill switch, reflecting the persisted background
+     state through the same message protocol the popup uses. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
+    <title>OpenBook Proxy — Settings</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main>
+      <h1>OpenBook Proxy — Settings</h1>
+      <p id="mode" class="muted" role="status" aria-live="polite">…</p>
+      <p id="options-error" class="error" role="alert" hidden></p>
+
+      <form id="proxy-form" autocomplete="off">
+        <label for="type">Proxy type</label>
+        <select id="type">
+          <option value="socks">SOCKS5 (remote DNS)</option>
+          <option value="socks4">SOCKS4</option>
+          <option value="http">HTTP</option>
+          <option value="https">HTTPS</option>
+        </select>
+
+        <div class="row">
+          <div class="grow">
+            <label for="host">Host</label>
+            <input id="host" type="text" placeholder="127.0.0.1" />
+          </div>
+          <div class="port">
+            <label for="port">Port</label>
+            <input id="port" type="number" min="1" max="65535" placeholder="1080" />
+          </div>
+        </div>
+
+        <label for="checkurl">Health-check URL (HTTPS, fetched through the proxy)</label>
+        <input id="checkurl" type="url" placeholder="https://example.org/ — required to prove the proxy is healthy" />
+        <p class="muted">
+          OpenBook ships no default check endpoint (zero unsolicited connections).
+          Until a check succeeds through the proxy, fail-closed keeps traffic blocked.
+        </p>
+
+        <div class="check">
+          <input id="enabled" type="checkbox" />
+          <label for="enabled">Route this profile through the proxy</label>
+        </div>
+
+        <button id="save" type="submit">Save settings</button>
+      </form>
+
+      <hr />
+
+      <div class="check">
+        <input id="killswitch" type="checkbox" />
+        <label for="killswitch">Fail-closed kill-switch (block all traffic unless the proxy is healthy)</label>
+      </div>
+      <p id="health" class="muted">…</p>
+    </main>
+    <script type="module" src="dist/options.js"></script>
+  </body>
+</html>
