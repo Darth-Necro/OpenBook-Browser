@@ -22,8 +22,9 @@
 #   ci/sbom.sh [--out DIR]
 #   ci/sbom.sh -h
 #
-# Exit code: 0 always on a normal run (warnings are non-fatal by design); 2 on a
-# usage error.
+# Exit code: 0 on a normal run (missing-tool/missing-component warnings are
+# non-fatal by design); 2 on a usage error; 6 when the scope manifest is present
+# but MALFORMED — a corrupt scope must not silently yield an empty SBOM (OBT4-15).
 
 set -euo pipefail
 
@@ -120,24 +121,55 @@ rust_sbom() {
 # and no excluded component (vault-*, vpn-helper) is inventoried. Emits zero
 # lines for an empty kind (no spurious "" element).
 SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
-_scope_kind() {
-  python3 - "$SCOPE_MANIFEST" "$1" <<'PY' 2>/dev/null
+# Read + VALIDATE the scope ONCE. A MISSING scope / missing python is a dev
+# degradation (warn + inventory nothing). A PRESENT-but-MALFORMED scope is a
+# HARD error (exit 6): silently emitting an empty SBOM because the scope is
+# corrupt would report "inventoried everything" while inventorying nothing
+# (OBT4-15). The parser prints EXT:<id>/NAT:<id> lines and exits 3 on malformed.
+_scope_dump() {
+  python3 - "$SCOPE_MANIFEST" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
-    for c in d["preview"]["components"]["included"]:
-        if c.get("kind") == sys.argv[2] and c.get("id"):
-            print(c["id"])
-except Exception:
-    pass
+    inc = d["preview"]["components"]["included"]
+    if not isinstance(inc, list):
+        raise ValueError("preview.components.included is not a list")
+except Exception as e:
+    sys.stderr.write(f"malformed scope manifest: {e}\n")
+    sys.exit(3)
+KNOWN = {"browser", "config", "policy", "branding", "extension", "native-host"}
+for c in inc:
+    k = c.get("kind")
+    if k not in KNOWN:
+        sys.stderr.write(f"unknown component kind {k!r}\n"); sys.exit(3)
+    if k in ("extension", "native-host") and not c.get("id"):
+        sys.stderr.write("component with empty/missing id\n"); sys.exit(3)
+    if k == "extension":
+        print("EXT:" + c["id"])
+    elif k == "native-host":
+        print("NAT:" + c["id"])
 PY
 }
-if command -v python3 >/dev/null 2>&1 && [[ -f "$SCOPE_MANIFEST" ]]; then
-  mapfile -t SBOM_EXTS < <(_scope_kind extension)
-  mapfile -t SBOM_NATIVE < <(_scope_kind native-host)
-else
+SBOM_EXTS=(); SBOM_NATIVE=()
+if ! command -v python3 >/dev/null 2>&1 || [[ ! -f "$SCOPE_MANIFEST" ]]; then
   warn "python3/scope manifest unavailable — cannot scope SBOM; inventorying nothing (a release run must provide the scope)"
-  SBOM_EXTS=(); SBOM_NATIVE=()
+else
+  if ! _scope_out="$(_scope_dump)"; then
+    echo "$PROG: error: $SCOPE_MANIFEST is malformed — refusing to emit an SBOM that inventories nothing (OBT4-15). $_scope_out" >&2
+    exit 6
+  fi
+  while IFS= read -r _line; do
+    case "$_line" in
+      EXT:*) SBOM_EXTS+=("${_line#EXT:}") ;;
+      NAT:*) SBOM_NATIVE+=("${_line#NAT:}") ;;
+    esac
+  done <<< "$_scope_out"
+  # A valid scope that lists included extensions MUST yield a non-empty ext
+  # inventory — otherwise the SBOM does not describe the shipped product.
+  if [[ "${#SBOM_EXTS[@]}" -eq 0 ]] && grep -q '"kind": *"extension"' "$SCOPE_MANIFEST"; then
+    echo "$PROG: error: scope lists extensions but the SBOM inventory is empty — refusing (OBT4-15)" >&2
+    exit 6
+  fi
 fi
 # native-host id -> crate dir is native/<id>
 for _n in "${SBOM_NATIVE[@]}"; do

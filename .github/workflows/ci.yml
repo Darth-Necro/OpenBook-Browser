@@ -28,6 +28,8 @@ jobs:
           for t in tests/privacy-regression/test_*.py; do
             echo "== $t"; python3 "$t"
           done
+      - name: Phase-1 configuration gate
+        run: python3 tests/phase1/test_phase1_config.py
       - name: Release gates (layer, scope consistency, permission validator, package identity)
         run: |
           python3 tests/release/test_release_layer.py
@@ -49,9 +51,9 @@ jobs:
         run: python3 tests/repro/test_repro_diff.py
       - name: Docker base images are digest-pinned
         run: python3 tests/repro/test_docker_base_pinned.py
-      - name: Shell syntax (build, ci, test, branding scripts)
+      - name: Shell syntax (build, ci, test, branding, packaging, tools — parity with release-gate.sh)
         run: |
-          find build/scripts ci tests branding -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
+          find build/scripts ci tests branding packaging tools -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 
   native-tests:
     name: Native hosts (Rust)

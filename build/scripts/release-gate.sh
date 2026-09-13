@@ -20,6 +20,11 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && 
 cd "$REPO_ROOT"
 fail=0
 
+# Per-run isolated log directory (OBT4-16): never fixed /tmp names that collide
+# between concurrent runs or leak diagnostics across invocations.
+LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/openbook-gate.XXXXXX")"
+trap 'rm -rf "$LOGDIR"' EXIT
+
 section() { printf '\n== %s ==\n' "$1"; }
 
 section "Offline Python gates"
@@ -38,10 +43,10 @@ section "node:test regressions (deps-free)"
 if "$REPO_ROOT/tools/tsrun/run.sh" \
      extensions/proxy-manager/nodetests/*.nodetest.ts \
      extensions/ai-sidebar/nodetests/*.nodetest.ts \
-     frontend/home/nodetests/*.nodetest.ts >/tmp/openbook-nodetest.log 2>&1; then
-  grep -E "^# (tests|pass|fail)" /tmp/openbook-nodetest.log | sed 's/^/  /'
+     frontend/home/nodetests/*.nodetest.ts >"$LOGDIR/nodetest.log" 2>&1; then
+  grep -E "^# (tests|pass|fail)" "$LOGDIR/nodetest.log" | sed 's/^/  /'
 else
-  echo "  FAIL node:test"; cat /tmp/openbook-nodetest.log | tail -20; fail=1
+  echo "  FAIL node:test"; tail -20 "$LOGDIR/nodetest.log"; fail=1
 fi
 
 section "Shell syntax"
@@ -50,17 +55,27 @@ if find build/scripts ci tests branding packaging tools -type f -name '*.sh' -pr
 
 section "Locked extension build + test (strict compiler + Jest)"
 npm_blocked=0
+# A failed `npm ci` is only a network BLOCK when the log shows a genuine registry/
+# DNS/connectivity signature. A lockfile drift, peer-dep conflict (ERESOLVE), or
+# failed lifecycle script is a REAL failure, not "the registry was down" — do not
+# excuse it as BLOCKED (OBT4-16).
+_is_network_failure() {
+  grep -qiE 'ENOTCACHED|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|network|getaddrinfo|request to .* failed|socket hang up' "$1"
+}
 for ext in proxy-manager ai-sidebar vault-ui; do
-  if (cd "extensions/$ext" && npm ci >/dev/null 2>&1 && npm run build >/dev/null 2>&1 && npm test >/dev/null 2>&1); then
-    echo "  PASS extensions/$ext (npm ci + build + test)"
-  else
-    # Distinguish a real test failure from an unavailable registry.
-    if (cd "extensions/$ext" && npm ci >/tmp/ob-npm.log 2>&1); then
-      echo "  FAIL extensions/$ext (build or test failed)"; fail=1
+  ci_log="$LOGDIR/npm-ci-$ext.log"
+  bt_log="$LOGDIR/npm-bt-$ext.log"
+  if (cd "extensions/$ext" && npm ci >"$ci_log" 2>&1); then
+    if (cd "extensions/$ext" && npm run build >"$bt_log" 2>&1 && npm test >>"$bt_log" 2>&1); then
+      echo "  PASS extensions/$ext (npm ci + build + test)"
     else
-      echo "  BLOCKED extensions/$ext — npm registry unavailable (npm ci failed): $(tail -1 /tmp/ob-npm.log 2>/dev/null)"
-      npm_blocked=1
+      echo "  FAIL extensions/$ext (build or test failed): $(tail -1 "$bt_log" 2>/dev/null)"; fail=1
     fi
+  elif _is_network_failure "$ci_log"; then
+    echo "  BLOCKED extensions/$ext — npm registry unavailable (network): $(tail -1 "$ci_log" 2>/dev/null)"
+    npm_blocked=1
+  else
+    echo "  FAIL extensions/$ext — npm ci failed for a NON-network reason (lockfile/deps/lifecycle): $(tail -1 "$ci_log" 2>/dev/null)"; fail=1
   fi
 done
 
