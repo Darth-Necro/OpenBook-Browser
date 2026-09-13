@@ -114,8 +114,8 @@ Fetching, verifying, patching, and building actual Firefox happens on a suitable
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release.gpg \
   build/scripts/fetch-verify-upstream.sh --dest /tmp/openbook-upstream
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-145.0.2
-build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-145.0.2 --target linux-x64
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-155.0.1
+build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-155.0.1 --target linux-x64
 ```
 
 ## Releases

@@ -37,10 +37,17 @@ bind to that hash, never to a mutable filename. Reject an update whose:
 - **Version scheme:** `<firefox-version>-<openbook-build>` (`VERSION`, ADR-0017).
   N→N+1 is either an upstream bump (rebase the patch series) or an OpenBook build
   bump; both re-run every gate in `docs/RELEASE-CHECKLIST.md`.
-- **Interrupted update / recovery:** rely on the package manager's atomic
-  replace + rollback (dpkg keeps the old package until the new one unpacks
-  successfully); never hand-delete or recreate a profile to make startup
-  "succeed". Profile, shortcuts, connection choice, and hardening must survive.
+- **Interrupted update / recovery:** dpkg does NOT guarantee unconditional
+  atomic rollback. It documents recoverable intermediate states —
+  `half-installed` and `half-configured` — that an interrupted run can leave
+  behind, resolved by `dpkg --configure -a` / re-running the package manager, or
+  in the worst case reinstalling the package. The maintainer procedure must
+  therefore TEST interruption at representative points (during unpack; during
+  postinst) and document the observed recovered state for each, rather than
+  assume every interruption restores the previous working browser. The profile
+  lives OUTSIDE the install tree and is never deleted or recreated to make
+  startup "succeed"; profile, shortcuts, connection choice, and hardening must
+  survive. This recovery matrix is a BLOCKED acceptance item (needs a VM).
 - **Upstream advisory ownership:** `ci/mfsa-track.sh` tracks Mozilla Foundation
   Security Advisories for the pinned version; a security-relevant MFSA triggers a
   rebase + build bump. The maintainer named in `docs/SECURITY.md` owns this.

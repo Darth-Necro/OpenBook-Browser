@@ -22,7 +22,6 @@ import {
   type ProxyType,
   type ConnectionChoice,
   type ConnectionMode,
-  type HealthState,
   DEFAULT_STATE,
   STATE_SCHEMA_VERSION
 } from "./types.js";
@@ -69,71 +68,148 @@ function parseProxy(raw: unknown): ProxyConfig | null {
   return cfg;
 }
 
+/** A fail-closed state: block all traffic; never direct. `webRtcControlFailed`
+ * true keeps the proxied path blocked too. */
+function failClosed(choice: ConnectionChoice): ProxyManagerState {
+  return {
+    ...DEFAULT_STATE,
+    connectionChoice: choice,
+    proxyEnabled: false,
+    proxy: null,
+    killSwitch: true,
+    health: "unknown",
+    consecutiveFailures: 0,
+    webRtcControlFailed: true
+  };
+}
+
 /**
- * Turn a raw stored value (from browser.storage) into a trusted state.
+ * Turn a raw stored value (from browser.storage) into a trusted state, with
+ * STRICT whole-record validation + explicit migration (T2-03).
+ *
+ * Invariant: direct browsing (killSwitch off, no proxy) is reachable ONLY from
+ * an explicit, coherent `connectionChoice === "normal"`. A parser failure — a
+ * non-boolean `proxyEnabled`, an enabled-but-null proxy, an unknown schema
+ * version, or an inconsistent choice — is NEVER consent to direct access; it is
+ * treated as corrupt and fails closed.
  *
  * @param raw     the stored value (undefined when the key was absent)
  * @param present whether the storage key existed at all
  */
 export function parseStoredState(raw: unknown, present: boolean): ParsedState {
-  // No stored value: a genuinely fresh profile. Fail-closed defaults; the
-  // onboarding flow will record the user's explicit choice.
+  // No stored value: a genuinely fresh profile. Fail-closed defaults.
   if (!present || raw === undefined) {
     return { state: { ...DEFAULT_STATE }, isFresh: true, corrupt: false };
   }
-
-  // A value exists but is not even an object: this is a damaged EXISTING
-  // profile. Fail closed; do NOT reset to direct. Surface as config-error.
+  // A value exists but is not even an object: damaged EXISTING profile.
   if (!isObj(raw)) {
-    return {
-      state: { ...DEFAULT_STATE, connectionChoice: "unset" },
-      isFresh: false,
-      corrupt: true
-    };
+    return { state: failClosed("unset"), isFresh: false, corrupt: true };
   }
 
-  // Read the connection choice defensively (preserve a valid one).
-  const choice: ConnectionChoice = VALID_CHOICE.has(raw["connectionChoice"] as string)
-    ? (raw["connectionChoice"] as ConnectionChoice)
-    : "unset";
+  const issues: string[] = [];
+  const has = (k: string): boolean => k in raw && raw[k] !== undefined;
 
-  // Validate the individual fields, coercing to fail-closed on anything odd.
-  const proxyEnabled = raw["proxyEnabled"] === true;
-  let killSwitch = raw["killSwitch"] === false ? false : true; // default closed
-  const proxy = parseProxy(raw["proxy"]);
+  // connectionChoice — must be a valid enum if present.
+  let choice: ConnectionChoice = "unset";
+  if (has("connectionChoice")) {
+    if (typeof raw["connectionChoice"] === "string" && VALID_CHOICE.has(raw["connectionChoice"])) {
+      choice = raw["connectionChoice"] as ConnectionChoice;
+    } else {
+      issues.push("connectionChoice");
+    }
+  }
+
+  // schemaVersion — a known integer 1..current. Newer/unknown/garbage => corrupt
+  // (we cannot safely interpret a future shape). Older is an accepted legacy
+  // version and migrates forward.
+  if (has("schemaVersion")) {
+    const sv = raw["schemaVersion"];
+    if (typeof sv !== "number" || !Number.isInteger(sv) || sv < 1 || sv > STATE_SCHEMA_VERSION) {
+      issues.push("schemaVersion");
+    }
+  }
+
+  // proxyEnabled / killSwitch — must be booleans if present (a string "yes" is
+  // corrupt, NOT a silent false).
+  let proxyEnabled = false;
+  if (has("proxyEnabled")) {
+    if (typeof raw["proxyEnabled"] === "boolean") proxyEnabled = raw["proxyEnabled"];
+    else issues.push("proxyEnabled");
+  }
+  let killSwitchStored = true;
+  if (has("killSwitch")) {
+    if (typeof raw["killSwitch"] === "boolean") killSwitchStored = raw["killSwitch"];
+    else issues.push("killSwitch");
+  }
+
+  // health / consecutiveFailures / webRtcControlFailed — validated (then
+  // overridden to a safe re-probe posture); wrong types are corrupt.
+  if (has("health") && !(typeof raw["health"] === "string" && VALID_HEALTH.has(raw["health"]))) {
+    issues.push("health");
+  }
+  if (has("consecutiveFailures")) {
+    const cf = raw["consecutiveFailures"];
+    if (typeof cf !== "number" || !Number.isInteger(cf) || cf < 0) issues.push("consecutiveFailures");
+  }
+  if (has("webRtcControlFailed") && typeof raw["webRtcControlFailed"] !== "boolean") {
+    issues.push("webRtcControlFailed");
+  }
+
+  // proxy — structurally + semantically valid if present.
   const rawProxyPresent = raw["proxy"] !== null && raw["proxy"] !== undefined;
+  const proxy = parseProxy(raw["proxy"]);
+  if (rawProxyPresent && proxy === null) issues.push("proxy");
 
-  // If a proxy was stored but failed validation, that is a damaged protected
-  // config: force fail-closed and mark corrupt. Never silently go direct.
-  let corrupt = false;
-  if (rawProxyPresent && proxy === null) {
-    corrupt = true;
-    killSwitch = true;
-  }
-  // A "normal" choice with no proxy is a legitimate direct posture.
-  // But a "proxy"/protected choice with proxyEnabled and no usable proxy must
-  // block (killSwitch stays true) rather than fall through to direct.
-  if (choice === "proxy" && (proxy === null || !proxyEnabled)) {
-    killSwitch = true;
+  // Cross-field consistency.
+  if (proxyEnabled && proxy === null) issues.push("enabled-without-proxy");
+  if (choice === "proxy" && !(proxyEnabled && proxy !== null)) issues.push("choice-proxy-inconsistent");
+  if (choice === "normal" && (proxyEnabled || proxy !== null)) issues.push("choice-normal-inconsistent");
+
+  if (issues.length > 0) {
+    // Preserve a VALID choice for the error UI; else unset. Always fail closed —
+    // never fall through to direct on a parser failure.
+    const preserved: ConnectionChoice =
+      typeof raw["connectionChoice"] === "string" && VALID_CHOICE.has(raw["connectionChoice"])
+        ? (raw["connectionChoice"] as ConnectionChoice)
+        : "unset";
+    return { state: failClosed(preserved), isFresh: false, corrupt: true };
   }
 
-  // NEVER trust a persisted "healthy": the path may have died while closed.
-  // Force health unknown and reset the failure counter (fail-closed re-probes).
-  const health: HealthState = "unknown";
+  // Trusted record. Direct is ONLY reachable via explicit "normal".
+  let killSwitch: boolean;
+  let finalProxyEnabled: boolean;
+  let finalProxy: ProxyConfig | null;
+  if (choice === "normal") {
+    killSwitch = false;
+    finalProxyEnabled = false;
+    finalProxy = null;
+  } else if (proxy !== null && proxyEnabled) {
+    // Explicit "proxy", or legacy "unset" carrying a valid enabled proxy
+    // (documented migration path): keep the proxy; health is forced unknown so
+    // fail-closed blocks until a fresh probe proves the current path.
+    killSwitch = killSwitchStored;
+    finalProxyEnabled = true;
+    finalProxy = proxy;
+  } else {
+    // "unset" with no usable proxy: onboarding, fail-closed (NOT direct).
+    killSwitch = true;
+    finalProxyEnabled = false;
+    finalProxy = null;
+  }
 
   const state: ProxyManagerState = {
     schemaVersion: STATE_SCHEMA_VERSION,
     connectionChoice: choice,
-    proxyEnabled: proxy === null ? false : proxyEnabled,
-    proxy,
+    proxyEnabled: finalProxyEnabled,
+    proxy: finalProxy,
     killSwitch,
-    health,
+    // NEVER trust a persisted "healthy": force unknown + reset the counter.
+    health: "unknown",
     consecutiveFailures: 0,
-    // WebRTC enforcement must be re-verified after load; start unverified so the
-    // proxied path blocks until an enforcement pass confirms it.
+    // WebRTC enforcement must be re-verified after load.
     webRtcControlFailed: true
   };
-  return { state, isFresh: false, corrupt };
+  return { state, isFresh: false, corrupt: false };
 }
 
 /**

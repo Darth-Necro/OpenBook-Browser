@@ -3,8 +3,11 @@
   "schema_version": 1,
   "description": "Versioned destination/protocol policy for the first-run / idle egress acceptance gate (R4-05). Telemetry/tracking egress is PROHIBITED; a small set of documented security services is ALLOWED. This policy is the contract an INDEPENDENT observer (network namespace / VM, default-deny or fully-monitored) evaluates a real built browser against. The loopback HTTP sink in tests/leak/test_first_run_egress.py is a coverage aid, NOT this observer.",
   "verdict_rule": "PASS iff, in the observation window, the browser is continuously alive AND every observed connection matches an 'allowed' entry; any prohibited destination/protocol, or any connection not attributable to an allowed service, FAILS. A crashed/non-browser process FAILS.",
+  "resolver_fallback": {
+    "note": "policies.json DNSOverHTTPS.Fallback is currently true: if the encrypted Quad9 resolver is unreachable, Firefox falls back to the OS (plaintext) resolver. This is a documented, EVALUABLE condition — it is NOT unrestricted direct DNS. The independent observer MUST distinguish (a) normal DoH to dns.quad9.net, (b) a fallback event to the OS resolver when DoH is down, and (c) prohibited direct DNS at other times. A strict-DNS variant sets DNSOverHTTPS.Fallback=false (no plaintext fallback); that trade-off is a deliberate config decision, recorded here rather than left as an implicit contradiction (T2-15)."
+  },
   "prohibited": {
-    "protocols_direct": ["any DNS not via the configured resolver", "direct TCP/UDP to non-allowed hosts", "IPv6 that bypasses the configured route", "proxy-bypass"],
+    "protocols_direct": ["direct DNS at any time other than a documented DoH-down fallback (see resolver_fallback)", "direct TCP/UDP to non-allowed hosts", "IPv6 that bypasses the configured route", "proxy-bypass"],
     "categories": ["telemetry", "crash-reporting", "advertising", "fingerprinting/attribution", "usage-analytics", "Firefox Accounts / Sync", "Pocket", "Normandy/Studies", "GMP background auto-update"],
     "example_hosts": [
       "incoming.telemetry.mozilla.org",

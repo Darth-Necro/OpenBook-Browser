@@ -17,6 +17,28 @@ test("utf8ByteLength counts real UTF-8 bytes", () => {
   assert.equal(utf8ByteLength("中文"), 6); // 2 CJK * 3 bytes
 });
 
+test("utf8ByteLength matches TextEncoder incl. LONE surrogates (T2-18)", () => {
+  const enc = new TextEncoder();
+  const cases = [
+    "", "a", "\ud800一" /* the audit case: lone high + CJK */,
+    "\ud800" /* lone high */, "\udc00" /* stray low */,
+    "😀" /* valid pair */, "abc€中😀\ud800x",
+    "\ud800\ud800" /* two lone highs */, "\udfff\udc00",
+  ];
+  for (const s of cases) {
+    assert.equal(utf8ByteLength(s), enc.encode(s).length, `mismatch for ${JSON.stringify(s)}`);
+  }
+  // Deterministic sweep over BMP + a few astral code points.
+  for (let cp = 0; cp < 0x2000; cp += 7) {
+    const s = String.fromCharCode(cp) + String.fromCharCode((cp * 13 + 5) & 0xffff);
+    assert.equal(utf8ByteLength(s), enc.encode(s).length, `sweep mismatch cp=${cp}`);
+  }
+  for (const cp of [0x1f600, 0x10000, 0x10ffff, 0x1d11e]) {
+    const s = String.fromCodePoint(cp);
+    assert.equal(utf8ByteLength(s), enc.encode(s).length, `astral mismatch U+${cp.toString(16)}`);
+  }
+});
+
 // --- OutputAccountant: exact 16,777,216 + tail boundary (R4-06) --------------
 test("OutputAccountant admits up to the byte cap and rejects the +tail overrun", () => {
   const cap = 16_777_216;

@@ -16,7 +16,14 @@
 //   * the in-memory unparsed BUFFER is capped in UTF-16 code units (a direct
 //     memory guard; string.length), and the message says so.
 
-/** Exact UTF-8 byte length of a JS string, without allocating an encoded copy. */
+/**
+ * Exact UTF-8 byte length of a JS string, matching TextEncoder semantics,
+ * without allocating an encoded copy. A high surrogate counts as 4 bytes ONLY
+ * when actually followed by a low surrogate (a valid pair); a LONE surrogate
+ * (high not followed by low, or a stray low) encodes to U+FFFD = 3 bytes and
+ * does NOT consume the next unit (T2-18: the old code assumed every high
+ * surrogate began a valid pair and skipped the following code unit).
+ */
 export function utf8ByteLength(s: string): number {
   let bytes = 0;
   for (let i = 0; i < s.length; i++) {
@@ -26,9 +33,16 @@ export function utf8ByteLength(s: string): number {
     } else if (code < 0x800) {
       bytes += 2;
     } else if (code >= 0xd800 && code <= 0xdbff) {
-      // high surrogate: a full code point is 4 UTF-8 bytes; consume the pair.
-      bytes += 4;
-      i++;
+      // High surrogate: only a following LOW surrogate forms a 4-byte code point.
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i++; // consume the low surrogate of the valid pair
+      } else {
+        bytes += 3; // lone high surrogate -> U+FFFD (3 bytes); do NOT skip next
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      bytes += 3; // stray low surrogate -> U+FFFD (3 bytes)
     } else {
       bytes += 3;
     }

@@ -388,16 +388,26 @@ PRERM
     # group+other write bits across the staged tree.
     chmod -R go-w "$BUILDROOT"
 
-    # §11 (RELEASE BLOCKER): privileged files in the STAGED install root must be
-    # root-owned and not user-writable, using the same structured validator as
-    # the archive path.
-    echo "$PROG: verifying §11 permissions on staged install root: $INSTALL_ROOT"
-    if "$VERIFY_PERMS" --root "$INSTALL_ROOT"; then
-      echo "$PROG: §11 permissions verified"
+    # PRODUCT IDENTITY + SCOPE (T2-06/T2-09): the SAME contract as the tar path.
+    # Reject a non-ELF/wrong-arch stub, missing Gecko runtime, wrong product
+    # identity, a missing INCLUDED extension, or any EXCLUDED component that
+    # leaked into the staged tree. Identity mismatch is ALWAYS fatal (even --dev).
+    echo "$PROG: validating staged browser payload identity + scope: $INSTALL_ROOT"
+    python3 "$REPO_ROOT/build/scripts/verify_payload.py" \
+      --root "$INSTALL_ROOT" --upstream-version "$UPSTREAM_VERSION" \
+      --scope-manifest "$SCOPE_MANIFEST" \
+      || die 6 "staged .deb payload failed identity/scope validation (T2-06/09)"
+
+    # §11 FULL-tree integrity (T2-07): EVERY file/dir (executable, libraries,
+    # extensions, launcher, config) must be root-owned, non-writable, no
+    # setuid/setgid — not just the three config files.
+    echo "$PROG: verifying §11 full-payload permissions on staged install root: $INSTALL_ROOT"
+    if "$VERIFY_PERMS" --root "$INSTALL_ROOT" --full; then
+      echo "$PROG: §11 full-payload permissions verified"
     elif [[ "$RELEASE_MODE" -eq 0 ]]; then
       echo "$PROG: WARNING: §11 permissions NOT satisfied (--dev). DEV/TEST ONLY." >&2
     else
-      die 6 "§11 permissions check failed on the staged .deb install root (release blocker)"
+      die 6 "§11 full-payload permissions check failed on the staged .deb install root (release blocker)"
     fi
 
     # Write the .deb NEXT TO the dist (not inside dist/bin, which is the payload).
@@ -405,10 +415,13 @@ PRERM
     dpkg-deb --root-owner-group --build "$BUILDROOT" "$OB_DEB" \
       || die 6 "dpkg-deb build failed"
 
+    # Classification is passed EXPLICITLY (T2-08) — never inferred from an
+    # unexported shell variable that defaults to release.
+    _DEB_CLASS="release"; [[ "$RELEASE_MODE" -eq 0 ]] && _DEB_CLASS="developer-preview"
     OB_DEB_SHA="$(sha256sum "$OB_DEB" | awk '{print $1}')"
-    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
+    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
 import json, os, sys
-deb, sha, ver, up, rev = sys.argv[1:6]
+deb, sha, ver, up, rev, classification = sys.argv[1:7]
 print(json.dumps({
     "manifest_kind": "openbook-package-manifest",
     "schema_version": 1,
@@ -419,7 +432,8 @@ print(json.dumps({
     "upstream": {"product": "firefox", "version": up},
     "source_revision": rev or None,
     "content_sha256": sha,
-    "classification": "release" if os.environ.get("RELEASE_MODE","1")=="1" else "developer-preview",
+    "classification": classification,
+    "dev_only": classification != "release",
 }, indent=2, sort_keys=True))
 PYDEB
     trap - EXIT

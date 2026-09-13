@@ -173,15 +173,19 @@ async function runProbe(): Promise<void> {
     return;
   }
   const probe = classifyProbe(ok, errored);
-  const next = nextHealthState(state, probe);
-  state = { ...state, consecutiveFailures: next.consecutiveFailures };
   // Re-verify WebRTC enforcement for the current config BEFORE committing a
-  // health value that could permit proxied traffic. If enforcement is not
-  // verified, webRtcControlFailed stays true and decideRequest() blocks even
-  // when healthy — there is no window where "healthy" permits an unverified
-  // WebRTC path.
+  // health value that could permit proxied traffic.
   await enforcement.request();
-  state = { ...state, health: next.health };
+  // Ownership recheck AFTER the enforcement await (T2-02): the configuration
+  // could have changed while we probed OR while enforcement ran. A probe of
+  // proxy A must NEVER certify a now-current proxy B. If the generation moved,
+  // discard this result entirely (no state mutation) and re-probe B.
+  if (epoch !== configEpoch) {
+    void runProbe();
+    return;
+  }
+  const next = nextHealthState(state, probe);
+  state = { ...state, health: next.health, consecutiveFailures: next.consecutiveFailures };
   await persist();
 }
 
@@ -245,18 +249,27 @@ type PopupMessage =
   | { cmd: "chooseNormal" } // first-run "Start Browsing": explicit normal/direct
   | { cmd: "probeNow" };
 
-function stateResponse(): { ok: true; state: ProxyManagerState; mode: ReturnType<typeof connectionMode>; corrupt: boolean } {
-  return { ok: true, state, mode: connectionMode(state, stateCorrupt), corrupt: stateCorrupt };
+/** Common state fields shared by success and failure responses (NO `ok` key,
+ * so spreading it can never overwrite the discriminant — T2-01). */
+function baseResponse(): { state: ProxyManagerState; mode: ReturnType<typeof connectionMode>; corrupt: boolean } {
+  return { state, mode: connectionMode(state, stateCorrupt), corrupt: stateCorrupt };
+}
+function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
+  return { ok: true, ...baseResponse() };
+}
+function errResponse(error: string): { ok: false; error: string } & ReturnType<typeof baseResponse> {
+  return { ok: false, error, ...baseResponse() };
 }
 
 async function handleMessage(msg: PopupMessage): Promise<unknown> {
   switch (msg.cmd) {
     case "getState":
-      return stateResponse();
+      return okResponse();
     case "setProxy": {
       const reason = rejectProxyConfig(msg.proxy);
       if (reason !== null) {
-        return { ok: false, error: reason, ...stateResponse() };
+        // Rejected config: the caller MUST see ok:false and the real reason.
+        return errResponse(reason);
       }
       configEpoch++;
       if (activeProbeController) activeProbeController.abort();
@@ -278,13 +291,13 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       await persist();
       await enforcement.request();
       void runProbe();
-      return stateResponse();
+      return okResponse();
     }
     case "setKillSwitch":
       state = { ...state, killSwitch: msg.killSwitch };
       await persist();
       await enforcement.request();
-      return stateResponse();
+      return okResponse();
     case "chooseNormal":
       // Explicit first-run choice: normal/direct browsing with hardening. This
       // is a deliberate user decision (distinct from an invalid-config
@@ -301,10 +314,10 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       stateCorrupt = false;
       await persist();
       await enforcement.request();
-      return stateResponse();
+      return okResponse();
     case "probeNow":
       await runProbe();
-      return stateResponse();
+      return okResponse();
     default:
       return { ok: false, error: "invalid-request" };
   }
@@ -338,6 +351,26 @@ browser.runtime.onMessage.addListener(
 installProxyHandler(getState, (details) => isProbeRequest(details, activeProbeUrl));
 installFailClosed();
 installDriftListener();
+
+// First-run welcome (T2-04): on fresh install, open the local welcome surface so
+// the user makes the explicit Start Browsing / Configure Proxy choice. Guarded
+// and feature-detected; failure here never affects the fail-closed gate.
+function installWelcomeOnFirstRun(): void {
+  try {
+    browser.runtime.onInstalled?.addListener?.((details: { reason?: string }) => {
+      if (details && details.reason === "install") {
+        try {
+          void browser.tabs?.create?.({ url: browser.runtime.getURL("welcome.html") });
+        } catch (e) {
+          console.warn("[openbook-proxy] could not open welcome page:", e);
+        }
+      }
+    });
+  } catch (e) {
+    console.warn("[openbook-proxy] onInstalled unavailable:", e);
+  }
+}
+installWelcomeOnFirstRun();
 
 async function init(): Promise<void> {
   await loadState();

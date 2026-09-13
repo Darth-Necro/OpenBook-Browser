@@ -426,12 +426,18 @@ def _check_ancestors(
         seen_reported.add(anc)
 
 
-def validate_inventory(inv: Inventory, *, require_all_present: bool) -> Result:
+def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool = False) -> Result:
     """Run the full privileged-file invariant over an inventory.
 
     require_all_present: when True (archive/root of a real package) the three
     required files MUST exist. The rules are otherwise identical for archive and
-    installed trees — one model, no divergence (R4-02 acceptance)."""
+    installed trees — one model, no divergence (R4-02 acceptance).
+
+    full: when True, enforce the WHOLE-payload integrity contract (T2-07) — EVERY
+    file/dir must be root-owned and not group/other-writable with no setuid/setgid,
+    and no FIFO/device/special entries anywhere — not just the privileged config.
+    A root-owned config is meaningless if the executable, libraries, or bundled
+    extensions can be replaced by a non-root user."""
     res = Result(ok=True)
 
     # 0. Structural path problems (absolute / traversal / backslash) are hard
@@ -507,6 +513,25 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool) -> Result:
             if not resolved or resolved[0] != root:
                 res.add(f"{e.kind} target escapes install root: {e.path} -> {tgt}")
 
+    # 6. FULL-payload integrity (T2-07): every file/dir in the tree — the browser
+    #    executable, libraries, bundled extensions, launcher, everything — must be
+    #    root-owned, not group/other-writable, and free of setuid/setgid; no
+    #    FIFO/device/special files may appear anywhere. This closes the gap where
+    #    a non-root or setuid executable/library/XPI was blessed because only the
+    #    three config files were checked.
+    if full:
+        for e in inv.entries:
+            if e.kind in ("file", "dir"):
+                if e.uid != 0 or e.gid != 0:
+                    res.add(f"payload entry not root-owned (uid={e.uid} gid={e.gid}, {e.kind}): {e.path}")
+                if e.group_or_other_writable:
+                    res.add(f"payload entry group/other-writable (mode={oct(e.mode)}, {e.kind}): {e.path}")
+                if e.mode & 0o6000:
+                    res.add(f"payload entry has a setuid/setgid bit (mode={oct(e.mode)}, {e.kind}): {e.path}")
+            elif e.kind in ("fifo", "dev", "other"):
+                res.add(f"payload contains a special file (kind={e.kind}): {e.path}")
+            # symlink/hardlink escape already checked in step 5.
+
     return res
 
 
@@ -554,6 +579,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--archive", metavar="FILE", help="a produced .tar.{xz,bz2,gz}")
     g.add_argument("--root", metavar="DIR", help="a staged/installed release tree")
+    p.add_argument("--full", action="store_true",
+                   help="enforce whole-payload integrity: EVERY file/dir root-owned, "
+                        "non-writable, no setuid/setgid/special (T2-07). Use for an "
+                        "installed/staged browser tree.")
     try:
         args = p.parse_args(argv)
     except SystemExit:
@@ -564,7 +593,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"archive does not exist: {args.archive}", file=sys.stderr)
             return EXIT_MISSING
         inv = inventory_from_archive(args.archive)
-        res = validate_inventory(inv, require_all_present=True)
+        res = validate_inventory(inv, require_all_present=True, full=args.full)
         return _report(res, f"archive {args.archive}")
 
     # --root
@@ -572,7 +601,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"root directory does not exist: {args.root}", file=sys.stderr)
         return EXIT_MISSING
     inv = inventory_from_tree(args.root)
-    res = validate_inventory(inv, require_all_present=True)
+    res = validate_inventory(inv, require_all_present=True, full=args.full)
     return _report(res, f"tree {args.root}")
 
 
