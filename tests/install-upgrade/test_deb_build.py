@@ -34,33 +34,49 @@ def check(cond: bool, msg: str) -> None:
         print(f"  FAIL: {msg}", file=sys.stderr)
 
 
-ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x02\x00" + b"\x3e\x00" + b"\x00" * 40
-APP_INI = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\nBuildID=20260904\n"
+ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x03\x00" + b"\x3e\x00" + b"\x00" * 44
+APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\n"
+           b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=20260904000000\n")
+HARDENED_CFG = (b"// openbook.cfg\n"
+                + b"".join(b'lockPref("openbook.p%d", true);\n' % i for i in range(10))
+                + b'lockPref("toolkit.telemetry.enabled", false);\n'
+                + b'lockPref("network.trr.uri", "https://dns.quad9.net/dns-query");\n')
+HARDENED_POLICIES = b'{"policies":{"DisableTelemetry":true}}\n'
 INCLUDED_XPIS = ["proxy-manager@openbook.browser", "ai-sidebar@openbook.browser"]
 
 
+def _make_xpi(addon_id: str) -> bytes:
+    import io, json as _json, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", _json.dumps(
+            {"manifest_version": 2, "browser_specific_settings": {"gecko": {"id": addon_id}}}))
+    return buf.getvalue()
+
+
 def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
+                     cfg=HARDENED_CFG, policies=HARDENED_POLICIES,
                      include_exts=True, extra_files=None) -> str:
     """Stage a fake built dist. Defaults to a VALID payload (real ELF x86-64
-    openbook, Gecko runtime, correct application.ini, included extension XPIs).
-    Knobs let negative tests corrupt exactly one property."""
+    openbook, ELF Gecko runtime, correct application.ini, hardened cfg/policies,
+    real included extension XPIs). Knobs let negatives corrupt exactly one thing."""
     src = os.path.join(d, "src")
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     os.makedirs(os.path.join(distbin, "defaults", "pref"))
     os.makedirs(os.path.join(distbin, "distribution", "extensions"))
-    Path(distbin, "openbook.cfg").write_text("// cfg\n")
+    Path(distbin, "openbook.cfg").write_bytes(cfg)
     Path(distbin, "defaults", "pref", "autoconfig.js").write_text("// loader\n")
-    Path(distbin, "distribution", "policies.json").write_text("{}\n")
+    Path(distbin, "distribution", "policies.json").write_bytes(policies)
     Path(distbin, "application.ini").write_bytes(app_ini)
     if binary is not None:
         ob = Path(distbin, "openbook")
         ob.write_bytes(binary)
         os.chmod(ob, 0o755)
     if libxul:
-        Path(distbin, "libxul.so").write_bytes(b"stub gecko runtime\n")
+        Path(distbin, "libxul.so").write_bytes(ELF_X86_64)  # real ELF shared object
     if include_exts:
         for addon in INCLUDED_XPIS:
-            Path(distbin, "distribution", "extensions", addon + ".xpi").write_bytes(b"PK\x03\x04stub-xpi")
+            Path(distbin, "distribution", "extensions", addon + ".xpi").write_bytes(_make_xpi(addon))
     for rel, data in (extra_files or {}).items():
         p = Path(distbin, rel); p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data if isinstance(data, bytes) else data.encode())

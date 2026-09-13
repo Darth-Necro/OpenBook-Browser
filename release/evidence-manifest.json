@@ -1,9 +1,9 @@
 {
   "manifest_kind": "openbook-evidence-manifest",
   "schema_version": 1,
-  "generated_for": "R4 + tester2 (T2) remediation; scope + click-to-launch reconciliation",
+  "generated_for": "R4 + T2 + tester3 (T3) remediation; scope + click-to-launch reconciliation",
   "production_ready": false,
-  "overall": "NOT-GO for production. Component/release-graph, payload-identity, proxy-state, and packaging-scope defects from the T2 audit are fixed with regression tests; the welcome caller and shortcut logic are implemented as code. No validated installed/updatable browser candidate exists (no build host, VM, or signing keys). No candidate hash.",
+  "overall": "NOT-GO for production. The three reproduced T3 P0s (welcome init, non-browser packaging, APT hash chain) and the T3 P1 defects are fixed with regression tests; the welcome caller + shortcut logic + egress classifier are real code. No built/installed/updatable browser candidate exists (no build host, VM, or signing keys); no candidate hash.",
   "notes": [
     "Statuses are per gate. There is NO blanket 'production ready' flag and none is inferred from compilation or offline test success.",
     "Dev-environment TypeScript behavior tests run the real sources via Node --experimental-transform-types + node:test with mocks (tools/tsrun). These are NOT the locked npm/Jest suite, NOT release extension builds, and NOT real-browser behavior.",
@@ -17,8 +17,8 @@
     "firefox_build_host": "absent",
     "clean_vm": "absent",
     "signing_keys": "absent",
-    "node_tests": "66 pass",
-    "python_gates": "21 pass"
+    "node_tests": "69 pass",
+    "python_gates": "23 pass"
   },
   "gates": [
     {
@@ -34,7 +34,7 @@
       "finding": "R4-03",
       "status": "PASS",
       "command": "python3 tests/release/test_package_identity.py",
-      "result": "26 tests / 37 checks \u2014 real ELF x86-64 + libxul + application.ini identity; rejects stub/PE/32-bit/i686/wrong-product (T2-05/06)",
+      "result": "41 tests/53 checks \u2014 ELF64/ET/exec-bit, ELF libxul, real XPIs, app ID+BuildID, hardened cfg/policies, build-suffix + provenance, scope (T3-04/05/06/07/08)",
       "kind": "offline-unit+integration(fake-mach,inert)"
     },
     {
@@ -50,7 +50,7 @@
       "finding": "R4-06,R4-07",
       "status": "PASS",
       "command": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts",
-      "result": "incl. utf8ByteLength == TextEncoder for lone surrogates (T2-18)",
+      "result": "incl. utf8 lone-surrogate accounting == TextEncoder (T2-18) and unified tail accounting",
       "kind": "dev-transpile-unit(mocks)"
     },
     {
@@ -222,6 +222,54 @@
       "command": "OPENBOOK_APT_SIGN_KEY=<fpr> build/scripts/make-apt-repo.sh --pool <debs> --out <repo>",
       "reason": "needs the OpenBook release signing key",
       "requires": "signing key, package infra"
+    },
+    {
+      "id": "welcome-first-run",
+      "finding": "T3-01/02",
+      "status": "PASS",
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/welcome.nodetest.ts",
+      "result": "module bootstrap + confirmed-ok-only dismissal + duplicate/failure handling; rendered display BLOCKED",
+      "kind": "dev-transpile-unit"
+    },
+    {
+      "id": "component-assembly-isolated",
+      "finding": "T3-09/10/11",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_component_assembly.py",
+      "result": "isolated worktree copy (real dist untouched); dynamic+transitive closure; reject-extras",
+      "kind": "integration"
+    },
+    {
+      "id": "apt-repo-hash-chain",
+      "finding": "T3-12/13",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_apt_repo.py",
+      "result": "Release SHA256 chain matches Packages + tamper-detectable; relative-path + required epoch; signed enroll + apt-get update + N\u2192N+1 BLOCKED",
+      "kind": "integration(dpkg-deb)"
+    },
+    {
+      "id": "egress-classifier",
+      "finding": "T3-15",
+      "status": "PASS",
+      "command": "python3 tests/leak/test_egress_classifier.py",
+      "result": "policy verdicts (prohibited/allowed/unattributed + DoH fallback); packet capture BLOCKED",
+      "kind": "offline-unit"
+    },
+    {
+      "id": "scoped-sbom",
+      "finding": "T3-14",
+      "status": "PASS",
+      "command": "ci/sbom.sh --out <dir>",
+      "result": "scope-driven; no excluded components / no Rust tooling for empty native scope; full-runtime SBOM BLOCKED",
+      "kind": "offline"
+    },
+    {
+      "id": "extension-trust-installed",
+      "finding": "T3-16/17",
+      "status": "BLOCKED",
+      "command": "installed-browser trust + lifecycle observation",
+      "reason": "needs a built browser + VM",
+      "requires": "built browser, VM"
     }
   ]
 }

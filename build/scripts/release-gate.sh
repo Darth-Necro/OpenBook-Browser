@@ -28,6 +28,7 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/release/test_scope_manifest.py tests/release/test_verify_permissions.py \
          tests/release/test_package_identity.py tests/desktop-integration/test_desktop_and_launcher.py \
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
+         tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
   if python3 "$t" >/dev/null 2>&1; then echo "  PASS $t"; else echo "  FAIL $t"; fail=1; fi

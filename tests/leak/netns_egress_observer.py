@@ -43,6 +43,67 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICY = ROOT / "release" / "egress-policy.json"
 
 
+def _host_matches(host: str, pattern: str) -> bool:
+    """Match a captured host against a policy host pattern (supports a leading
+    '*.' wildcard and a bare '*' segment)."""
+    host = (host or "").lower()
+    pat = (pattern or "").lower().split(" ")[0]  # policy hosts may carry a note
+    if not pat:
+        return False
+    if pat.startswith("*."):
+        return host == pat[2:] or host.endswith("." + pat[2:])
+    if "*" in pat:
+        return host.endswith(pat.replace("*", "").lstrip("."))
+    return host == pat
+
+
+def classify_flow(flow: dict, policy: dict) -> str:
+    """Classify ONE observed network flow against the egress policy. PURE.
+
+    Returns "prohibited", "allowed", or "unattributed" (the last is a FAIL:
+    traffic we cannot attribute to a permitted service is not allowed). This is
+    the acceptance verdict logic; the packet CAPTURE that feeds it is separate
+    (and BLOCKED without root/netns/a real build).
+
+    flow keys: proto ('dns'|'tcp'|'udp'|'https'|...), host, ip (''|'v4'|'v6'),
+    ipv6 (bool), via_proxy (bool), mode ('normal'|'proxy-active'|...),
+    doh_down (bool, a documented resolver-fallback event).
+    """
+    proto = flow.get("proto", "")
+    host = flow.get("host", "")
+    prohib = policy.get("prohibited", {})
+    # 1. Any prohibited example host is prohibited outright.
+    for h in prohib.get("example_hosts", []):
+        if _host_matches(host, h):
+            return "prohibited"
+    # 2. In a proxy mode, anything NOT via the proxy is a bypass.
+    if flow.get("mode", "").startswith("proxy") and not flow.get("via_proxy", False):
+        return "prohibited"
+    # 3. IPv6 that bypasses the configured route.
+    if flow.get("ipv6") and flow.get("bypasses_route", False):
+        return "prohibited"
+    # 4. DNS: only to the configured resolver, or a documented DoH-down fallback.
+    doh_hosts = [s["host"] for s in policy.get("allowed_background_services", [])
+                 if s.get("name") == "doh-resolver"]
+    if proto == "dns" or flow.get("is_dns"):
+        if any(_host_matches(host, h) for h in doh_hosts):
+            return "allowed"
+        if flow.get("doh_down") and policy.get("resolver_fallback"):
+            return "allowed"  # documented fallback event (see resolver_fallback)
+        return "prohibited"  # direct DNS otherwise
+    # 5. Allowed background/on-demand services (by host).
+    for bucket in ("allowed_background_services", "on_demand_user_triggered"):
+        for s in policy.get(bucket, []):
+            if _host_matches(host, s.get("host", "")):
+                return "allowed"
+    # 6. Normal user browsing to arbitrary sites is expected in normal mode; it
+    #    is attributable to the user's navigation, not background egress.
+    if flow.get("user_initiated"):
+        return "allowed"
+    # 7. Anything else is unattributed traffic — a FAIL.
+    return "unattributed"
+
+
 def _missing_prereqs() -> list[str]:
     missing = []
     if os.geteuid() != 0:

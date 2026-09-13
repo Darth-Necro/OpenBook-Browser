@@ -262,10 +262,12 @@ case "$FORMAT" in
     OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
     OB_ARCHIVE_NAME="$(basename "$OB_ARCHIVE")"
 
-    # §11 (RELEASE BLOCKER): verify the SHIPPED privileged files are root-owned
-    # and not user-writable, from the archive's recorded metadata.
-    echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
-    if "$VERIFY_PERMS" --archive "$OB_ARCHIVE"; then
+    # §11 (RELEASE BLOCKER): verify the WHOLE shipped payload (executable,
+    # libraries, extensions, config) is root-owned, not user-writable, and free
+    # of setuid/setgid — using --full so the tar path enforces the SAME contract
+    # as the .deb path (T3-06), not just the three config files.
+    echo "$PROG: verifying §11 full-payload permissions on the produced archive: $OB_ARCHIVE"
+    if "$VERIFY_PERMS" --archive "$OB_ARCHIVE" --full; then
       echo "$PROG: §11 permissions verified"
     elif [[ "$RELEASE_MODE" -eq 0 ]]; then
       echo "$PROG: WARNING: §11 permissions NOT satisfied." >&2
