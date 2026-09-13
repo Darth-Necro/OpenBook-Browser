@@ -17,10 +17,12 @@ Run: python3 tests/release/test_package_identity.py
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -31,14 +33,51 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "build" / "scripts"))
 
 import package_manifest as pm  # noqa: E402
+import build_provenance as bp  # noqa: E402
 
 FAILURES: list[str] = []
 CHECKS = 0
 
 APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\n"
            b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=20260904000000\n")
-# Complete 64-byte ELF64 header, little-endian, ET_DYN, EM_X86_64 (PIE-like).
-ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x03\x00" + b"\x3e\x00" + b"\x00" * 44
+
+
+def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
+    """A STRUCTURALLY-valid ELF64 x86-64 image: complete header + one in-bounds
+    program header. This is a real loadable ELF (passes elf_reason) but still not
+    a functioning browser — that is exactly the point: structural validity alone
+    must NOT promote it; the build-provenance hash match is the identity anchor."""
+    e_ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
+    hdr = e_ident + struct.pack(
+        "<HHIQQQIHHHHHH",
+        e_type,   # e_type (2=EXEC, 3=DYN)
+        0x3E,     # e_machine EM_X86_64
+        1,        # e_version
+        e_entry,  # e_entry
+        64,       # e_phoff (program headers start right after the 64-byte header)
+        0,        # e_shoff
+        0,        # e_flags
+        64,       # e_ehsize
+        56,       # e_phentsize
+        1,        # e_phnum
+        0,        # e_shentsize
+        0,        # e_shnum
+        0,        # e_shstrndx
+    )
+    return hdr + b"\x00" * 56  # one (zeroed) program header, in bounds
+
+
+# The canonical, structurally-valid runtime artifacts a positive-control fixture
+# ships. The build-provenance we generate for the release path records THESE
+# bytes, so the honest fixture matches its own build record.
+ELF_X86_64 = _valid_elf()
+# The exact bypass the tester4 audit used: 64 well-formed ELF header bytes with
+# ZERO program headers and no entry point. A real header, not a browser.
+ELF_STUB_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x03\x00" + b"\x3e\x00" + b"\x00" * 44
+# The real AutoConfig loader (defaults/pref/autoconfig.js) — ACTIVE statements,
+# not a comment. A comment-only loader means openbook.cfg never loads (OBT4-02).
+REAL_LOADER = (b'pref("general.config.filename", "openbook.cfg");\n'
+               b'pref("general.config.obscure_value", 0);\n')
 # A real (if minimal) hardening layer: >=10 lockPref + the required markers.
 HARDENED_CFG = (b"// openbook.cfg\n"
                 + b"".join(b'lockPref("openbook.p%d", true);\n' % i for i in range(10))
@@ -49,12 +88,75 @@ INCLUDED_ADDONS = ["proxy-manager@openbook.browser", "ai-sidebar@openbook.browse
 
 
 def make_xpi(addon_id: str) -> bytes:
-    import io, zipfile
+    """A valid, functioning WebExtension XPI: mandatory keys + gecko id + real
+    declared code present."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("manifest.json", json.dumps(
-            {"manifest_version": 2, "browser_specific_settings": {"gecko": {"id": addon_id}}}))
+        zf.writestr("manifest.json", json.dumps({
+            "manifest_version": 2,
+            "name": "OpenBook " + addon_id,
+            "version": "0.1.0",
+            "browser_specific_settings": {"gecko": {"id": addon_id}},
+            "background": {"scripts": ["bg.js"]},
+        }))
+        zf.writestr("bg.js", "// background\n")
     return buf.getvalue()
+
+
+import zipfile  # noqa: E402  (used by make_xpi and the bad-XPI helpers below)
+
+
+def make_manifest_only_xpi(addon_id: str) -> bytes:
+    """Valid mandatory keys + id, but NO code — not a functioning extension."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({
+            "manifest_version": 2, "name": "x", "version": "0.1.0",
+            "browser_specific_settings": {"gecko": {"id": addon_id}}}))
+    return buf.getvalue()
+
+
+def make_xpi_missing_keys(addon_id: str) -> bytes:
+    """Right gecko id but missing mandatory name/version (OBT4-02)."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps({
+            "manifest_version": 2,
+            "browser_specific_settings": {"gecko": {"id": addon_id}},
+            "background": {"scripts": ["bg.js"]}}))
+        zf.writestr("bg.js", "// bg\n")
+    return buf.getvalue()
+
+
+def write_provenance(path: str, arc: str, *, version="155.0.1-1", upstream="155.0.1") -> str:
+    """Emit a build-provenance manifest recording the hashes of the openbook /
+    libxul.so / application.ini bytes that ARE in `arc` — modelling the honest
+    build that produced the archive. Missing artifacts hash the empty string so
+    the schema is still valid (the earlier identity check rejects them first)."""
+    role_rel = {"openbook": "openbook", "libxul": "libxul.so", "application_ini": "application.ini"}
+    found = {r: b"" for r in role_rel}
+    try:
+        with tarfile.open(arc, "r:*") as tf:
+            for ti in tf:
+                if not ti.isreg():
+                    continue
+                rel = "/".join(ti.name.lstrip("./").rstrip("/").split("/")[1:])
+                for role, rr in role_rel.items():
+                    if rel == rr:
+                        f = tf.extractfile(ti)
+                        found[role] = f.read() if f else b""
+    except (tarfile.TarError, OSError, EOFError):
+        pass
+    prov = {
+        "manifest_kind": bp.PROVENANCE_KIND, "schema_version": 1,
+        "openbook_build": version, "upstream_version": upstream,
+        "source_revision": "testrev0000",
+        "artifacts": {role: {"path": role_rel[role],
+                             "sha256": hashlib.sha256(b).hexdigest(), "size": len(b)}
+                      for role, b in found.items()},
+    }
+    Path(path).write_text(json.dumps(prov))
+    return path
 
 
 def _expect(cond: bool, msg: str) -> None:
@@ -97,7 +199,7 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
             add(tf, f"{top}/openbook.cfg", HARDENED_CFG)
             add(tf, f"{top}/defaults", isdir=True)
             add(tf, f"{top}/defaults/pref", isdir=True)
-            add(tf, f"{top}/defaults/pref/autoconfig.js", b"// loader\n")
+            add(tf, f"{top}/defaults/pref/autoconfig.js", REAL_LOADER)
             add(tf, f"{top}/distribution", isdir=True)
             add(tf, f"{top}/distribution/policies.json", HARDENED_POLICIES)
             # Included extension XPIs (the e2e path passes the real scope manifest).
@@ -107,12 +209,16 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
 
 
 def run_manifest(archive: str, out: str, *, target="linux-x64",
-                 version="155.0.1-1", upstream="155.0.1", release=True) -> int:
+                 version="155.0.1-1", upstream="155.0.1", release=True,
+                 provenance=True) -> int:
     argv = ["--archive", archive, "--target", target, "--format", "tar.xz",
             "--version", version, "--upstream-version", upstream, "--out", out,
             "--release" if release else "--dev"]
     if release:
         argv += ["--source-revision", "testrev0000"]  # release requires provenance (T3-07)
+        if provenance:
+            prov = write_provenance(out + ".prov.json", archive, version=version, upstream=upstream)
+            argv += ["--build-provenance", prov]  # release binds to the verified build (OBT4-01)
     return pm.main(argv)
 
 
@@ -216,7 +322,8 @@ def test_scope_manifest_identity_recorded() -> None:
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "155.0.1-1", "--upstream-version", "155.0.1",
-                      "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000"])
+                      "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000",
+                      "--build-provenance", write_provenance(out + ".prov.json", arc)])
         _expect(rc == 0, f"valid package with scope manifest must PASS, got rc={rc}")
         if rc == 0:
             m = json.loads(Path(out).read_text())
@@ -233,10 +340,19 @@ def _make_fake_source(d: str, produce_archives: list[tuple[str, str]]) -> str:
     objdist = os.path.join(src, "obj-openbook-linux-x64", "dist")
     distbin = os.path.join(objdist, "bin")
     os.makedirs(os.path.join(distbin, "defaults", "pref"))
-    os.makedirs(os.path.join(distbin, "distribution"))
-    Path(distbin, "openbook.cfg").write_text("// cfg\n")
-    Path(distbin, "defaults", "pref", "autoconfig.js").write_text("// loader\n")
-    Path(distbin, "distribution", "policies.json").write_text("{}\n")
+    os.makedirs(os.path.join(distbin, "distribution", "extensions"))
+    # The dist is the build output package.sh emits build-provenance from — it
+    # MUST contain the same runtime artifacts the archive ships (openbook,
+    # libxul.so, application.ini) so the recorded hashes match, plus the real
+    # hardening layer + active loader.
+    Path(distbin, "openbook").write_bytes(ELF_X86_64); os.chmod(os.path.join(distbin, "openbook"), 0o755)
+    Path(distbin, "libxul.so").write_bytes(ELF_X86_64)
+    Path(distbin, "application.ini").write_bytes(APP_INI)
+    Path(distbin, "openbook.cfg").write_bytes(HARDENED_CFG)
+    Path(distbin, "defaults", "pref", "autoconfig.js").write_bytes(REAL_LOADER)
+    Path(distbin, "distribution", "policies.json").write_bytes(HARDENED_POLICIES)
+    for _addon in INCLUDED_ADDONS:
+        Path(distbin, "distribution", "extensions", _addon + ".xpi").write_bytes(make_xpi(_addon))
     # stage prebuilt archives in a holding dir the fake mach copies from
     hold = os.path.join(d, "hold")
     os.makedirs(hold)
@@ -356,7 +472,8 @@ def test_macos_name_with_synonym_accepted() -> None:
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "macos-universal", "--format", "tar.xz",
-                      "--version", "155.0.1-1", "--upstream-version", "155.0.1", "--out", out, "--release", "--source-revision", "testrev0000"])
+                      "--version", "155.0.1-1", "--upstream-version", "155.0.1", "--out", out, "--release", "--source-revision", "testrev0000",
+                      "--build-provenance", write_provenance(out + ".prov.json", arc)])
         _expect(rc == 0, f"macos-universal artifact named 'macos' must PASS, got rc={rc}")
 
 
@@ -404,7 +521,8 @@ def test_multistream_xz_rejected() -> None:
 # --- payload-identity regressions (T2-05/06 + T3-04/05/06/07/08) -------------
 def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
                   binary_mode=0o755, libxul_data=ELF_X86_64, app_ini=APP_INI,
-                  cfg=HARDENED_CFG, policies=HARDENED_POLICIES, xpis=None):
+                  cfg=HARDENED_CFG, loader=REAL_LOADER, policies=HARDENED_POLICIES,
+                  xpis=None, ext_dir="distribution/extensions"):
     with tarfile.open(path, "w:xz") as tf:
         def add(name, data=None, mode=0o644, isdir=False, kind="file"):
             ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
@@ -424,12 +542,12 @@ def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
             add(f"{top}/{pm.GECKO_RUNTIME_FILE}", libxul_data)
         add(f"{top}/openbook.cfg", cfg)
         add(f"{top}/defaults", isdir=True); add(f"{top}/defaults/pref", isdir=True)
-        add(f"{top}/defaults/pref/autoconfig.js", b"//")
+        add(f"{top}/defaults/pref/autoconfig.js", loader)
         add(f"{top}/distribution", isdir=True); add(f"{top}/distribution/policies.json", policies)
         if xpis is not None:
-            add(f"{top}/distribution/extensions", isdir=True)
+            add(f"{top}/{ext_dir}", isdir=True)
             for addon, data in xpis:
-                add(f"{top}/distribution/extensions/{addon}.xpi", data)
+                add(f"{top}/{ext_dir}/{addon}.xpi", data)
 
 
 def _reject_custom(**kw) -> bool:
@@ -443,10 +561,11 @@ SCOPE = str(ROOT / "release" / "scope-manifest.json")
 
 
 def _run_scoped(arc: str, out: str) -> int:
+    prov = write_provenance(out + ".prov.json", arc)
     return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                     "--version", "155.0.1-1", "--upstream-version", "155.0.1",
                     "--scope-manifest", SCOPE, "--out", out, "--release",
-                    "--source-revision", "deadbeef"])
+                    "--source-revision", "deadbeef", "--build-provenance", prov])
 
 
 def test_t3_et_rel_object_rejected() -> None:
@@ -594,6 +713,133 @@ def test_linux_i686_name_rejected() -> None:
         build_inert_archive(arc)  # valid payload, but 32-bit-arch NAME for a linux-x64 target
         _expect(run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
                 "linux-i686 name must be REJECTED for target linux-x64")
+
+
+# --- OBT4 payload-identity regressions ---------------------------------------
+def test_obt4_64byte_elf_stub_rejected() -> None:
+    # OBT4-01: 64 well-formed ELF header bytes with zero program headers is the
+    # exact bypass the auditor promoted. It must be REJECTED (no loadable image).
+    _expect(_reject_custom(binary=ELF_STUB_64), "64-byte ELF-looking stub must be REJECTED (OBT4-01)")
+    _expect(_reject_custom(libxul_data=ELF_STUB_64), "64-byte ELF-looking libxul stub must be REJECTED (OBT4-01)")
+
+
+def test_obt4_release_requires_build_provenance() -> None:
+    # OBT4-01: a release manifest with a source revision but NO build-provenance
+    # cannot bind the shipped bytes to a verified build — refuse it.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc)
+        rc = run_manifest(arc, os.path.join(d, "m.json"), provenance=False)
+        _expect(rc == pm.EXIT_VIOLATION, f"release without --build-provenance must be REJECTED (OBT4-01), got rc={rc}")
+
+
+def test_obt4_binary_not_matching_provenance_rejected() -> None:
+    # OBT4-01: a structurally-valid but UNRELATED ELF (models a renamed
+    # /usr/bin/true) whose bytes do not match the recorded build must be
+    # REJECTED — structural validity is not identity.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        # ship a DIFFERENT valid ELF than the canonical one the provenance records
+        _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444))
+        prov = os.path.join(d, "prov.json")
+        # provenance records the CANONICAL bytes, not what we shipped
+        bp_prov = {
+            "manifest_kind": bp.PROVENANCE_KIND, "schema_version": 1,
+            "openbook_build": "155.0.1-1", "upstream_version": "155.0.1",
+            "source_revision": "testrev0000",
+            "artifacts": {
+                "openbook": {"path": "openbook", "sha256": hashlib.sha256(ELF_X86_64).hexdigest(), "size": len(ELF_X86_64)},
+                "libxul": {"path": "libxul.so", "sha256": hashlib.sha256(ELF_X86_64).hexdigest(), "size": len(ELF_X86_64)},
+                "application_ini": {"path": "application.ini", "sha256": hashlib.sha256(APP_INI).hexdigest()},
+            }}
+        Path(prov).write_text(json.dumps(bp_prov))
+        rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "155.0.1-1", "--upstream-version", "155.0.1",
+                      "--out", os.path.join(d, "m.json"), "--release",
+                      "--source-revision", "testrev0000", "--build-provenance", prov])
+        _expect(rc == pm.EXIT_VIOLATION, f"binary not matching build-provenance must be REJECTED (OBT4-01), got rc={rc}")
+
+
+def test_obt4_commented_out_cfg_rejected() -> None:
+    # OBT4-02: hardening wrapped entirely in a block comment still "contains"
+    # lockPref markers but is inert — must be REJECTED.
+    commented = b"/*\n" + HARDENED_CFG + b"\n*/\n"
+    _expect(_reject_custom(cfg=commented), "block-commented openbook.cfg must be REJECTED (OBT4-02)")
+
+
+def test_obt4_comment_only_loader_rejected() -> None:
+    # OBT4-02: a comment-only AutoConfig loader means openbook.cfg never loads.
+    commented = b"// " + REAL_LOADER.replace(b"\n", b"\n// ")
+    _expect(_reject_custom(loader=commented), "comment-only autoconfig.js loader must be REJECTED (OBT4-02)")
+    _expect(_reject_custom(loader=b"// nothing here\n"), "empty/comment loader must be REJECTED (OBT4-02)")
+
+
+def test_obt4_xpi_missing_mandatory_keys_rejected() -> None:
+    # OBT4-02: an XPI with the right id but missing name/version is not valid.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[
+            ("proxy-manager@openbook.browser", make_xpi_missing_keys("proxy-manager@openbook.browser")),
+            ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "XPI missing mandatory name/version must be REJECTED (OBT4-02)")
+
+
+def test_obt4_manifest_only_xpi_rejected() -> None:
+    # OBT4-02: a ZIP with only manifest.json (no code) is not a functioning ext.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[
+            ("proxy-manager@openbook.browser", make_manifest_only_xpi("proxy-manager@openbook.browser")),
+            ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "manifest-only XPI (no code) must be REJECTED (OBT4-02)")
+
+
+def test_obt4_included_xpi_wrong_location_rejected() -> None:
+    # OBT4-04: a required XPI moved out of distribution/extensions/ (e.g. into
+    # unused-xpis/) must NOT satisfy scope.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, ext_dir="unused-xpis", xpis=[
+            ("proxy-manager@openbook.browser", make_xpi("proxy-manager@openbook.browser")),
+            ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "included XPI outside canonical distribution/extensions/ must be REJECTED (OBT4-04)")
+
+
+def test_obt4_banned_native_in_tar_rejected() -> None:
+    # OBT4-04: an EXCLUDED native-host artifact anywhere in the tar must be rejected.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        with tarfile.open(arc, "w:xz") as tf:
+            def add(name, data=b"x", mode=0o644, isdir=False):
+                ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
+                if isdir:
+                    ti.type = tarfile.DIRTYPE; ti.mode = 0o755; tf.addfile(ti)
+                else:
+                    ti.type = tarfile.REGTYPE; ti.mode = mode; ti.size = len(data); tf.addfile(ti, io.BytesIO(data))
+            add("firefox", isdir=True)
+            add("firefox/application.ini", APP_INI)
+            add("firefox/openbook", ELF_X86_64, mode=0o755)
+            add("firefox/libxul.so", ELF_X86_64)
+            add("firefox/openbook.cfg", HARDENED_CFG)
+            add("firefox/defaults", isdir=True); add("firefox/defaults/pref", isdir=True)
+            add("firefox/defaults/pref/autoconfig.js", REAL_LOADER)
+            add("firefox/distribution", isdir=True)
+            add("firefox/distribution/policies.json", HARDENED_POLICIES)
+            # the excluded native host smuggled in, buried in a subdir
+            add("firefox/lib", isdir=True)
+            add("firefox/lib/openbook-vault-host", ELF_X86_64, mode=0o755)
+        _expect(run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "excluded native-host artifact in the tar must be REJECTED (OBT4-04)")
+
+
+def test_obt4_root_owned_non_world_executable_rejected() -> None:
+    # OBT4-05: a root-owned 0744 binary carries an exec bit but an ordinary user
+    # cannot run it — must be REJECTED for a shared consumer install.
+    _expect(_reject_custom(binary_mode=0o744), "root-owned 0744 (no world-exec) binary must be REJECTED (OBT4-05)")
+    _expect(_reject_custom(binary_mode=0o700), "0700 (owner-only) binary must be REJECTED (OBT4-05)")
 
 
 def main() -> int:
