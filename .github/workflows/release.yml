@@ -240,6 +240,16 @@ jobs:
           before this draft is published.
           NOTES
           echo "The pinned upstream is Firefox \`${version%-*}\`, fetched and verified against Mozilla's signed SHA-256 manifest and detached signature." >> "$notes"
+          # Upload EXACTLY the assembler's explicit asset manifest (OBT4-14) — never
+          # a `dist/release/*` glob that could sweep in a planted symlink or a stale
+          # leftover. ASSET-MANIFEST is the checksummed produced set; SHA256SUMS and
+          # its detached signature (once signing has run) ride alongside.
+          if [[ ! -f dist/release/ASSET-MANIFEST ]]; then
+            echo "::error::dist/release/ASSET-MANIFEST missing — run build/scripts/package-components.sh"; exit 1
+          fi
+          ASSET_LIST="$(mktemp)"
+          { cat dist/release/ASSET-MANIFEST; echo SHA256SUMS; [[ -f dist/release/SHA256SUMS.asc ]] && echo SHA256SUMS.asc; } | LC_ALL=C sort -u > "$ASSET_LIST"
+          UPLOAD_FILES="$(while IFS= read -r a; do [[ -f "dist/release/$a" ]] && printf 'dist/release/%s ' "$a"; done < "$ASSET_LIST")"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # NEVER overwrite assets on a PUBLISHED release: users may have
             # already verified them. Re-runs may only refresh a draft.
@@ -248,10 +258,19 @@ jobs:
               echo "::error::release $tag is already PUBLISHED — refusing to overwrite its artifacts. Cut a new -<n+1> release instead."
               exit 1
             fi
-            echo "release $tag exists as a draft — refreshing artifacts (clobber)"
-            gh release upload "$tag" dist/release/* --clobber --repo "$GITHUB_REPOSITORY"
+            echo "release $tag exists as a draft — reconciling artifacts to the explicit asset manifest (OBT4-14)"
+            # Delete any draft asset NOT in the intended set before re-uploading,
+            # so an asset removed from this release does not linger from a prior
+            # run. Only touches this DRAFT (published releases are refused above).
+            comm -23 \
+              <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort) \
+              <(LC_ALL=C sort "$ASSET_LIST") \
+            | while IFS= read -r stale; do
+                [[ -n "$stale" ]] && gh release delete-asset "$tag" "$stale" --repo "$GITHUB_REPOSITORY" --yes || true
+              done
+            gh release upload "$tag" $UPLOAD_FILES --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" dist/release/* \
+            gh release create "$tag" $UPLOAD_FILES \
               --repo "$GITHUB_REPOSITORY" \
               --draft \
               --verify-tag \

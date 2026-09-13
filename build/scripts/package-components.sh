@@ -189,8 +189,8 @@ contains() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] 
 # delete any prior/superseded OpenBook artifacts, checksums, and SBOMs so a
 # leftover (e.g. an old excluded vault-host binary) can never be re-checksummed
 # into this release. We assemble only the exact intended allowlist below.
-find "$OUT_DIR" -maxdepth 1 -type f \
-  \( -name 'openbook-*' -o -name 'SHA256SUMS*' -o -name '*.cdx.json' \) -delete 2>/dev/null || true
+find "$OUT_DIR" -maxdepth 1 \( -type f -o -type l \) \
+  \( -name 'openbook-*' -o -name 'SHA256SUMS*' -o -name '*.cdx.json' -o -name 'ASSET-MANIFEST' \) -delete 2>/dev/null || true
 
 # --- extension XPIs (deterministic zip) --------------------------------------
 # An XPI ships the manifest, the user-facing pages/styles, and the compiled
@@ -286,12 +286,73 @@ for page in html_pages:
         if norm not in shipset:
             sys.exit(f"{page} references a resource that does not ship: {ref} -> {norm}")
 
-# Recursive JavaScript import closure (T3-10): every relative import/export/dynamic
-# import in a shipped dist/*.js must resolve to a shipped file (transitively).
-_imp = _re.compile(
-    r'(?:import|export)\b[^;\n]*?from\s*["\']([^"\']+)["\']'   # import/export ... from "x"
-    r'|import\s*\(\s*["\']([^"\']+)["\']\s*\)'                  # dynamic import("x")
-    r'|import\s+["\']([^"\']+)["\']')                          # bare side-effect import "x"
+# Recursive JavaScript module closure (T3-10 / OBT4-13). The previous
+# single-line regex missed multiline named imports, template-literal (backtick)
+# specifiers, and dynamic import() — so a module importing a MISSING file could
+# pass. This uses a comment/string-aware scanner: it strips comments (without
+# being fooled by "//" or "/*" inside strings), then detects EVERY import form
+# (static from-imports across newlines, bare side-effect imports, and dynamic
+# import()), including backtick specifiers. Rules:
+#   * a relative specifier ("./x", "../x") MUST resolve to a shipped file;
+#   * a bare/absolute/remote specifier is NOT a shipped module and — with no
+#     declared import map — is REJECTED (unresolved dependency);
+#   * a dynamic import() whose argument is not a single static string literal
+#     (e.g. a template with ${…} or a variable) is REJECTED — its target cannot
+#     be verified for closure.
+def _strip_js_comments(src):
+    out = []; i = 0; n = len(src); state = "code"; q = ""
+    while i < n:
+        c = src[i]; nxt = src[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if c in "'\"`":
+                state = "str"; q = c; out.append(c); i += 1
+            elif c == "/" and nxt == "/":
+                state = "line"; i += 2
+            elif c == "/" and nxt == "*":
+                state = "block"; i += 2
+            else:
+                out.append(c); i += 1
+        elif state == "str":
+            out.append(c)
+            if c == "\\":
+                if nxt:
+                    out.append(nxt)
+                i += 2; continue
+            if c == q:
+                state = "code"
+            i += 1
+        elif state == "line":
+            if c == "\n":
+                out.append(c); state = "code"
+            i += 1
+        else:  # block
+            if c == "*" and nxt == "/":
+                state = "code"; i += 2
+            else:
+                i += 1
+    return "".join(out)
+
+_FROM = _re.compile(r'\b(?:import|export)\b(?:(?!\bfrom\b)[^;])*?\bfrom\s*([\'"`])([^\'"`]+)\1', _re.S)
+_BARE = _re.compile(r'\bimport\s*([\'"`])([^\'"`]+)\1')
+_DYN = _re.compile(r'\bimport\s*\(\s*([^)]*?)\s*\)', _re.S)
+_STATIC_ARG = _re.compile(r'^([\'"`])([^\'"`]+)\1$')
+
+def _module_specs(src, js):
+    """Yield every import specifier in a shipped module (comment-stripped)."""
+    code = _strip_js_comments(src)
+    specs = []
+    for m in _FROM.finditer(code):
+        specs.append(m.group(2))
+    for m in _BARE.finditer(code):
+        specs.append(m.group(2))
+    for m in _DYN.finditer(code):
+        arg = m.group(1).strip()
+        sm = _STATIC_ARG.match(arg)
+        if not sm:
+            sys.exit(f"{js}: dynamic import() with a non-static specifier ({arg!r}) cannot be closure-checked — make it a static string or declare an import map")
+        specs.append(sm.group(2))
+    return specs
+
 seen = set()
 work = [e for e in shipset if e.startswith("dist/") and e.endswith(".js")]
 while work:
@@ -301,14 +362,18 @@ while work:
     seen.add(js)
     src = open(os.path.join(ext_dir, js), encoding="utf-8", errors="replace").read()
     base = os.path.dirname(js)
-    for m in _imp.finditer(src):
-        spec = m.group(1) or m.group(2) or m.group(3)
-        if not spec or not (spec.startswith("./") or spec.startswith("../")):
-            continue  # bare/remote specifiers are not shipped files
-        norm = _norm(base, spec)
-        if norm not in shipset:
-            sys.exit(f"{js} imports a module that does not ship: {spec} -> {norm}")
-        work.append(norm)
+    for spec in _module_specs(src, js):
+        if "${" in spec:
+            sys.exit(f"{js}: import specifier with interpolation ({spec!r}) cannot be resolved for closure")
+        if spec.startswith("./") or spec.startswith("../"):
+            norm = _norm(base, spec)
+            if norm not in shipset:
+                sys.exit(f"{js} imports a module that does not ship: {spec} -> {norm}")
+            work.append(norm)
+        else:
+            # bare / absolute / remote specifier: not a shipped module and no
+            # import map is declared for these extensions — unresolved (OBT4-13).
+            sys.exit(f"{js} imports an unresolved non-relative module {spec!r} (no shipped file and no declared import map)")
 
 with zipfile.ZipFile(out_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
     for rel in sorted(entries):
@@ -439,20 +504,32 @@ fi
 # --- checksums ----------------------------------------------------------------
 
 info "writing SHA256SUMS"
-# Reject any file in the output dir that is NOT in the intended produced set
-# (T3-11): a stale/unexpected leftover must never be silently checksummed.
+# Reconcile the output dir to EXACTLY the intended produced set (T3-11 / OBT4-14).
+# Enumerate EVERY entry (not just regular files): an unexpected symlink, dir, or
+# special file must be rejected too — `find -type f` skipped symlinks, so a
+# planted symlink survived, was picked up by the upload glob, and escaped the
+# checksum. Now: any symlink or non-regular entry is fatal, and any regular file
+# not in the intended allowlist is fatal.
 declare -A _allow
 for a in "${PRODUCED[@]}"; do _allow["$a"]=1; done
-while IFS= read -r _f; do
+while IFS= read -r -d '' _f; do
   _b="$(basename "$_f")"
-  [[ "$_b" == SHA256SUMS* ]] && continue
+  [[ "$_b" == SHA256SUMS* || "$_b" == "ASSET-MANIFEST" ]] && continue
+  if [[ -L "$_f" ]]; then
+    die 6 "unexpected symlink in output dir (release artifacts must be regular files): $_b -> $(readlink "$_f")"
+  fi
+  [[ -f "$_f" ]] || die 6 "unexpected non-regular entry in output dir: $_b"
   [[ -n "${_allow[$_b]:-}" ]] || die 6 "unexpected artifact in output dir (not in the intended set): $_b"
-done < <(find "$OUT_DIR" -maxdepth 1 -type f)
+done < <(find "$OUT_DIR" -mindepth 1 -maxdepth 1 -print0)
 # Checksum ONLY the explicit produced set.
 (
   cd "$OUT_DIR"
   printf '%s\n' "${PRODUCED[@]}" | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS
 )
+# Emit the explicit asset manifest the release upload consumes (OBT4-14): the
+# publisher uploads exactly these names, never a filesystem glob that could pick
+# up a planted or stale entry.
+printf '%s\n' "${PRODUCED[@]}" | LC_ALL=C sort > "$OUT_DIR/ASSET-MANIFEST"
 
 info "component assembly complete:"
 sed 's/^/  /' "$OUT_DIR/SHA256SUMS"
