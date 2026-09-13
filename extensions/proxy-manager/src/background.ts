@@ -42,6 +42,17 @@ const PROBE_TIMEOUT_MS = 5_000;
 let state: ProxyManagerState = { ...DEFAULT_STATE };
 /** True when the persisted state existed but was corrupt (surface as error). */
 let stateCorrupt = false;
+/**
+ * Monotonic state generation (OBT4-06B). Bumped on EVERY committed mutation of
+ * `state`. The one-shot initial load captures the generation before it starts;
+ * if any mutation commits while the (async) initial read is in flight, the load
+ * is DISCARDED rather than allowed to clobber a newer user choice back to
+ * unset/blocked. A late-resolving initial read can never overwrite a newer
+ * committed decision.
+ */
+let stateGeneration = 0;
+/** True once the initial load has run (or been intentionally superseded). */
+let initialized = false;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 /**
  * Exact URL of the probe currently in flight (carries a fresh random nonce),
@@ -63,14 +74,46 @@ function getState(): ProxyManagerState {
   return state;
 }
 
+/**
+ * Persist the current in-memory state. Throws on storage failure (OBT4-06A):
+ * callers that report success to the user MUST NOT swallow a write error — an
+ * unpersisted "normal"/"proxy" choice that a restart would forget must surface
+ * as ok:false so onboarding stays visible with a retry. In-memory state keeps
+ * applying regardless (the fail-closed gate is never opened by a write error);
+ * we only refuse to *claim* the choice was saved when it was not.
+ */
 async function persist(): Promise<void> {
+  await browser.storage.local.set({ [STORAGE_KEY]: state });
+}
+
+/**
+ * Commit a privacy-setting mutation transactionally (OBT4-06). The intended
+ * next state is written to storage and read BACK; success is acknowledged only
+ * when (a) the write did not throw, and (b) the mutation's generation is still
+ * the newest committed one (a concurrent mutation did not supersede it). Any
+ * write failure or lost race throws so the caller returns a typed failure and
+ * the runtime `state` is rolled back to what it was before this attempt — we
+ * never report a durable choice that was not durably written.
+ */
+async function commit(next: ProxyManagerState): Promise<void> {
+  const prev = state;
+  const gen = ++stateGeneration;
+  state = next;
   try {
     await browser.storage.local.set({ [STORAGE_KEY]: state });
   } catch (e) {
-    // A storage failure must never open the fail-closed gate: in-memory state
-    // continues to apply. Log so the user (or a developer) can diagnose why
-    // settings are not persisting across restarts.
-    console.warn("[openbook-proxy] state persist failed:", e);
+    // Write failed: roll the runtime back so we never diverge from what is (or
+    // rather is not) on disk, then surface the failure.
+    if (stateGeneration === gen) {
+      state = prev;
+      stateGeneration++;
+    }
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+  // A newer mutation committed while we were writing: our success is stale.
+  // Do NOT touch `state` (the newer value owns it); just refuse to claim ours.
+  if (stateGeneration !== gen) {
+    throw new Error("superseded");
   }
 }
 
@@ -84,29 +127,66 @@ const enforcement = new WebRtcEnforcement({
   setControlFailed: async (failed: boolean) => {
     if (state.webRtcControlFailed !== failed) {
       state = { ...state, webRtcControlFailed: failed };
-      await persist();
+      stateGeneration++;
+      // Best-effort persistence of an internal enforcement flag: in-memory
+      // state already governs the gate, so a write failure here must not throw
+      // (no user is awaiting this) — but it must not be silent either.
+      try {
+        await persist();
+      } catch (e) {
+        console.warn("[openbook-proxy] could not persist webRtcControlFailed:", e);
+      }
     }
   }
 });
 
 async function loadState(): Promise<void> {
+  // OBT4-06B: capture the generation BEFORE the async read. If a user mutation
+  // (chooseNormal/setProxy/...) commits while this read is in flight, its
+  // commit bumps stateGeneration; we then DISCARD this stale initial read
+  // rather than clobber the newer, already-persisted choice back to
+  // unset/blocked. The default in-memory state is fail-closed, so the gate is
+  // never opened by discarding a load.
+  const gen = stateGeneration;
+  const superseded = (): boolean => stateGeneration !== gen;
   try {
     const got = await browser.storage.local.get(STORAGE_KEY);
+    if (superseded()) {
+      console.warn(
+        "[openbook-proxy] initial load superseded by a newer committed choice; discarding stale read."
+      );
+      return;
+    }
     const present = Object.prototype.hasOwnProperty.call(got, STORAGE_KEY);
     const parsed = parseStoredState(got[STORAGE_KEY], present);
+    if (superseded()) {
+      console.warn(
+        "[openbook-proxy] initial load superseded by a newer committed choice; discarding stale read."
+      );
+      return;
+    }
     state = parsed.state;
     stateCorrupt = parsed.corrupt;
+    // The load itself is a generation transition (it establishes the baseline);
+    // bump so any read that raced it and captured the SAME gen is not treated
+    // as still-current by a later comparison.
+    stateGeneration++;
     if (parsed.corrupt) {
       console.warn(
         "[openbook-proxy] stored state was corrupt; failing closed and awaiting user action (never reset to direct)."
       );
     }
   } catch (e) {
+    if (superseded()) {
+      console.warn("[openbook-proxy] load failed but a newer choice committed; keeping it:", e);
+      return;
+    }
     // Storage read failed entirely: treat like a corrupt EXISTING profile —
     // fail closed, do not assume a fresh direct-browsing profile.
     console.warn("[openbook-proxy] state load failed; failing closed:", e);
     state = { ...DEFAULT_STATE, connectionChoice: "unset" };
     stateCorrupt = true;
+    stateGeneration++;
   }
 }
 
@@ -186,7 +266,15 @@ async function runProbe(): Promise<void> {
   }
   const next = nextHealthState(state, probe);
   state = { ...state, health: next.health, consecutiveFailures: next.consecutiveFailures };
-  await persist();
+  stateGeneration++;
+  // Health is a derived, self-healing value (re-probed every interval): a write
+  // failure here must not throw into the timer (unhandled rejection) — the gate
+  // is governed by in-memory state regardless. Surface it, don't swallow it.
+  try {
+    await persist();
+  } catch (e) {
+    console.warn("[openbook-proxy] could not persist probe health:", e);
+  }
 }
 
 function startProbeLoop(): void {
@@ -260,6 +348,13 @@ function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
 function errResponse(error: string): { ok: false; error: string } & ReturnType<typeof baseResponse> {
   return { ok: false, error, ...baseResponse() };
 }
+/** Map a commit()/persist() failure to a stable, user-facing error code. A lost
+ * race (a newer choice superseded this one) is reported distinctly so the UI
+ * can simply re-read state; a real write failure asks the user to retry. */
+function persistError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg === "superseded" ? "superseded" : "storage-write-failed";
+}
 
 async function handleMessage(msg: PopupMessage): Promise<unknown> {
   switch (msg.cmd) {
@@ -273,7 +368,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       }
       configEpoch++;
       if (activeProbeController) activeProbeController.abort();
-      state = {
+      const nextProxyState: ProxyManagerState = {
         ...state,
         proxy: msg.proxy,
         proxyEnabled: msg.proxyEnabled,
@@ -287,22 +382,37 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // a fresh apply confirms it (pending transitions block in protected mode).
         webRtcControlFailed: true
       };
+      try {
+        await commit(nextProxyState);
+      } catch (e) {
+        // Not durably saved: report failure so the caller does not believe the
+        // proxy is configured. In-memory state was rolled back by commit().
+        return errResponse(persistError(e));
+      }
       stateCorrupt = false;
-      await persist();
       await enforcement.request();
       void runProbe();
       return okResponse();
     }
-    case "setKillSwitch":
-      state = { ...state, killSwitch: msg.killSwitch };
-      await persist();
+    case "setKillSwitch": {
+      try {
+        await commit({ ...state, killSwitch: msg.killSwitch });
+      } catch (e) {
+        return errResponse(persistError(e));
+      }
       await enforcement.request();
       return okResponse();
-    case "chooseNormal":
+    }
+    case "chooseNormal": {
       // Explicit first-run choice: normal/direct browsing with hardening. This
       // is a deliberate user decision (distinct from an invalid-config
       // fallback), so the kill switch is turned off and the choice recorded.
-      state = {
+      // Transactional: acknowledge success ONLY after the choice is durably
+      // written AND still current (OBT4-06). On a write failure we return
+      // ok:false so the welcome page stays visible with a retry — a fresh user
+      // who "chose normal" but whose choice was NOT saved must not be told it
+      // succeeded (a restart would forget it and fail closed).
+      const nextNormalState: ProxyManagerState = {
         ...state,
         connectionChoice: "normal",
         proxyEnabled: false,
@@ -311,10 +421,15 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         health: "unknown",
         consecutiveFailures: 0
       };
+      try {
+        await commit(nextNormalState);
+      } catch (e) {
+        return errResponse(persistError(e));
+      }
       stateCorrupt = false;
-      await persist();
       await enforcement.request();
       return okResponse();
+    }
     case "probeNow":
       await runProbe();
       return okResponse();
@@ -374,6 +489,7 @@ installWelcomeOnFirstRun();
 
 async function init(): Promise<void> {
   await loadState();
+  initialized = true;
   // Verify WebRTC enforcement for the loaded state before proving the path.
   await enforcement.request();
   // Prove the path NOW rather than trusting persisted health. Until this
@@ -385,5 +501,9 @@ async function init(): Promise<void> {
 
 void init();
 
-// Exported for tests (never imported by the extension runtime).
+// Test-only accessors (never imported by the extension runtime). `getGeneration`
+// and `isInitialized` let the race tests observe the OBT4-06B ordering; loadState
+// is exported so a test can drive the stale-read-vs-committed-choice scenario.
 export { handleMessage, getState, enforcement, loadState };
+export function getGeneration(): number { return stateGeneration; }
+export function isInitialized(): boolean { return initialized; }

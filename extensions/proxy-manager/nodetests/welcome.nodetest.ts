@@ -58,6 +58,7 @@ test("bootstrap wires real buttons; Start Browsing invokes chooseNormal and clos
   assert.deepEqual(sent, [{ cmd: "chooseNormal" }], "must invoke the real chooseNormal command");
   assert.equal(closed, 1, "onboarding closes on confirmed normal");
   (doc._els["configure-proxy"] as FakeButton).click();
+  await tick(); await tick(); // OBT4-07: the open is now AWAITED (deferred a microtask)
   assert.equal(opened, 1, "Configure Proxy opens options");
 });
 

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- OpenBook local home / new-tab page (OBT4-08). Renders editable website
+     shortcut tiles from home.ts. NO remote content: a strict CSP forbids all
+     network origins (default-src 'none'; only self scripts/styles), so the page
+     cannot contact a favicon service, ad/analytics/wallpaper endpoint, or any
+     third party on open. Tiles use LOCAL first-letter icons.
+
+     BLOCKED: this page renders inside a BUILT Firefox new-tab surface via the
+     front-end fork patch, which also compiles home.ts -> home.js. That build +
+     GUI is not available here; home.ts is unit-tested against a DOM shim + a
+     fake storage adapter instead. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+    <title>OpenBook</title>
+    <link rel="stylesheet" href="home.css" />
+  </head>
+  <body>
+    <main>
+      <h1>OpenBook</h1>
+      <p id="home-error" class="error" role="alert" hidden></p>
+
+      <form id="add-form" autocomplete="off">
+        <input id="new-title" type="text" placeholder="Name (optional)" aria-label="Shortcut name" />
+        <input id="new-url" type="text" inputmode="url" placeholder="example.com or https://example.com" aria-label="Website address" />
+        <button id="add-shortcut" type="button">Add shortcut</button>
+      </form>
+
+      <section id="shortcut-grid" class="grid" aria-label="Website shortcuts"></section>
+    </main>
+    <!-- Loaded as an ES module (matches the extension pages). The front-end fork
+         patch compiles home.ts to home.js. -->
+    <script type="module" src="home.js"></script>
+  </body>
+</html>
