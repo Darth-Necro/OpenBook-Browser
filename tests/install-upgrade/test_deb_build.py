@@ -105,7 +105,13 @@ def run_pkg(src: str, use_fakeroot: bool) -> subprocess.CompletedProcess:
     cmd = ["build/scripts/package.sh", "--source", src, "--target", "linux-x64", "--format", "deb"]
     if use_fakeroot:
         cmd = ["fakeroot"] + cmd
-    return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+    env = os.environ.copy()
+    # Provide the source revision explicitly so the release .deb path works from a
+    # git-less source tarball (a released/tester .zip has no .git) — a real build
+    # host sets this or has git. Without it a release build is correctly refused
+    # (OBT4-03), which is not what these payload/scope tests are exercising.
+    env["OPENBOOK_SOURCE_REVISION"] = "testrev0000"
+    return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, env=env)
 
 
 def test_deb_build_under_fakeroot() -> None:
