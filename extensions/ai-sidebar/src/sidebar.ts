@@ -15,6 +15,7 @@ import {
   type Action,
   type ActionRequest
 } from "./actions.js";
+import { ConfirmationGate } from "./confirmgate.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -48,46 +49,42 @@ const copyToClipboardAction: Action<string> = {
   }
 };
 
-function domConfirm(request: ActionRequest): Promise<boolean> {
-  // Show an inline overlay requiring explicit approval before the action runs.
-  // This is the per-action confirmation gate mandated by CLAUDE.md invariant 5.
-  //
-  // Pending-action lock: if a confirmation dialog is already visible, deny the
-  // concurrent request immediately rather than stacking { once: true } listeners
-  // on the same buttons. Without the lock, two concurrent callers would both
-  // register listeners; a single click would resolve BOTH promises with the same
-  // approval, executing two actions from one visible confirmation.
-  return new Promise((resolve) => {
-    if (actionPending) {
-      resolve(false);
-      return;
-    }
-    actionPending = true;
-    const overlay = byId("action-confirm-overlay");
-    const summary = byId("action-confirm-summary");
-    if (!overlay || !summary) {
-      // No overlay in the DOM — deny rather than silently auto-approve.
-      actionPending = false;
-      resolve(false);
-      return;
-    }
-    summary.textContent = request.summary;
-    overlay.hidden = false;
-    const cleanup = (approved: boolean): void => {
-      actionPending = false;
-      overlay.hidden = true;
-      summary.textContent = "";
-      resolve(approved);
-    };
-    byId("action-approve")?.addEventListener("click", () => cleanup(true), { once: true });
-    byId("action-deny")?.addEventListener("click", () => cleanup(false), { once: true });
-  });
-}
-
 let settings: AssistantSettings;
 let inFlight: AbortController | null = null;
-/** True while the action-confirm overlay is visible; prevents concurrent confirmations. */
-let actionPending = false;
+/**
+ * The per-action confirmation gate (R4-07). Created lazily from the real DOM
+ * overlay/buttons. Its lifecycle (immutable identity, settled state, symmetric
+ * listener cleanup) lives in confirmgate.ts and is unit-tested there.
+ */
+let gate: ConfirmationGate | null = null;
+
+function confirmationGate(): ConfirmationGate | null {
+  if (gate) return gate;
+  const overlay = byId("action-confirm-overlay");
+  const summary = byId("action-confirm-summary");
+  const approveBtn = byId("action-approve");
+  const denyBtn = byId("action-deny");
+  if (!overlay || !summary || !approveBtn || !denyBtn) return null;
+  gate = new ConfirmationGate(approveBtn, denyBtn, {
+    show(text: string): void {
+      summary.textContent = text;
+      overlay.hidden = false;
+    },
+    hide(): void {
+      overlay.hidden = true;
+      summary.textContent = "";
+    }
+  });
+  return gate;
+}
+
+function domConfirm(request: ActionRequest): Promise<boolean> {
+  // Per-action confirmation gate (CLAUDE.md invariant 5). If the overlay is
+  // missing, deny rather than silently auto-approve.
+  const g = confirmationGate();
+  if (!g) return Promise.resolve(false);
+  return g.confirm(request.summary);
+}
 
 async function consumeToOutput(
   ctrl: AbortController,
@@ -224,10 +221,9 @@ async function init(): Promise<void> {
           inFlight = null;
           // Cancel any confirmation dialog that is still visible: a stale
           // approval after the feature is disabled must not execute the pending
-          // action. Trigger the deny button so the overlay cleanup path runs.
-          if (actionPending) {
-            byId("action-deny")?.click();
-          }
+          // action. cancel() runs the deny path AND removes both handlers
+          // (symmetric cleanup) — no lingering listener survives teardown.
+          gate?.cancel();
         }
       });
     }

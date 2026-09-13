@@ -9,6 +9,34 @@ cryptographically verified upstream Firefox source tarball.
 > audits require real build hosts and hardware and are orchestrated by CI / release engineering —
 > they are not run from a developer's interactive session. See `docs/OpenBook-Browser-Build-Plan.md`.
 
+## Preview scope (Linux x64 developer preview)
+
+The current shipping target is a **narrowly scoped Linux x64 developer preview**, defined
+machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json) and enforced by
+`tests/release/test_scope_manifest.py`. Per-gate evidence (PASS / FAIL / NOT RUN / BLOCKED) lives in
+[`release/evidence-manifest.json`](release/evidence-manifest.json) — there is **no blanket
+"production ready" flag**, and none is inferred from compilation or offline test success.
+
+**Shipped in the preview:** hardened Firefox 155.0.1 (AutoConfig + enterprise policy + branding),
+the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
+package/update path. Retained features ship only after their live acceptance gates pass; those
+gates are currently BLOCKED pending a real build host + VM.
+
+**Explicitly NOT available in this preview** (source retained but segregated — excluded from the
+artifact, its UI, permissions, native-host registration, and policy entries):
+
+- **Firefox profile encryption — UNAVAILABLE.** The profile is **not** encrypted at rest. The
+  experimental vault manages its own key material and does not protect Firefox
+  history / cookies / sessions.
+- **Hardware-backed lockout (TPM 2.0 / Secure Enclave) and destructive cryptographic erasure —
+  UNAVAILABLE** (unimplemented skeletons).
+- **VPN / system-wide kill switch — UNAVAILABLE.** The browser-local proxy is **not a VPN and does
+  not hide your IP address**; there is no OS tunnel or system firewall.
+
+Background security services (Safe Browsing, revocation, Remote Settings, the pinned DoH resolver)
+are retained because they protect users and are **not** telemetry; they are documented in
+`config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract.
+
 ## What OpenBook is for
 
 - **Zero telemetry and no tracking.** No usage analytics, crash reporters, advertising signals, or
@@ -21,8 +49,10 @@ cryptographically verified upstream Firefox source tarball.
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
-  (invalidate the key), never best-effort file deletion.
-- **User-controlled proxy/VPN** with fail-closed leak protection (WebRTC / DNS / IPv6 / kill-switch).
+  (invalidate the key), never best-effort file deletion. _(Project goal; **not** in the Linux x64
+  preview — see Preview scope above.)_
+- **User-controlled proxy** with fail-closed leak protection (WebRTC / DNS / IPv6 / kill-switch).
+  This is browser-local routing, **not a VPN** and not a system-wide kill switch.
 - **Opt-in AI assistant**, **off by default**, local-first, with page content treated as untrusted
   and every action gated behind explicit per-action confirmation.
 

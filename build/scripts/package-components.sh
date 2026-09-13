@@ -142,6 +142,21 @@ mkdir -p "$OUT_DIR"
 info "version=$VERSION upstream-pin=$UPSTREAM_PIN SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
 info "writing artifacts to $OUT_DIR"
 
+# --- shipping scope (release/scope-manifest.json is the source of truth) ------
+# Assemble ONLY the components the preview scope includes. Excluded, experimental
+# features (vault-ui, vault-host, vpn-helper) stay in the repo but are NOT built
+# into the artifact — no dead XPI, native host, or SBOM entry ships (Gate A).
+SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
+[[ -f "$SCOPE_MANIFEST" ]] || die 5 "scope manifest not found: $SCOPE_MANIFEST (release/scope-manifest.json)"
+mapfile -t INCLUDED_EXTS < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));
+print("\n".join(c["id"] for c in d["preview"]["components"]["included"] if c.get("kind")=="extension"))' "$SCOPE_MANIFEST")
+mapfile -t INCLUDED_NATIVE < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]));
+print("\n".join(c["id"] for c in d["preview"]["components"]["included"] if c.get("kind")=="native-host"))' "$SCOPE_MANIFEST")
+[[ "${#INCLUDED_EXTS[@]}" -ge 1 ]] || die 5 "scope manifest lists no included extensions"
+info "scope: extensions=[${INCLUDED_EXTS[*]}] native-hosts=[${INCLUDED_NATIVE[*]:-none}]"
+
+contains() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] && return 0; done; return 1; }
+
 # --- extension XPIs (deterministic zip) --------------------------------------
 # An XPI ships the manifest, the user-facing pages/styles, and the compiled
 # dist/ JS the pages reference — never src/, tests, node_modules, or toolchain
@@ -212,13 +227,15 @@ PY
   info "built $(basename "$out_xpi")"
 }
 
-for ext in vault-ui proxy-manager ai-sidebar; do
+for ext in "${INCLUDED_EXTS[@]}"; do
   build_xpi "$ext"
 done
 
 # --- native hosts (linux-x64 release binaries + manifests) -------------------
 
-if [[ "$SKIP_NATIVE" -eq 1 ]]; then
+if [[ "${#INCLUDED_NATIVE[@]}" -eq 0 ]]; then
+  info "scope includes no native hosts (vault-host/vpn-helper are excluded, experimental) — skipping native build"
+elif [[ "$SKIP_NATIVE" -eq 1 ]]; then
   info "skipping native-host build (--skip-native); a release run must build them"
 else
   require_tool cargo "Install the Rust toolchain (rustup) to build the native hosts."
@@ -251,8 +268,10 @@ else
     info "built openbook-$crate-$VERSION-linux-x64 (+ $manifest)"
   }
 
-  build_native "vault-host" "openbook-vault-host" "org.openbook.vault_host.json"
-  build_native "vpn-helper" "openbook-vpn-helper" "org.openbook.vpn_helper.json"
+  contains "vault-host" "${INCLUDED_NATIVE[@]}" \
+    && build_native "vault-host" "openbook-vault-host" "org.openbook.vault_host.json"
+  contains "vpn-helper" "${INCLUDED_NATIVE[@]}" \
+    && build_native "vpn-helper" "openbook-vpn-helper" "org.openbook.vpn_helper.json"
 fi
 
 # --- settings overlay tarball -------------------------------------------------
@@ -297,9 +316,13 @@ if [[ "$WITH_SBOM" -eq 1 ]]; then
     die 6 "SBOM generation emitted warnings — a release SBOM must be complete (install the missing tools / build the missing components)"
   fi
   rm -f "$sbom_log"
-  # Warnings aside, require the real CycloneDX outputs: sbom.sh's cargo-metadata
-  # fallback is fine for dev but is not a release SBOM.
-  for sbom in rust-vault-host rust-vpn-helper npm-vault-ui npm-proxy-manager npm-ai-sidebar; do
+  # Warnings aside, require the real CycloneDX outputs for the SHIPPED components
+  # only (R4-12: scope SBOM claims to the actual artifact). Excluded, experimental
+  # components (vault-*, vpn-helper) do not ship, so their SBOMs are not required.
+  _req_sboms=()
+  for e in "${INCLUDED_EXTS[@]}"; do _req_sboms+=("npm-$e"); done
+  for n in "${INCLUDED_NATIVE[@]}"; do _req_sboms+=("rust-$n"); done
+  for sbom in "${_req_sboms[@]}"; do
     [[ -f "$OUT_DIR/$sbom.cdx.json" ]] \
       || die 6 "missing CycloneDX SBOM '$sbom.cdx.json' (install cargo-cyclonedx / npm>=9 and re-run)"
   done

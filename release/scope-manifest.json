@@ -1,0 +1,97 @@
+{
+  "manifest_kind": "openbook-scope-manifest",
+  "schema_version": 1,
+  "description": "Machine-readable component/claim scope for the OpenBook Linux x64 developer preview. Single source of truth consumed/validated by packaging, policies, README, release notes, and tests/release/test_scope_manifest.py. Editing scope here MUST keep those in agreement (the consistency gate fails otherwise).",
+  "preview": {
+    "id": "linux-x64-preview",
+    "classification": "developer-preview",
+    "not_production_ready": true,
+    "production_ready": false,
+    "target": "linux-x64",
+    "arch_marker": "linux-x86_64",
+    "version": "155.0.1-1",
+    "upstream": {
+      "product": "firefox",
+      "version": "155.0.1",
+      "channel": "release"
+    },
+    "package_format": "tar.xz",
+    "update_channel": "signed-package-channel",
+    "install_root": {
+      "single_root_dir": true,
+      "required_relative_paths": [
+        "openbook.cfg",
+        "defaults/pref/autoconfig.js",
+        "distribution/policies.json"
+      ],
+      "privileged_pref_glob": "defaults/pref/*.js",
+      "native_hosts": []
+    },
+    "components": {
+      "included": [
+        { "id": "firefox-hardened", "kind": "browser", "source": "patches/, config/autoconfig/, build/mozconfig/" },
+        { "id": "autoconfig", "kind": "config", "path": "config/autoconfig/openbook.cfg" },
+        { "id": "policies", "kind": "policy", "path": "config/policies/policies.json" },
+        { "id": "branding", "kind": "branding", "path": "branding/openbook/" },
+        {
+          "id": "proxy-manager",
+          "kind": "extension",
+          "addon_id": "proxy-manager@openbook.browser",
+          "source": "extensions/proxy-manager",
+          "acceptance_gates": ["proxy-live-leak-capture"],
+          "acceptance_status": "BLOCKED",
+          "note": "R4-04 enforcement fixes implemented + unit-tested; live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture is a pre-ship gate that requires a VM/netns + a real build."
+        },
+        {
+          "id": "ai-sidebar",
+          "kind": "extension",
+          "addon_id": "ai-sidebar@openbook.browser",
+          "source": "extensions/ai-sidebar",
+          "default_state": "off",
+          "acceptance_gates": ["ai-provider-integration"],
+          "acceptance_status": "BLOCKED",
+          "note": "R4-06/07 fixes implemented + unit-tested; off by default. Installed-browser provider/permission integration is a pre-ship gate."
+        }
+      ],
+      "excluded": [
+        {
+          "id": "vault-ui",
+          "kind": "extension",
+          "addon_id": "vault-ui@openbook.browser",
+          "reason": "Firefox profile encryption and hardware-backed guarantees are unimplemented (R4-08). Shipping the UI would advertise a protection that does not exist.",
+          "segregated_source": "extensions/vault-ui",
+          "status": "experimental"
+        },
+        {
+          "id": "vault-host",
+          "kind": "native-host",
+          "reason": "Crypto/TPM/Secure-Enclave/erasure guarantees are unimplemented skeletons (R4-08).",
+          "segregated_source": "native/vault-host",
+          "status": "experimental"
+        },
+        {
+          "id": "vpn-helper",
+          "kind": "native-host",
+          "reason": "VPN tunnel / system-wide kill switch is a deferred comparison scaffold (R4-09).",
+          "segregated_source": "native/vpn-helper",
+          "status": "experimental"
+        }
+      ]
+    },
+    "capabilities": {
+      "zero_telemetry": { "status": "enforced-by-config", "runtime_proof": "BLOCKED", "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required and not yet run." },
+      "browser_local_proxy_failclosed": { "status": "retained", "acceptance_status": "BLOCKED" },
+      "ai_assistant_optin": { "status": "retained", "default": "off", "acceptance_status": "BLOCKED" },
+      "profile_encryption": { "status": "UNAVAILABLE", "note": "The Firefox profile is NOT encrypted at rest in this preview." },
+      "hardware_lockout_tpm_secure_enclave": { "status": "UNAVAILABLE" },
+      "destructive_cryptographic_erasure": { "status": "UNAVAILABLE" },
+      "vpn_system_killswitch": { "status": "UNAVAILABLE" }
+    },
+    "allowed_background_services": [
+      { "name": "safe-browsing-updates", "why": "security block-list updates, not telemetry" },
+      { "name": "certificate-revocation", "why": "OCSP / CRLite revocation" },
+      { "name": "remote-settings", "why": "security blocklists / configuration" },
+      { "name": "doh-resolver", "why": "encrypted DNS to the pinned Quad9 resolver" }
+    ]
+  }
+}

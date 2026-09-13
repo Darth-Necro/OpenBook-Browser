@@ -68,11 +68,8 @@
     "ExtensionSettings": {
       "*": {
         "installation_mode": "allowed",
-        "blocked_install_message": "Install only extensions you trust. OpenBook ships its privacy, vault, and AI extensions first-party.",
+        "blocked_install_message": "Install only extensions you trust. OpenBook ships its privacy and AI extensions first-party.",
         "allowed_types": ["extension", "theme", "dictionary", "locale"]
-      },
-      "vault-ui@openbook.browser": {
-        "installation_mode": "allowed"
       },
       "proxy-manager@openbook.browser": {
         "installation_mode": "allowed"

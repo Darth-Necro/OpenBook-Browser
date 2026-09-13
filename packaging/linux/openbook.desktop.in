@@ -1,0 +1,30 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OpenBook Browser
+GenericName=Web Browser
+Comment=Privacy-hardened web browser
+# Launch the INSTALLED binary (never a source-tree script or a terminal). %u is a
+# single URL; the /usr/bin/openbook wrapper quotes and validates it (no shell
+# interpolation). Terminal=false: clicking the icon must not open a terminal.
+Exec=/usr/bin/openbook %u
+Terminal=false
+Icon=openbook
+Categories=Network;WebBrowser;
+StartupNotify=true
+# Must match MOZ_APP_REMOTINGNAME (branding/openbook/configure.sh) so the Wayland
+# app id / X11 WM class the running browser reports matches this entry — otherwise
+# the taskbar/dock shows a generic icon instead of OpenBook's.
+StartupWMClass=openbook
+# Only the associations OpenBook actually implements (proposal §7/§9): http(s) and
+# local HTML. No mailto or other handlers for features OpenBook does not provide.
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/openbook --new-window %u
+
+[Desktop Action new-private-window]
+Name=New Private Window
+Exec=/usr/bin/openbook --private-window %u

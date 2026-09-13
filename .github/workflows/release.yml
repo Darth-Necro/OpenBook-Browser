@@ -82,9 +82,12 @@ jobs:
         run: |
           python3 tests/phase0/test_phase0_structure.py
           for t in tests/privacy-regression/test_*.py tests/phase1/test_phase1_config.py \
-                   tests/release/test_release_layer.py; do
+                   tests/release/test_release_layer.py tests/release/test_scope_manifest.py \
+                   tests/release/test_verify_permissions.py tests/release/test_package_identity.py; do
             echo "== $t"; python3 "$t"
           done
+          python3 tests/desktop-integration/test_desktop_and_launcher.py
+          python3 tests/install-upgrade/test_deb_build.py
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py

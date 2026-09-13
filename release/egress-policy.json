@@ -1,0 +1,31 @@
+{
+  "manifest_kind": "openbook-egress-policy",
+  "schema_version": 1,
+  "description": "Versioned destination/protocol policy for the first-run / idle egress acceptance gate (R4-05). Telemetry/tracking egress is PROHIBITED; a small set of documented security services is ALLOWED. This policy is the contract an INDEPENDENT observer (network namespace / VM, default-deny or fully-monitored) evaluates a real built browser against. The loopback HTTP sink in tests/leak/test_first_run_egress.py is a coverage aid, NOT this observer.",
+  "verdict_rule": "PASS iff, in the observation window, the browser is continuously alive AND every observed connection matches an 'allowed' entry; any prohibited destination/protocol, or any connection not attributable to an allowed service, FAILS. A crashed/non-browser process FAILS.",
+  "prohibited": {
+    "protocols_direct": ["any DNS not via the configured resolver", "direct TCP/UDP to non-allowed hosts", "IPv6 that bypasses the configured route", "proxy-bypass"],
+    "categories": ["telemetry", "crash-reporting", "advertising", "fingerprinting/attribution", "usage-analytics", "Firefox Accounts / Sync", "Pocket", "Normandy/Studies", "GMP background auto-update"],
+    "example_hosts": [
+      "incoming.telemetry.mozilla.org",
+      "telemetry.mozilla.org",
+      "*.telemetry.mozilla.org",
+      "normandy.cdn.mozilla.net",
+      "aus5.mozilla.org (background GMP/app-update check — off by default)",
+      "*.accounts.firefox.com",
+      "sync.services.mozilla.com",
+      "getpocket.com"
+    ]
+  },
+  "allowed_background_services": [
+    { "name": "remote-settings", "host": "firefox.settings.services.mozilla.com", "protocol": "https", "why": "OneCRL revocations + security blocklists; not telemetry; carries no browsing history", "user_disableable": true },
+    { "name": "safe-browsing-updates", "host": "safebrowsing.googleapis.com / *.safebrowsing.*", "protocol": "https", "why": "hash-prefix list updates; no URLs sent", "user_disableable": true },
+    { "name": "ocsp-crl", "host": "OCSP/CRL responders named in served certificates", "protocol": "http/https", "why": "certificate revocation checking", "user_disableable": false },
+    { "name": "doh-resolver", "host": "dns.quad9.net", "protocol": "https", "why": "the pinned encrypted DNS resolver (network.trr.uri)", "user_disableable": true }
+  ],
+  "on_demand_user_triggered": [
+    { "name": "gmp-openh264", "host": "aus5.mozilla.org", "when": "user starts a WebRTC call needing H.264; background auto-check is OFF by default", "note": "Widevine/EME is compiled out (--disable-eme) so there is NO DRM-video trigger" }
+  ],
+  "acceptance_status": "BLOCKED",
+  "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash"
+}
