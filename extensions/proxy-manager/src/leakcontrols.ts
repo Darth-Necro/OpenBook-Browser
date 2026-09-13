@@ -138,15 +138,15 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> 
   };
 
   try {
-    const changed = await browser.privacy.network.peerConnectionEnabled.set({
+    await browser.privacy.network.peerConnectionEnabled.set({
       value: policy.peerConnectionEnabled
     });
-    // set() may resolve false when it did not change the setting (setting was
-    // already the requested value, policy holds precedence, or competing
-    // extension controls it). Verify the effective state is safe either way.
-    if (!changed) {
-      await verifyPeerConnectionReadback();
-    }
+    // set() gives no reliable signal that the value actually took effect — the
+    // WebExtension typings resolve it as void, and it can be a silent no-op when
+    // the setting already holds, an enterprise policy wins, or another extension
+    // controls it. Verify the EFFECTIVE state is safe either way (fail-closed):
+    // a readback disagreement flips `ok` to false regardless of what set() did.
+    await verifyPeerConnectionReadback();
   } catch {
     await verifyPeerConnectionReadback();
   }
