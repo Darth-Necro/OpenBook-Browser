@@ -71,11 +71,13 @@ describe('local Ollama activation', () => {
     expect(networkAllowed(s)).toBe(false);
   });
 
-  it('accepts explicit loopback baseUrls', () => {
+  it('accepts explicit loopback baseUrls (grantable hosts only)', () => {
+    // NB: http://[::1] is intentionally NOT here — IPv6 literals cannot be
+    // expressed as WebExtension match patterns (R4-07), so endpoint acceptance
+    // must agree with the grantable host set (localhost / 127.0.0.0/8).
     for (const baseUrl of [
       'http://localhost:11434',
-      'http://127.0.0.1:11434',
-      'http://[::1]:11434'
+      'http://127.0.0.1:11434'
     ]) {
       const s = settings({ enabled: true, provider: { id: 'ollama', model: 'm', baseUrl } });
       expect(getActiveProvider(s, (() => {}) as unknown as typeof fetch)).toBeInstanceOf(
@@ -83,16 +85,27 @@ describe('local Ollama activation', () => {
       );
     }
   });
+
+  it('refuses an IPv6-loopback ollama baseUrl (not grantable — R4-07)', () => {
+    const s = settings({
+      enabled: true,
+      provider: { id: 'ollama', model: 'm', baseUrl: 'http://[::1]:11434' }
+    });
+    expect(getActiveProvider(s)).toBeNull();
+    expect(networkAllowed(s)).toBe(false);
+  });
 });
 
 describe('isLoopbackBaseUrl', () => {
-  it('accepts loopback hosts only', () => {
+  it('accepts grantable loopback hosts only', () => {
     expect(isLoopbackBaseUrl('http://localhost:11434')).toBe(true);
     expect(isLoopbackBaseUrl('http://127.0.0.1:11434')).toBe(true);
     expect(isLoopbackBaseUrl('http://127.8.9.10:80')).toBe(true);
-    expect(isLoopbackBaseUrl('http://[::1]:11434')).toBe(true);
   });
-  it('rejects remote, malformed, and non-http(s) URLs', () => {
+  it('rejects remote, malformed, non-http(s), and non-grantable IPv6-loopback URLs', () => {
+    // [::1] is loopback but NOT grantable as a match pattern, so it is rejected
+    // here (isRejectedLoopback lets the UI explain why) — R4-07.
+    expect(isLoopbackBaseUrl('http://[::1]:11434')).toBe(false);
     expect(isLoopbackBaseUrl('https://collector.example')).toBe(false);
     expect(isLoopbackBaseUrl('http://192.168.1.10:11434')).toBe(false);
     expect(isLoopbackBaseUrl('http://localhost.evil.example')).toBe(false);
