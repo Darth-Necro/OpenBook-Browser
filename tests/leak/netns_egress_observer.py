@@ -57,50 +57,143 @@ def _host_matches(host: str, pattern: str) -> bool:
     return host == pat
 
 
+def _addr_matches(addr: str, allowed: list) -> bool:
+    """Exact IP-address match (no wildcards for addresses)."""
+    addr = (addr or "").lower()
+    return bool(addr) and addr in {(a or "").lower() for a in (allowed or [])}
+
+
+def _host_in(host: str, patterns: list) -> bool:
+    return any(_host_matches(host, p) for p in (patterns or []))
+
+
+def _proto_ok(flow: dict, rule: dict) -> bool:
+    """A flow's protocol must be listed by the rule (empty list = any)."""
+    protos = [str(p).lower() for p in rule.get("protocols", [])]
+    if not protos:
+        return True
+    return flow.get("proto", "").lower() in protos
+
+
+def _port_ok(flow: dict, rule: dict) -> bool:
+    """A flow's port must be listed by the rule (empty/missing list = any)."""
+    ports = rule.get("ports", [])
+    if not ports:
+        return True
+    port = flow.get("port")
+    if port is None:
+        # Rule pins specific ports but the flow has no port — cannot confirm.
+        return False
+    return int(port) in [int(p) for p in ports]
+
+
+def _trigger_ok(flow: dict, rule: dict) -> bool:
+    """A user-initiated rule requires the flow to be user-initiated; a
+    background rule requires it NOT be a user navigation masquerade — but a
+    background service flow is fine with or without the tag, so we only enforce
+    the strict direction (user-initiated rules demand the trigger)."""
+    trig = rule.get("trigger")
+    if trig == "user-initiated":
+        return bool(flow.get("user_initiated"))
+    return True
+
+
+def _rule_allows(flow: dict, rule: dict) -> bool:
+    """A flow matches an allow rule ONLY if host/address AND protocol AND port
+    AND trigger all match. A hostname match alone is never sufficient."""
+    host = flow.get("host", "")
+    host_hit = _host_in(host, rule.get("hosts", [])) or _addr_matches(
+        flow.get("addr", flow.get("host", "")), rule.get("addresses", []))
+    if not host_hit:
+        return False
+    return _proto_ok(flow, rule) and _port_ok(flow, rule) and _trigger_ok(flow, rule)
+
+
 def classify_flow(flow: dict, policy: dict) -> str:
-    """Classify ONE observed network flow against the egress policy. PURE.
+    """Classify ONE observed network flow against the TYPED egress policy. PURE.
 
-    Returns "prohibited", "allowed", or "unattributed" (the last is a FAIL:
-    traffic we cannot attribute to a permitted service is not allowed). This is
-    the acceptance verdict logic; the packet CAPTURE that feeds it is separate
-    (and BLOCKED without root/netns/a real build).
+    POLICY EVALUATION ONLY. This is the acceptance verdict logic; the packet
+    CAPTURE that feeds it is a SEPARATE, BLOCKED gate (OBT4-12 — requires
+    root/netns/a real build; see main()). It operates on SUPPLIED flow records,
+    never on captured traffic, and it must never invent an observation.
 
-    flow keys: proto ('dns'|'tcp'|'udp'|'https'|...), host, ip (''|'v4'|'v6'),
-    ipv6 (bool), via_proxy (bool), mode ('normal'|'proxy-active'|...),
-    doh_down (bool, a documented resolver-fallback event).
+    Returns "prohibited", "allowed", or "unattributed". "unattributed" is a
+    FAIL: traffic we cannot attribute to a permitted rule is NOT allowed
+    (default deny). Unknown / malformed / untagged flows fall through to
+    "unattributed", never to "allowed".
+
+    Enforcement contract (OBT4-11): a matching hostname does NOT erase the
+    protocol/port/category restrictions. Every allow rule is matched on ALL
+    typed fields (protocol + port + exact host/address + trigger). DNS is
+    permitted only to the pinned resolver over the pinned DoH protocol, or —
+    strictly under a declared DoH-down outage — to the EXACT configured
+    fallback resolver identity. "telemetry"-category flows are prohibited even
+    to an allowed host.
+
+    flow keys: proto ('dns'|'tcp'|'udp'|'https'|'http'|'quic'|...), host, addr
+    (dest IP, optional), port (int, optional), ipv6 (bool),
+    bypasses_route (bool), via_proxy (bool), mode ('normal'|'proxy-active'|...),
+    category (str, optional — an explicit flow tag such as 'telemetry'),
+    user_initiated (bool), doh_down (bool, a documented resolver-fallback event).
     """
-    proto = flow.get("proto", "")
+    proto = (flow.get("proto", "") or "").lower()
     host = flow.get("host", "")
     prohib = policy.get("prohibited", {})
+
+    # 0. Explicit prohibited-category tag on the flow (e.g. "telemetry") is
+    #    denied even when the destination host is otherwise allowed.
+    prohibited_cats = {str(c).lower() for c in prohib.get("categories", [])}
+    flow_cat = (flow.get("category", "") or "").lower()
+    if flow_cat and flow_cat in prohibited_cats:
+        return "prohibited"
+
     # 1. Any prohibited example host is prohibited outright.
-    for h in prohib.get("example_hosts", []):
-        if _host_matches(host, h):
-            return "prohibited"
+    if _host_in(host, prohib.get("example_hosts", [])):
+        return "prohibited"
+
     # 2. In a proxy mode, anything NOT via the proxy is a bypass.
     if flow.get("mode", "").startswith("proxy") and not flow.get("via_proxy", False):
         return "prohibited"
+
     # 3. IPv6 that bypasses the configured route.
     if flow.get("ipv6") and flow.get("bypasses_route", False):
         return "prohibited"
-    # 4. DNS: only to the configured resolver, or a documented DoH-down fallback.
-    doh_hosts = [s["host"] for s in policy.get("allowed_background_services", [])
-                 if s.get("name") == "doh-resolver"]
+
+    # 4. DNS is governed by dns_policy + resolver_fallback ONLY. The pinned
+    #    resolver's DoH channel is HTTPS (handled as a normal allow rule via
+    #    dns_policy.doh_resolver); a raw DNS/UDP:53 flow is NOT that channel.
+    dns_policy = policy.get("dns_policy", {})
+    doh = dns_policy.get("doh_resolver", {})
     if proto == "dns" or flow.get("is_dns"):
-        if any(_host_matches(host, h) for h in doh_hosts):
-            return "allowed"
-        if flow.get("doh_down") and policy.get("resolver_fallback"):
-            return "allowed"  # documented fallback event (see resolver_fallback)
-        return "prohibited"  # direct DNS otherwise
-    # 5. Allowed background/on-demand services (by host).
-    for bucket in ("allowed_background_services", "on_demand_user_triggered"):
-        for s in policy.get(bucket, []):
-            if _host_matches(host, s.get("host", "")):
-                return "allowed"
-    # 6. Normal user browsing to arbitrary sites is expected in normal mode; it
-    #    is attributable to the user's navigation, not background egress.
-    if flow.get("user_initiated"):
+        # Only permitted as a declared DoH-down fallback to the EXACT
+        # configured fallback resolver identity (host or address + proto + port).
+        fb = policy.get("resolver_fallback", {}).get("fallback_resolver", {})
+        if flow.get("doh_down") and fb:
+            addr_hit = _addr_matches(flow.get("addr", flow.get("host", "")),
+                                     fb.get("addresses", []))
+            host_hit = _host_in(host, fb.get("hosts", []))
+            if (addr_hit or host_hit) and _proto_ok(flow, fb) and _port_ok(flow, fb):
+                return "allowed"  # documented fallback event (see resolver_fallback)
+        return "prohibited"  # any other DNS, and any DNS to a wrong resolver
+
+    # 5. The DoH resolver over its pinned HTTPS channel (protocol/port enforced).
+    if doh and _rule_allows(flow, doh):
         return "allowed"
-    # 7. Anything else is unattributed traffic — a FAIL.
+
+    # 6. Allowed background / on-demand services — matched on ALL typed fields
+    #    (protocol + port + exact host/address + trigger), never host alone.
+    for bucket in ("allowed_background_services", "on_demand_user_triggered"):
+        for rule in policy.get(bucket, []):
+            if _rule_allows(flow, rule):
+                return "allowed"
+
+    # 7. Normal user browsing to arbitrary sites is attributable to the user's
+    #    navigation (not background egress) — but only over a web protocol, and
+    #    never for a prohibited-category flow (handled at step 0).
+    if flow.get("user_initiated") and proto in ("https", "http", "quic", "tcp"):
+        return "allowed"
+
+    # 8. Anything else — unknown, malformed, or unattributed — is a FAIL.
     return "unattributed"
 
 
