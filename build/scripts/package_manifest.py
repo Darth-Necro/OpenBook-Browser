@@ -34,6 +34,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from verify_release_permissions import xz_multistream_reason  # noqa: E402
+import build_provenance as bp  # noqa: E402
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -70,54 +71,173 @@ GECKO_RUNTIME_FILE = "libxul.so"
 # The branded main executable (MOZ_APP_NAME).
 APP_BINARY = "openbook"
 # A real ELF64 header is 64 bytes; a 20-byte "ELF-looking" object is not a
-# browser (T3-04).
+# browser (T3-04). But 64 well-formed header bytes are ALSO not a browser
+# (OBT4-01): the auditor promoted a 64-byte ELF-looking header with zero program
+# headers and no entry point. elf_reason() therefore validates the ELF STRUCTURE
+# over the WHOLE file (program-header table present and in-bounds, entry point
+# for executables), not just the identifying header bytes. This is defense in
+# depth; the actual product-identity anchor is the build-provenance hash match
+# (build_provenance.py), which is what distinguishes the real build from any
+# other structurally-valid ELF (a renamed /usr/bin/true).
 ELF64_HEADER_LEN = 64
+# Shipped extensions live at this canonical per-distribution install location; a
+# required XPI at any OTHER path (e.g. unused-xpis/) does NOT satisfy scope
+# (OBT4-04).
+EXT_DIR = "distribution/extensions"
+# Native-host artifacts that must NEVER appear in the preview payload (OBT4-04).
+BANNED_NATIVE = {
+    "openbook-vault-host", "openbook-vpn-helper",
+    "org.openbook.vault_host.json", "org.openbook.vpn_helper.json",
+}
 BUILD_ID_RE = re.compile(r"^\d{14}$")
 
 
+def elf_reason(data: bytes, *, allow_exec: bool = True, allow_dyn: bool = True) -> str | None:
+    """Return a rejection reason if `data` (the COMPLETE file bytes) is not a
+    structurally-valid ELF64 x86-64 loadable image, else None.
+
+    Beyond the identifying header (magic / class / endianness / machine / type)
+    this parses the ELF header fields and requires a real, in-bounds program
+    header table and — for an executable — a non-null entry point. A 64-byte
+    "ELF-looking" stub has e_phnum==0 / e_phoff==0 and is rejected here (OBT4-01),
+    as is any file whose PH/SH tables claim to extend past its end."""
+    if len(data) < ELF64_HEADER_LEN:
+        return "truncated ELF header (<64 bytes)"
+    if data[:4] != b"\x7fELF":
+        return "not an ELF image (bad magic)"
+    if data[4] != 2 or data[5] != 1:
+        return "not a 64-bit little-endian ELF"
+    if int.from_bytes(data[18:20], "little") != 0x3E:
+        return "not EM_X86_64 (wrong architecture)"
+    e_type = int.from_bytes(data[16:18], "little")  # 2=EXEC, 3=DYN, 1=REL
+    if e_type == 2 and not allow_exec:
+        return "ET_EXEC not allowed here"
+    if e_type == 3 and not allow_dyn:
+        return "ET_DYN not allowed here"
+    if e_type not in (2, 3):
+        return "ELF is not an executable or shared object (ET_REL/other)"
+    e_entry = int.from_bytes(data[24:32], "little")
+    e_phoff = int.from_bytes(data[32:40], "little")
+    e_shoff = int.from_bytes(data[40:48], "little")
+    e_phentsize = int.from_bytes(data[54:56], "little")
+    e_phnum = int.from_bytes(data[56:58], "little")
+    e_shentsize = int.from_bytes(data[58:60], "little")
+    e_shnum = int.from_bytes(data[60:62], "little")
+    size = len(data)
+    if e_phnum == 0 or e_phoff == 0:
+        return "ELF has no program headers — not a loadable image (inert stub)"
+    if e_phentsize != 56:
+        return f"ELF program-header entry size {e_phentsize} != 56 (corrupt/stub)"
+    if e_phoff + e_phnum * e_phentsize > size:
+        return "ELF program-header table extends past end of file (stub/truncated)"
+    if e_shoff and (e_shoff + e_shnum * e_shentsize > size):
+        return "ELF section-header table extends past end of file (stub/truncated)"
+    if e_type == 2 and e_entry == 0:
+        return "ET_EXEC has a null entry point (not a runnable executable)"
+    return None
+
+
 def is_elf_x86_64(header: bytes, *, allow_exec: bool = True, allow_dyn: bool = True) -> bool:
-    """True iff header is a complete ELF64, little-endian, EM_X86_64 image of an
-    accepted type. Rejects a truncated header (<64 bytes) and ET_REL relocatable
-    objects (T3-04): a browser binary is ET_EXEC/ET_DYN, a shared library ET_DYN."""
-    if len(header) < ELF64_HEADER_LEN or header[:4] != b"\x7fELF":
-        return False
-    if header[4] != 2 or header[5] != 1:  # 64-bit, little-endian
-        return False
-    if int.from_bytes(header[18:20], "little") != 0x3E:  # EM_X86_64
-        return False
-    e_type = int.from_bytes(header[16:18], "little")  # 2=EXEC, 3=DYN, 1=REL
-    if e_type == 2:
-        return allow_exec
-    if e_type == 3:
-        return allow_dyn
-    return False
+    """Back-compat header-only predicate (magic/class/machine/type). Prefer
+    elf_reason() with the FULL file bytes for the structural checks."""
+    return (len(header) >= ELF64_HEADER_LEN and header[:4] == b"\x7fELF"
+            and header[4] == 2 and header[5] == 1
+            and int.from_bytes(header[18:20], "little") == 0x3E
+            and ((int.from_bytes(header[16:18], "little") == 2 and allow_exec)
+                 or (int.from_bytes(header[16:18], "little") == 3 and allow_dyn)))
+
+
+def _xpi_referenced_files(man: dict) -> set[str]:
+    """The code/asset files a manifest declares as entry points. A real
+    extension ships these; a manifest-only ZIP declares them but omits the
+    files (OBT4-02)."""
+    refs: set[str] = set()
+    bg = man.get("background")
+    if isinstance(bg, dict):
+        for s in bg.get("scripts") or []:
+            if isinstance(s, str):
+                refs.add(s.lstrip("/"))
+        sw = bg.get("service_worker")
+        if isinstance(sw, str):
+            refs.add(sw.lstrip("/"))
+    for cs in man.get("content_scripts") or []:
+        if isinstance(cs, dict):
+            for key in ("js", "css"):
+                for s in cs.get(key) or []:
+                    if isinstance(s, str):
+                        refs.add(s.lstrip("/"))
+    return refs
 
 
 def assert_xpi_bytes(data: bytes, addon_id: str) -> None:
-    """A shipped extension must be a REAL ZIP whose manifest declares the
-    expected add-on id (T3-04: a 14-byte text file is not an XPI)."""
+    """A shipped extension must be a REAL, functioning WebExtension: a valid ZIP
+    whose manifest declares the mandatory Mozilla keys (manifest_version, name,
+    version) AND the expected add-on id, and which actually contains the code it
+    declares. A ZIP carrying only a stub manifest with the right id is NOT a
+    functioning extension (T3-04 / OBT4-02)."""
     import io
     import zipfile
     if data[:4] != b"PK\x03\x04":
         raise IdentityError(f"extension {addon_id}.xpi is not a ZIP (bad magic)")
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            if "manifest.json" not in zf.namelist():
+            names = set(zf.namelist())
+            if "manifest.json" not in names:
                 raise IdentityError(f"extension {addon_id}.xpi has no manifest.json")
             man = json.loads(zf.read("manifest.json").decode("utf-8", "replace"))
     except (zipfile.BadZipFile, json.JSONDecodeError, OSError) as e:
         raise IdentityError(f"extension {addon_id}.xpi is not a valid XPI: {e}")
+    if not isinstance(man, dict):
+        raise IdentityError(f"extension {addon_id}.xpi manifest.json is not a JSON object")
+    # Mandatory Mozilla manifest keys (OBT4-02).
+    if man.get("manifest_version") not in (2, 3):
+        raise IdentityError(f"extension {addon_id}.xpi manifest_version must be 2 or 3 (got {man.get('manifest_version')!r})")
+    for key in ("name", "version"):
+        v = man.get(key)
+        if not isinstance(v, str) or not v.strip():
+            raise IdentityError(f"extension {addon_id}.xpi manifest missing required '{key}'")
     got = (((man.get("browser_specific_settings") or man.get("applications") or {})
             .get("gecko") or {}).get("id"))
     if got != addon_id:
         raise IdentityError(f"extension XPI declares add-on id {got!r}, expected {addon_id!r}")
+    # It must carry more than just the manifest, and every declared entry-point
+    # file must actually be present — a manifest that references missing code is
+    # not a shippable extension (OBT4-02).
+    code_names = {n for n in names if not n.endswith("/") and n != "manifest.json"}
+    if not code_names:
+        raise IdentityError(f"extension {addon_id}.xpi contains only manifest.json (no code/assets)")
+    missing = sorted(r for r in _xpi_referenced_files(man) if r not in names)
+    if missing:
+        raise IdentityError(f"extension {addon_id}.xpi declares entry points that are absent from the package: {', '.join(missing)}")
+
+
+# --- comment stripping (defeats "wrap the hardening in a comment") -----------
+_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_LINE_COMMENT = re.compile(r"(?m)//.*$")
+
+
+def _strip_js_comments(text: str) -> str:
+    """Remove C-style block and // line comments. Not a full JS parser, but it
+    defeats the OBT4-02 bypass where the entire hardening layer / loader is
+    wrapped in a comment yet still 'contains' the marker substrings."""
+    return _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", text))
 
 
 # Minimal proof the hardening layer is REAL, not a comment-only placeholder / {}.
 def assert_autoconfig_hardened(text: str) -> None:
-    if text.count("lockPref(") < 10 or "toolkit.telemetry.enabled" not in text \
-            or "network.trr.uri" not in text:
-        raise IdentityError("openbook.cfg is not the real hardening layer (comment-only / stub)")
+    active = _strip_js_comments(text)
+    if active.count("lockPref(") < 10 or "toolkit.telemetry.enabled" not in active \
+            or "network.trr.uri" not in active:
+        raise IdentityError("openbook.cfg is not the real hardening layer (comment-only / stub / too few active lockPref)")
+
+
+def assert_autoconfig_loader(text: str) -> None:
+    """defaults/pref/autoconfig.js must ACTIVELY register the AutoConfig loader,
+    not merely mention it in a comment — otherwise openbook.cfg never loads and
+    'hardening present' is a lie (OBT4-02)."""
+    active = _strip_js_comments(text)
+    if "general.config.filename" not in active or "general.config.obscure_value" not in active:
+        raise IdentityError("defaults/pref/autoconfig.js does not register the AutoConfig loader (comment-only / stub) — openbook.cfg would never be read")
 
 
 def assert_policies_hardened(text: str) -> None:
@@ -128,6 +248,20 @@ def assert_policies_hardened(text: str) -> None:
     p = pol.get("policies") if isinstance(pol, dict) else None
     if not isinstance(p, dict) or p.get("DisableTelemetry") is not True:
         raise IdentityError("policies.json is not the real enterprise policy (empty/stub)")
+
+
+def _assert_ordinary_user_executable(mode: int, path: str) -> None:
+    """The shipped browser binary must be launchable by an ORDINARY (non-root)
+    user in a shared consumer install: world read + execute. A root-owned 0744
+    (rwxr--r--) carries an exec bit but only root can run it — an ordinary user
+    clicking the icon cannot (OBT4-05)."""
+    if not (mode & 0o001):
+        raise IdentityError(
+            f"{path} is not executable by an ordinary user (mode={oct(mode)}) — "
+            f"a shared consumer install must be world-executable; the user cannot launch it (OBT4-05)")
+    if not (mode & 0o004):
+        raise IdentityError(
+            f"{path} is not readable by an ordinary user (mode={oct(mode)}) — cannot launch (OBT4-05)")
 
 # magic bytes -> compression name
 _MAGICS = [
@@ -218,10 +352,13 @@ def validate_name(name: str, target: str, upstream_version: str, ob_version: str
                 )
 
 
-def read_archive_identity(path: str, upstream_version: str, scope: dict | None = None) -> dict:
+def read_archive_identity(path: str, upstream_version: str, scope: dict | None = None,
+                          *, build_prov: dict | None = None, ob_version: str | None = None) -> dict:
     """Read metadata WITHOUT extracting; confirm the browser payload identity,
     runtime, hardening, permissions and scope. Same contract as verify_payload.py
-    for an on-disk tree. Returns the content facts recorded in the manifest."""
+    for an on-disk tree. When build_prov is given, the shipped openbook/libxul/
+    application.ini bytes must hash-match the verified build (OBT4-01). Returns
+    the content facts recorded in the manifest."""
     multi = xz_multistream_reason(path)
     if multi:
         raise IdentityError(multi)
@@ -230,14 +367,17 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     required_present: set[str] = set()
     tops: set[str] = set()
     app_ini_text: dict[str, str] = {}
-    binary_hdr: bytes | None = None
+    binary_data: bytes | None = None
     binary_mode = 0
     binary_nonreg = False
-    libxul_hdr: bytes | None = None
+    libxul_data: bytes | None = None
     cfg_text: str | None = None
+    loader_text: str | None = None
     policies_text: str | None = None
-    xpi_bytes: dict[str, bytes] = {}   # "<addon>.xpi" basename -> bytes
-    xpi_seen: set[str] = set()          # every *.xpi basename present
+    app_ini_bytes: bytes = b""
+    xpi_by_path: dict[str, bytes] = {}   # FULL rel path -> bytes (OBT4-04)
+    xpi_seen: set[str] = set()           # every *.xpi basename present
+    banned_present: list[str] = []       # excluded native artifacts anywhere (OBT4-04)
     try:
         with tarfile.open(path, mode="r:*") as tf:
             for ti in tf:
@@ -252,6 +392,11 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                 # the <root>/openbook executable (T3-05).
                 rel = "/".join(parts[1:])
                 base = parts[-1]
+                # An EXCLUDED native-host artifact must not appear anywhere in the
+                # tree, whatever its path (OBT4-04). Basename match, like the
+                # installed-tree validator.
+                if base in BANNED_NATIVE:
+                    banned_present.append(rel or nm)
                 if rel in REQUIRED_FILES:
                     if ti.isreg():
                         required_present.add(rel)
@@ -260,32 +405,42 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                 if rel == APP_BINARY:
                     if ti.isreg():
                         f = tf.extractfile(ti)
-                        binary_hdr = f.read(ELF64_HEADER_LEN) if f is not None else b""
+                        binary_data = f.read() if f is not None else b""
                         binary_mode = ti.mode & 0o7777
                     else:
                         binary_nonreg = True
                 if rel == GECKO_RUNTIME_FILE and ti.isreg():
                     f = tf.extractfile(ti)
-                    libxul_hdr = f.read(ELF64_HEADER_LEN) if f is not None else b""
+                    libxul_data = f.read() if f is not None else b""
                 if rel == "openbook.cfg" and ti.isreg():
                     f = tf.extractfile(ti); cfg_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
+                if rel == "defaults/pref/autoconfig.js" and ti.isreg():
+                    f = tf.extractfile(ti); loader_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
                 if rel == "distribution/policies.json" and ti.isreg():
                     f = tf.extractfile(ti); policies_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
+                # XPIs are indexed by FULL rel path — a required XPI moved out of
+                # the canonical distribution/extensions/ dir must NOT satisfy scope
+                # (OBT4-04). Basenames are still tracked for the excluded-ext check.
                 if base.endswith(".xpi") and ti.isreg():
                     xpi_seen.add(base)
                     f = tf.extractfile(ti)
                     if f is not None:
-                        xpi_bytes[base] = f.read(8 << 20)
+                        xpi_by_path[rel] = f.read(8 << 20)
                 if ti.isreg() and base == "application.ini":
                     f = tf.extractfile(ti)
                     if f is not None:
-                        app_ini_text[nm] = f.read(65536).decode("utf-8", "replace")
+                        raw = f.read(65536)
+                        app_ini_text[nm] = raw.decode("utf-8", "replace")
+                        if rel == "application.ini":
+                            app_ini_bytes = raw
     except (tarfile.TarError, OSError, EOFError) as e:
         raise IdentityError(f"cannot read archive contents: {e}")
 
     if len(tops) != 1:
         raise IdentityError(f"archive must have exactly one top-level directory (found {sorted(tops)})")
     top = next(iter(tops))
+    if banned_present:
+        raise IdentityError(f"EXCLUDED native-host artifact present in archive: {', '.join(sorted(banned_present))}")
 
     # application.ini identity (canonical, no decoy).
     canonical = f"{top}/application.ini"
@@ -297,26 +452,32 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     ident = _parse_app_ini(app_ini_text[canonical])
     _assert_app_identity(ident, upstream_version)
 
-    # Real, launchable, correctly-architected browser executable.
+    # Real, launchable, correctly-architected browser executable. elf_reason()
+    # validates the WHOLE-file ELF structure (kills the 64-byte header stub).
     if binary_nonreg:
         raise IdentityError(f"{APP_BINARY} executable is not a regular file")
-    if binary_hdr is None:
+    if binary_data is None:
         raise IdentityError(f"no {top}/{APP_BINARY} executable — not a browser payload (inert/stub).")
-    if not is_elf_x86_64(binary_hdr):
-        raise IdentityError(f"{APP_BINARY} is not a complete ELF x86-64 executable (stub / relocatable / PE / wrong arch).")
-    if not (binary_mode & 0o111):
-        raise IdentityError(f"{APP_BINARY} has no executable bit (mode={oct(binary_mode)}) — cannot launch (T3-06).")
+    r = elf_reason(binary_data)
+    if r:
+        raise IdentityError(f"{APP_BINARY} is not a valid ELF x86-64 executable: {r}")
+    _assert_ordinary_user_executable(binary_mode, f"{top}/{APP_BINARY}")
 
-    # Gecko runtime must be a real, non-empty ELF shared object.
-    if libxul_hdr is None:
+    # Gecko runtime must be a real, structurally-valid ELF shared object.
+    if libxul_data is None:
         raise IdentityError(f"missing Gecko runtime {top}/{GECKO_RUNTIME_FILE} — not a functioning browser.")
-    if not is_elf_x86_64(libxul_hdr, allow_exec=False):
-        raise IdentityError(f"{GECKO_RUNTIME_FILE} is not a valid ELF x86-64 shared object (empty/corrupt).")
+    r = elf_reason(libxul_data, allow_exec=False)
+    if r:
+        raise IdentityError(f"{GECKO_RUNTIME_FILE} is not a valid ELF x86-64 shared object: {r}")
 
-    # Hardening provenance: not a comment-only cfg or an empty policy.
+    # Hardening provenance: real cfg, an ACTIVE (non-commented) AutoConfig loader,
+    # and a non-empty policy — none of them commented-out placeholders (OBT4-02).
     if cfg_text is None:
         raise IdentityError("openbook.cfg missing")
     assert_autoconfig_hardened(cfg_text)
+    if loader_text is None:
+        raise IdentityError("defaults/pref/autoconfig.js missing")
+    assert_autoconfig_loader(loader_text)
     if policies_text is None:
         raise IdentityError("distribution/policies.json missing")
     assert_policies_hardened(policies_text)
@@ -325,16 +486,37 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     if missing:
         raise IdentityError(f"required privileged files missing from archive: {', '.join(missing)}")
 
-    # Scope: INCLUDED extension XPIs present + valid; EXCLUDED components absent (T3-08).
+    # Bind to the verified build: the shipped binary/runtime/app-ini bytes must
+    # hash-match the build-provenance record (OBT4-01). This is what tells the
+    # real build apart from any other structurally-valid ELF.
+    binary_sha = hashlib.sha256(binary_data).hexdigest()
+    libxul_sha = hashlib.sha256(libxul_data).hexdigest()
+    appini_sha = hashlib.sha256(app_ini_bytes).hexdigest()
+    if build_prov is not None:
+        try:
+            bp.assert_identity(build_prov, ob_version=ob_version or "", upstream_version=upstream_version)
+            bp.assert_artifact(build_prov, "openbook", binary_sha)
+            bp.assert_artifact(build_prov, "libxul", libxul_sha)
+            bp.assert_artifact(build_prov, "application_ini", appini_sha)
+        except bp.ProvenanceError as e:
+            raise IdentityError(str(e))
+
+    # Scope: INCLUDED extension XPIs present at the CANONICAL path + valid;
+    # EXCLUDED components absent (T3-08 / OBT4-04).
     comps = (scope or {}).get("preview", {}).get("components") if scope else None
     if comps:
         excluded_ext = {c["addon_id"] for c in comps["excluded"] if c.get("kind") == "extension"}
         for c in comps["included"]:
             if c.get("kind") == "extension":
-                fn = c["addon_id"] + ".xpi"
-                if fn not in xpi_bytes:
-                    raise IdentityError(f"missing INCLUDED extension XPI in archive: {fn}")
-                assert_xpi_bytes(xpi_bytes[fn], c["addon_id"])
+                canon = f"{EXT_DIR}/{c['addon_id']}.xpi"
+                if canon not in xpi_by_path:
+                    # Distinguish "somewhere else in the tree" from "absent" for a
+                    # clearer message — either way it fails (OBT4-04).
+                    elsewhere = [p for p in xpi_by_path if p.endswith(f"/{c['addon_id']}.xpi")]
+                    if elsewhere:
+                        raise IdentityError(f"INCLUDED extension XPI is not at the canonical path {canon} (found at {elsewhere[0]})")
+                    raise IdentityError(f"missing INCLUDED extension XPI at {canon}")
+                assert_xpi_bytes(xpi_by_path[canon], c["addon_id"])
         for fn in sorted(xpi_seen):
             if fn[:-4] in excluded_ext:
                 raise IdentityError(f"EXCLUDED extension present in archive: {fn}")
@@ -346,9 +528,12 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         "application_id": ident.get("ID", ""),
         "build_id": ident.get("BuildID", ""),
         "binary_format": "elf-x86-64",
+        "binary_sha256": binary_sha,
         "gecko_runtime": GECKO_RUNTIME_FILE,
+        "gecko_runtime_sha256": libxul_sha,
         "required_files_present": sorted(required_present),
         "entry_count": len(members),
+        "build_provenance_verified": build_prov is not None,
     }
 
 
@@ -427,16 +612,27 @@ def build_manifest(args) -> dict:
     # 2. exact name contract (incl. the OpenBook build suffix — T3-07)
     name = os.path.basename(path)
     validate_name(name, args.target, args.upstream_version, args.version)
-    # 3. content identity + runtime + hardening + scope, no extraction to disk
+    # 3a. release candidates MUST carry provenance — never default it to null (T3-07).
+    if args.release and not args.source_revision:
+        raise IdentityError("release manifest requires --source-revision (provenance); refusing null for a promotable candidate")
+    # 3b. release candidates MUST bind to a verified build (OBT4-01): a
+    # build-provenance manifest whose recorded hashes match the shipped bytes.
+    # Without it, any structurally-valid ELF (a renamed system binary) would be
+    # accepted as "the browser". Dev/test packages may omit it (dev_only=true,
+    # never promotable).
+    build_prov = None
+    if getattr(args, "build_provenance", ""):
+        build_prov = bp.load(args.build_provenance)
+    elif args.release:
+        raise IdentityError("release packaging requires --build-provenance (a signed build-output hash manifest) so the shipped binary is bound to the verified build (OBT4-01); refusing to certify unverified bytes as the browser")
+    # 3c. content identity + runtime + hardening + scope, no extraction to disk
     scope_obj = None
     if args.scope_manifest:
         if not os.path.isfile(args.scope_manifest):
             raise IdentityError(f"scope manifest not found: {args.scope_manifest}")
         scope_obj = json.loads(open(args.scope_manifest, encoding="utf-8").read())
-    content = read_archive_identity(path, args.upstream_version, scope_obj)
-    # 3b. release candidates MUST carry provenance — never default it to null (T3-07).
-    if args.release and not args.source_revision:
-        raise IdentityError("release manifest requires --source-revision (provenance); refusing null for a promotable candidate")
+    content = read_archive_identity(path, args.upstream_version, scope_obj,
+                                    build_prov=build_prov, ob_version=args.version)
     # 4. content hash (downstream/signing binds to THIS)
     digest = sha256_file(path)
     scope = scope_identity(args.scope_manifest)
@@ -457,11 +653,17 @@ def build_manifest(args) -> dict:
         "binary_target": {
             "expected_arch": ARCH_MARKERS[args.target],
             "application_ini_version": content["application_ini_version"],
+            "openbook_sha256": content.get("binary_sha256"),
+            "gecko_runtime_sha256": content.get("gecko_runtime_sha256"),
         },
         "content_sha256": digest,
         "required_files_present": content["required_files_present"],
         "entry_count": content["entry_count"],
         "scope_manifest": scope,
+        "build_provenance": {
+            "verified": content.get("build_provenance_verified", False),
+            "source_revision": (build_prov or {}).get("source_revision") if build_prov else None,
+        },
         "classification": "release" if args.release else "developer-preview",
         "dev_only": (not args.release),
         "generated_by": "package_manifest.py",
@@ -478,6 +680,7 @@ def main(argv=None) -> int:
     p.add_argument("--upstream-version", required=True, help="pinned Firefox version, e.g. 155.0.1")
     p.add_argument("--upstream-digest", default="", help="Firefox source tarball SHA-256 (optional)")
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
+    p.add_argument("--build-provenance", default="", help="path to the build-provenance manifest (build_provenance.py). REQUIRED for --release: binds shipped bytes to the verified build (OBT4-01).")
     p.add_argument("--scope-manifest", default="", help="path to release/scope-manifest.json (optional)")
     p.add_argument("--out", default="", help="manifest output path (default: <archive>.manifest.json)")
     mode = p.add_mutually_exclusive_group()

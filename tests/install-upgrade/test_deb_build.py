@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -34,9 +35,20 @@ def check(cond: bool, msg: str) -> None:
         print(f"  FAIL: {msg}", file=sys.stderr)
 
 
-ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x03\x00" + b"\x3e\x00" + b"\x00" * 44
+def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
+    """Structurally-valid ELF64 x86-64: complete header + one in-bounds program
+    header. Real loadable ELF, still not a browser (the point of OBT4-01)."""
+    e_ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
+    hdr = e_ident + struct.pack("<HHIQQQIHHHHHH", e_type, 0x3E, 1, e_entry, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+    return hdr + b"\x00" * 56
+
+
+ELF_X86_64 = _valid_elf()
 APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\n"
            b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=20260904000000\n")
+# The real AutoConfig loader — ACTIVE statements, not a comment (OBT4-02).
+REAL_LOADER = (b'pref("general.config.filename", "openbook.cfg");\n'
+               b'pref("general.config.obscure_value", 0);\n')
 HARDENED_CFG = (b"// openbook.cfg\n"
                 + b"".join(b'lockPref("openbook.p%d", true);\n' % i for i in range(10))
                 + b'lockPref("toolkit.telemetry.enabled", false);\n'
@@ -49,8 +61,11 @@ def _make_xpi(addon_id: str) -> bytes:
     import io, json as _json, zipfile
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("manifest.json", _json.dumps(
-            {"manifest_version": 2, "browser_specific_settings": {"gecko": {"id": addon_id}}}))
+        zf.writestr("manifest.json", _json.dumps({
+            "manifest_version": 2, "name": "OpenBook " + addon_id, "version": "0.1.0",
+            "browser_specific_settings": {"gecko": {"id": addon_id}},
+            "background": {"scripts": ["bg.js"]}}))
+        zf.writestr("bg.js", "// background\n")
     return buf.getvalue()
 
 
@@ -65,7 +80,7 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
     os.makedirs(os.path.join(distbin, "defaults", "pref"))
     os.makedirs(os.path.join(distbin, "distribution", "extensions"))
     Path(distbin, "openbook.cfg").write_bytes(cfg)
-    Path(distbin, "defaults", "pref", "autoconfig.js").write_text("// loader\n")
+    Path(distbin, "defaults", "pref", "autoconfig.js").write_bytes(REAL_LOADER)
     Path(distbin, "distribution", "policies.json").write_bytes(policies)
     Path(distbin, "application.ini").write_bytes(app_ini)
     if binary is not None:

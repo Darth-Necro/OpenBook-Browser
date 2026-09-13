@@ -223,6 +223,28 @@ _BEFORE_PACKAGE_STAMP="$(mktemp /tmp/openbook-package-stamp.XXXXXX)"
 VERIFY_PERMS="$REPO_ROOT/build/scripts/verify-release-permissions.sh"
 [[ -x "$VERIFY_PERMS" ]] || die 3 "verify-release-permissions.sh missing/not executable"
 
+# --- build-provenance: bind shipped bytes to the verified build (OBT4-01) ----
+# Record the SHA-256 of the exact runtime artifacts this build produced
+# (openbook, libxul.so, application.ini) so packaging can reject anything whose
+# bytes are not the build output — a structurally-valid but unrelated ELF (a
+# renamed /usr/bin/true) or a stub. In RELEASE mode this is a hard requirement
+# and the manifest MUST be signed on maintainer hardware (sign.sh) and
+# signature-verified at the release gate (that step needs the maintainer key and
+# is BLOCKED without one). A dev build with an incomplete runtime skips it.
+OB_PROV="$SOURCE_DIR/$objdir/dist/openbook-build-provenance.json"
+_prov_arg=()
+_emit_args=(--emit --dist "$dist_dir" --version "$OB_VERSION"
+            --upstream-version "$UPSTREAM_VERSION" --out "$OB_PROV")
+[[ -n "$SRC_REV" ]] && _emit_args+=(--source-revision "$SRC_REV")
+if python3 "$REPO_ROOT/build/scripts/build_provenance.py" "${_emit_args[@]}" 2>/dev/null; then
+  _prov_arg=(--build-provenance "$OB_PROV")
+  echo "$PROG: emitted build-provenance manifest: $OB_PROV"
+elif [[ "$RELEASE_MODE" -eq 1 ]]; then
+  die 6 "cannot emit build-provenance from $dist_dir — a release build must record its runtime artifacts (openbook/libxul.so/application.ini) AND a source revision (OBT4-01). For a dev build pass --dev."
+else
+  echo "$PROG: WARNING: build-provenance NOT emitted (dev build / incomplete runtime). DEV/TEST ONLY." >&2
+fi
+
 # --- per-format orchestration -----------------------------------------------
 # Each branch verifies its prerequisite tool, then runs the packager. The actual
 # spec/recipe files (control files, .spec, manifests, .desktop, AppDir layout,
@@ -296,7 +318,7 @@ case "$FORMAT" in
     if ! python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
         --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
         --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
-        "${_scope_arg[@]}" "${_rev_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
+        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
       die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
     fi
     echo "$PROG: manifest written: $OB_MANIFEST"
@@ -399,7 +421,7 @@ PRERM
     echo "$PROG: validating staged browser payload identity + scope: $INSTALL_ROOT"
     python3 "$REPO_ROOT/build/scripts/verify_payload.py" \
       --root "$INSTALL_ROOT" --upstream-version "$UPSTREAM_VERSION" \
-      --scope-manifest "$SCOPE_MANIFEST" \
+      --version "$OB_VERSION" --scope-manifest "$SCOPE_MANIFEST" "${_prov_arg[@]}" \
       || die 6 "staged .deb payload failed identity/scope validation (T2-06/09)"
 
     # §11 FULL-tree integrity (T2-07): EVERY file/dir (executable, libraries,
@@ -422,10 +444,19 @@ PRERM
     # Classification is passed EXPLICITLY (T2-08) — never inferred from an
     # unexported shell variable that defaults to release.
     _DEB_CLASS="release"; [[ "$RELEASE_MODE" -eq 0 ]] && _DEB_CLASS="developer-preview"
+    # OBT4-03: a release .deb must carry real provenance — the SAME requirement
+    # the tar path enforces. Refuse to emit a release manifest with a null source
+    # revision (a promotable candidate with no provenance).
+    if [[ "$RELEASE_MODE" -eq 1 && -z "$SRC_REV" ]]; then
+      die 6 "release .deb requires a source revision (provenance) — set OPENBOOK_SOURCE_REVISION or build in a git checkout (OBT4-03); refusing null provenance for a promotable candidate"
+    fi
     OB_DEB_SHA="$(sha256sum "$OB_DEB" | awk '{print $1}')"
-    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
+    _DEB_PROV="none"; [[ -f "$OB_PROV" ]] && _DEB_PROV="$OB_PROV"
+    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" "$_DEB_PROV" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
 import json, os, sys
-deb, sha, ver, up, rev, classification = sys.argv[1:7]
+deb, sha, ver, up, rev, classification, prov = sys.argv[1:8]
+if classification == "release" and not rev:
+    sys.exit("release .deb manifest refuses null source_revision (OBT4-03)")
 print(json.dumps({
     "manifest_kind": "openbook-package-manifest",
     "schema_version": 1,
@@ -436,6 +467,7 @@ print(json.dumps({
     "upstream": {"product": "firefox", "version": up},
     "source_revision": rev or None,
     "content_sha256": sha,
+    "build_provenance": {"verified": prov != "none", "path": os.path.basename(prov) if prov != "none" else None},
     "classification": classification,
     "dev_only": classification != "release",
 }, indent=2, sort_keys=True))
