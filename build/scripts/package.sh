@@ -189,7 +189,9 @@ UPSTREAM_PIN="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' "$REPO_ROOT/build
 [[ -n "$UPSTREAM_PIN" && "$UPSTREAM_PIN" == "$UPSTREAM_VERSION" ]] \
   || die 3 "VERSION upstream '$UPSTREAM_VERSION' != fetch-verify-upstream pin '$UPSTREAM_PIN'"
 SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
-SRC_REV="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")"
+# Source revision for provenance: an explicit env wins (a released source
+# tarball has no .git), else git HEAD, else empty.
+SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
 
 echo "$PROG: running './mach package' (base package, MOZCONFIG=$MOZCONFIG_FILE)"
 # Before packaging, remove any pre-existing archives of the target format from

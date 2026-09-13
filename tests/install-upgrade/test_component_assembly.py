@@ -56,19 +56,24 @@ def _real_dist_files() -> list[Path]:
     return files
 
 
+_PRUNE_DIRS = {".git", "node_modules", "dist", ".mypy_cache", "__pycache__"}
+
+
 def _copy_worktree(dst: str) -> None:
-    """Copy tracked files (working-tree contents, incl. uncommitted edits)."""
-    tracked = subprocess.run(["git", "ls-files"], cwd=str(ROOT),
-                             capture_output=True, text=True, check=True).stdout.split("\n")
-    for rel in tracked:
-        if not rel:
+    """Copy the repo working tree WITHOUT depending on git (a released source
+    tarball has no .git). Prunes .git / node_modules / dist so the copy is small
+    and never carries pre-built compiled output."""
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = [d for d in dirnames if d not in _PRUNE_DIRS]
+        rel_root = os.path.relpath(dirpath, ROOT)
+        if rel_root == "dist" or rel_root.startswith("dist" + os.sep):
             continue
-        src = ROOT / rel
-        if not src.is_file():
-            continue
-        d = Path(dst, rel)
-        d.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, d)
+        for fn in filenames:
+            src = Path(dirpath, fn)
+            rel = os.path.relpath(src, ROOT)
+            d = Path(dst, rel)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, d)
 
 
 def _seed_dist(repo: str, sentinel: bytes) -> None:

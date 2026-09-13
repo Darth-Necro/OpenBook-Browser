@@ -261,10 +261,15 @@ def _make_fake_source(d: str, produce_archives: list[tuple[str, str]]) -> str:
 
 
 def _run_package_sh(src: str) -> subprocess.CompletedProcess:
+    env = os.environ.copy()
+    # Provide provenance explicitly so the release path works from a git-less
+    # source tarball (a released .zip has no .git); real build hosts set this or
+    # have git. Without it a --release manifest is correctly refused (T3-07).
+    env["OPENBOOK_SOURCE_REVISION"] = "testrev0000"
     return subprocess.run(
         ["bash", str(ROOT / "build" / "scripts" / "package.sh"),
          "--source", src, "--target", "linux-x64", "--format", "tar.xz"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, env=env,
     )
 
 
