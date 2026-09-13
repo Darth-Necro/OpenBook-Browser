@@ -132,12 +132,31 @@ def main() -> int:
         check(cp2.returncode != 0, "an unexpected file in the output dir must be REJECTED (T3-11)")
         check("unexpected" in cp2.stderr.lower(), "failure must name the unexpected artifact")
 
+        # OBT4-14: an unexpected SYMLINK in the output dir must ALSO be rejected
+        # (the old `find -type f` skipped it, so it escaped the checksum).
+        Path(out, "unexpected-note.txt").unlink()
+        os.symlink("/etc/hostname", os.path.join(out, "sneaky.link"))
+        cp3 = _run(repo, out)
+        check(cp3.returncode != 0, "an unexpected SYMLINK in the output dir must be REJECTED (OBT4-14)")
+        check("symlink" in cp3.stderr.lower(), "failure must name the unexpected symlink (OBT4-14)")
+        os.unlink(os.path.join(out, "sneaky.link"))
+
     # T3-09: the REAL repo's compiled output must be byte-identical afterward.
     real_after = _hash_tree(_real_dist_files())
     check(real_before == real_after, "the test MUST NOT modify the real extensions/*/dist output (T3-09)")
 
-    # T3-10 negatives: missing dynamic page script + missing transitive import fail.
-    for scenario in ("missing-welcome-js", "missing-import"):
+    # T3-10 / OBT4-13 negatives: the closure must catch missing dynamic page
+    # scripts AND the import forms the old regex missed — a MULTILINE named
+    # import, a BACKTICK dynamic import, and an unresolved BARE import — each of
+    # a missing/unshipped module.
+    scenarios = {
+        "missing-welcome-js": None,  # delete welcome.js that welcome.html refs
+        "missing-import": 'import "./missing-dep.js";\n',
+        "multiline-missing-import": 'import {\n  thing,\n  other\n} from "./missing-multi.js";\n',
+        "backtick-dynamic-missing": 'async function f(){ await import(`./missing-dyn.js`); }\n',
+        "bare-unresolved-import": 'import "totally-unmapped-package";\n',
+    }
+    for scenario, payload in scenarios.items():
         with tempfile.TemporaryDirectory() as tmp2:
             repo = os.path.join(tmp2, "repo"); os.makedirs(repo)
             _copy_worktree(repo)
@@ -146,9 +165,9 @@ def main() -> int:
             if scenario == "missing-welcome-js":
                 (pm / "dist" / "welcome.js").unlink(missing_ok=True)  # welcome.html refs it
             else:
-                (pm / "dist" / "background.js").write_text('import "./missing-dep.js";\n')
+                (pm / "dist" / "background.js").write_text(payload)
             cp = _run(repo, os.path.join(tmp2, "out"))
-            check(cp.returncode != 0, f"assembly must fail: {scenario} (T3-10)")
+            check(cp.returncode != 0, f"assembly must fail: {scenario} (T3-10/OBT4-13)")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
