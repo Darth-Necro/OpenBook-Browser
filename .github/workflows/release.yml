@@ -88,6 +88,9 @@ jobs:
           done
           python3 tests/desktop-integration/test_desktop_and_launcher.py
           python3 tests/install-upgrade/test_deb_build.py
+          python3 tests/install-upgrade/test_component_assembly.py
+          python3 tests/install-upgrade/test_apt_repo.py
+          python3 tests/leak/test_egress_classifier.py
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py

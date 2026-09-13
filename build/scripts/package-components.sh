@@ -179,6 +179,10 @@ _f=(); for x in "${INCLUDED_NATIVE[@]}"; do [[ -n "$x" ]] && _f+=("$x"); done; I
 [[ "${#INCLUDED_EXTS[@]}" -ge 1 ]] || die 5 "scope manifest lists no included extensions"
 info "scope: extensions=[${INCLUDED_EXTS[*]}] native-hosts=[${INCLUDED_NATIVE[*]:-none}]"
 
+# The EXACT set of artifacts this run intends to produce (T3-11). Only these are
+# checksummed; any other file in the output dir is rejected. Nothing is globbed.
+PRODUCED=()
+
 contains() { local n="$1"; shift; local x; for x in "$@"; do [[ "$x" == "$n" ]] && return 0; done; return 1; }
 
 # Reconcile the output directory to a CLEAN per-version artifact set (T2-13):
@@ -259,15 +263,18 @@ _add(man.get("options_ui", {}).get("page"))
 _add((man.get("action") or man.get("browser_action") or {}).get("default_popup"))
 for cs in man.get("content_scripts", []) or []:
     _add(cs.get("js")); _add(cs.get("css"))
-html_pages = []
 for r in refs:
     r = r.lstrip("./")
     if not r: continue
     if r not in shipset:
         sys.exit(f"manifest entrypoint not in ship set: {r}")
-    if r.endswith(".html"):
-        html_pages.append(r)
-# Closure: resources referenced by shipped HTML pages must also ship.
+
+# Closure over EVERY shipped HTML page (T3-10) — including dynamically-opened
+# pages like welcome.html that the manifest does not reference. Each <script
+# src>/<link href> must ship.
+def _norm(base, ref):
+    return os.path.normpath(os.path.join(base, ref)).replace(os.sep, "/")
+html_pages = [e for e in shipset if e.endswith(".html")]
 for page in html_pages:
     html = open(os.path.join(ext_dir, page), encoding="utf-8", errors="replace").read()
     base = os.path.dirname(page)
@@ -275,9 +282,33 @@ for page in html_pages:
         ref = m.group(1)
         if ref.startswith(("http:", "https:", "data:", "#", "//")):
             continue
-        norm = os.path.normpath(os.path.join(base, ref)).replace(os.sep, "/")
+        norm = _norm(base, ref)
         if norm not in shipset:
             sys.exit(f"{page} references a resource that does not ship: {ref} -> {norm}")
+
+# Recursive JavaScript import closure (T3-10): every relative import/export/dynamic
+# import in a shipped dist/*.js must resolve to a shipped file (transitively).
+_imp = _re.compile(
+    r'(?:import|export)\b[^;\n]*?from\s*["\']([^"\']+)["\']'   # import/export ... from "x"
+    r'|import\s*\(\s*["\']([^"\']+)["\']\s*\)'                  # dynamic import("x")
+    r'|import\s+["\']([^"\']+)["\']')                          # bare side-effect import "x"
+seen = set()
+work = [e for e in shipset if e.startswith("dist/") and e.endswith(".js")]
+while work:
+    js = work.pop()
+    if js in seen:
+        continue
+    seen.add(js)
+    src = open(os.path.join(ext_dir, js), encoding="utf-8", errors="replace").read()
+    base = os.path.dirname(js)
+    for m in _imp.finditer(src):
+        spec = m.group(1) or m.group(2) or m.group(3)
+        if not spec or not (spec.startswith("./") or spec.startswith("../")):
+            continue  # bare/remote specifiers are not shipped files
+        norm = _norm(base, spec)
+        if norm not in shipset:
+            sys.exit(f"{js} imports a module that does not ship: {spec} -> {norm}")
+        work.append(norm)
 
 with zipfile.ZipFile(out_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
     for rel in sorted(entries):
@@ -295,6 +326,7 @@ with zipfile.ZipFile(out_xpi, "w", zipfile.ZIP_DEFLATED) as zf:
 print(f"  {os.path.basename(out_xpi)}: {len(entries)} files")
 PY
   info "built $(basename "$out_xpi")"
+  PRODUCED+=("$(basename "$out_xpi")")
 }
 
 for ext in "${INCLUDED_EXTS[@]}"; do
@@ -336,6 +368,7 @@ else
     touch -d "@$SOURCE_DATE_EPOCH" \
       "$OUT_DIR/openbook-$crate-$VERSION-linux-x64" "$OUT_DIR/$manifest"
     info "built openbook-$crate-$VERSION-linux-x64 (+ $manifest)"
+    PRODUCED+=("openbook-$crate-$VERSION-linux-x64" "$manifest")
   }
 
   contains "vault-host" "${INCLUDED_NATIVE[@]}" \
@@ -368,6 +401,7 @@ tar --sort=name \
     packaging \
   | xz -9 -T1 > "$OVERLAY"
 touch -d "@$SOURCE_DATE_EPOCH" "$OVERLAY"
+PRODUCED+=("$(basename "$OVERLAY")")
 
 # --- SBOM (strict under --with-sbom) ------------------------------------------
 # ci/sbom.sh degrades gracefully for dev environments; a release must not. Any
@@ -398,16 +432,26 @@ if [[ "$WITH_SBOM" -eq 1 ]]; then
     [[ -f "$OUT_DIR/$sbom.cdx.json" ]] \
       || die 6 "missing CycloneDX SBOM '$sbom.cdx.json' (install cargo-cyclonedx / npm>=9 and re-run)"
   done
+  for sbom in "${_req_sboms[@]}"; do PRODUCED+=("$sbom.cdx.json"); done
   touch -d "@$SOURCE_DATE_EPOCH" "$OUT_DIR"/*.cdx.json
 fi
 
 # --- checksums ----------------------------------------------------------------
 
 info "writing SHA256SUMS"
+# Reject any file in the output dir that is NOT in the intended produced set
+# (T3-11): a stale/unexpected leftover must never be silently checksummed.
+declare -A _allow
+for a in "${PRODUCED[@]}"; do _allow["$a"]=1; done
+while IFS= read -r _f; do
+  _b="$(basename "$_f")"
+  [[ "$_b" == SHA256SUMS* ]] && continue
+  [[ -n "${_allow[$_b]:-}" ]] || die 6 "unexpected artifact in output dir (not in the intended set): $_b"
+done < <(find "$OUT_DIR" -maxdepth 1 -type f)
+# Checksum ONLY the explicit produced set.
 (
   cd "$OUT_DIR"
-  find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%P\n' | LC_ALL=C sort \
-    | xargs -d '\n' sha256sum > SHA256SUMS
+  printf '%s\n' "${PRODUCED[@]}" | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS
 )
 
 info "component assembly complete:"

@@ -115,8 +115,34 @@ rust_sbom() {
   fi
 }
 
-rust_sbom "vault-host" "native/vault-host"
-rust_sbom "vpn-helper" "native/vpn-helper"
+# Components come from the SHIPPING SCOPE (T3-14), never a hard-coded list: a
+# preview with no native hosts must NOT invoke Rust tooling for excluded crates,
+# and no excluded component (vault-*, vpn-helper) is inventoried. Emits zero
+# lines for an empty kind (no spurious "" element).
+SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
+_scope_kind() {
+  python3 - "$SCOPE_MANIFEST" "$1" <<'PY' 2>/dev/null
+import json, sys
+try:
+    d = json.load(open(sys.argv[1]))
+    for c in d["preview"]["components"]["included"]:
+        if c.get("kind") == sys.argv[2] and c.get("id"):
+            print(c["id"])
+except Exception:
+    pass
+PY
+}
+if command -v python3 >/dev/null 2>&1 && [[ -f "$SCOPE_MANIFEST" ]]; then
+  mapfile -t SBOM_EXTS < <(_scope_kind extension)
+  mapfile -t SBOM_NATIVE < <(_scope_kind native-host)
+else
+  warn "python3/scope manifest unavailable — cannot scope SBOM; inventorying nothing (a release run must provide the scope)"
+  SBOM_EXTS=(); SBOM_NATIVE=()
+fi
+# native-host id -> crate dir is native/<id>
+for _n in "${SBOM_NATIVE[@]}"; do
+  [[ -n "$_n" ]] && rust_sbom "$_n" "native/$_n"
+done
 
 # --- npm components (extensions) -------------------------------------------
 
@@ -154,9 +180,9 @@ npm_sbom() {
   fi
 }
 
-npm_sbom "vault-ui" "extensions/vault-ui"
-npm_sbom "proxy-manager" "extensions/proxy-manager"
-npm_sbom "ai-sidebar" "extensions/ai-sidebar"
+for _e in "${SBOM_EXTS[@]}"; do
+  [[ -n "$_e" ]] && npm_sbom "$_e" "extensions/$_e"
+done
 
 # --- summary ----------------------------------------------------------------
 

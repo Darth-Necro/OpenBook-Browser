@@ -37,7 +37,7 @@ BANNED_NATIVE = {
 def validate_root(root: str, upstream_version: str, scope: dict) -> list[str]:
     errors: list[str] = []
 
-    # 1. Real, correctly-architected browser executable.
+    # 1. Real, correctly-architected, EXECUTABLE browser binary.
     binp = os.path.join(root, pm.APP_BINARY)
     if os.path.islink(binp):
         errors.append(f"{pm.APP_BINARY} is a symlink (must be a regular ELF executable)")
@@ -45,14 +45,21 @@ def validate_root(root: str, upstream_version: str, scope: dict) -> list[str]:
         errors.append(f"missing {pm.APP_BINARY} executable — not a browser payload")
     else:
         with open(binp, "rb") as f:
-            if not pm.is_elf_x86_64(f.read(64)):
-                errors.append(f"{pm.APP_BINARY} is not an ELF x86-64 executable (stub / PE / wrong arch)")
+            if not pm.is_elf_x86_64(f.read(pm.ELF64_HEADER_LEN)):
+                errors.append(f"{pm.APP_BINARY} is not a complete ELF x86-64 executable (stub / relocatable / PE / wrong arch)")
+        if not (os.stat(binp).st_mode & 0o111):
+            errors.append(f"{pm.APP_BINARY} has no executable bit (cannot launch)")
 
-    # 2. Gecko runtime.
-    if not os.path.isfile(os.path.join(root, pm.GECKO_RUNTIME_FILE)):
+    # 2. Gecko runtime: a real, non-empty ELF shared object.
+    xul = os.path.join(root, pm.GECKO_RUNTIME_FILE)
+    if not os.path.isfile(xul):
         errors.append(f"missing Gecko runtime {pm.GECKO_RUNTIME_FILE}")
+    else:
+        with open(xul, "rb") as f:
+            if not pm.is_elf_x86_64(f.read(pm.ELF64_HEADER_LEN), allow_exec=False):
+                errors.append(f"{pm.GECKO_RUNTIME_FILE} is not a valid ELF x86-64 shared object (empty/corrupt)")
 
-    # 3. Product identity from application.ini.
+    # 3. Product identity from application.ini (Name/Vendor/Version/ID/BuildID).
     aip = os.path.join(root, "application.ini")
     if not os.path.isfile(aip):
         errors.append("missing application.ini — not a browser payload")
@@ -65,7 +72,25 @@ def validate_root(root: str, upstream_version: str, scope: dict) -> list[str]:
         except pm.IdentityError as e:
             errors.append(str(e))
 
-    # 4. Scope: INCLUDED extension XPIs present; EXCLUDED components absent.
+    # 4. Hardening provenance: real cfg + policy, not a comment-only / {} stub.
+    cfg = os.path.join(root, "openbook.cfg")
+    pol = os.path.join(root, "distribution", "policies.json")
+    try:
+        if not os.path.isfile(cfg):
+            errors.append("missing openbook.cfg")
+        else:
+            pm.assert_autoconfig_hardened(open(cfg, encoding="utf-8", errors="replace").read())
+    except pm.IdentityError as e:
+        errors.append(str(e))
+    try:
+        if not os.path.isfile(pol):
+            errors.append("missing distribution/policies.json")
+        else:
+            pm.assert_policies_hardened(open(pol, encoding="utf-8", errors="replace").read())
+    except pm.IdentityError as e:
+        errors.append(str(e))
+
+    # 5. Scope: INCLUDED extension XPIs present + VALID; EXCLUDED components absent.
     comps = scope["preview"]["components"]
     excluded_ext_ids = {c["addon_id"] for c in comps["excluded"] if c.get("kind") == "extension"}
     for c in comps["included"]:
@@ -73,17 +98,20 @@ def validate_root(root: str, upstream_version: str, scope: dict) -> list[str]:
             xpi = os.path.join(root, EXT_DIR, c["addon_id"] + ".xpi")
             if not os.path.isfile(xpi):
                 errors.append(f"missing INCLUDED extension XPI: {EXT_DIR}/{c['addon_id']}.xpi")
+            else:
+                try:
+                    pm.assert_xpi_bytes(open(xpi, "rb").read(), c["addon_id"])
+                except pm.IdentityError as e:
+                    errors.append(str(e))
 
-    # 5. Nothing excluded may survive anywhere in the tree.
+    # 6. Nothing excluded may survive anywhere in the tree.
     for dirpath, _dirs, files in os.walk(root):
         for fn in files:
             rel = os.path.relpath(os.path.join(dirpath, fn), root)
             if fn in BANNED_NATIVE:
                 errors.append(f"EXCLUDED native-host artifact present: {rel}")
-            if fn.endswith(".xpi"):
-                addon = fn[:-4]
-                if addon in excluded_ext_ids:
-                    errors.append(f"EXCLUDED extension present: {rel}")
+            if fn.endswith(".xpi") and fn[:-4] in excluded_ext_ids:
+                errors.append(f"EXCLUDED extension present: {rel}")
     return errors
 
 

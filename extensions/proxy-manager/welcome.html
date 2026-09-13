@@ -14,7 +14,10 @@
       <button id="start-browsing" type="button">Start Browsing</button>
       <p class="hint">Normal browsing is not a VPN and does not hide your IP address.</p>
       <button id="configure-proxy" type="button">Configure Proxy</button>
+      <p id="welcome-error" role="alert" hidden></p>
     </main>
-    <script src="dist/welcome.js"></script>
+    <!-- Loaded as a MODULE: the compiled output uses ES `export`, which a classic
+         script tag cannot parse (SyntaxError). The module self-bootstraps. -->
+    <script type="module" src="dist/welcome.js"></script>
   </body>
 </html>

@@ -35,9 +35,26 @@ import package_manifest as pm  # noqa: E402
 FAILURES: list[str] = []
 CHECKS = 0
 
-APP_INI = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\nBuildID=20260904000000\n"
-# Minimal valid ELF x86-64 header (EI_CLASS=2, EI_DATA=1, e_machine=0x3E).
-ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x02\x00" + b"\x3e\x00" + b"\x00" * 40
+APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\n"
+           b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=20260904000000\n")
+# Complete 64-byte ELF64 header, little-endian, ET_DYN, EM_X86_64 (PIE-like).
+ELF_X86_64 = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x03\x00" + b"\x3e\x00" + b"\x00" * 44
+# A real (if minimal) hardening layer: >=10 lockPref + the required markers.
+HARDENED_CFG = (b"// openbook.cfg\n"
+                + b"".join(b'lockPref("openbook.p%d", true);\n' % i for i in range(10))
+                + b'lockPref("toolkit.telemetry.enabled", false);\n'
+                + b'lockPref("network.trr.uri", "https://dns.quad9.net/dns-query");\n')
+HARDENED_POLICIES = b'{"policies":{"DisableTelemetry":true}}\n'
+INCLUDED_ADDONS = ["proxy-manager@openbook.browser", "ai-sidebar@openbook.browser"]
+
+
+def make_xpi(addon_id: str) -> bytes:
+    import io, zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("manifest.json", json.dumps(
+            {"manifest_version": 2, "browser_specific_settings": {"gecko": {"id": addon_id}}}))
+    return buf.getvalue()
 
 
 def _expect(cond: bool, msg: str) -> None:
@@ -75,14 +92,18 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
         # but it passes the STATIC identity gate; negative fixtures below omit or
         # corrupt these to prove the gate rejects non-browsers.
         add(tf, f"{top}/{pm.APP_BINARY}", ELF_X86_64, mode=0o755)
-        add(tf, f"{top}/{pm.GECKO_RUNTIME_FILE}", b"stub gecko runtime\n")
+        add(tf, f"{top}/{pm.GECKO_RUNTIME_FILE}", ELF_X86_64)  # ELF shared object
         if include_required:
-            add(tf, f"{top}/openbook.cfg", b"// cfg\n")
+            add(tf, f"{top}/openbook.cfg", HARDENED_CFG)
             add(tf, f"{top}/defaults", isdir=True)
             add(tf, f"{top}/defaults/pref", isdir=True)
             add(tf, f"{top}/defaults/pref/autoconfig.js", b"// loader\n")
             add(tf, f"{top}/distribution", isdir=True)
-            add(tf, f"{top}/distribution/policies.json", b"{}\n")
+            add(tf, f"{top}/distribution/policies.json", HARDENED_POLICIES)
+            # Included extension XPIs (the e2e path passes the real scope manifest).
+            add(tf, f"{top}/distribution/extensions", isdir=True)
+            for addon in INCLUDED_ADDONS:
+                add(tf, f"{top}/distribution/extensions/{addon}.xpi", make_xpi(addon))
 
 
 def run_manifest(archive: str, out: str, *, target="linux-x64",
@@ -90,6 +111,8 @@ def run_manifest(archive: str, out: str, *, target="linux-x64",
     argv = ["--archive", archive, "--target", target, "--format", "tar.xz",
             "--version", version, "--upstream-version", upstream, "--out", out,
             "--release" if release else "--dev"]
+    if release:
+        argv += ["--source-revision", "testrev0000"]  # release requires provenance (T3-07)
     return pm.main(argv)
 
 
@@ -193,7 +216,7 @@ def test_scope_manifest_identity_recorded() -> None:
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "155.0.1-1", "--upstream-version", "155.0.1",
-                      "--scope-manifest", scope, "--out", out, "--release"])
+                      "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000"])
         _expect(rc == 0, f"valid package with scope manifest must PASS, got rc={rc}")
         if rc == 0:
             m = json.loads(Path(out).read_text())
@@ -328,7 +351,7 @@ def test_macos_name_with_synonym_accepted() -> None:
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "macos-universal", "--format", "tar.xz",
-                      "--version", "155.0.1-1", "--upstream-version", "155.0.1", "--out", out, "--release"])
+                      "--version", "155.0.1-1", "--upstream-version", "155.0.1", "--out", out, "--release", "--source-revision", "testrev0000"])
         _expect(rc == 0, f"macos-universal artifact named 'macos' must PASS, got rc={rc}")
 
 
@@ -373,9 +396,10 @@ def test_multistream_xz_rejected() -> None:
         _expect(rc == pm.EXIT_VIOLATION, f"multi-stream xz must be REJECTED, got rc={rc}")
 
 
-# --- T2-05/06 payload-identity regressions -----------------------------------
+# --- payload-identity regressions (T2-05/06 + T3-04/05/06/07/08) -------------
 def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
-                  libxul=True, app_ini=APP_INI):
+                  binary_mode=0o755, libxul_data=ELF_X86_64, app_ini=APP_INI,
+                  cfg=HARDENED_CFG, policies=HARDENED_POLICIES, xpis=None):
     with tarfile.open(path, "w:xz") as tf:
         def add(name, data=None, mode=0o644, isdir=False, kind="file"):
             ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
@@ -386,16 +410,21 @@ def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
             else:
                 ti.type = tarfile.REGTYPE; ti.mode = mode; ti.size = len(data)
                 tf.addfile(ti, io.BytesIO(data))
+        # Baseline is FULLY VALID; each negative test overrides exactly one thing.
         add(top, isdir=True)
         add(f"{top}/application.ini", app_ini)
         if binary is not None:
-            add(f"{top}/{pm.APP_BINARY}", binary, mode=0o755, kind=binary_kind)
-        if libxul:
-            add(f"{top}/{pm.GECKO_RUNTIME_FILE}", b"rt\n")
-        add(f"{top}/openbook.cfg", b"//")
+            add(f"{top}/{pm.APP_BINARY}", binary, mode=binary_mode, kind=binary_kind)
+        if libxul_data is not None:
+            add(f"{top}/{pm.GECKO_RUNTIME_FILE}", libxul_data)
+        add(f"{top}/openbook.cfg", cfg)
         add(f"{top}/defaults", isdir=True); add(f"{top}/defaults/pref", isdir=True)
         add(f"{top}/defaults/pref/autoconfig.js", b"//")
-        add(f"{top}/distribution", isdir=True); add(f"{top}/distribution/policies.json", b"{}")
+        add(f"{top}/distribution", isdir=True); add(f"{top}/distribution/policies.json", policies)
+        if xpis is not None:
+            add(f"{top}/distribution/extensions", isdir=True)
+            for addon, data in xpis:
+                add(f"{top}/distribution/extensions/{addon}.xpi", data)
 
 
 def _reject_custom(**kw) -> bool:
@@ -403,6 +432,117 @@ def _reject_custom(**kw) -> bool:
         arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, **kw)
         return run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION
+
+
+SCOPE = str(ROOT / "release" / "scope-manifest.json")
+
+
+def _run_scoped(arc: str, out: str) -> int:
+    return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                    "--version", "155.0.1-1", "--upstream-version", "155.0.1",
+                    "--scope-manifest", SCOPE, "--out", out, "--release",
+                    "--source-revision", "deadbeef"])
+
+
+def test_t3_et_rel_object_rejected() -> None:
+    et_rel = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8 + b"\x01\x00" + b"\x3e\x00" + b"\x00" * 44
+    _expect(_reject_custom(binary=et_rel), "ET_REL relocatable object must be REJECTED (T3-04)")
+
+
+def test_t3_truncated_elf_rejected() -> None:
+    _expect(_reject_custom(binary=b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 12),
+            "truncated 20-byte ELF header must be REJECTED (T3-04)")
+
+
+def test_t3_empty_libxul_rejected() -> None:
+    _expect(_reject_custom(libxul_data=b""), "empty libxul.so must be REJECTED (T3-04)")
+    _expect(_reject_custom(libxul_data=b"not elf\n"), "non-ELF libxul.so must be REJECTED")
+
+
+def test_t3_binary_missing_exec_bit_rejected() -> None:
+    _expect(_reject_custom(binary_mode=0o644), "browser binary without exec bit must be REJECTED (T3-06)")
+
+
+def test_t3_wrong_app_id_rejected() -> None:
+    wrong = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\nID={dead}\nBuildID=20260904000000\n"
+    _expect(_reject_custom(app_ini=wrong), "wrong application ID must be REJECTED (T3-04)")
+
+
+def test_t3_bad_build_id_rejected() -> None:
+    wrong = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=155.0.1\n"
+             b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=nonsense\n")
+    _expect(_reject_custom(app_ini=wrong), "non-14-digit BuildID must be REJECTED (T3-04)")
+
+
+def test_t3_comment_only_cfg_rejected() -> None:
+    _expect(_reject_custom(cfg=b"// placeholder\n"), "comment-only openbook.cfg must be REJECTED (T3-04)")
+
+
+def test_t3_empty_policies_rejected() -> None:
+    _expect(_reject_custom(policies=b"{}\n"), "empty policies.json must be REJECTED (T3-04)")
+
+
+def test_t3_openbook_root_accepted() -> None:
+    # T3-05: a brand-consistent 'openbook/' root must NOT be mistaken for the
+    # 'openbook/openbook' executable.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "openbook-155.0.1.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc, top="openbook")
+        rc = run_manifest(arc, os.path.join(d, "m.json"))
+        _expect(rc == 0, f"openbook/ root layout must PASS, got rc={rc}")
+
+
+def test_t3_wrong_build_suffix_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "openbook-155.0.1-999.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc, top="openbook")
+        rc = run_manifest(arc, os.path.join(d, "m.json"))  # --version 155.0.1-1
+        _expect(rc == pm.EXIT_VIOLATION, f"OpenBook build 155.0.1-999 must be REJECTED, got rc={rc}")
+
+
+def test_t3_release_requires_provenance() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc)
+        rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "155.0.1-1", "--upstream-version", "155.0.1",
+                      "--out", os.path.join(d, "m.json"), "--release"])  # no --source-revision
+        _expect(rc == pm.EXIT_VIOLATION, "release manifest without provenance must be REJECTED (T3-07)")
+
+
+def test_t3_scoped_valid_accepted() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc)
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == 0, "valid scoped archive must PASS")
+
+
+def test_t3_scoped_invalid_xpi_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[("proxy-manager@openbook.browser", b"not a zip"),
+                                 ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "a 14-byte non-ZIP XPI must be REJECTED under scope (T3-04)")
+
+
+def test_t3_scoped_missing_included_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "missing included proxy-manager XPI must be REJECTED (T3-08)")
+
+
+def test_t3_scoped_excluded_present_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[
+            ("proxy-manager@openbook.browser", make_xpi("proxy-manager@openbook.browser")),
+            ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser")),
+            ("vault-ui@openbook.browser", make_xpi("vault-ui@openbook.browser"))])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
+                "excluded vault-ui XPI must be REJECTED under scope (T3-08)")
 
 
 def test_shell_stub_binary_rejected() -> None:
@@ -427,16 +567,19 @@ def test_missing_binary_rejected() -> None:
 
 
 def test_missing_libxul_rejected() -> None:
-    _expect(_reject_custom(libxul=False), "missing Gecko runtime (libxul.so) must be REJECTED")
+    _expect(_reject_custom(libxul_data=None), "missing Gecko runtime (libxul.so) must be REJECTED")
+
+
+_ID_BUILD = b"ID={c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}\nBuildID=20260904000000\n"
 
 
 def test_wrong_app_name_rejected() -> None:
-    wrong = b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=155.0.1\n"
+    wrong = b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=155.0.1\n" + _ID_BUILD
     _expect(_reject_custom(app_ini=wrong), "wrong application Name must be REJECTED")
 
 
 def test_wrong_app_vendor_rejected() -> None:
-    wrong = b"[App]\nVendor=Mozilla\nName=OpenBook\nVersion=155.0.1\n"
+    wrong = b"[App]\nVendor=Mozilla\nName=OpenBook\nVersion=155.0.1\n" + _ID_BUILD
     _expect(_reject_custom(app_ini=wrong), "wrong application Vendor must be REJECTED")
 
 
