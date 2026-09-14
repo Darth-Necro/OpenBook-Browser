@@ -137,6 +137,67 @@ exists:
   untouched. Returning a failure code *after* destroying prior output is not
   acceptable and no longer happens.
 
+### Package selection by control metadata, not filename (OBT5-06)
+
+The Packages index is built by **selecting on parsed `.deb` control fields**
+(`Package`/`Version`/`Architecture` via `dpkg-deb -f`), **not** by the `.deb`
+filename. The packager (`build/scripts/package.sh`) emits a non-Debian-standard
+name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-155.0.1-1-linux-x64.deb`)
+— and `dpkg-scanpackages --arch amd64` filters by filename (`*_amd64.deb` /
+`*_all.deb`), so it silently dropped every such artifact ("Wrote 0 entries",
+which then failed the candidate as incomplete). Producer naming and consumer
+selection now agree on the **control metadata as the source of truth**: each
+pool `.deb` whose control `Architecture` is the target arch or `all` (and which
+carries a `Package` + `Version`) is kept and indexed *without* the `--arch`
+filename filter; arch-mismatched or control-less files are pruned from the
+candidate. The hash chain is unchanged — the Release still lists a SHA256 over
+the resulting (non-empty) Packages.
+
+### Serving-account readable/traversable publication (OBT5-07)
+
+The candidate is staged in a `mktemp -d` directory (mode `0700`). Promoting it
+verbatim left the published snapshot `0700`, so a **distinct serving/web-server
+account** (not the publishing user) could not traverse into it to read
+`InRelease`. Before promotion the whole publication tree is normalized to the
+serving invariant: **directories `o+rx` / `g+rx`, files `o+r` / `g+r`**, and the
+`$OUT` and `$OUT/.snapshots` parents are made traversable. No private key
+material is ever placed in the public tree — signing keys stay in `GNUPGHOME`
+and are never copied into the snapshot — so opening read is safe. Clients and
+mirrors serve from a normal-permission tree; the maintainer still restricts
+write to the publishing user.
+
+### Concurrency-safe publication via an interprocess lock (OBT5-08)
+
+The **entire** publish+retention transaction (build candidate → sign → validate
+→ promote `current` → prune) is serialized with `flock` on
+`$OUT/.publish.lock` (fd 9, held for the whole run). Without it, two publishers
+could interleave catastrophically: A builds a signed snapshot and pauses before
+its `current` swap; B publishes and, during retention, prunes A's not-yet-
+referenced snapshot; A resumes and swaps `current` to its now-deleted snapshot —
+both return success while `current` dangles and public `InRelease` is gone. The
+lock makes that impossible: a second invocation **blocks** until the first
+completes (default) or, with `OPENBOOK_APT_LOCK_WAIT=<seconds>` set, **fails
+safely** with a nonzero exit (7) rather than proceeding. Retention additionally
+never removes an in-progress `.candidate.*` staging dir or a snapshot that
+`current` (or the just-published/previous snapshot) references, so old pool
+objects an older valid index still needs survive. After the swap the client
+path is checked to actually resolve (see below) before success is acknowledged.
+
+### Legacy real-directory layout migration (OBT5-09)
+
+Trees created by the earlier layout can have `dists/` and `pool/` as **real
+directories**. A bare `ln -sfn current/dists "$OUT/dists"` against a real
+directory does **not** replace it — it creates a link *inside* it
+(`$OUT/dists/dists`) and the real directory keeps serving **old** metadata while
+publication falsely reports success. The publisher now detects a real
+(non-symlink) directory at the client path and **atomically replaces** it with
+the intended symlink (build the symlink beside it, move the real dir aside, then
+`mv -T` the symlink over the path; on any failure the original is restored and
+the run is BLOCKED without altering the live tree). After promotion the
+publisher **verifies the client-facing path resolves to THIS candidate's signed
+`InRelease`** before acknowledging success, so a failed or partial migration
+fails the publish instead of leaving clients on stale metadata.
+
 ## Maintainer checklist — BLOCKED here (requires infra)
 
 Each step lists the exact command / input / expected output. None were executed
