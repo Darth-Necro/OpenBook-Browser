@@ -109,6 +109,40 @@ def _rule_allows(flow: dict, rule: dict) -> bool:
     return _proto_ok(flow, rule) and _port_ok(flow, rule) and _trigger_ok(flow, rule)
 
 
+_BOOL_FIELDS = ("ipv6", "bypasses_route", "via_proxy", "user_initiated", "doh_down", "is_dns")
+
+
+class FlowSchemaError(ValueError):
+    """A flow record does not conform to the strict observation schema."""
+
+
+def validate_flow(flow: dict) -> None:
+    """Enforce a STRICT flow-record schema (T5-12). The classifier must never
+    coerce a malformed observation into permission: a string "false" is NOT the
+    boolean true, a port must be a bounded integer (not 443.9, not "not-a-port"),
+    and a user-navigation allow needs an actual destination. Raises on any
+    violation so classify_flow can fail closed (deny) with a clear reason instead
+    of silently allowing or crashing on coercion."""
+    if not isinstance(flow, dict):
+        raise FlowSchemaError("flow record is not an object")
+    for k in _BOOL_FIELDS:
+        if k in flow and not isinstance(flow[k], bool):
+            raise FlowSchemaError(f"{k!r} must be a real boolean, got {type(flow[k]).__name__} {flow[k]!r}")
+    port = flow.get("port")
+    if port is not None:
+        # bool is an int subclass — reject it explicitly; require a bounded int.
+        if isinstance(port, bool) or not isinstance(port, int):
+            raise FlowSchemaError(f"port must be an integer, got {type(port).__name__} {port!r}")
+        if not (1 <= port <= 65535):
+            raise FlowSchemaError(f"port out of range 1..65535: {port}")
+    proto = flow.get("proto")
+    if proto is not None and not isinstance(proto, str):
+        raise FlowSchemaError(f"proto must be a string, got {type(proto).__name__}")
+    for k in ("host", "addr", "category", "mode"):
+        if k in flow and flow[k] is not None and not isinstance(flow[k], str):
+            raise FlowSchemaError(f"{k!r} must be a string")
+
+
 def classify_flow(flow: dict, policy: dict) -> str:
     """Classify ONE observed network flow against the TYPED egress policy. PURE.
 
@@ -136,6 +170,13 @@ def classify_flow(flow: dict, policy: dict) -> str:
     category (str, optional — an explicit flow tag such as 'telemetry'),
     user_initiated (bool), doh_down (bool, a documented resolver-fallback event).
     """
+    # -1. Strict schema (T5-12): a malformed record cannot be coerced into
+    #     permission. Fail closed — a record we cannot trust is unattributed.
+    try:
+        validate_flow(flow)
+    except FlowSchemaError:
+        return "unattributed"
+
     proto = (flow.get("proto", "") or "").lower()
     host = flow.get("host", "")
     prohib = policy.get("prohibited", {})
@@ -190,7 +231,8 @@ def classify_flow(flow: dict, policy: dict) -> str:
     # 7. Normal user browsing to arbitrary sites is attributable to the user's
     #    navigation (not background egress) — but only over a web protocol, and
     #    never for a prohibited-category flow (handled at step 0).
-    if flow.get("user_initiated") and proto in ("https", "http", "quic", "tcp"):
+    if (flow.get("user_initiated") and proto in ("https", "http", "quic", "tcp")
+            and (flow.get("host") or flow.get("addr"))):
         return "allowed"
 
     # 8. Anything else — unknown, malformed, or unattributed — is a FAIL.
