@@ -20,14 +20,15 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && 
 cd "$REPO_ROOT"
 fail=0
 
-# Per-run isolated log directory (OBT4-16): never fixed /tmp names that collide
-# between concurrent runs or leak diagnostics across invocations.
-LOGDIR="$(mktemp -d "${TMPDIR:-/tmp}/openbook-gate.XXXXXX")"
-trap 'rm -rf "$LOGDIR"' EXIT
+# Per-run isolated log directory (OBT4-16 / T5-16): never fixed /tmp names, and
+# logs are PERSISTED (not deleted on exit) so failure diagnostics survive the
+# run. Override with OPENBOOK_GATE_LOGDIR. The path is printed at the end.
+LOGDIR="${OPENBOOK_GATE_LOGDIR:-$(mktemp -d "${TMPDIR:-/tmp}/openbook-gate.XXXXXX")}"
+mkdir -p "$LOGDIR"
 
 section() { printf '\n== %s ==\n' "$1"; }
 
-section "Offline Python gates"
+section "Offline Python gates (logs: $LOGDIR)"
 for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.py \
          tests/phase1/test_phase1_config.py tests/release/test_release_layer.py \
          tests/release/test_scope_manifest.py tests/release/test_verify_permissions.py \
@@ -36,7 +37,10 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
-  if python3 "$t" >/dev/null 2>&1; then echo "  PASS $t"; else echo "  FAIL $t"; fail=1; fi
+  _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
+  # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
+  # show the tail inline on failure so CI logs carry the reason.
+  if python3 "$t" >"$_log" 2>&1; then echo "  PASS $t"; else echo "  FAIL $t (see $_log)"; tail -15 "$_log" | sed 's/^/    /'; fail=1; fi
 done
 
 section "node:test regressions (deps-free)"
