@@ -324,3 +324,37 @@
   scope; never advertise or leave dead permissions for unimplemented capabilities;
   prove enforcement with runnable tests rather than inferring readiness from green
   offline checks.
+
+## T5 audit remediation (tester5) — home/new-tab surface + persistence
+
+- **T5-04 (home never shipped/registered):** the local home renderer existed but
+  nothing packaged or registered it, and rename/reorder had no visible controls.
+  Registered it as the browser new-tab surface via the **proxy-manager** extension
+  (the simplest shipping path): `manifest.json` now sets
+  `chrome_url_overrides.newtab = "home.html"`; the page ships as
+  `extensions/proxy-manager/home.html` (+ `home.css`) loading `dist/home.js`, and
+  the controller lives at `src/home.ts` (tsc emits `dist/home.js`). The sanitizer
+  core moved to `src/shortcuts.ts` (single source of truth); `frontend/home/{home,
+  shortcuts}.ts` are now thin re-export shims so the front-end fork patch and the
+  release-gate `frontend/home/nodetests` keep resolving to the identical, packaged
+  code. Rendered tiles expose visible, keyboard-focusable `<button>` controls for
+  add/open/rename/reorder/remove; icons are LOCAL first-letter tiles (no favicon/
+  remote fetch); titles render via `textContent`. The XPI closure gate ships
+  `home.html`, `home.css`, `dist/home.js`, `dist/shortcuts.js` and verifies every
+  HTML/JS reference resolves. **BLOCKED:** rendering inside a BUILT Firefox new-tab
+  surface (no build host) — the shipping registration + packaging are real/tested.
+- **T5-05 (shortcut persistence lost data):** the loader now distinguishes
+  **ok / unreadable / unsupported** (`loadDoc`). A read error is NOT treated as an
+  empty list — it disables mutations so an `add()` can never overwrite the unknown
+  saved record. A missing `browser.storage.local` API surfaces an explicit error
+  (no silent no-op). Writes are conflict-aware: every mutation re-reads the current
+  doc, applies its single op onto that fresh base, and compare-and-sets on a
+  monotonic `rev` (retrying a losing race), and `storage.onChanged` refreshes the
+  grid — two windows MERGE instead of clobbering. Add/edit resolve success ONLY
+  after the write persists; on failure the form is retained. **BLOCKED:** restart/
+  upgrade persistence in a real profile (no build host).
+- **Tests:** `extensions/proxy-manager/nodetests/home.nodetest.ts` (tsrun) +
+  `src/__tests__/home.test.ts` (jest) cover the manifest override + ship set, the
+  five controls, read-error-no-overwrite, missing-API explicit failure, two-window
+  no-loss, write-failure-keeps-form, and a no-network-on-open trip-wire. All green;
+  the XPI closure gate passes with the home page included.

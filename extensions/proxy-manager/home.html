@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- OpenBook local home / new-tab page (OBT4-08, T5-04). Registered as the
+     browser new-tab surface via this extension's manifest
+     (chrome_url_overrides.newtab). Renders editable website-shortcut tiles from
+     dist/home.js. NO remote content: a strict CSP forbids all network origins
+     (default-src 'none'; only self scripts/styles), so the page cannot contact a
+     favicon service, ad/analytics/wallpaper endpoint, or any third party on
+     open. Tiles use LOCAL first-letter icons.
+
+     BLOCKED: exercising this page inside a BUILT Firefox new-tab surface is not
+     possible here (no build host). The controller (src/home.ts -> dist/home.js)
+     is unit-tested against a DOM shim + a fake storage adapter, and the XPI
+     packaging closure gate verifies this page + dist/home.js + its
+     dist/shortcuts.js import all ship. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+    <title>OpenBook</title>
+    <link rel="stylesheet" href="home.css" />
+  </head>
+  <body>
+    <main>
+      <h1>OpenBook</h1>
+      <p id="home-error" class="error" role="alert" hidden></p>
+
+      <form id="add-form" autocomplete="off">
+        <input id="new-title" type="text" placeholder="Name (optional)" aria-label="Shortcut name" />
+        <input id="new-url" type="text" inputmode="url" placeholder="example.com or https://example.com" aria-label="Website address" />
+        <button id="add-shortcut" type="button">Add shortcut</button>
+      </form>
+
+      <section id="shortcut-grid" class="grid" aria-label="Website shortcuts"></section>
+    </main>
+    <!-- Loaded as an ES module. tsc compiles src/home.ts -> dist/home.js, which
+         imports dist/shortcuts.js; the XPI closure gate verifies both ship. -->
+    <script type="module" src="dist/home.js"></script>
+  </body>
+</html>

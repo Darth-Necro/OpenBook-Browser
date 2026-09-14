@@ -71,8 +71,9 @@ let idn = 0;
 const idGen = () => `id${++idn}`;
 
 test("migrateHomeDoc: absent/garbage => empty; legacy array wraps; tampered tile dropped", () => {
-  assert.deepEqual(migrateHomeDoc(undefined), { version: 1, shortcuts: [] });
-  assert.deepEqual(migrateHomeDoc({ nope: 1 }), { version: 1, shortcuts: [] });
+  // Docs are versioned AND revisioned (rev is the compare-and-set token, T5-05).
+  assert.deepEqual(migrateHomeDoc(undefined), { version: 1, rev: 0, shortcuts: [] });
+  assert.deepEqual(migrateHomeDoc({ nope: 1 }), { version: 1, rev: 0, shortcuts: [] });
   // Legacy bare array (pre-versioning) with one good + one dangerous tile.
   const legacy = [
     { id: "a", title: "Good", url: "https://good.test/" },
@@ -89,7 +90,7 @@ test("load/save round-trips a versioned document through the adapter", async () 
   const store = fakeStore();
   const list: Shortcut[] = [{ id: "x", title: "X", url: "https://x.test/" }];
   await saveShortcuts(store, list);
-  assert.deepEqual(store.data["openbookHomeShortcuts"], { version: 1, shortcuts: list });
+  assert.deepEqual(store.data["openbookHomeShortcuts"], { version: 1, rev: 0, shortcuts: list });
   const loaded = await loadShortcuts(store);
   assert.deepEqual(loaded, list);
 });
