@@ -152,4 +152,29 @@ if [[ -z "$dist_dir" ]]; then
 fi
 
 "$REPO_ROOT/build/scripts/install-config.sh" --dist "$dist_dir"
+
+# --- build-provenance attestation (T5-01) -----------------------------------
+# THIS is the trusted-build boundary that produces the attestation the packager
+# later consumes. It records the full build identity + the SHA-256 of every
+# security-relevant shipped file, over the dist we just built. It MUST then be
+# signed on maintainer hardware (build/scripts/sign.sh) — packaging refuses a
+# verified release without an authenticated signature. The packager never
+# regenerates this record (that was the tester5 circularity).
+if [[ -f "$REPO_ROOT/VERSION" ]]; then
+  OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+  UPSTREAM_VERSION="${OB_VERSION%-*}"
+  SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
+  UPSTREAM_DIGEST="${OPENBOOK_UPSTREAM_SHA256:-}"
+  BUILD_ID="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo "")"
+  OB_PROV="$dist_dir/openbook-build-provenance.json"
+  if [[ -n "$SRC_REV" ]] && python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit \
+        --dist "$dist_dir" --repo-root "$REPO_ROOT" --version "$OB_VERSION" \
+        --upstream-version "$UPSTREAM_VERSION" --source-revision "$SRC_REV" \
+        --upstream-digest "$UPSTREAM_DIGEST" --build-id "$BUILD_ID" \
+        --source-date-epoch "$SOURCE_DATE_EPOCH" --out "$OB_PROV"; then
+    echo "OpenBook build attestation written: $OB_PROV — SIGN IT (build/scripts/sign.sh) before packaging."
+  else
+    echo "WARNING: could not write the build attestation (missing source revision or artifacts). A release build MUST produce and sign it." >&2
+  fi
+fi
 echo "OpenBook build complete for ${TARGET}: branding staged; AutoConfig + policies installed into $dist_dir."

@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import stat
 import struct
 import subprocess
@@ -99,7 +100,7 @@ def make_xpi(addon_id: str) -> bytes:
             "browser_specific_settings": {"gecko": {"id": addon_id}},
             "background": {"scripts": ["bg.js"]},
         }))
-        zf.writestr("bg.js", "// background\n")
+        zf.writestr("bg.js", "globalThis.__openbook_ready = true;\n")  # real (non-comment) code
     return buf.getvalue()
 
 
@@ -129,31 +130,30 @@ def make_xpi_missing_keys(addon_id: str) -> bytes:
 
 
 def write_provenance(path: str, arc: str, *, version="155.0.1-1", upstream="155.0.1") -> str:
-    """Emit a build-provenance manifest recording the hashes of the openbook /
-    libxul.so / application.ini bytes that ARE in `arc` — modelling the honest
-    build that produced the archive. Missing artifacts hash the empty string so
-    the schema is still valid (the earlier identity check rejects them first)."""
-    role_rel = {"openbook": "openbook", "libxul": "libxul.so", "application_ini": "application.ini"}
-    found = {r: b"" for r in role_rel}
+    """Emit a build attestation recording the hashes of the FULL security-relevant
+    inventory that IS in `arc` (executable, runtime, app-ini, loader, cfg, policy,
+    each XPI) — modelling the honest build that produced the archive. Missing
+    artifacts hash the empty string so load() still parses (the identity/hash
+    checks reject them first)."""
+    core = dict(bp.CORE_ARTIFACTS)  # role -> rel
+    rel_bytes: dict[str, bytes] = {rel: b"" for rel in core.values()}
     try:
         with tarfile.open(arc, "r:*") as tf:
             for ti in tf:
                 if not ti.isreg():
                     continue
                 rel = "/".join(ti.name.lstrip("./").rstrip("/").split("/")[1:])
-                for role, rr in role_rel.items():
-                    if rel == rr:
-                        f = tf.extractfile(ti)
-                        found[role] = f.read() if f else b""
+                if rel in rel_bytes or rel.startswith(bp.EXT_DIR + "/"):
+                    f = tf.extractfile(ti)
+                    rel_bytes[rel] = f.read() if f else b""
     except (tarfile.TarError, OSError, EOFError):
         pass
+    artifacts = {rel: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b), "role": "x"}
+                 for rel, b in rel_bytes.items()}
     prov = {
-        "manifest_kind": bp.PROVENANCE_KIND, "schema_version": 1,
-        "openbook_build": version, "upstream_version": upstream,
-        "source_revision": "testrev0000",
-        "artifacts": {role: {"path": role_rel[role],
-                             "sha256": hashlib.sha256(b).hexdigest(), "size": len(b)}
-                      for role, b in found.items()},
+        "manifest_kind": bp.PROVENANCE_KIND, "schema_version": bp.SCHEMA_VERSION,
+        "openbook_build": version, "upstream": {"product": "firefox", "version": upstream, "source_sha256": None},
+        "source_revision": "testrev0000", "artifacts": artifacts,
     }
     Path(path).write_text(json.dumps(prov))
     return path
@@ -218,7 +218,10 @@ def run_manifest(archive: str, out: str, *, target="linux-x64",
         argv += ["--source-revision", "testrev0000"]  # release requires provenance (T3-07)
         if provenance:
             prov = write_provenance(out + ".prov.json", archive, version=version, upstream=upstream)
-            argv += ["--build-provenance", prov]  # release binds to the verified build (OBT4-01)
+            # --provenance-verified models package.sh having authenticated the
+            # attestation signature against the approved key (tested via package.sh
+            # e2e); package_manifest binds bytes to the attestation.
+            argv += ["--build-provenance", prov, "--provenance-verified"]
     return pm.main(argv)
 
 
@@ -323,7 +326,7 @@ def test_scope_manifest_identity_recorded() -> None:
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "155.0.1-1", "--upstream-version", "155.0.1",
                       "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000",
-                      "--build-provenance", write_provenance(out + ".prov.json", arc)])
+                      "--build-provenance", write_provenance(out + ".prov.json", arc), "--provenance-verified"])
         _expect(rc == 0, f"valid package with scope manifest must PASS, got rc={rc}")
         if rc == 0:
             m = json.loads(Path(out).read_text())
@@ -376,12 +379,41 @@ def _make_fake_source(d: str, produce_archives: list[tuple[str, str]]) -> str:
     return src
 
 
+HAVE_GPG = shutil.which("gpg") is not None
+
+
+def _emit_and_sign(src: str):
+    """Model build.sh + sign.sh: emit the build attestation into dist/bin and,
+    with a DISPOSABLE gpg key, detach-sign it. Returns (gnupghome, keyid) or
+    (None, None) when gpg is unavailable. This is what lets package.sh reach a
+    VERIFIED release — an unsigned attestation stays developer-only (T5-01)."""
+    distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
+    prov = os.path.join(distbin, "openbook-build-provenance.json")
+    p = bp.generate(distbin, ob_version="155.0.1-1", upstream_version="155.0.1",
+                    source_revision="testrev0000", repo_root=str(ROOT))
+    Path(prov).write_text(json.dumps(p))
+    if not HAVE_GPG:
+        return None, None
+    gnupghome = os.path.join(src, ".gnupg")
+    os.makedirs(gnupghome, mode=0o700, exist_ok=True)
+    env = {**os.environ, "GNUPGHOME": gnupghome}
+    subprocess.run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+                    "--quick-generate-key", "OpenBook Test Key", "default", "default", "0"],
+                   env=env, capture_output=True)
+    r = subprocess.run(["gpg", "--list-keys", "--with-colons"], env=env, capture_output=True, text=True)
+    fpr = next((ln.split(":")[9] for ln in r.stdout.splitlines() if ln.startswith("fpr:")), "")
+    subprocess.run(["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-o", prov + ".asc", prov],
+                   env=env, capture_output=True)
+    return gnupghome, fpr
+
+
 def _run_package_sh(src: str) -> subprocess.CompletedProcess:
     env = os.environ.copy()
-    # Provide provenance explicitly so the release path works from a git-less
-    # source tarball (a released .zip has no .git); real build hosts set this or
-    # have git. Without it a --release manifest is correctly refused (T3-07).
     env["OPENBOOK_SOURCE_REVISION"] = "testrev0000"
+    gnupghome, keyid = _emit_and_sign(src)
+    if keyid:
+        env["OPENBOOK_PROVENANCE_PUBKEY"] = keyid
+        env["GNUPGHOME"] = gnupghome
     return subprocess.run(
         ["bash", str(ROOT / "build" / "scripts" / "package.sh"),
          "--source", src, "--target", "linux-x64", "--format", "tar.xz"],
@@ -390,6 +422,9 @@ def _run_package_sh(src: str) -> subprocess.CompletedProcess:
 
 
 def test_e2e_package_sh_valid() -> None:
+    if not HAVE_GPG:
+        print("  SKIP: gpg unavailable — cannot authenticate the build attestation for a release e2e")
+        return
     with tempfile.TemporaryDirectory() as d:
         src = _make_fake_source(d, [("firefox-155.0.1.en-US.linux-x86_64.tar.xz", "xz")])
         cp = _run_package_sh(src)
@@ -401,6 +436,24 @@ def test_e2e_package_sh_valid() -> None:
             m = json.loads(Path(man).read_text())
             _expect(m["version"] == "155.0.1-1", "manifest carries OpenBook version")
             _expect(m["content_sha256"] and len(m["content_sha256"]) == 64, "manifest carries content hash")
+
+
+def test_e2e_package_sh_unsigned_attestation_refused() -> None:
+    # T5-01: an UNSIGNED attestation (no approved key) must NOT yield a release —
+    # package.sh refuses and points at signing. Do NOT set OPENBOOK_PROVENANCE_PUBKEY.
+    with tempfile.TemporaryDirectory() as d:
+        src = _make_fake_source(d, [("firefox-155.0.1.en-US.linux-x86_64.tar.xz", "xz")])
+        # emit the attestation but do NOT sign / authenticate it
+        _emit_and_sign(src)
+        env = os.environ.copy()
+        env["OPENBOOK_SOURCE_REVISION"] = "testrev0000"
+        env.pop("OPENBOOK_PROVENANCE_PUBKEY", None)
+        cp = subprocess.run(["bash", str(ROOT / "build" / "scripts" / "package.sh"),
+                             "--source", src, "--target", "linux-x64", "--format", "tar.xz"],
+                            capture_output=True, text=True, env=env)
+        _expect(cp.returncode != 0, "release with an UNSIGNED attestation must be REFUSED (T5-01)")
+        _expect("attestation" in cp.stderr.lower() or "signed" in cp.stderr.lower(),
+                "failure must point at the missing authenticated attestation")
 
 
 def test_e2e_package_sh_gzip_renamed_rejected() -> None:
@@ -473,7 +526,7 @@ def test_macos_name_with_synonym_accepted() -> None:
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "macos-universal", "--format", "tar.xz",
                       "--version", "155.0.1-1", "--upstream-version", "155.0.1", "--out", out, "--release", "--source-revision", "testrev0000",
-                      "--build-provenance", write_provenance(out + ".prov.json", arc)])
+                      "--build-provenance", write_provenance(out + ".prov.json", arc), "--provenance-verified"])
         _expect(rc == 0, f"macos-universal artifact named 'macos' must PASS, got rc={rc}")
 
 
@@ -565,7 +618,7 @@ def _run_scoped(arc: str, out: str) -> int:
     return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                     "--version", "155.0.1-1", "--upstream-version", "155.0.1",
                     "--scope-manifest", SCOPE, "--out", out, "--release",
-                    "--source-revision", "deadbeef", "--build-provenance", prov])
+                    "--source-revision", "deadbeef", "--build-provenance", prov, "--provenance-verified"])
 
 
 def test_t3_et_rel_object_rejected() -> None:
@@ -739,25 +792,33 @@ def test_obt4_binary_not_matching_provenance_rejected() -> None:
     # REJECTED — structural validity is not identity.
     with tempfile.TemporaryDirectory() as d:
         arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
-        # ship a DIFFERENT valid ELF than the canonical one the provenance records
+        # ship a DIFFERENT valid ELF than the canonical one the attestation records
         _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444))
-        prov = os.path.join(d, "prov.json")
-        # provenance records the CANONICAL bytes, not what we shipped
-        bp_prov = {
-            "manifest_kind": bp.PROVENANCE_KIND, "schema_version": 1,
-            "openbook_build": "155.0.1-1", "upstream_version": "155.0.1",
-            "source_revision": "testrev0000",
-            "artifacts": {
-                "openbook": {"path": "openbook", "sha256": hashlib.sha256(ELF_X86_64).hexdigest(), "size": len(ELF_X86_64)},
-                "libxul": {"path": "libxul.so", "sha256": hashlib.sha256(ELF_X86_64).hexdigest(), "size": len(ELF_X86_64)},
-                "application_ini": {"path": "application.ini", "sha256": hashlib.sha256(APP_INI).hexdigest()},
-            }}
-        Path(prov).write_text(json.dumps(bp_prov))
+        prov = write_provenance(os.path.join(d, "prov.json"), arc)  # records shipped bytes...
+        # ...then tamper the recorded openbook hash so the shipped binary no longer
+        # matches the attestation (models a renamed /usr/bin/true vs the real build).
+        pj = json.loads(Path(prov).read_text())
+        pj["artifacts"]["openbook"]["sha256"] = hashlib.sha256(b"a-different-approved-build").hexdigest()
+        Path(prov).write_text(json.dumps(pj))
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "155.0.1-1", "--upstream-version", "155.0.1",
                       "--out", os.path.join(d, "m.json"), "--release",
-                      "--source-revision", "testrev0000", "--build-provenance", prov])
+                      "--source-revision", "testrev0000", "--build-provenance", prov, "--provenance-verified"])
         _expect(rc == pm.EXIT_VIOLATION, f"binary not matching build-provenance must be REJECTED (OBT4-01), got rc={rc}")
+
+
+def test_t5_release_requires_authenticated_attestation() -> None:
+    # T5-01: hash-binding alone (an UNSIGNED attestation, no --provenance-verified)
+    # must NOT yield a release manifest — an unsigned record is developer-only.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-155.0.1.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc)
+        prov = write_provenance(os.path.join(d, "prov.json"), arc)
+        rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "155.0.1-1", "--upstream-version", "155.0.1",
+                      "--out", os.path.join(d, "m.json"), "--release",
+                      "--source-revision", "testrev0000", "--build-provenance", prov])  # NO --provenance-verified
+        _expect(rc == pm.EXIT_VIOLATION, f"release with an UNAUTHENTICATED attestation must be REJECTED (T5-01), got rc={rc}")
 
 
 def test_obt4_commented_out_cfg_rejected() -> None:

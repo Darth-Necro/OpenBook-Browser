@@ -206,9 +206,20 @@ def assert_xpi_bytes(data: bytes, addon_id: str) -> None:
     code_names = {n for n in names if not n.endswith("/") and n != "manifest.json"}
     if not code_names:
         raise IdentityError(f"extension {addon_id}.xpi contains only manifest.json (no code/assets)")
-    missing = sorted(r for r in _xpi_referenced_files(man) if r not in names)
+    referenced = _xpi_referenced_files(man)
+    missing = sorted(r for r in referenced if r not in names)
     if missing:
         raise IdentityError(f"extension {addon_id}.xpi declares entry points that are absent from the package: {', '.join(missing)}")
+    # Declared JS entry points must contain real code, not just comments — a
+    # comment-only background script is not a functioning extension (T5-02).
+    import io as _io
+    import zipfile as _zipfile
+    with _zipfile.ZipFile(_io.BytesIO(data)) as zf:
+        for r in sorted(referenced):
+            if r.endswith(".js"):
+                body = zf.read(r).decode("utf-8", "replace")
+                if not _strip_js_comments(body).strip():
+                    raise IdentityError(f"extension {addon_id}.xpi entry point {r} is comment-only / empty (not functioning code)")
 
 
 # --- comment stripping (defeats "wrap the hardening in a comment") -----------
@@ -223,9 +234,22 @@ def _strip_js_comments(text: str) -> str:
     return _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub("", text))
 
 
-# Minimal proof the hardening layer is REAL, not a comment-only placeholder / {}.
+# A constant-false guard (`if (false) { ... }`, `if (0)`, `while (false)`) makes
+# the enclosed statements dead — present in the file but never executed. It is
+# the tester5 T5-02 bypass (hardening/loader wrapped in `if (false) {}`). No
+# hardening file has a legitimate reason to gate its prefs on a constant false.
+_DEAD_GUARD = re.compile(r"\b(?:if|while)\s*\(\s*(?:false|0|null|undefined|!\s*1|!\s*true)\s*\)")
+
+
+def _reject_dead_code(active: str, what: str) -> None:
+    if _DEAD_GUARD.search(active):
+        raise IdentityError(f"{what} gates statements behind a constant-false guard (if(false)/while(0)) — the enclosed configuration is dead code and never executes (T5-02)")
+
+
+# Minimal proof the hardening layer is REAL, not a comment-only / dead-code stub.
 def assert_autoconfig_hardened(text: str) -> None:
     active = _strip_js_comments(text)
+    _reject_dead_code(active, "openbook.cfg")
     if active.count("lockPref(") < 10 or "toolkit.telemetry.enabled" not in active \
             or "network.trr.uri" not in active:
         raise IdentityError("openbook.cfg is not the real hardening layer (comment-only / stub / too few active lockPref)")
@@ -233,9 +257,10 @@ def assert_autoconfig_hardened(text: str) -> None:
 
 def assert_autoconfig_loader(text: str) -> None:
     """defaults/pref/autoconfig.js must ACTIVELY register the AutoConfig loader,
-    not merely mention it in a comment — otherwise openbook.cfg never loads and
-    'hardening present' is a lie (OBT4-02)."""
+    not merely mention it in a comment or a dead if(false) block — otherwise
+    openbook.cfg never loads and 'hardening present' is a lie (OBT4-02/T5-02)."""
     active = _strip_js_comments(text)
+    _reject_dead_code(active, "defaults/pref/autoconfig.js")
     if "general.config.filename" not in active or "general.config.obscure_value" not in active:
         raise IdentityError("defaults/pref/autoconfig.js does not register the AutoConfig loader (comment-only / stub) — openbook.cfg would never be read")
 
@@ -374,6 +399,9 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     cfg_text: str | None = None
     loader_text: str | None = None
     policies_text: str | None = None
+    cfg_raw: bytes = b""
+    loader_raw: bytes = b""
+    policies_raw: bytes = b""
     app_ini_bytes: bytes = b""
     xpi_by_path: dict[str, bytes] = {}   # FULL rel path -> bytes (OBT4-04)
     xpi_seen: set[str] = set()           # every *.xpi basename present
@@ -413,11 +441,11 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                     f = tf.extractfile(ti)
                     libxul_data = f.read() if f is not None else b""
                 if rel == "openbook.cfg" and ti.isreg():
-                    f = tf.extractfile(ti); cfg_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
+                    f = tf.extractfile(ti); cfg_raw = f.read() if f else b""; cfg_text = cfg_raw.decode("utf-8", "replace")
                 if rel == "defaults/pref/autoconfig.js" and ti.isreg():
-                    f = tf.extractfile(ti); loader_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
+                    f = tf.extractfile(ti); loader_raw = f.read() if f else b""; loader_text = loader_raw.decode("utf-8", "replace")
                 if rel == "distribution/policies.json" and ti.isreg():
-                    f = tf.extractfile(ti); policies_text = f.read(1 << 20).decode("utf-8", "replace") if f else ""
+                    f = tf.extractfile(ti); policies_raw = f.read() if f else b""; policies_text = policies_raw.decode("utf-8", "replace")
                 # XPIs are indexed by FULL rel path — a required XPI moved out of
                 # the canonical distribution/extensions/ dir must NOT satisfy scope
                 # (OBT4-04). Basenames are still tracked for the excluded-ext check.
@@ -429,8 +457,8 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                 if ti.isreg() and base == "application.ini":
                     f = tf.extractfile(ti)
                     if f is not None:
-                        raw = f.read(65536)
-                        app_ini_text[nm] = raw.decode("utf-8", "replace")
+                        raw = f.read()
+                        app_ini_text[nm] = raw[:65536].decode("utf-8", "replace")
                         if rel == "application.ini":
                             app_ini_bytes = raw
     except (tarfile.TarError, OSError, EOFError) as e:
@@ -486,20 +514,32 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     if missing:
         raise IdentityError(f"required privileged files missing from archive: {', '.join(missing)}")
 
-    # Bind to the verified build: the shipped binary/runtime/app-ini bytes must
-    # hash-match the build-provenance record (OBT4-01). This is what tells the
-    # real build apart from any other structurally-valid ELF.
+    # Bind to the verified build: EVERY security-relevant shipped file (executable,
+    # runtime, app-ini, loader, cfg, policy, and each extension XPI) must hash-match
+    # the build attestation (T5-01/T5-02). The attestation is produced by the build
+    # and consumed here — never regenerated from the candidate — and its signature
+    # is verified separately (package.sh); this is the byte-binding half.
     binary_sha = hashlib.sha256(binary_data).hexdigest()
     libxul_sha = hashlib.sha256(libxul_data).hexdigest()
     appini_sha = hashlib.sha256(app_ini_bytes).hexdigest()
     if build_prov is not None:
+        digests = {
+            "openbook": binary_sha,
+            GECKO_RUNTIME_FILE: libxul_sha,
+            "application.ini": appini_sha,
+            "openbook.cfg": hashlib.sha256(cfg_raw).hexdigest(),
+            "defaults/pref/autoconfig.js": hashlib.sha256(loader_raw).hexdigest(),
+            "distribution/policies.json": hashlib.sha256(policies_raw).hexdigest(),
+        }
+        for relpath, data in xpi_by_path.items():
+            digests[relpath] = hashlib.sha256(data).hexdigest()
         try:
             bp.assert_identity(build_prov, ob_version=ob_version or "", upstream_version=upstream_version)
-            bp.assert_artifact(build_prov, "openbook", binary_sha)
-            bp.assert_artifact(build_prov, "libxul", libxul_sha)
-            bp.assert_artifact(build_prov, "application_ini", appini_sha)
         except bp.ProvenanceError as e:
             raise IdentityError(str(e))
+        merr = bp.verify_members(build_prov, digests)
+        if merr:
+            raise IdentityError("; ".join(merr))
 
     # Scope: INCLUDED extension XPIs present at the CANONICAL path + valid;
     # EXCLUDED components absent (T3-08 / OBT4-04).
@@ -625,6 +665,12 @@ def build_manifest(args) -> dict:
         build_prov = bp.load(args.build_provenance)
     elif args.release:
         raise IdentityError("release packaging requires --build-provenance (a signed build-output hash manifest) so the shipped binary is bound to the verified build (OBT4-01); refusing to certify unverified bytes as the browser")
+    # A release manifest may be emitted ONLY for an attestation whose signature was
+    # authenticated against the approved key (package.sh sets --provenance-verified).
+    # Hash-binding alone (matching a possibly-unsigned record) is not origin proof —
+    # that was the tester5 circularity (T5-01).
+    if args.release and not args.provenance_verified:
+        raise IdentityError("release requires an AUTHENTICATED build attestation (--provenance-verified): the attestation's signature must verify against the approved key. An unsigned/self-generated record is developer-only, never a promotable release (T5-01).")
     # 3c. content identity + runtime + hardening + scope, no extraction to disk
     scope_obj = None
     if args.scope_manifest:
@@ -661,7 +707,9 @@ def build_manifest(args) -> dict:
         "entry_count": content["entry_count"],
         "scope_manifest": scope,
         "build_provenance": {
-            "verified": content.get("build_provenance_verified", False),
+            "hash_bound": content.get("build_provenance_verified", False),
+            "authenticated_signature": bool(args.provenance_verified),
+            "verified": bool(args.provenance_verified),
             "source_revision": (build_prov or {}).get("source_revision") if build_prov else None,
         },
         "classification": "release" if args.release else "developer-preview",
@@ -680,7 +728,8 @@ def main(argv=None) -> int:
     p.add_argument("--upstream-version", required=True, help="pinned Firefox version, e.g. 155.0.1")
     p.add_argument("--upstream-digest", default="", help="Firefox source tarball SHA-256 (optional)")
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
-    p.add_argument("--build-provenance", default="", help="path to the build-provenance manifest (build_provenance.py). REQUIRED for --release: binds shipped bytes to the verified build (OBT4-01).")
+    p.add_argument("--build-provenance", default="", help="path to the build-provenance attestation (build_provenance.py). REQUIRED for --release: binds shipped bytes to the build (OBT4-01/T5-01).")
+    p.add_argument("--provenance-verified", action="store_true", help="the attestation's signature was authenticated against the approved key (set by package.sh). Only then is the manifest verified=true.")
     p.add_argument("--scope-manifest", default="", help="path to release/scope-manifest.json (optional)")
     p.add_argument("--out", default="", help="manifest output path (default: <archive>.manifest.json)")
     mode = p.add_mutually_exclusive_group()
