@@ -1,14 +1,14 @@
 {
   "manifest_kind": "openbook-evidence-manifest",
   "schema_version": 1,
-  "generated_for": "R4 + T2 + T3 + tester4 (T4/OBT4-01..20) remediation",
+  "generated_for": "R4 + T2 + T3 + T4 + tester5 (T5-01..18) remediation",
   "production_ready": false,
-  "overall": "NOT-GO for production. The tester4 component/source defects are fixed with regression tests: packaging now binds to a verified build (build-provenance hash match) so a stub or renamed real ELF is rejected; hardening/loader/XPI validation defeats commented-out/manifest-only fixtures; tar and installed-tree share one scope/perms contract incl. ordinary-user executability; the .deb path refuses null provenance; first-run persistence is transactional with a real options page; APT publication is atomic + fail-preserving with bounded freshness; the egress classifier enforces a typed protocol/resolver/trigger policy; the module-closure gate uses a comment-aware scanner and the exact-asset set rejects symlinks; a malformed SBOM scope fails closed. The locked npm/Jest suite that prior rounds could not run now RUNS and PASSES. What remains BLOCKED is everything that needs a build host / VM / signing keys: independent egress packet capture (OBT4-12), installed extension-trust + lifecycle (OBT4-17), and a built/installed/updatable browser candidate (OBT4-18). No candidate hash exists — none was produced here.",
+  "overall": "NOT-GO for production. tester5's central finding — that the tester4 provenance was CIRCULAR (the packager generated the attestation it then trusted) — is fixed: build.sh now emits a signed attestation over the build it produced and package.sh CONSUMES + signature-verifies it against an approved key; a build is 'verified' ONLY with an authenticated signature. Because no approved signing key exists in this environment, a VERIFIED RELEASE IS UNREACHABLE here (BLOCKED) — that is the honest outcome, not a self-generated pass. Also fixed with regression tests: hardening/loader/policy/XPIs bound to the attestation + dead-code (if(false)) and comment-only-background rejection; serialized transactional proxy state (no allow-direct after both writes fail); home page registered as the new-tab surface + conflict-aware shortcut persistence; APT filename indexing, serving-account perms, flock concurrency, and legacy-layout migration; a real es-module-lexer dependency closure; component-scoped draft reconciliation that preserves maintainer-attached browser/signature/evidence assets; a strict egress flow-record schema. BLOCKED (need build host / VM / signing keys): independent egress capture (T5-13), installed extension trust + lifecycle (T5-14), and a built/installed/updatable candidate (T5-15/#1). No candidate hash exists.",
   "notes": [
     "Statuses are per gate. There is NO blanket 'production ready' flag and none is inferred from compilation or offline test success.",
-    "The build-provenance requirement (build_provenance.py) binds shipped bytes to the exact artifacts the build recorded; that manifest MUST be signed on maintainer hardware and signature-verified at the release gate. Signature verification needs the maintainer key and is BLOCKED here — only the hash-binding + structural checks run.",
-    "OBT4-19 scoped assurance: deterministic COMPONENT repacking (XPIs/overlay) is NOT full-browser reproducibility, and the scoped SBOM is a component inventory, NOT a complete shipped-runtime (Gecko) inventory. Both remain narrower claims bound to the component artifacts, not to a browser candidate.",
-    "Dev-transpile node:test suites run the real sources via Node --experimental-transform-types with mocks (tools/tsrun); they corroborate the authoritative locked npm/Jest suite but are not a substitute for real-browser behavior.",
+    "PROVENANCE MODEL (T5-01): build.sh emits the attestation at the trusted-build boundary; sign.sh signs it on maintainer hardware; package.sh consumes it and marks the build verified ONLY when the detached signature verifies against OPENBOOK_PROVENANCE_PUBKEY AND the shipped bytes match the full inventory. The packager never regenerates it. The approved key is absent here, so verified=true / a promotable release is UNREACHABLE — dev-only builds are hash-bound but explicitly unverified.",
+    "T5-17 / OBT4-19 scoped assurance: deterministic COMPONENT repacking is NOT full-browser reproducibility, and the scoped SBOM is a component inventory, NOT a complete shipped-runtime (Gecko) inventory. Both BLOCKED.",
+    "The 40-item release-readiness roadmap (real candidate, built-browser startup/crash/recovery, cert/sandbox/GPU/media, perf/battery/a11y, beta testers, signing-key rotation, emergency-update, advisory blocker, etc.) is future work overwhelmingly gated on a build host / VM / GPU / signing keys / testers; see docs/T5-REMEDIATION.md for the per-item ADVANCED/BLOCKED disposition. None is faked.",
     "A real candidate hash is intentionally ABSENT: no Firefox build was produced here. Component-test PASS is not installed-candidate acceptance."
   ],
   "environment": {
@@ -18,8 +18,8 @@
     "cargo": "not installed",
     "firefox_build_host": "absent",
     "clean_vm": "absent",
-    "signing_keys": "absent",
-    "node_tests": "92 pass",
+    "signing_keys": "absent (verified release UNREACHABLE — T5-01)",
+    "node_tests": "111 pass",
     "python_gates": "23 pass",
     "locked_npm_jest": "PASS (proxy-manager, ai-sidebar, vault-ui)"
   },
@@ -82,19 +82,67 @@
     },
     {
       "id": "build-provenance-binding",
-      "finding": "OBT4-01,OBT4-02",
+      "finding": "OBT4-01,OBT4-02,T5-01,T5-02",
       "status": "PASS",
       "command": "python3 tests/release/test_package_identity.py",
-      "result": "66 checks/51 tests — 64-byte ELF stub, ET_REL, renamed real ELF not matching build-provenance, block-commented cfg, comment-only loader, manifest-only/missing-key XPI all REJECTED; release requires --build-provenance whose hashes match shipped bytes",
-      "kind": "offline-unit+integration(fake-mach,inert)"
+      "result": "69 checks/53 tests — packager no longer emits the attestation (build.sh does); 64-byte stub, ET_REL, renamed real ELF not matching the recorded build, if(false)-dead-code cfg/loader, comment-only background XPI, manifest-only/missing-key XPI all REJECTED; an UNSIGNED attestation (no --provenance-verified) cannot yield a release; e2e signs with a disposable key to reach a verified release and refuses the unsigned path",
+      "kind": "offline-unit+integration(fake-mach+gpg,inert)"
     },
     {
       "id": "release-provenance-signature",
-      "finding": "OBT4-01,OBT4-03",
+      "finding": "OBT4-01,OBT4-03,T5-01",
       "status": "BLOCKED",
-      "command": "build/scripts/sign.sh over the build-provenance manifest; verify at the release gate",
-      "reason": "the build-provenance manifest must be signed on maintainer hardware and signature-verified before promotion; the key is absent here (only hash-binding + structural checks run)",
-      "requires": "maintainer signing hardware"
+      "command": "build/scripts/sign.sh over the build attestation; package.sh verifies it against OPENBOOK_PROVENANCE_PUBKEY",
+      "reason": "a VERIFIED release requires the attestation's detached signature to verify against the approved maintainer key; that key is absent here, so a promotable/verified release is UNREACHABLE (dev-only builds are hash-bound but explicitly unverified). This is the honest T5-01 outcome.",
+      "requires": "maintainer signing hardware / approved key"
+    },
+    {
+      "id": "transactional-proxy-state",
+      "finding": "T5-03",
+      "status": "PASS",
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/txnqueue.nodetest.ts txnreturning.nodetest.ts",
+      "result": "serialized mutation queue + committedState anchor; both-writes-fail (each order) and out-of-order never leave allow-direct; a returning proxy user is not dropped to direct on failure. Installed webRequest decisions BLOCKED.",
+      "kind": "dev-transpile-unit(mocks)"
+    },
+    {
+      "id": "home-newtab-registration-and-persistence",
+      "finding": "T5-04,T5-05",
+      "status": "PARTIAL",
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts",
+      "result": "home page registered as new-tab via chrome_url_overrides + shipped in the XPI; read-error never overwrites, missing-storage-API explicit failure, conflict-aware compare-and-set. Rendering in a built browser + restart/upgrade persistence BLOCKED.",
+      "kind": "dev-transpile-unit(mocks)"
+    },
+    {
+      "id": "apt-delivery-integration",
+      "finding": "T5-06,T5-07,T5-08,T5-09",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_apt_repo.py",
+      "result": "50 checks — control-metadata indexing (real emitted filename), serving-account-readable snapshot, flock concurrency (no dangling current), legacy real-dir migration. Real apt-get N->N+1 upgrade BLOCKED.",
+      "kind": "integration(dpkg-deb,disposable-key)"
+    },
+    {
+      "id": "dependency-closure-parser",
+      "finding": "T5-10",
+      "status": "PASS",
+      "command": "python3 tests/install-upgrade/test_component_assembly.py",
+      "result": "19 checks — real es-module-lexer; regex-literal false-negative and string false-positive fixed; fails closed if no parser.",
+      "kind": "integration"
+    },
+    {
+      "id": "egress-flow-schema",
+      "finding": "T5-12",
+      "status": "PASS",
+      "command": "python3 tests/leak/test_egress_classifier.py",
+      "result": "32 checks — strict schema: real booleans, bounded integer ports, required destination; malformed => deny, never allow/crash. Independent capture (T5-13) BLOCKED.",
+      "kind": "offline-unit"
+    },
+    {
+      "id": "installed-candidate-and-capture",
+      "finding": "T5-13,T5-14,T5-15,OBT4-12,OBT4-17,OBT4-18",
+      "status": "BLOCKED",
+      "command": "full build -> sign -> clean-VM graphical install -> ordinary-user browse -> independent egress capture -> authenticated N->N+1 upgrade, bound to one artifact hash",
+      "reason": "no build host / VM / signing keys. Independent egress capture is unimplemented (exit 77); installed extension trust+lifecycle and an evidence-bearing installed+updatable candidate are not produced. Not faked.",
+      "requires": "build host, clean VM, signing keys, netns/root capture"
     },
     {
       "id": "unified-scope-perms-across-formats",
