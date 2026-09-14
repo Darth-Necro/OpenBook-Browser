@@ -39,18 +39,40 @@ const PROBE_INTERVAL_MS = 15_000;
 /** Probe timeout (ms). */
 const PROBE_TIMEOUT_MS = 5_000;
 
+/**
+ * Live in-memory view the fail-closed gate reads (decideRequest, the proxy
+ * handler, probes). It may briefly hold a PENDING intention while its durable
+ * write is in flight; on failure/supersession it is rolled back to
+ * `committedState` — never to another operation's speculative value (T5-03).
+ */
 let state: ProxyManagerState = { ...DEFAULT_STATE };
+/**
+ * The last state that was DURABLY written to storage AND still current for its
+ * generation when the write was acknowledged (T5-03). This is the ONLY rollback
+ * anchor: a failed or superseded mutation restores exactly this, so a write
+ * failure can never leave routing at an unwritten speculative choice (e.g. a
+ * never-persisted "normal" that would allow-direct). Starts fail-closed.
+ */
+let committedState: ProxyManagerState = { ...DEFAULT_STATE };
 /** True when the persisted state existed but was corrupt (surface as error). */
 let stateCorrupt = false;
 /**
- * Monotonic state generation (OBT4-06B). Bumped on EVERY committed mutation of
- * `state`. The one-shot initial load captures the generation before it starts;
- * if any mutation commits while the (async) initial read is in flight, the load
- * is DISCARDED rather than allowed to clobber a newer user choice back to
- * unset/blocked. A late-resolving initial read can never overwrite a newer
- * committed decision.
+ * Monotonic state generation (OBT4-06B / T5-03). Bumped on EVERY mutation of
+ * `state` (pending or committed). The one-shot initial load captures the
+ * generation before it starts; if any mutation commits while the (async) initial
+ * read is in flight, the load is DISCARDED rather than allowed to clobber a newer
+ * user choice back to unset/blocked. A commit is acknowledged only when its
+ * generation is still the newest AND its write was durable.
  */
 let stateGeneration = 0;
+/**
+ * Serialized durable-mutation owner (T5-03). ALL persistence — user choices,
+ * the internal enforcement flag, and probe-health — is chained here so writes
+ * never interleave: no two set() calls race, and each mutation composes on the
+ * result of the previous one instead of a stale snapshot. Rejections are caught
+ * so the chain never dies; the per-mutation promise still surfaces the error.
+ */
+let mutationChain: Promise<void> = Promise.resolve();
 /** True once the initial load has run (or been intentionally superseded). */
 let initialized = false;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
@@ -75,46 +97,91 @@ function getState(): ProxyManagerState {
 }
 
 /**
- * Persist the current in-memory state. Throws on storage failure (OBT4-06A):
- * callers that report success to the user MUST NOT swallow a write error — an
- * unpersisted "normal"/"proxy" choice that a restart would forget must surface
- * as ok:false so onboarding stays visible with a retry. In-memory state keeps
- * applying regardless (the fail-closed gate is never opened by a write error);
- * we only refuse to *claim* the choice was saved when it was not.
+ * Enqueue a durable mutation onto the single serialized owner (T5-03) and return
+ * the promise for THIS mutation's turn. Every persistence path — user choices,
+ * the internal enforcement flag, probe-health — routes through here so no two
+ * storage writes ever interleave. The chain is kept alive across failures; the
+ * returned promise still rejects so the caller can react.
  */
-async function persist(): Promise<void> {
-  await browser.storage.local.set({ [STORAGE_KEY]: state });
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const turn = mutationChain.then(job);
+  mutationChain = turn.then(
+    () => undefined,
+    () => undefined
+  );
+  return turn;
 }
 
 /**
- * Commit a privacy-setting mutation transactionally (OBT4-06). The intended
- * next state is written to storage and read BACK; success is acknowledged only
- * when (a) the write did not throw, and (b) the mutation's generation is still
- * the newest committed one (a concurrent mutation did not supersede it). Any
- * write failure or lost race throws so the caller returns a typed failure and
- * the runtime `state` is rolled back to what it was before this attempt — we
- * never report a durable choice that was not durably written.
+ * Durably commit a privacy-setting mutation (T5-03). SERIALIZED via enqueue():
+ *
+ *   1. `reduce(committedState)` computes the intended next state from the LAST
+ *      ACKNOWLEDGED durable state — not from a live `state` that may hold
+ *      another op's pending intention — so serialized mutations compose cleanly.
+ *   2. `state` is set to that intention (routing may read it) and the write is
+ *      issued. Because we are serialized, only one write is ever in flight.
+ *   3. Success is acknowledged ONLY when the write did not throw AND this
+ *      mutation's generation is still the newest (not superseded). On ack we
+ *      promote `committedState = next`: it is now durable AND current.
+ *   4. On write failure OR supersession we roll `state` back to `committedState`
+ *      (the last acknowledged durable value) — NEVER to a speculative value of
+ *      another operation — and reject. We never persist stale bytes and never
+ *      claim a choice that was not durably written-and-current.
+ *
+ * Rolling back to `committedState` keeps routing conservative: a fresh profile's
+ * committed state is fail-closed, and a returning proxy user's committed state
+ * is their (health-unknown, blocking) proxy config — a failed write can never
+ * drop either to allow-direct.
  */
-async function commit(next: ProxyManagerState): Promise<void> {
-  const prev = state;
-  const gen = ++stateGeneration;
-  state = next;
-  try {
-    await browser.storage.local.set({ [STORAGE_KEY]: state });
-  } catch (e) {
-    // Write failed: roll the runtime back so we never diverge from what is (or
-    // rather is not) on disk, then surface the failure.
-    if (stateGeneration === gen) {
-      state = prev;
-      stateGeneration++;
+function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
+  return enqueue(async () => {
+    const next = reduce(committedState);
+    const gen = ++stateGeneration;
+    state = next;
+    try {
+      await browser.storage.local.set({ [STORAGE_KEY]: next });
+    } catch (e) {
+      // Write failed: roll the runtime back to the last ACKNOWLEDGED durable
+      // state (never to another op's speculative value), then surface it.
+      if (stateGeneration === gen) {
+        state = committedState;
+        stateGeneration++;
+      }
+      throw e instanceof Error ? e : new Error(String(e));
     }
-    throw e instanceof Error ? e : new Error(String(e));
-  }
-  // A newer mutation committed while we were writing: our success is stale.
-  // Do NOT touch `state` (the newer value owns it); just refuse to claim ours.
-  if (stateGeneration !== gen) {
-    throw new Error("superseded");
-  }
+    // A newer mutation superseded us while the write ran (should not happen
+    // under serialization, but the generation check is the durable invariant):
+    // our success is stale. Roll back to the acknowledged state and refuse to
+    // claim ours — do NOT promote committedState to a superseded value.
+    if (stateGeneration !== gen) {
+      state = committedState;
+      stateGeneration++;
+      throw new Error("superseded");
+    }
+    // Durably written AND still current: this is now the acknowledged state.
+    committedState = next;
+  });
+}
+
+/**
+ * Best-effort durable write of a derived/internal field (probe health, the
+ * enforcement flag) — T5-03. SERIALIZED through the same owner as user choices
+ * so an internal write can never interleave with (and clobber) a user mutation.
+ * `reduce` runs against the freshest live `state` because these fields track
+ * runtime signals, not a user intention; on success we advance `committedState`
+ * so the persisted record stays consistent with what a restart would load. A
+ * write failure is surfaced (not swallowed) but never thrown into a timer.
+ */
+function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
+  return enqueue(async () => {
+    const next = reduce(state);
+    state = next;
+    stateGeneration++;
+    await browser.storage.local.set({ [STORAGE_KEY]: next });
+    // Do not regress committedState if a later user commit already superseded
+    // this derived write's generation; only advance it to keep disk == memory.
+    committedState = next;
+  });
 }
 
 // --- WebRTC enforcement controller (leak control 1) -------------------------
@@ -126,13 +193,12 @@ const enforcement = new WebRtcEnforcement({
   applyPolicy: (policy) => applyWebRtcPolicy(policy),
   setControlFailed: async (failed: boolean) => {
     if (state.webRtcControlFailed !== failed) {
-      state = { ...state, webRtcControlFailed: failed };
-      stateGeneration++;
-      // Best-effort persistence of an internal enforcement flag: in-memory
-      // state already governs the gate, so a write failure here must not throw
-      // (no user is awaiting this) — but it must not be silent either.
+      // Serialized through the durable-mutation owner (T5-03) so this internal
+      // enforcement flag never interleaves with a user choice. In-memory state
+      // already governs the gate, so a write failure here must not throw (no
+      // user is awaiting this) — but it must not be silent either.
       try {
-        await persist();
+        await persistDerived((base) => ({ ...base, webRtcControlFailed: failed }));
       } catch (e) {
         console.warn("[openbook-proxy] could not persist webRtcControlFailed:", e);
       }
@@ -166,6 +232,11 @@ async function loadState(): Promise<void> {
       return;
     }
     state = parsed.state;
+    // The loaded state IS a durably-persisted record: it becomes the acknowledged
+    // rollback anchor (T5-03). A returning proxy user's committed state is thus
+    // their (health-unknown, blocking) proxy config — a later failed mutation
+    // rolls back to it, never to allow-direct.
+    committedState = parsed.state;
     stateCorrupt = parsed.corrupt;
     // The load itself is a generation transition (it establishes the baseline);
     // bump so any read that raced it and captured the SAME gen is not treated
@@ -184,7 +255,9 @@ async function loadState(): Promise<void> {
     // Storage read failed entirely: treat like a corrupt EXISTING profile —
     // fail closed, do not assume a fresh direct-browsing profile.
     console.warn("[openbook-proxy] state load failed; failing closed:", e);
-    state = { ...DEFAULT_STATE, connectionChoice: "unset" };
+    const failed = { ...DEFAULT_STATE, connectionChoice: "unset" as const };
+    state = failed;
+    committedState = failed;
     stateCorrupt = true;
     stateGeneration++;
   }
@@ -264,14 +337,15 @@ async function runProbe(): Promise<void> {
     void runProbe();
     return;
   }
-  const next = nextHealthState(state, probe);
-  state = { ...state, health: next.health, consecutiveFailures: next.consecutiveFailures };
-  stateGeneration++;
-  // Health is a derived, self-healing value (re-probed every interval): a write
-  // failure here must not throw into the timer (unhandled rejection) — the gate
-  // is governed by in-memory state regardless. Surface it, don't swallow it.
+  // Health is a derived, self-healing value (re-probed every interval): persist
+  // it through the SERIALIZED durable owner (T5-03) so it never interleaves with
+  // a user choice, and never throw into the timer (unhandled rejection) — the
+  // gate is governed by in-memory state regardless. Surface it, don't swallow it.
   try {
-    await persist();
+    await persistDerived((base) => {
+      const next = nextHealthState(base, probe);
+      return { ...base, health: next.health, consecutiveFailures: next.consecutiveFailures };
+    });
   } catch (e) {
     console.warn("[openbook-proxy] could not persist probe health:", e);
   }
@@ -310,6 +384,24 @@ function installDriftListener(): void {
   }
 }
 
+/**
+ * Conservative fail-closed gate (T5-03). A request is ALLOWED only when BOTH the
+ * live intention (`state`) AND the last ACKNOWLEDGED durable state
+ * (`committedState`) agree it is allowed; if either would block, we block.
+ * Consequences:
+ *   - While a gate-OPENING choice (e.g. an explicit "normal") is PENDING or has
+ *     FAILED, committedState is still fail-closed, so routing stays fail-closed —
+ *     it never allow-directs on an unwritten intention.
+ *   - A gate-opening choice takes effect only once it is durably committed (then
+ *     both agree). This is the ONLY path a fresh user reaches direct.
+ *   - A returning proxy user reconfiguring stays blocked (both proxy configs are
+ *     health-unknown) until re-proven — never dropped to direct by a pending or
+ *     failed write.
+ */
+function shouldCancel(): boolean {
+  return decideRequest(state).cancel || decideRequest(committedState).cancel;
+}
+
 // --- Fail-closed blocking listener (leak control 4) -------------------------
 function onBeforeRequest(
   details: browser.webRequest._OnBeforeRequestDetails
@@ -317,8 +409,7 @@ function onBeforeRequest(
   if (isProbeRequest({ url: details.url, tabId: details.tabId }, activeProbeUrl)) {
     return { cancel: false };
   }
-  const decision = decideRequest(state);
-  return { cancel: decision.cancel };
+  return { cancel: shouldCancel() };
 }
 
 function installFailClosed(): void {
@@ -368,22 +459,26 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       }
       configEpoch++;
       if (activeProbeController) activeProbeController.abort();
-      const nextProxyState: ProxyManagerState = {
-        ...state,
-        proxy: msg.proxy,
-        proxyEnabled: msg.proxyEnabled,
-        // Configuring a proxy is the explicit "proxy" connection choice.
-        connectionChoice: msg.proxy !== null && msg.proxyEnabled ? "proxy" : state.connectionChoice,
-        // Reset health on reconfiguration: must re-prove the path. Until the
-        // next successful probe, fail-closed treats it as not-yet-safe.
-        health: "unknown",
-        consecutiveFailures: 0,
-        // Entering/altering a protected config: enforcement is unverified until
-        // a fresh apply confirms it (pending transitions block in protected mode).
-        webRtcControlFailed: true
-      };
+      const proxy = msg.proxy;
+      const proxyEnabled = msg.proxyEnabled;
       try {
-        await commit(nextProxyState);
+        // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
+        // proxy write started while another mutation is pending composes on the
+        // committed baseline, not on a speculative value.
+        await commit((base) => ({
+          ...base,
+          proxy,
+          proxyEnabled,
+          // Configuring a proxy is the explicit "proxy" connection choice.
+          connectionChoice: proxy !== null && proxyEnabled ? "proxy" : base.connectionChoice,
+          // Reset health on reconfiguration: must re-prove the path. Until the
+          // next successful probe, fail-closed treats it as not-yet-safe.
+          health: "unknown",
+          consecutiveFailures: 0,
+          // Entering/altering a protected config: enforcement is unverified until
+          // a fresh apply confirms it (pending transitions block in protected mode).
+          webRtcControlFailed: true
+        }));
       } catch (e) {
         // Not durably saved: report failure so the caller does not believe the
         // proxy is configured. In-memory state was rolled back by commit().
@@ -395,8 +490,9 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       return okResponse();
     }
     case "setKillSwitch": {
+      const killSwitch = msg.killSwitch;
       try {
-        await commit({ ...state, killSwitch: msg.killSwitch });
+        await commit((base) => ({ ...base, killSwitch }));
       } catch (e) {
         return errResponse(persistError(e));
       }
@@ -412,17 +508,21 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       // ok:false so the welcome page stays visible with a retry — a fresh user
       // who "chose normal" but whose choice was NOT saved must not be told it
       // succeeded (a restart would forget it and fail closed).
-      const nextNormalState: ProxyManagerState = {
-        ...state,
-        connectionChoice: "normal",
-        proxyEnabled: false,
-        proxy: null,
-        killSwitch: false,
-        health: "unknown",
-        consecutiveFailures: 0
-      };
       try {
-        await commit(nextNormalState);
+        // Reducer against the acknowledged durable baseline (T5-03): if a proxy
+        // write is pending/failed concurrently, the normal choice is only
+        // acknowledged after ITS OWN durable write, and a failure rolls back to
+        // committedState (fail-closed for a fresh user) — never to the other
+        // op's speculative value.
+        await commit((base) => ({
+          ...base,
+          connectionChoice: "normal",
+          proxyEnabled: false,
+          proxy: null,
+          killSwitch: false,
+          health: "unknown",
+          consecutiveFailures: 0
+        }));
       } catch (e) {
         return errResponse(persistError(e));
       }
@@ -503,7 +603,12 @@ void init();
 
 // Test-only accessors (never imported by the extension runtime). `getGeneration`
 // and `isInitialized` let the race tests observe the OBT4-06B ordering; loadState
-// is exported so a test can drive the stale-read-vs-committed-choice scenario.
+// is exported so a test can drive the stale-read-vs-committed-choice scenario;
+// `getCommittedState` and `wouldCancel` let the T5-03 tests observe the
+// acknowledged rollback anchor and the ACTUAL conservative routing decision (the
+// same one onBeforeRequest applies) rather than only the live intention.
 export { handleMessage, getState, enforcement, loadState };
 export function getGeneration(): number { return stateGeneration; }
 export function isInitialized(): boolean { return initialized; }
+export function getCommittedState(): ProxyManagerState { return committedState; }
+export function wouldCancel(): boolean { return shouldCancel(); }

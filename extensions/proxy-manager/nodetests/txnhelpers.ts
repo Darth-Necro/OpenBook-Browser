@@ -8,6 +8,16 @@ import type { WelcomeRoot } from "../src/welcome.js";
 
 export const tick = (): Promise<void> => new Promise((r) => setTimeout(() => r(), 0));
 
+/** A single storage.local.set held open by gateSets, awaiting a verdict. */
+export interface GatedSet {
+  /** The value the set() was asked to persist. */
+  obj: Record<string, unknown>;
+  /** Resolve the set() successfully (commits obj into the store). */
+  resolve: () => void;
+  /** Reject the set() with err (leaves the store untouched). */
+  reject: (err: Error) => void;
+}
+
 export interface MockCtl {
   store: Record<string, unknown>;
   /** When set, the NEXT storage.local.set rejects with this error (then clears). */
@@ -16,6 +26,14 @@ export interface MockCtl {
   gateInitialGet: boolean;
   releaseInitialGet: (() => void) | null;
   setCount: number;
+  /**
+   * When true, EVERY storage.local.set is held pending and pushed onto
+   * `gatedSets` instead of resolving. The test then resolves/rejects each in a
+   * chosen order to model both-writes-fail-in-each-order + obsolete-write races
+   * (T5-03). failNextSet still short-circuits (rejects immediately) if set.
+   */
+  gateSets: boolean;
+  gatedSets: GatedSet[];
 }
 
 export function installMock(): MockCtl {
@@ -24,7 +42,9 @@ export function installMock(): MockCtl {
     failNextSet: null,
     gateInitialGet: false,
     releaseInitialGet: null,
-    setCount: 0
+    setCount: 0,
+    gateSets: false,
+    gatedSets: []
   };
   const noop = (): undefined => undefined;
   let firstGet = true;
@@ -51,6 +71,21 @@ export function installMock(): MockCtl {
             const e = ctl.failNextSet;
             ctl.failNextSet = null;
             throw e;
+          }
+          if (ctl.gateSets) {
+            // Deep-copy the write so a later resolve commits a SNAPSHOT of what
+            // this set() was asked to persist — modeling a disk write that
+            // lands with the bytes it carried, regardless of later in-memory
+            // mutations (obsolete-write-overwrite ordering, T5-03).
+            const snapshot = JSON.parse(JSON.stringify(obj)) as Record<string, unknown>;
+            await new Promise<void>((res, rej) => {
+              ctl.gatedSets.push({
+                obj: snapshot,
+                resolve: () => { Object.assign(ctl.store, snapshot); res(); },
+                reject: (err: Error) => rej(err)
+              });
+            });
+            return;
           }
           Object.assign(ctl.store, obj);
         }
