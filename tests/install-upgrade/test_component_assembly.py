@@ -90,9 +90,32 @@ def _seed_dist(repo: str, sentinel: bytes) -> None:
             p.write_bytes(sentinel)
 
 
+def _resolve_real_lexer() -> str:
+    """Locate the REAL repo's installed es-module-lexer CJS entry. The copied
+    worktree prunes node_modules (a released source tarball ships without it),
+    so the build script cannot auto-resolve the parser inside the copy — we pin
+    it explicitly via OPENBOOK_JS_LEXER, mirroring how a release build resolves
+    the parser from an installed extension. FAIL the test (not the script) if no
+    parser is installed, since these controls cannot run without one."""
+    for e in EXTS + ["vault-ui"]:
+        cand = ROOT / "extensions" / e / "node_modules" / "es-module-lexer" / "dist" / "lexer.cjs"
+        if cand.is_file():
+            return str(cand)
+    print("SKIP-CONFIG: es-module-lexer not installed under any extension's "
+          "node_modules; run 'npm ci' in extensions/proxy-manager first.",
+          file=sys.stderr)
+    sys.exit(2)
+
+
+_REAL_LEXER = _resolve_real_lexer()
+
+
 def _run(repo: str, out: str) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["SOURCE_DATE_EPOCH"] = "1600000000"
+    # The copied worktree has no node_modules; pin the real installed parser so
+    # the script's fail-closed resolver finds a real JS lexer (T5-10).
+    env["OPENBOOK_JS_LEXER"] = _REAL_LEXER
     return subprocess.run(
         ["bash", str(Path(repo, "build", "scripts", "package-components.sh")), "--out", out],
         cwd=repo, env=env, capture_output=True, text=True,
@@ -155,6 +178,10 @@ def main() -> int:
         "multiline-missing-import": 'import {\n  thing,\n  other\n} from "./missing-multi.js";\n',
         "backtick-dynamic-missing": 'async function f(){ await import(`./missing-dyn.js`); }\n',
         "bare-unresolved-import": 'import "totally-unmapped-package";\n',
+        # T5-10 false-NEGATIVE control: a regex literal /[/*]/ fools a comment
+        # stripper into treating the following real import as commented-out and
+        # HIDING it. A real JS parser must still see the missing import.
+        "regex-literal-hides-import": 'const token = /[/*]/;\nimport "./missing.js";\n',
     }
     for scenario, payload in scenarios.items():
         with tempfile.TemporaryDirectory() as tmp2:
@@ -168,6 +195,23 @@ def main() -> int:
                 (pm / "dist" / "background.js").write_text(payload)
             cp = _run(repo, os.path.join(tmp2, "out"))
             check(cp.returncode != 0, f"assembly must fail: {scenario} (T3-10/OBT4-13)")
+
+    # T5-10 false-POSITIVE control: an ordinary STRING that merely contains
+    # import-like text is NOT a real import. A hand-rolled scanner rejects it as
+    # an unresolved dependency; a real JS parser correctly ignores it, so the
+    # extension MUST assemble successfully (no real import → nothing to resolve).
+    with tempfile.TemporaryDirectory() as tmp3:
+        repo = os.path.join(tmp3, "repo"); os.makedirs(repo)
+        _copy_worktree(repo)
+        _seed_dist(repo, b"// ok\n")
+        pm = Path(repo, "extensions", "proxy-manager")
+        (pm / "dist" / "background.js").write_text(
+            'const s = "import \'./missing.js\'";\nexport const label = s;\n'
+        )
+        cp = _run(repo, os.path.join(tmp3, "out"))
+        check(cp.returncode == 0,
+              "an import-like STRING must NOT be treated as a real import — "
+              f"assembly must succeed (T5-10 false-positive); rc={cp.returncode}\n{cp.stderr[-500:]}")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
