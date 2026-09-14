@@ -23,6 +23,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "build" / "scripts"))
+import build_provenance as bp  # noqa: E402
+HAVE_GPG = shutil.which("gpg") is not None
 FAILURES: list[str] = []
 CHECKS = 0
 
@@ -65,7 +68,7 @@ def _make_xpi(addon_id: str) -> bytes:
             "manifest_version": 2, "name": "OpenBook " + addon_id, "version": "0.1.0",
             "browser_specific_settings": {"gecko": {"id": addon_id}},
             "background": {"scripts": ["bg.js"]}}))
-        zf.writestr("bg.js", "// background\n")
+        zf.writestr("bg.js", "globalThis.__openbook_ready = true;\n")  # real (non-comment) code
     return buf.getvalue()
 
 
@@ -101,16 +104,45 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
     return src
 
 
+def _emit_and_sign(src: str, env: dict) -> None:
+    """Model build.sh + sign.sh: emit the build attestation over dist/bin and
+    detach-sign it with a disposable gpg key, so the release .deb path can reach
+    a VERIFIED release (T5-01). Sets OPENBOOK_PROVENANCE_PUBKEY + GNUPGHOME in env."""
+    distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
+    prov = os.path.join(distbin, "openbook-build-provenance.json")
+    try:
+        p = bp.generate(distbin, ob_version="155.0.1-1", upstream_version="155.0.1",
+                        source_revision="testrev0000", repo_root=str(ROOT))
+    except bp.ProvenanceError:
+        # An intentionally-incomplete negative dist cannot produce an attestation;
+        # leave it unsigned so package.sh correctly refuses the release.
+        return
+    Path(prov).write_text(json.dumps(p))
+    gnupghome = os.path.join(src, ".gnupg")
+    os.makedirs(gnupghome, mode=0o700, exist_ok=True)
+    genv = {**os.environ, "GNUPGHOME": gnupghome}
+    subprocess.run(["gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+                    "--quick-generate-key", "OpenBook Test Key", "default", "default", "0"],
+                   env=genv, capture_output=True)
+    r = subprocess.run(["gpg", "--list-keys", "--with-colons"], env=genv, capture_output=True, text=True)
+    fpr = next((ln.split(":")[9] for ln in r.stdout.splitlines() if ln.startswith("fpr:")), "")
+    subprocess.run(["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-o", prov + ".asc", prov],
+                   env=genv, capture_output=True)
+    env["OPENBOOK_PROVENANCE_PUBKEY"] = fpr
+    env["GNUPGHOME"] = gnupghome
+
+
 def run_pkg(src: str, use_fakeroot: bool) -> subprocess.CompletedProcess:
     cmd = ["build/scripts/package.sh", "--source", src, "--target", "linux-x64", "--format", "deb"]
     if use_fakeroot:
         cmd = ["fakeroot"] + cmd
     env = os.environ.copy()
     # Provide the source revision explicitly so the release .deb path works from a
-    # git-less source tarball (a released/tester .zip has no .git) — a real build
-    # host sets this or has git. Without it a release build is correctly refused
-    # (OBT4-03), which is not what these payload/scope tests are exercising.
+    # git-less source tarball (a released/tester .zip has no .git).
     env["OPENBOOK_SOURCE_REVISION"] = "testrev0000"
+    # Emit + sign the build attestation (build.sh + sign.sh) so the release path
+    # reaches its intended payload/scope checks (T5-01). gpg-gated by callers.
+    _emit_and_sign(src, env)
     return subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, env=env)
 
 
