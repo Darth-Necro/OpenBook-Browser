@@ -101,10 +101,13 @@ def _resolve_real_lexer() -> str:
         cand = ROOT / "extensions" / e / "node_modules" / "es-module-lexer" / "dist" / "lexer.cjs"
         if cand.is_file():
             return str(cand)
-    print("SKIP-CONFIG: es-module-lexer not installed under any extension's "
-          "node_modules; run 'npm ci' in extensions/proxy-manager first.",
+    # Use the project SKIP convention (77) so a git-less tester copy without deps
+    # installed is treated as SKIPPED, not FAILED — run 'npm ci' first to exercise
+    # the real-parser closure.
+    print("SKIP: es-module-lexer not installed under any extension's node_modules; "
+          "run 'npm ci' in extensions/proxy-manager first to exercise the closure gate.",
           file=sys.stderr)
-    sys.exit(2)
+    sys.exit(77)
 
 
 _REAL_LEXER = _resolve_real_lexer()
