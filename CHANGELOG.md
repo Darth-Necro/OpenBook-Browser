@@ -43,6 +43,26 @@ Still NO-GO: independent egress capture (OBT4-12), installed extension trust
 (OBT4-17), and a built/installed/updatable candidate (OBT4-18) remain BLOCKED for
 lack of a build host / VM / signing keys — no candidate hash exists.
 
+Tester5 (T5-01..18) remediation (`docs/T5-REMEDIATION.md`): the provenance chain
+was **circular** — the packager generated the attestation it then trusted. Fixed:
+`build.sh` now emits a signed attestation over the build it produced (git commit,
+upstream + patch-set SHAs, toolchain, flags, and the SHA-256 of every
+security-relevant file), and `package.sh` **consumes + signature-verifies** it
+against an approved key — a build is `verified` only with an authenticated
+signature, so a **verified release is unreachable without the signing key**
+(BLOCKED, not faked). Also: hardening/loader/policy/XPIs bound to the attestation
+with dead-code (`if(false)`) + comment-only-background rejection; serialized
+transactional proxy state (no direct-fallback after both writes fail); the home
+page registered as the new-tab surface + conflict-aware shortcut persistence; APT
+filename indexing, serving-account permissions, `flock` publication concurrency,
+and legacy-layout migration; a real `es-module-lexer` dependency closure;
+component-scoped draft reconciliation preserving maintainer-attached
+browser/signature/evidence assets; and a strict egress flow-record schema. The
+40-item release-readiness roadmap is dispositioned in `docs/T5-REMEDIATION.md`
+(mostly BLOCKED on a build host / VM / GPU / keys / testers). Independent capture
+(T5-13), installed extension trust (T5-14), and an installed/updatable candidate
+(T5-15) remain BLOCKED.
+
 ## 145.0.2-1 (superseded)
 
 First OpenBook release line, over pinned and verified Firefox 145.0.2
