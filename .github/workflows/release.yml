@@ -258,16 +258,33 @@ jobs:
               echo "::error::release $tag is already PUBLISHED — refusing to overwrite its artifacts. Cut a new -<n+1> release instead."
               exit 1
             fi
-            echo "release $tag exists as a draft — reconciling artifacts to the explicit asset manifest (OBT4-14)"
-            # Delete any draft asset NOT in the intended set before re-uploading,
-            # so an asset removed from this release does not linger from a prior
-            # run. Only touches this DRAFT (published releases are refused above).
-            comm -23 \
-              <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort) \
-              <(LC_ALL=C sort "$ASSET_LIST") \
-            | while IFS= read -r stale; do
-                [[ -n "$stale" ]] && gh release delete-asset "$tag" "$stale" --repo "$GITHUB_REPOSITORY" --yes || true
-              done
+            echo "release $tag exists as a draft — reconciling ONLY component-owned assets (T5-11)"
+            # This component job owns ONLY the artifacts package-components.sh
+            # produces: extension XPIs, the settings overlay, native-host binaries
+            # + manifests, and CycloneDX SBOMs. It MUST NOT delete the full browser
+            # packages (.deb/.rpm/.dmg/.pkg/.exe/.msi/.AppImage/.flatpak), their
+            # detached signatures (.asc/.sig), or installed-candidate acceptance
+            # evidence that the release procedure has a maintainer/other job attach
+            # separately (T5-11). So we delete a stale draft asset ONLY when its
+            # name matches a component-owned artifact pattern AND it is not in the
+            # current intended set. Errors are fatal (no `|| true`).
+            _is_component_owned() {
+              case "$1" in
+                openbook-*.xpi|openbook-settings-*.tar.xz|org.openbook.*.json|*.cdx.json|openbook-*-linux-x64) return 0 ;;
+                *) return 1 ;;
+              esac
+            }
+            while IFS= read -r stale; do
+              [[ -z "$stale" ]] && continue
+              if _is_component_owned "$stale"; then
+                echo "  reconcile: removing stale component asset $stale"
+                gh release delete-asset "$tag" "$stale" --repo "$GITHUB_REPOSITORY" --yes
+              else
+                echo "  reconcile: PRESERVING non-component asset $stale (browser package / signature / evidence)"
+              fi
+            done < <(comm -23 \
+                       <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort) \
+                       <(LC_ALL=C sort "$ASSET_LIST"))
             gh release upload "$tag" $UPLOAD_FILES --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$tag" $UPLOAD_FILES \
