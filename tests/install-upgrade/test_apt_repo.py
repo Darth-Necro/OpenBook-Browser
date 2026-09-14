@@ -35,6 +35,24 @@ verification. Signature-failure is exercised with an EMPTY keyring (gpg fails
 "No secret key"), which needs no real key. If gpg is unavailable, the
 signing-dependent controls SKIP but the structural controls still run.
 
+OBT5 (tester5) regression controls added here, each FAILs on the pre-fix
+script and PASSes after:
+  T5-06 (index by control metadata, not filename): a pool .deb named EXACTLY
+    as the packager emits it (`openbook-155.0.1-1-linux-x64.deb`, a
+    non-Debian-standard name that `dpkg-scanpackages --arch amd64` silently
+    dropped -> "Wrote 0 entries" -> incomplete candidate exit 5) is indexed
+    into a NON-EMPTY Packages with a Release SHA256 that matches it.
+  T5-07 (serving-account traversal): the PUBLISHED snapshot directory is
+    o+rx/g+rx (a distinct web-server account can traverse to read InRelease),
+    not the 0700 that `mktemp -d` leaves.
+  T5-08 (concurrent publishers): a second invocation while the publish lock is
+    held either serializes or fails safely (exit 7) — it never prunes the
+    lock-holder's snapshot; final `current` never dangles.
+  T5-09 (legacy real-dir migration): publishing over a tree whose dists/ and
+    pool/ are REAL directories with STALE metadata replaces them with the
+    intended symlinks and the client path resolves to the FRESH signed
+    InRelease, not the stale bytes.
+
 Full `apt-get update` acceptance against a signed repo and real N->N+1
 browser upgrades remain BLOCKED (need apt/root and two signed builds + a VM) --
 see docs/UPDATE-CHANNEL.md.
@@ -85,6 +103,28 @@ def make_deb(pool: str, name: str = "openbook", ver: str = "155.0.1-1",
         (pkg / "usr" / "lib" / "openbook" / "x").write_text(payload + "\n")
         subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(pkg),
                         os.path.join(pool, f"{name}_{ver}_amd64.deb")], check=True,
+                       capture_output=True)
+
+
+def make_deb_named(pool: str, filename: str, name: str = "openbook",
+                   ver: str = "155.0.1-1", arch: str = "amd64",
+                   payload: str = "x") -> None:
+    """Build a .deb at an EXACT filename (control still says the real arch).
+
+    Used for T5-06: the packager emits `openbook-155.0.1-1-linux-x64.deb`, a
+    name `dpkg-scanpackages --arch amd64` will not match; the fixed generator
+    must select by control metadata and index it anyway.
+    """
+    with tempfile.TemporaryDirectory() as d:
+        pkg = Path(d, "pkg")
+        (pkg / "DEBIAN").mkdir(parents=True)
+        (pkg / "DEBIAN" / "control").write_text(
+            f"Package: {name}\nVersion: {ver}\nArchitecture: {arch}\n"
+            "Maintainer: OpenBook <security@openbook.browser>\nDescription: test\n")
+        (pkg / "usr" / "lib" / "openbook").mkdir(parents=True)
+        (pkg / "usr" / "lib" / "openbook" / "x").write_text(payload + "\n")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(pkg),
+                        os.path.join(pool, filename)], check=True,
                        capture_output=True)
 
 
@@ -285,6 +325,205 @@ def _run_signed_controls(tmp: str, pool: str, gnupghome: str, keyid: str) -> Non
             if vu is not None:
                 check(vu < int(FRESH_PUBLISH_EPOCH),
                       "N3 (OBT4-10): a 10-year-old publish yields Valid-Until in the past (apt would REJECT as stale)")
+
+    # ---- T5 regression controls ------------------------------------------
+    _t5_06_index_by_metadata(tmp, gnupghome, signenv)
+    _t5_07_serving_traversal(tmp, gnupghome, signenv)
+    _t5_08_concurrent_publishers(tmp, gnupghome, signenv)
+    _t5_09_legacy_layout_migration(tmp, gnupghome, signenv)
+
+
+REAL_DEB_NAME = "openbook-155.0.1-1-linux-x64.deb"  # exactly what package.sh emits
+
+
+def _t5_06_index_by_metadata(tmp: str, gnupghome: str, signenv: dict) -> None:
+    """T5-06: a pool .deb with the REAL non-standard emitted filename must be
+    indexed (non-empty Packages + matching Release hash). Pre-fix, the script
+    used `dpkg-scanpackages --arch amd64`, whose filename filter dropped it
+    (Wrote 0 entries -> candidate incomplete -> exit 5)."""
+    pool = os.path.join(tmp, "t506_pool"); os.makedirs(pool, exist_ok=True)
+    make_deb_named(pool, REAL_DEB_NAME)   # NOT `*_amd64.deb`
+    repo = os.path.join(tmp, "t506_repo")
+    cp = run(pool, repo, cwd=tmp,
+             env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH})
+    check(cp.returncode == 0,
+          f"T5-06: real emitted filename {REAL_DEB_NAME!r} must publish "
+          f"(select by control metadata, not --arch filename); got {cp.returncode}\n{cp.stderr}")
+    pkgs = Path(repo, "dists", "stable", "main", "binary-amd64", "Packages")
+    check(pkgs.is_file() and "Package: openbook" in pkgs.read_text(),
+          "T5-06: Packages index must be NON-EMPTY for the real emitted filename")
+    if pkgs.is_file():
+        text = pkgs.read_text()
+        check(REAL_DEB_NAME in text,
+              "T5-06: the exact emitted .deb must appear as a Filename in Packages")
+        rel = Path(repo, "dists", "stable", "Release")
+        if rel.is_file():
+            want = hashlib.sha256(pkgs.read_bytes()).hexdigest()
+            m = re.search(r"(?m)^\s*([0-9a-f]{64})\s+\d+\s+main/binary-amd64/Packages\s*$",
+                          rel.read_text())
+            check(m is not None and m.group(1) == want,
+                  "T5-06: Release SHA256 must match the (non-empty) Packages for the real filename")
+
+
+def _t5_07_serving_traversal(tmp: str, gnupghome: str, signenv: dict) -> None:
+    """T5-07: the PUBLISHED snapshot dir must be traversable/readable by a
+    DISTINCT serving account. `mktemp -d` yields 0700; the fix normalizes the
+    tree to o+rx/g+rx before promotion. We assert the mode invariant (o+rx on
+    dirs, o+r on the signed InRelease) and, where possible, actually traverse as
+    a non-owner. Pre-fix the published snapshot stayed 0700."""
+    pool = os.path.join(tmp, "t507_pool"); os.makedirs(pool, exist_ok=True)
+    make_deb_named(pool, REAL_DEB_NAME)
+    repo = os.path.join(tmp, "t507_repo")
+    cp = run(pool, repo, cwd=tmp,
+             env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH})
+    check(cp.returncode == 0, f"T5-07: publish must succeed; got {cp.returncode}\n{cp.stderr}")
+    cur = Path(repo, "current")
+    if cur.is_symlink() or cur.exists():
+        snap = os.path.realpath(cur)
+        mode = os.stat(snap).st_mode & 0o777
+        check(mode & 0o005 == 0o005,
+              f"T5-07: published snapshot dir must be world-traversable+readable (o+rx); mode is {oct(mode)}")
+        distdir = os.path.join(snap, "dists", "stable")
+        dmode = os.stat(distdir).st_mode & 0o777
+        check(dmode & 0o005 == 0o005,
+              f"T5-07: published dists/<suite> dir must be o+rx; mode is {oct(dmode)}")
+        inrel = os.path.join(distdir, "InRelease")
+        if os.path.exists(inrel):
+            imode = os.stat(inrel).st_mode & 0o777
+            check(imode & 0o004 == 0o004,
+                  f"T5-07: published InRelease must be world-readable (o+r); mode is {oct(imode)}")
+        # Best-effort real traversal as a non-owner principal (needs root to
+        # setuid). If we cannot drop privileges, the mode asserts above stand.
+        _try_traverse_as_other(inrel)
+
+
+def _try_traverse_as_other(inrel: str) -> None:
+    if os.geteuid() != 0 or not os.path.exists(inrel):
+        return  # cannot drop to another uid; mode invariant already asserted
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.setgroups([]); os.setgid(65534); os.setuid(65534)  # nobody
+            with open(inrel, "rb") as fh:
+                ok = b"BEGIN PGP SIGNED MESSAGE" in fh.read()
+            os._exit(0 if ok else 3)
+        except Exception:
+            os._exit(4)
+    else:
+        _, st = os.waitpid(pid, 0)
+        check(os.WIFEXITED(st) and os.WEXITSTATUS(st) == 0,
+              "T5-07: a distinct (nobody) account could NOT read the published InRelease")
+
+
+def _t5_08_concurrent_publishers(tmp: str, gnupghome: str, signenv: dict) -> None:
+    """T5-08 (P0): two publishers must NOT both succeed while one prunes the
+    other's about-to-be-promoted snapshot and leaves `current` dangling. We
+    (1) establish a good publish, (2) hold the interprocess publish lock in a
+    background process (standing in for publisher A paused before its swap), and
+    (3) run a second publisher with a short OPENBOOK_APT_LOCK_WAIT: it must fail
+    SAFELY (exit 7) rather than proceed and prune A's snapshot. Then we verify
+    the standing `current` never dangles. Pre-fix there was no lock, so the two
+    could interleave into a dangling `current`."""
+    pool = os.path.join(tmp, "t508_pool"); os.makedirs(pool, exist_ok=True)
+    make_deb_named(pool, REAL_DEB_NAME)
+    repo = os.path.join(tmp, "t508_repo")
+    cp = run(pool, repo, cwd=tmp,
+             env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH})
+    check(cp.returncode == 0, f"T5-08: initial publish must succeed; got {cp.returncode}\n{cp.stderr}")
+    good_current = os.path.realpath(os.path.join(repo, "current"))
+
+    # Hold the publish lock the way the script does (flock on $OUT/.publish.lock)
+    # via a tiny background python that keeps the fd + lock, simulating A paused
+    # inside its transaction. B must not be able to run concurrently.
+    lockfile = os.path.join(repo, ".publish.lock")
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl,os,sys,time;"
+         f"fd=os.open({lockfile!r},os.O_WRONLY|os.O_CREAT,0o600);"
+         "fcntl.flock(fd,fcntl.LOCK_EX);"
+         "sys.stdout.write('locked\\n');sys.stdout.flush();time.sleep(30)"],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout is not None
+        got = holder.stdout.readline()  # wait until the lock is actually held
+        check(got.strip() == "locked", "T5-08: could not establish the held-lock precondition")
+        cp2 = run(pool, repo, cwd=tmp,
+                  env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": str(int(FRESH_PUBLISH_EPOCH) + 5),
+                             "OPENBOOK_APT_LOCK_WAIT": "1"})
+        check(cp2.returncode == 7,
+              f"T5-08: a concurrent publisher must fail SAFELY (exit 7) while the lock is held; got {cp2.returncode}\n{cp2.stderr}")
+        # The lock-holder's snapshot must still be intact and `current` valid.
+        check(os.path.realpath(os.path.join(repo, "current")) == good_current,
+              "T5-08: `current` must be unchanged by the refused concurrent publisher")
+        check(os.path.exists(os.path.join(repo, "current")),
+              "T5-08: `current` must not dangle after a refused concurrent publish")
+        inrel = Path(repo, "dists", "stable", "InRelease")
+        check(inrel.is_file(),
+              "T5-08: public InRelease must remain reachable after a refused concurrent publish")
+    finally:
+        holder.terminate()
+        try:
+            holder.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            holder.kill()
+
+    # And prove they SERIALIZE (both-succeed, no dangling) when both are allowed
+    # to run to completion (default blocking lock).
+    repo2 = os.path.join(tmp, "t508_repo2")
+    run(pool, repo2, cwd=tmp,
+        env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH})  # seed
+    a = _spawn(pool, repo2, tmp, {**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": str(int(FRESH_PUBLISH_EPOCH) + 1)})
+    b = _spawn(pool, repo2, tmp, {**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": str(int(FRESH_PUBLISH_EPOCH) + 2)})
+    ra = a.wait(); rb = b.wait()
+    check(ra == 0 and rb == 0,
+          f"T5-08: two serialized publishers should both succeed; got {ra},{rb}")
+    check(os.path.exists(os.path.join(repo2, "current")),
+          "T5-08: after two serialized publishers, `current` must resolve (never dangle)")
+    check(Path(repo2, "dists", "stable", "InRelease").is_file(),
+          "T5-08: after two serialized publishers, public InRelease must be reachable")
+
+
+def _spawn(pool: str, out: str, cwd: str, env_extra: dict) -> subprocess.Popen:
+    env = os.environ.copy()
+    env["SOURCE_DATE_EPOCH"] = BUILD_EPOCH
+    env.update(env_extra)
+    return subprocess.Popen(["bash", str(SCRIPT), "--pool", pool, "--out", out],
+                            cwd=cwd, env=env, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+
+def _t5_09_legacy_layout_migration(tmp: str, gnupghome: str, signenv: dict) -> None:
+    """T5-09: migrating from the tester4 layout where dists/ and pool/ are REAL
+    directories. A bare `ln -sfn current/dists $OUT/dists` on a real dir creates
+    a link INSIDE it and leaves the STALE real metadata serving while reporting
+    success. The fix atomically replaces the real dir with the intended symlink
+    and verifies the client path resolves to the FRESH candidate."""
+    pool = os.path.join(tmp, "t509_pool"); os.makedirs(pool, exist_ok=True)
+    make_deb_named(pool, REAL_DEB_NAME)
+    repo = os.path.join(tmp, "t509_repo")
+    # Fabricate a legacy layout: REAL dists/pool dirs holding STALE bytes.
+    os.makedirs(os.path.join(repo, "dists", "stable"), exist_ok=True)
+    os.makedirs(os.path.join(repo, "pool", "main"), exist_ok=True)
+    stale = "STALE-LEGACY-INRELEASE\n"
+    Path(repo, "dists", "stable", "InRelease").write_text(stale)
+    cp = run(pool, repo, cwd=tmp,
+             env_extra={**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH})
+    check(cp.returncode == 0,
+          f"T5-09: publishing over a legacy real-dir layout must succeed after migration; got {cp.returncode}\n{cp.stderr}")
+    dpath = os.path.join(repo, "dists")
+    check(os.path.islink(dpath),
+          "T5-09: $OUT/dists must be MIGRATED to a symlink (not a real dir with a link inside it)")
+    check(os.path.islink(os.path.join(repo, "pool")),
+          "T5-09: $OUT/pool must be MIGRATED to a symlink")
+    inrel = Path(repo, "dists", "stable", "InRelease")
+    check(inrel.is_file() and inrel.read_text() != stale,
+          "T5-09: the client-facing InRelease must be the FRESH signed one, not the stale legacy bytes")
+    if inrel.is_file():
+        check("BEGIN PGP SIGNED MESSAGE" in inrel.read_text(),
+              "T5-09: migrated InRelease must be a real clearsigned Release")
+    # No `$OUT/dists/dists` artifact from the buggy in-dir link.
+    check(not os.path.exists(os.path.join(repo, "dists", "dists")),
+          "T5-09: no `dists/dists` link should be created inside a real dir (the pre-fix bug)")
 
 
 if __name__ == "__main__":
