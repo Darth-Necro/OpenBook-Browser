@@ -142,6 +142,26 @@ def main() -> int:
     check(verdict() == "unattributed",
           "an empty/malformed flow must default to unattributed, never allowed")
 
+    # === T5-12: strict schema — malformed records must never coerce to allowed ===
+    # A string "false" is not the boolean true.
+    check(verdict(proto="https", host="aus5.mozilla.org", port=443, user_initiated="false") == "unattributed",
+          "T5-12: string user_initiated='false' must NOT be treated as truthy permission")
+    check(verdict(proto="https", host="p.example", port=443, mode="proxy-active", via_proxy="false") == "unattributed",
+          "T5-12: string via_proxy='false' must NOT satisfy proxy routing")
+    # Non-integer / out-of-range ports must not coerce.
+    check(verdict(proto="https", host="news.example", port=443.9, user_initiated=True) == "unattributed",
+          "T5-12: a float port (443.9) must be rejected, not coerced to 443")
+    check(verdict(proto="https", host="news.example", port="not-a-port", user_initiated=True) == "unattributed",
+          "T5-12: a non-numeric port must be rejected, not crash")
+    check(verdict(proto="https", host="news.example", port=70000, user_initiated=True) == "unattributed",
+          "T5-12: an out-of-range port must be rejected")
+    # A user-initiated flow with NO destination cannot substantiate an allow.
+    check(verdict(proto="tcp", user_initiated=True) == "unattributed",
+          "T5-12: user-initiated TCP with no destination must NOT be allowed")
+    # A real boolean + real destination still works (positive control).
+    check(verdict(proto="https", host="news.example", port=443, mode="normal", user_initiated=True) == "allowed",
+          "T5-12: a well-formed user navigation to a destination is still allowed")
+
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
         return 1
