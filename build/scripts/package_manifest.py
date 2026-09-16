@@ -62,10 +62,14 @@ ARCH_MARKERS = {  # primary marker recorded in the manifest
 }
 
 # The branded product identity baked into application.ini (branding/openbook/
-# configure.sh: MOZ_APP_DISPLAYNAME / MOZ_APP_VENDOR / MOZ_APP_ID).
+# mozconfig --with-app-basename / patches/branding/0003 MOZ_APP_VENDOR).
 EXPECTED_APP_NAME = "OpenBook"
 EXPECTED_APP_VENDOR = "OpenBook"
-EXPECTED_APP_ID = "{c2e00de3-2c7b-4bfe-8a57-4c38e1b3a1a0}"
+# MOZ_APP_ID deliberately stays Firefox's application ID (ADR-0025): Remote
+# Settings blocklists, GMP and search metadata are filtered by application ID,
+# and a private ID would silently switch those security services off. Product
+# identity is asserted through Vendor/Name (OpenBook) + the sealed inventory.
+EXPECTED_APP_ID = "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}"
 # The Gecko runtime shared library that a real Firefox/OpenBook build ships.
 GECKO_RUNTIME_FILE = "libxul.so"
 # The branded main executable (MOZ_APP_NAME).
@@ -314,8 +318,8 @@ def detect_compression(path: str) -> str:
 
 
 def _has_token(name: str, token: str) -> bool:
-    # token surrounded by non-alphanumeric boundaries (so 155.0.1 does not match
-    # inside 1155.0.11); '.' and '-' and '_' are separators in these names.
+    # token surrounded by non-alphanumeric boundaries (so 156.0 does not match
+    # inside 1156.0.01); '.' and '-' and '_' are separators in these names.
     return re.search(rf"(?<![0-9A-Za-z]){re.escape(token)}(?![0-9A-Za-z])", name) is not None
 
 
@@ -366,7 +370,7 @@ def validate_name(name: str, target: str, upstream_version: str, ob_version: str
                 f"(only the exact upstream {upstream_version!r} is allowed): {name!r}"
             )
     # OpenBook BUILD suffix (T3-07): if the name carries <upstream>-<N>, N must be
-    # exactly this candidate's build number (e.g. 155.0.1-1, not 155.0.1-999).
+    # exactly this candidate's build number (e.g. 156.0-1, not 156.0-999).
     if ob_version:
         build_no = ob_version.rsplit("-", 1)[-1]
         for m in re.finditer(rf"(?<![0-9A-Za-z]){re.escape(upstream_version)}-(\d+)", name):
@@ -724,8 +728,8 @@ def main(argv=None) -> int:
     p.add_argument("--archive", required=True)
     p.add_argument("--target", required=True, choices=sorted(ARCH_MARKERS))
     p.add_argument("--format", default="tar.xz")
-    p.add_argument("--version", required=True, help="OpenBook build version, e.g. 155.0.1-1")
-    p.add_argument("--upstream-version", required=True, help="pinned Firefox version, e.g. 155.0.1")
+    p.add_argument("--version", required=True, help="OpenBook build version, e.g. 156.0-1")
+    p.add_argument("--upstream-version", required=True, help="pinned Firefox version, e.g. 156.0")
     p.add_argument("--upstream-digest", default="", help="Firefox source tarball SHA-256 (optional)")
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
     p.add_argument("--build-provenance", default="", help="path to the build-provenance attestation (build_provenance.py). REQUIRED for --release: binds shipped bytes to the build (OBT4-01/T5-01).")

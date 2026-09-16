@@ -142,7 +142,7 @@ exists:
 The Packages index is built by **selecting on parsed `.deb` control fields**
 (`Package`/`Version`/`Architecture` via `dpkg-deb -f`), **not** by the `.deb`
 filename. The packager (`build/scripts/package.sh`) emits a non-Debian-standard
-name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-155.0.1-1-linux-x64.deb`)
+name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-156.0-1-linux-x64.deb`)
 — and `dpkg-scanpackages --arch amd64` filters by filename (`*_amd64.deb` /
 `*_all.deb`), so it silently dropped every such artifact ("Wrote 0 entries",
 which then failed the candidate as incomplete). Producer naming and consumer

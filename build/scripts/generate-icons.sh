@@ -13,6 +13,15 @@
 # fetched image (that would be a fake asset).
 #
 # Usage: generate-icons.sh --out DIR [--linux|--windows|--macos|--all]
+#        generate-icons.sh --firefox-branding DIR
+#   --firefox-branding DIR  render the rasters Firefox's branding build glue
+#                           requires INTO a staged browser/branding/openbook
+#                           directory: default{16,22,24,32,48,64,128,256}.png
+#                           (browser/branding/branding-common.mozbuild +
+#                           content/jar.mn icon*.png), content/about-logo.png
+#                           (192), about-logo@2x.png (384), about-logo-private
+#                           (.png/@2x, same art) and about.png (300x236 About
+#                           window backdrop) — all from content/icon.svg.
 # Exit: 0 ok; 2 usage; 3 missing source; 4 missing rasterizer (NOT RUN/BLOCKED)
 set -euo pipefail
 
@@ -22,6 +31,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 SRC_SVG="$REPO_ROOT/branding/openbook/content/icon.svg"
 
 OUT=""
+BRAND_DIR=""
 DO_LINUX=0 DO_WIN=0 DO_MAC=0
 # Deterministic PNG mtime for reproducible packaging.
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-315532800}"
@@ -37,6 +47,7 @@ USAGE
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --out) OUT="${2:?}"; shift 2 ;;
+    --firefox-branding) BRAND_DIR="${2:?}"; shift 2 ;;
     --linux) DO_LINUX=1; shift ;;
     --windows) DO_WIN=1; shift ;;
     --macos) DO_MAC=1; shift ;;
@@ -46,10 +57,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n "$OUT" ]] || { echo "$PROG: --out is required" >&2; exit 2; }
+if [[ -n "$BRAND_DIR" ]]; then
+  [[ -d "$BRAND_DIR" ]] || { echo "$PROG: --firefox-branding dir does not exist: $BRAND_DIR" >&2; exit 2; }
+  # The staged directory's own master glyph is the source (identical to the
+  # repo copy after staging), so the rendered rasters match the staged SVG.
+  SRC_SVG="$BRAND_DIR/content/icon.svg"
+else
+  [[ -n "$OUT" ]] || { echo "$PROG: --out is required" >&2; exit 2; }
+  [[ $((DO_LINUX+DO_WIN+DO_MAC)) -ge 1 ]] || { echo "$PROG: choose a platform (or --all)" >&2; usage >&2; exit 2; }
+  mkdir -p "$OUT"
+fi
 [[ -f "$SRC_SVG" ]] || { echo "$PROG: master glyph missing: $SRC_SVG" >&2; exit 3; }
-[[ $((DO_LINUX+DO_WIN+DO_MAC)) -ge 1 ]] || { echo "$PROG: choose a platform (or --all)" >&2; usage >&2; exit 2; }
-mkdir -p "$OUT"
 
 # Pick an available SVG->PNG rasterizer, or fail closed.
 raster() {
@@ -69,6 +87,25 @@ raster() {
   # Normalize mtime for reproducibility.
   touch -d "@$SOURCE_DATE_EPOCH" "$out" 2>/dev/null || true
 }
+
+if [[ -n "$BRAND_DIR" ]]; then
+  command -v rsvg-convert >/dev/null 2>&1 || command -v inkscape >/dev/null 2>&1 || command -v convert >/dev/null 2>&1 \
+    || { echo "$PROG: NOT RUN — no SVG rasterizer for --firefox-branding (install librsvg2-bin)" >&2; exit 4; }
+  for s in 16 22 24 32 48 64 128 256; do raster "$s" "$BRAND_DIR/default${s}.png"; done
+  raster 192 "$BRAND_DIR/content/about-logo.png"
+  raster 384 "$BRAND_DIR/content/about-logo@2x.png"
+  raster 192 "$BRAND_DIR/content/about-logo-private.png"
+  raster 384 "$BRAND_DIR/content/about-logo-private@2x.png"
+  # About-window backdrop: 300x236 canvas with the glyph centred (upstream size).
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 200 -h 200 --page-width 300 --page-height 236 --left 50 --top 18 "$SRC_SVG" -o "$BRAND_DIR/content/about.png"
+  else
+    raster 236 "$BRAND_DIR/content/about.png"
+  fi
+  touch -d "@$SOURCE_DATE_EPOCH" "$BRAND_DIR/content/about.png" 2>/dev/null || true
+  echo "$PROG: firefox branding rasters written into $BRAND_DIR"
+  exit 0
+fi
 
 if [[ "$DO_LINUX" -eq 1 ]]; then
   # scalable SVG (no rasterizer needed) is always produced.

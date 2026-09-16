@@ -1,17 +1,53 @@
-# OpenBook Linux x64 build configuration.
+# OpenBook Linux x64 build configuration (pinned upstream: see VERSION and
+# build/scripts/fetch-verify-upstream.sh). Every line here was checked against
+# the Firefox 156.0 configure sources on 2026-09-16; do not add options from
+# memory — a wrong option aborts configure, an inert one silently lies.
 ac_add_options --enable-application=browser
 ac_add_options --with-branding=browser/branding/openbook
 
-# Defense-in-depth: telemetry, crash reporting, updater, and EME are removed
-# at build time so runtime pref regressions can't reintroduce them
-# (invariant 1, ADR-0018; updates ship via signed package channels, ADR-0013).
+# Product identity (Build Plan §13). The binary/profile/remoting name is
+# `openbook`; the human name is OpenBook (branding configure.sh sets
+# MOZ_APP_DISPLAYNAME). MOZ_APP_VENDOR is implied by browser/moz.configure and
+# is switched to OpenBook by patches/branding/0003-app-vendor-openbook.patch.
+# MOZ_APP_ID deliberately stays Firefox's: Remote Settings / add-on blocklist
+# records and GMP/search metadata are filtered by application ID, and a
+# private ID would silently disable those security services (ADR-0025).
+ac_add_options --with-app-name=openbook
+ac_add_options --with-app-basename=OpenBook
+# Channel "release": MOZ_APP_REMOTINGNAME defaults to the app name (the
+# .desktop StartupWMClass is `openbook`). The in-app updater is compiled out
+# below, so this never enables Mozilla update checks.
+ac_add_options --enable-update-channel=release
+
+# Toolchain: let configure fetch Mozilla's pinned clang/rust/cbindgen/nasm/
+# node/wasi-sysroot for THIS exact source revision (deterministic toolchain
+# identity, recorded in the build attestation) instead of whatever the host has.
+ac_add_options --enable-bootstrap
+
+# Defense-in-depth: crash reporting, the in-app updater and EME/DRM are removed
+# at build time so runtime pref regressions can't reintroduce them (invariant 1,
+# ADR-0018/ADR-0021; updates ship via the signed package channel, ADR-0013).
 ac_add_options --disable-crashreporter
 ac_add_options --disable-updater
 ac_add_options --disable-eme
+# Telemetry reporting is an ENVIRONMENT option in toolkit/moz.configure
+# (option(env="MOZ_TELEMETRY_REPORTING")); an empty exported value disables the
+# compile-time define. (A `mk_add_options` line would only set a make variable
+# and never reach configure — that inert form was removed on 2026-09-16.)
+# MOZ_SERVICES_HEALTHREPORT and MOZ_NORMANDY are implied ON by
+# browser/moz.configure and cannot be disabled from a mozconfig; they are
+# neutralized by locked prefs (openbook.cfg) and by the privacy patch that
+# blanks their compiled-in endpoints.
+export MOZ_TELEMETRY_REPORTING=
+
+# First-party extensions ship INSIDE the install tree (application add-on
+# scope, root-owned, sealed by the build attestation) and are not AMO-signed;
+# this exempts ONLY that scope from signature enforcement. User-installed
+# add-ons (profile scope) still require Mozilla signatures (MOZ_REQUIRE_SIGNING
+# keeps its release-milestone default).
+ac_add_options --with-unsigned-addon-scopes=app
+
+# No test-only code in a release binary; shorter build.
+ac_add_options --disable-tests
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-openbook-linux-x64
-mk_add_options MOZ_TELEMETRY_REPORTING=
-mk_add_options MOZ_DATA_REPORTING=
-mk_add_options MOZ_SERVICES_HEALTHREPORT=
-mk_add_options MOZ_NORMANDY=
-mk_add_options MOZ_CRASHREPORTER=0

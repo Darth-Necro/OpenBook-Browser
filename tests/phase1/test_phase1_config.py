@@ -10,19 +10,28 @@ REQUIRED_FILES = [
     "config/autoconfig/autoconfig.js",
     "config/autoconfig/openbook.cfg",
     "config/distribution/policies.json",
-    "patches/branding/0001-branding-add-openbook-brand-directory.patch",
+    "patches/branding/0002-neutral-default-bookmarks-and-start.patch",
+    "patches/branding/0003-app-vendor-openbook.patch",
     "patches/SERIES",
+    "build/scripts/stage-branding.sh",
     "build/scripts/install-config.sh",
     ".github/workflows/phase1.yml",
     ".github/dependabot.yml",
     "tests/leak/test_first_run_egress.py",
-    "branding/openbook/default-prefs.js",
-    "branding/openbook/content/about-logo.png",
-    "branding/openbook/content/about-logo@2x.png",
+    # Firefox 156 branding-directory layout (mirrors browser/branding/unofficial):
+    "branding/openbook/moz.build",
+    "branding/openbook/configure.sh",
+    "branding/openbook/pref/firefox-branding.js",
+    "branding/openbook/content/moz.build",
+    "branding/openbook/content/jar.mn",
+    "branding/openbook/content/icon.svg",
     "branding/openbook/content/about-logo.svg",
-    "branding/openbook/content/identity-icons-brand.svg",
-    "branding/openbook/content/favicon32.ico",
-    "branding/openbook/content/favicon64.ico",
+    "branding/openbook/content/about-wordmark.svg",
+    "branding/openbook/content/aboutDialog.css",
+    "branding/openbook/locales/moz.build",
+    "branding/openbook/locales/jar.mn",
+    "branding/openbook/locales/en-US/brand.ftl",
+    "branding/openbook/locales/en-US/brand.properties",
 ]
 
 REQUIRED_DIRS = [
@@ -55,8 +64,11 @@ REQUIRED_MOZCONFIG_FLAGS = [
     "--disable-crashreporter",
     "--disable-updater",
     "--disable-eme",
-    "MOZ_TELEMETRY_REPORTING=",
-    "MOZ_NORMANDY=",
+    # Environment option (toolkit/moz.configure option(env=...)); the only
+    # form configure honours is an exported empty value. MOZ_NORMANDY and
+    # MOZ_SERVICES_HEALTHREPORT are implied ON by browser/moz.configure and
+    # are neutralized by locked prefs + the privacy patch, not here.
+    "export MOZ_TELEMETRY_REPORTING=",
 ]
 
 PLATFORM_MOZCONFIGS = [
@@ -156,15 +168,22 @@ def main() -> None:
             "policies.json SanitizeOnShutdown must sanitize at least one category"
         )
 
-    # branding patch must introduce openbook brand directory
-    assert_contains(
-        "patches/branding/0001-branding-add-openbook-brand-directory.patch",
-        "browser/branding/openbook",
-    )
-    assert_contains(
-        "patches/branding/0001-branding-add-openbook-brand-directory.patch",
-        "OpenBook Browser",
-    )
+    # The brand directory is STAGED (copied + rasters rendered + verified), not
+    # patched: both entry points into a source tree must call stage-branding.sh,
+    # and no inert make-variable "compile-out" lines may remain in a mozconfig.
+    assert_contains("build/scripts/apply-patches.sh", "stage-branding.sh")
+    assert_contains("build/scripts/build.sh", "stage-branding.sh")
+    assert_contains("build/scripts/stage-branding.sh", "--firefox-branding")
+    for rel in PLATFORM_MOZCONFIGS:
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        for inert in ("mk_add_options MOZ_TELEMETRY_REPORTING", "mk_add_options MOZ_NORMANDY",
+                      "mk_add_options MOZ_DATA_REPORTING", "mk_add_options MOZ_SERVICES_HEALTHREPORT",
+                      "mk_add_options MOZ_CRASHREPORTER"):
+            assert inert not in text, f"{rel}: inert make-variable line {inert!r} (configure never sees it)"
+    # The branding patch series must not contain a stale brand-directory patch.
+    series = (ROOT / "patches/SERIES").read_text(encoding="utf-8")
+    assert "0001-branding-add-openbook-brand-directory" not in series
+    assert "branding/0003-app-vendor-openbook.patch" in series
 
     # install-config.sh must reference all three config artifacts
     assert_contains("build/scripts/install-config.sh", "autoconfig.js")

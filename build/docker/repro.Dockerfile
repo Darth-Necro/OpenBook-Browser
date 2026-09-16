@@ -11,7 +11,7 @@
 #   1. BASE IMAGE PINNED BY DIGEST (not a moving tag).
 #   2. TOOLCHAIN VERSIONS PINNED (Rust, clang/LLVM, Node, Python) — exact, not "latest".
 #   3. PINNED + VERIFIED SOURCE (build/scripts/fetch-verify-upstream.sh checks the
-#      Firefox 145.0.2 SHA-256 manifest + detached signature, fail-hard).
+#      Firefox 156.0 SHA-256 manifest + detached signature, fail-hard).
 #   4. SOURCE_DATE_EPOCH exported to the published value, and packaging normalized
 #      (sorted entries, fixed uid/gid/perms/timestamps).
 #
@@ -37,15 +37,15 @@ FROM ${BASE_IMAGE}
 # undermine the determinism this image exists to provide). Node is pinned to the
 # same major (22) the release workflow builds the extension XPIs with, so a
 # clean-room rebuild matches the published artifacts.
-ARG RUST_VERSION=1.89.0
+ARG RUST_VERSION=1.90.0
 ARG RUSTUP_VERSION=1.27.1
 ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
 ARG NODE_VERSION=22.11.0
 ARG NODE_SHA256=83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72
 # The Firefox source pin this image is built to reproduce. Keep in lockstep with
 # build/scripts/fetch-verify-upstream.sh and ci/mfsa-track.sh.
-# OB-01: bumped from 145.0.2 → 155.0.1 (2026-09-10).
-ARG FIREFOX_PIN=155.0.1
+# OB-01: bumped from 145.0.2 → 156.0 (2026-09-10).
+ARG FIREFOX_PIN=156.0
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
