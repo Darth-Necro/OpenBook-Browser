@@ -14,7 +14,6 @@ policies (`config/policies/`) or bundled extensions.
 phase (`LC_ALL=C`):
 
 ```
-patches/branding/0001-branding-add-openbook-brand-directory.patch
 patches/branding/0002-neutral-default-bookmarks-and-start.patch
 patches/privacy/0001-remove-default-telemetry-endpoints.patch
 patches/features/0002-register-native-messaging-hosts.patch
@@ -60,7 +59,7 @@ release; see also `docs/RELEASE-CHECKLIST.md` §3).
 
 | Patch | Purpose |
 |---|---|
-| `branding/0001-branding-add-openbook-brand-directory.patch` | Add `browser/branding/openbook/` (identical to the repo's `branding/openbook/`, which build.sh stages over it); selected via `--with-branding`. Raster icon generation is a tracked release blocker (see `branding/openbook/content/branding.json`). |
+| *(no patch)* | The brand directory `browser/branding/openbook/` is **staged**, not patched: `build/scripts/stage-branding.sh` copies `branding/openbook/` and renders its rasters (called by `apply-patches.sh` and `build.sh`). |
 | `branding/0002-neutral-default-bookmarks-and-start.patch` | Neutralize Firefox-branded default bookmarks and start/onboarding content. |
 | `privacy/0001-remove-default-telemetry-endpoints.patch` | Belt-and-suspenders: neutralize compiled-in telemetry/Normandy endpoint defaults at their real locations (complements the locked AutoConfig). |
 | `features/0002-register-native-messaging-hosts.patch` | Package the hardening layer (autoconfig.js, openbook.cfg, policies.json), the three distribution XPIs, and the native-messaging host manifests/binary — all as additions (§11 root-owned at install time). |

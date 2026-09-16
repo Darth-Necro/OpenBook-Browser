@@ -81,7 +81,7 @@ jobs:
         shell: bash
         run: |
           build/scripts/apply-patches.sh \
-            --source "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1"
+            --source "$RUNNER_TEMP/openbook-upstream/firefox-156.0"
 
   build-path:
     name: "Phase 1 full Firefox build (${{ matrix.target }})"
@@ -125,17 +125,17 @@ jobs:
         shell: bash
         run: |
           build/scripts/apply-patches.sh \
-            --source "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1"
+            --source "$RUNNER_TEMP/openbook-upstream/firefox-156.0"
 
       - name: "Bootstrap Firefox build toolchain"
         shell: bash
         run: |
-          cd "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1"
+          cd "$RUNNER_TEMP/openbook-upstream/firefox-156.0"
           ./mach --no-interactive bootstrap --application-choice browser
 
       - name: "Build ${{ matrix.target }}"
         shell: bash
         run: |
           build/scripts/build.sh \
-            --source "$RUNNER_TEMP/openbook-upstream/firefox-155.0.1" \
+            --source "$RUNNER_TEMP/openbook-upstream/firefox-156.0" \
             --target "${{ matrix.target }}"

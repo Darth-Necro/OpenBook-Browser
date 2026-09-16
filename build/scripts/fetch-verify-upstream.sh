@@ -7,7 +7,9 @@ set -euo pipefail
 # to a known Mozilla release-signing key, and verifies the source tarball
 # checksum before extracting. It fails closed if any step cannot run.
 
-FIREFOX_VERSION="155.0.1"
+# Resolve our own directory BEFORE any `cd` (BASH_SOURCE may be relative).
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+FIREFOX_VERSION="156.0"
 # Mozilla "Software Releases" signing key — PINNED primary fingerprint.
 # gpgv proves the manifest signature matches SOME key in the supplied keyring,
 # but the keyring itself is operator/CI-supplied (an env-provided secret), so on
@@ -19,6 +21,7 @@ BASE_URL="https://ftp.mozilla.org/pub/firefox/releases/${FIREFOX_VERSION}"
 SOURCE_NAME="firefox-${FIREFOX_VERSION}.source.tar.xz"
 DEST_DIR="${OPENBOOK_UPSTREAM_DIR:-$(pwd)/upstream}"
 EXTRACT=1
+REUSE_EXISTING=0
 
 # Comma-separated list of accepted signer fingerprints (no spaces).
 # Primary: Mozilla Software Releases <release@mozilla.com>, key 0x61B7B526D98F0353
@@ -28,7 +31,12 @@ EXPECTED_KEY_FPRS="${OPENBOOK_EXPECTED_KEY_FPRS:-$DEFAULT_EXPECTED_KEY_FPRS}"
 
 usage() {
   cat <<USAGE
-Usage: $0 [--dest DIR] [--no-extract]
+Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing]
+
+  --reuse-existing  Do not re-download files already present in DEST (the
+                    tarball, SHA256SUMS, SHA256SUMS.asc); they are still fully
+                    signature- and checksum-verified. Idempotent re-runs on a
+                    build host; never skips verification.
 
 Environment:
   OPENBOOK_UPSTREAM_GPG_KEYRING  Required path to a GPG keyring containing
@@ -58,6 +66,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-extract)
       EXTRACT=0
+      shift
+      ;;
+    --reuse-existing)
+      REUSE_EXISTING=1
       shift
       ;;
     -h|--help)
@@ -111,6 +123,10 @@ cd "$DEST_DIR"
 download() {
   local url="$1"
   local out="$2"
+  if [[ "$REUSE_EXISTING" -eq 1 && -s "$out" ]]; then
+    echo "Reusing existing ${out} (verification still runs)."
+    return 0
+  fi
   # --proto-redir '=https' pins redirects to HTTPS too (--proto only constrains
   # the initial URL); integrity is still enforced by GPG+SHA256, but this keeps
   # even the fetch off a downgraded transport.
@@ -130,25 +146,17 @@ if ! gpgv --status-fd=3 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" SHA256SUMS.as
   echo "gpgv signature verification failed." >&2
   exit 5
 fi
-# VALIDSIG <fpr> <sig-creation-date> <sig-timestamp> <expire-timestamp> ...
-actual_fpr="$(awk '/^\[GNUPG:\] VALIDSIG / { print $3; exit }' "$status_file")"
-if [[ -z "$actual_fpr" ]]; then
-  echo "gpgv produced no VALIDSIG line; cannot pin signer fingerprint." >&2
+# Pin the signer from the STATUS RECORDS ONLY (never stdout/stderr text, which
+# includes attacker-controlled UIDs). pin-signer.sh accepts a match on either
+# the signing-key fingerprint or the PRIMARY-key fingerprint that gpg binds to
+# it (VALIDSIG's last field): Mozilla signs with a rotating SIGNING SUBKEY, so
+# pinning only the subkey fingerprint rejected a genuine 155.0.1 signature
+# (subkey 827E…7AA3 of primary 14F2…0353) on 2026-09-15. Expired/revoked keys
+# or signatures, short ids, and multiple/malformed VALIDSIG records are refused.
+if ! "$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS"; then
+  echo "Signer is not pinned to the expected Mozilla release key (${EXPECTED_KEY_FPRS})." >&2
   exit 5
 fi
-matched=0
-IFS=',' read -r -a expected_arr <<<"$EXPECTED_KEY_FPRS"
-for fp in "${expected_arr[@]}"; do
-  if [[ "$fp" == "$actual_fpr" ]]; then
-    matched=1
-    break
-  fi
-done
-if [[ "$matched" -ne 1 ]]; then
-  echo "Signer fingerprint ${actual_fpr} is not in the expected allowlist (${EXPECTED_KEY_FPRS})." >&2
-  exit 5
-fi
-echo "Signer fingerprint pinned: ${actual_fpr}"
 
 echo "Verifying source tarball checksum."
 expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' SHA256SUMS)"

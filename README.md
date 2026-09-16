@@ -17,7 +17,7 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 [`release/evidence-manifest.json`](release/evidence-manifest.json) — there is **no blanket
 "production ready" flag**, and none is inferred from compilation or offline test success.
 
-**Shipped in the preview:** hardened Firefox 155.0.1 (AutoConfig + enterprise policy + branding),
+**Shipped in the preview:** hardened Firefox 156.0 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
 package/update path. Retained features ship only after their live acceptance gates pass; those
 gates are currently BLOCKED pending a real build host + VM.
@@ -114,8 +114,8 @@ Fetching, verifying, patching, and building actual Firefox happens on a suitable
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release.gpg \
   build/scripts/fetch-verify-upstream.sh --dest /tmp/openbook-upstream
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-155.0.1
-build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-155.0.1 --target linux-x64
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-156.0
+build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64
 ```
 
 ## Releases

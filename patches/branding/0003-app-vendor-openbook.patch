@@ -1,0 +1,42 @@
+From 1a0004000000000000000000000000000000ob04 Mon Sep 17 00:00:00 2001
+From: OpenBook Maintainers <goodhackersolutions@gmail.com>
+Date: Wed, 16 Sep 2026 00:00:03 +0000
+Subject: [PATCH] branding: application vendor is OpenBook
+
+SPDX-License-Identifier: MPL-2.0
+
+MOZ_APP_VENDOR is an implied project flag in browser/moz.configure, so it
+cannot be overridden from a mozconfig or from the branding configure.sh
+(confvars-origin values conflict with the implied value). Switch the implied
+value to OpenBook: this sets application.ini Vendor=, the profile directory
+(~/.openbook/openbook) and the vendor shown in about:support, all of which the
+packaging identity contract (build/scripts/package_manifest.py) asserts.
+
+MOZ_APP_ID is deliberately left as Firefox's application ID: Remote Settings
+(blocklists), GMP and search metadata are filtered by application ID and a
+private ID would silently disable those security services (ADR-0025).
+
+Verified against the Firefox 156.0 source on 2026-09-16 (3 lines of context,
+applies with --fuzz=0).
+---
+ browser/moz.configure | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/browser/moz.configure b/browser/moz.configure
+--- a/browser/moz.configure
++++ b/browser/moz.configure
+@@ -11,7 +11,11 @@
+ imply_option("MOZ_PROFILE_MIGRATOR", True)
+ 
+ 
+-imply_option("MOZ_APP_VENDOR", "Mozilla")
++# OpenBook: the vendor is OpenBook (application.ini Vendor=, profile directory
++# ~/.openbook/, about:support). MOZ_APP_ID intentionally stays Firefox's so
++# Remote Settings / blocklist / GMP / search metadata keyed on the application
++# ID keep working (OpenBook ADR-0025).
++imply_option("MOZ_APP_VENDOR", "OpenBook")
+ imply_option("MOZ_APP_ID", "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}")
+ # Include the DevTools client, not just the server (which is the default)
+ imply_option("MOZ_DEVTOOLS", "all")
+-- 
+2.45.0

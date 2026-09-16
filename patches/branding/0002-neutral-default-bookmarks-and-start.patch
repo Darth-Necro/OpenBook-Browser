@@ -1,42 +1,43 @@
 From 1a0002000000000000000000000000000000ob02 Mon Sep 17 00:00:00 2001
 From: OpenBook Maintainers <goodhackersolutions@gmail.com>
-Date: Sun, 8 Jun 2026 00:00:01 +0000
-Subject: [PATCH 2/4] branding: neutralize default bookmarks and start content
+Date: Tue, 15 Sep 2026 00:00:01 +0000
+Subject: [PATCH 2/4] branding: neutralize default bookmarks
 
 SPDX-License-Identifier: MPL-2.0
 
-Remove the Firefox-branded default bookmarks (links to Mozilla properties:
-mozilla.org, support.mozilla.org, addons.mozilla.org, etc.) and neutralize the
-default start/onboarding content so a fresh OpenBook profile ships with no
-Mozilla-branded bookmarks and no marketing links.
+Remove the Firefox-branded default bookmark folder (links to support.mozilla.org
+and mozilla.org) from the release-build branch of the built-in default
+bookmarks file, so a fresh OpenBook profile ships with no Mozilla-branded
+bookmarks and no marketing links even if a code path ignores the
+"NoDefaultBookmarks": true policy in config/policies/policies.json.
 
-This complements:
-  - config/policies/policies.json  -> "NoDefaultBookmarks": true
-  - config/autoconfig/openbook.cfg -> onboarding/welcome disabled
-The patch removes the *content* so even if a code path ignores the policy there
-is nothing Firefox-branded to import. (docs/OpenBook-Browser-Build-Plan.md §13.)
-
-NOTE: exact hunk context is rebased in CI against Firefox 145.0.2.
+Firefox 155 moved the default bookmark set from
+browser/locales/generic/profile/bookmarks.inc.html to
+browser/base/content/default-bookmarks.html (rebased 2026-09-15 against the verified
+155.0.1 source, re-verified against 156.0 on 2026-09-16; 3 lines of context, applies with --fuzz=0). The
+NIGHTLY_BUILD branch is left untouched: OpenBook never builds as nightly.
 ---
- browser/locales/generic/profile/bookmarks.inc.html | 10 ++--------
- 1 file changed, 2 insertions(+), 8 deletions(-)
+ browser/base/content/default-bookmarks.html | 9 ++-------
+ 1 file changed, 2 insertions(+), 7 deletions(-)
 
-diff --git a/browser/locales/generic/profile/bookmarks.inc.html b/browser/locales/generic/profile/bookmarks.inc.html
-index 3333333..4444444 100644
---- a/browser/locales/generic/profile/bookmarks.inc.html
-+++ b/browser/locales/generic/profile/bookmarks.inc.html
-@@ -1,10 +1,4 @@
- <!-- This Source Code Form is subject to the terms of the Mozilla Public
-    - License, v. 2.0. -->
--    <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">@bookmarks_toolbarfolder@</H3>
--    <DL><p>
--        <DT><A HREF="https://www.mozilla.org/about/">@getting_started@</A>
--        <DT><A HREF="https://www.mozilla.org/firefox/help/">@firefox_help@</A>
--        <DT><A HREF="https://www.mozilla.org/firefox/customize/">@firefox_customize@</A>
--        <DT><A HREF="https://www.mozilla.org/contribute/">@firefox_community@</A>
--        <DT><A HREF="https://www.mozilla.org/about/">@about_mozilla@</A>
--    </DL><p>
-+    <!-- OpenBook ships NO default bookmarks (docs §13); see policies.json
-+       - "NoDefaultBookmarks": true. The profile starts with an empty toolbar. -->
---
+diff --git a/browser/base/content/default-bookmarks.html b/browser/base/content/default-bookmarks.html
+--- a/browser/base/content/default-bookmarks.html
++++ b/browser/base/content/default-bookmarks.html
+@@ -29,13 +29,8 @@
+ 
+ <dl><p>
+ #ifndef NIGHTLY_BUILD
+-    <dt><h3 data-l10n-id="default-bookmarks-firefox-heading">default-bookmarks-firefox-heading</h3></dt>
+-        <dl><p>
+-            <dt><a href="https://support.mozilla.org/products/firefox" icon="@firefox_icon@" data-l10n-id="default-bookmarks-firefox-get-help">default-bookmarks-firefox-get-help</a></dt>
+-            <dt><a href="https://support.mozilla.org/kb/customize-firefox-controls-buttons-and-toolbars?utm_source=firefox-browser&utm_medium=default-bookmarks&utm_campaign=customize" icon="@firefox_icon@" data-l10n-id="default-bookmarks-firefox-customize">default-bookmarks-firefox-customize</a></dt>
+-            <dt><a href="https://www.mozilla.org/contribute/" icon="@mozilla_icon@" data-l10n-id="default-bookmarks-firefox-community">default-bookmarks-firefox-community</a></dt>
+-            <dt><a href="https://www.mozilla.org/about/" icon="@mozilla_icon@" data-l10n-id="default-bookmarks-firefox-about">default-bookmarks-firefox-about</a></dt>
+-        </dl><p>
++    <!-- OpenBook ships NO default bookmarks (Build Plan section 13); the
++       - toolbar starts empty. policies.json also sets NoDefaultBookmarks. -->
+ #else
+     <dt><h3 data-l10n-id="default-bookmarks-nightly-heading">default-bookmarks-nightly-heading</h3></dt>
+         <dl><p>
+-- 
 2.45.0

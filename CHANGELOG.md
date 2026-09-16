@@ -7,9 +7,11 @@ OpenBook releases are versioned `<upstream-firefox-version>-<openbook-build>`
 Release tags are `v<version>`. Bundled components (extensions, native hosts)
 carry their own semantic versions, listed per release.
 
-## 155.0.1-1 (unreleased)
+## 156.0-1 (unreleased)
 
-Upstream pin bumped from Firefox 145.0.2 to 155.0.1 (OB-01). Security audit
+Upstream pin bumped to Firefox 156.0 on 2026-09-16 (MFSA 2026-90, impact high,
+fixed in 156; the previous 155.0.1 pin was one day behind upstream stable when
+the re-pin landed). Earlier: 145.0.2 -> 155.0.1 (OB-01). Security audit
 remediation: 16 security-gap fixes across proxy leak controls, AI sidebar,
 build pipeline, CI, and configuration layers (ADR-0023).
 

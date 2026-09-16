@@ -6,7 +6,7 @@
 #
 # OBT5-06: package SELECTION is by parsed .deb control metadata (Package/Version/
 #   Architecture), NOT by filename. The packager emits non-Debian-standard names
-#   like `openbook-155.0.1-1-linux-x64.deb`, which `dpkg-scanpackages --arch`
+#   like `openbook-156.0-1-linux-x64.deb`, which `dpkg-scanpackages --arch`
 #   silently dropped; we validate arch from control and index without --arch.
 # OBT5-07: the published tree is normalized to serving-account-readable/traversable
 #   (dirs a+rx, files a+r) before promotion — a distinct web-server account can
@@ -160,7 +160,7 @@ fi
 
 # OBT5-06: select packages by PARSED CONTROL METADATA, not by the .deb filename.
 # The packager (build/scripts/package.sh) emits a non-Debian-standard filename
-# like `openbook-155.0.1-1-linux-x64.deb`; `dpkg-scanpackages --arch amd64`
+# like `openbook-156.0-1-linux-x64.deb`; `dpkg-scanpackages --arch amd64`
 # filters by filename (`*_amd64.deb` / `*_all.deb`) and so dropped every such
 # .deb ("Wrote 0 entries" -> incomplete candidate). Filenames are not a trust or
 # selection input; the .deb's own control fields are. We therefore inspect each

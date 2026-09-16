@@ -103,9 +103,9 @@ links must use Gecko remoting/profile-lock (single instance, correct profile).
 
 1. **Build** on a linux-x64 build host: `OPENBOOK_UPSTREAM_GPG_KEYRING=<keyring>
    build/scripts/fetch-verify-upstream.sh --dest <dir>` (verifies Firefox
-   155.0.1 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
-   `build/scripts/apply-patches.sh --source <dir>/firefox-155.0.1` →
-   `build/scripts/build.sh --source <dir>/firefox-155.0.1 --target linux-x64`.
+   156.0 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
+   `build/scripts/apply-patches.sh --source <dir>/firefox-156.0` →
+   `build/scripts/build.sh --source <dir>/firefox-156.0 --target linux-x64`.
    Expected: a `dist/bin` tree with the OpenBook `openbook` binary + hardening.
 2. **Icons**: `build/scripts/generate-icons.sh --out <dir> --linux` on a host
    with `librsvg2-bin`. Expected: full hicolor PNG set + scalable SVG.

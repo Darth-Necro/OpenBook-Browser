@@ -140,15 +140,15 @@ def main() -> int:
         sums = Path(out, "SHA256SUMS")
         if cp.returncode == 0:
             names = sums.read_text() if sums.is_file() else ""
-            check("openbook-proxy-manager-155.0.1-1.xpi" in names, "proxy-manager XPI present")
-            check("openbook-ai-sidebar-155.0.1-1.xpi" in names, "ai-sidebar XPI present")
-            check("openbook-settings-155.0.1-1.tar.xz" in names, "settings overlay present")
+            check("openbook-proxy-manager-156.0-1.xpi" in names, "proxy-manager XPI present")
+            check("openbook-ai-sidebar-156.0-1.xpi" in names, "ai-sidebar XPI present")
+            check("openbook-settings-156.0-1.tar.xz" in names, "settings overlay present")
             check("vault-ui" not in names and "vault-host" not in names and "vpn-helper" not in names,
                   "no excluded components in SHA256SUMS")
             check("rust-" not in names, "no rust artifacts for empty native scope (T2-20)")
             # The seeded compiled output must have been SHIPPED verbatim (read, not overwritten).
             shipped = subprocess.run(["unzip", "-p",
-                                      str(Path(out, "openbook-proxy-manager-155.0.1-1.xpi")),
+                                      str(Path(out, "openbook-proxy-manager-156.0-1.xpi")),
                                       "dist/background.js"], capture_output=True).stdout
             check(shipped == sentinel, "assembly must ship compiled output verbatim (not overwrite it)")
 

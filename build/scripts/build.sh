@@ -89,18 +89,10 @@ if [[ ! -r "$MOZCONFIG_PATH" ]]; then
   exit 3
 fi
 
-# Stage the OpenBook branding into the source tree so the branding patch's
-# MOZ_BRANDING_DIRECTORY default and the mozconfig --with-branding both resolve to
-# a populated browser/branding/openbook (Phase 1; Build Plan §13).
-branding_src="$REPO_ROOT/branding/openbook"
-branding_dst="$SOURCE_DIR/browser/branding/openbook"
-if [[ ! -d "$branding_src" ]]; then
-  echo "OpenBook branding source not found: $branding_src" >&2
-  exit 4
-fi
-echo "Staging OpenBook branding -> $branding_dst"
-mkdir -p "$branding_dst"
-cp -R "$branding_src/." "$branding_dst/"
+# Stage the OpenBook brand directory (browser/branding/openbook — the directory
+# the mozconfig selects with --with-branding) and render its rasters; fails
+# closed if the rasterizer or any referenced asset is missing (Build Plan §13).
+"$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR" || exit 4
 
 cd "$SOURCE_DIR"
 export MOZCONFIG="$MOZCONFIG_PATH"

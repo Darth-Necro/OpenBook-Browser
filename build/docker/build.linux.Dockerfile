@@ -2,7 +2,7 @@
 #
 # OpenBook Browser — Linux build image (Build Plan §8/§9).
 #
-# Pinned-toolchain image for building OpenBook (a Firefox 145.0.2 fork) on Linux
+# Pinned-toolchain image for building OpenBook (a Firefox 156.0 fork) on Linux
 # x86_64. This is the *build* image used by build/scripts/build.sh; for a
 # bit-for-bit reproducible release image see repro.Dockerfile, which is stricter
 # (digest-pinned base + exact toolchain versions + SOURCE_DATE_EPOCH discipline).
@@ -44,11 +44,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # --- pinned toolchain versions + installer checksums ------------------------
 # Bump deliberately; these are the contract. RUST_VERSION must satisfy the
 # crates' rust-version (>= 1.89, vault-host uses std::fs::File::lock()) AND
-# upstream Firefox 145's minimum. Every
+# upstream Firefox 156.0's minimum (python/mozboot/mozboot/util.py:
+# MINIMUM_RUST_VERSION = "1.90.0" — verified 2026-09-15; 1.89.0 FAILS configure). Every
 # toolchain is fetched by EXACT version and sha256-verified before it runs — no
 # `curl | bash` of an unpinned installer. Node major (22) matches the release
 # workflow that builds the extension XPIs.
-ARG RUST_VERSION=1.89.0
+ARG RUST_VERSION=1.90.0
 ARG RUSTUP_VERSION=1.27.1
 ARG RUSTUP_SHA256=6aeece6993e902708983b209d04c0d1dbb14ebb405ddb87def578d41f920f56d
 ARG NODE_VERSION=22.11.0
@@ -67,6 +68,7 @@ RUN set -eux; \
       zip unzip xz-utils zstd \
       libgtk-3-dev libdbus-glib-1-dev libasound2-dev libpulse-dev \
       libx11-xcb-dev libxt-dev m4 nasm yasm \
+      librsvg2-bin \
       ; \
     rm -rf /var/lib/apt/lists/*
 

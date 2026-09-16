@@ -4,7 +4,6 @@ set -euo pipefail
 SOURCE_DIR=""
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PATCH_ROOT="${REPO_ROOT}/patches"
-BRANDING_TREE="${REPO_ROOT}/branding/openbook"
 ALLOW_EMPTY=0
 
 usage() {
@@ -21,9 +20,9 @@ privacy, then features — sorting within each phase under LC_ALL=C.
                   expected, so a misconfigured --patch-root or a lost series
                   must not silently produce an unpatched (unhardened) build.
 
-After patches apply, if branding/openbook/ exists, its contents are mirrored
-into <source>/browser/branding/openbook/ to supply the binary brand assets
-and default-prefs.js that the branding patch references but does not embed.
+After patches apply, branding/openbook/ is staged into
+<source>/browser/branding/openbook/ by build/scripts/stage-branding.sh (copy +
+deterministic raster rendering + completeness check).
 USAGE
 }
 
@@ -134,12 +133,7 @@ for patch_file in "${patches[@]}"; do
 done
 echo "Applied ${#patches[@]} patches."
 
-# Mirror in-repo branding assets after patches apply. The branding patch
-# creates browser/branding/openbook/jar.mn etc. but the binary icons and
-# default-prefs.js live in this repo so they can be swapped without rewriting
-# the patch.
-if [[ -d "$BRANDING_TREE" ]]; then
-  echo "Syncing branding/openbook -> ${SOURCE_DIR}/browser/branding/openbook"
-  mkdir -p "${SOURCE_DIR}/browser/branding/openbook"
-  cp -a "${BRANDING_TREE}/." "${SOURCE_DIR}/browser/branding/openbook/"
-fi
+# Stage the in-repo brand directory after the series applies (the brand
+# directory is not a patch; it is copied + its rasters rendered by
+# stage-branding.sh, which fails closed on a missing asset or rasterizer).
+"$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR"

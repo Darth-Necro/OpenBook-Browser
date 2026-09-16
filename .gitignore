@@ -48,3 +48,6 @@ __pycache__/
 *.swp
 .idea/
 .vscode/
+
+# Claude Code local state (per-machine settings, harness worktrees)
+.claude/

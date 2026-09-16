@@ -1,6 +1,6 @@
 From 1a0003000000000000000000000000000000ob03 Mon Sep 17 00:00:00 2001
 From: OpenBook Maintainers <goodhackersolutions@gmail.com>
-Date: Sun, 8 Jun 2026 00:00:02 +0000
+Date: Tue, 15 Sep 2026 00:00:02 +0000
 Subject: [PATCH 3/4] privacy: neutralize compiled-in telemetry/Normandy endpoints
 
 SPDX-License-Identifier: MPL-2.0
@@ -9,47 +9,66 @@ Belt-and-suspenders for the zero-telemetry invariant (CLAUDE.md security
 invariant #1, docs/OpenBook-Browser-Build-Plan.md §10/§11). The locked
 AutoConfig (config/autoconfig/openbook.cfg) already sets the telemetry/Normandy
 enable flags off and blanks their server prefs. This patch additionally removes
-the *compiled-in default endpoint URLs* so that even a code path that ignored
-the runtime prefs has no Mozilla ingestion host baked in to contact. Empty
-string = nowhere to phone home.
+the *compiled-in default endpoint URLs* and flips the compiled-in upload
+defaults so that even a code path that ignored the runtime prefs has no Mozilla
+ingestion host baked in to contact. Empty string = nowhere to phone home.
 
-Endpoints neutralized at their actual compiled-in locations:
-  - toolkit.telemetry.server (modules/libpref/init/all.js)
-  - app.normandy.api_url + datareporting.healthreport.uploadEnabled
-    (browser/app/profile/firefox.js)
-(toolkit.coverage.* is opt-in and disabled at the cfg layer; not patched here
-to keep the series minimal.)
+Neutralized at their actual Firefox 156.0 locations (rebased 2026-09-15 against
+the verified 155.0.1 source and re-verified against 156.0 on 2026-09-16; hunks carry 3 lines of context and apply
+with --fuzz=0):
+  - toolkit.telemetry.server                (modules/libpref/init/all.js)
+  - datareporting.healthreport.uploadEnabled
+    datareporting.usage.uploadEnabled       (modules/libpref/init/all.js,
+                                             inside MOZ_SERVICES_HEALTHREPORT)
+  - app.normandy.api_url                    (browser/app/profile/firefox.js)
 
-Hunks anchor on the upstream pref lines themselves (the most stable strings in
-those files) with no surrounding context, so the series survives unrelated
-drift; apply-patches.sh enforces --fuzz=0 (exact line match, offsets allowed).
-Every OpenBook comment is an ADDITION — a patch must never list its own
-output as pre-existing context. Offsets are reconciled against the real
-firefox-145.0.2 tree by the rebase step (docs/RELEASE-CHECKLIST.md §3).
+Every OpenBook comment is an ADDITION — a patch must never list its own output
+as pre-existing context.
 ---
- browser/app/profile/firefox.js | 5 +++--
- modules/libpref/init/all.js    | 4 +++-
- 2 files changed, 6 insertions(+), 3 deletions(-)
+ browser/app/profile/firefox.js | 3 ++-
+ modules/libpref/init/all.js    | 10 +++++++---
+ 2 files changed, 9 insertions(+), 4 deletions(-)
 
 diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
-index 5555555..6666666 100644
 --- a/modules/libpref/init/all.js
 +++ b/modules/libpref/init/all.js
-@@ -2200,1 +2200,3 @@
+@@ -539,7 +539,9 @@
+ 
+ // Telemetry settings.
+ // Server to submit telemetry pings to.
 -pref("toolkit.telemetry.server", "https://incoming.telemetry.mozilla.org");
 +// OpenBook: no compiled-in telemetry ingestion endpoint (zero-telemetry
 +// invariant; runtime locks live in openbook.cfg).
 +pref("toolkit.telemetry.server", "");
+ // Telemetry server owner. Please change if you set toolkit.telemetry.server to a different server
+ pref("toolkit.telemetry.server_owner", "Mozilla");
+ // Determines whether full SQL strings are returned when they might contain sensitive info
+@@ -3778,8 +3780,10 @@
+ 
+     // Health Report is enabled by default on all channels.
+     // Do note that the toggle on Fenix and Focus does NOT reflect to this pref.
+-    pref("datareporting.healthreport.uploadEnabled", true);
+-    pref("datareporting.usage.uploadEnabled", true);
++    // OpenBook: health-report and usage-ping upload compiled OFF by default
++    // (zero-telemetry invariant; also locked in openbook.cfg).
++    pref("datareporting.healthreport.uploadEnabled", false);
++    pref("datareporting.usage.uploadEnabled", false);
+   #endif
+ #endif
+ 
+
 diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
-index 7777777..8888888 100644
 --- a/browser/app/profile/firefox.js
 +++ b/browser/app/profile/firefox.js
-@@ -180,1 +180,2 @@
+@@ -2966,7 +2966,8 @@
+ pref("network.trr_ui.fallback_was_checked", true);
+ 
+ // Normandy client preferences
 -pref("app.normandy.api_url", "https://normandy.cdn.mozilla.net/api/v1");
 +// OpenBook: no compiled-in Normandy/experiments endpoint.
 +pref("app.normandy.api_url", "");
-@@ -210,1 +210,1 @@
--pref("datareporting.healthreport.uploadEnabled", true);
-+pref("datareporting.healthreport.uploadEnabled", false);
---
+ pref("app.normandy.dev_mode", false);
+ pref("app.normandy.enabled", true);
+ pref("app.normandy.first_run", true);
+-- 
 2.45.0

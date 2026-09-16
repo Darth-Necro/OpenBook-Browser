@@ -38,7 +38,7 @@ signing-dependent controls SKIP but the structural controls still run.
 OBT5 (tester5) regression controls added here, each FAILs on the pre-fix
 script and PASSes after:
   T5-06 (index by control metadata, not filename): a pool .deb named EXACTLY
-    as the packager emits it (`openbook-155.0.1-1-linux-x64.deb`, a
+    as the packager emits it (`openbook-156.0-1-linux-x64.deb`, a
     non-Debian-standard name that `dpkg-scanpackages --arch amd64` silently
     dropped -> "Wrote 0 entries" -> incomplete candidate exit 5) is indexed
     into a NON-EMPTY Packages with a Release SHA256 that matches it.
@@ -91,7 +91,7 @@ def check(cond: bool, msg: str) -> None:
         print(f"  FAIL: {msg}", file=sys.stderr)
 
 
-def make_deb(pool: str, name: str = "openbook", ver: str = "155.0.1-1",
+def make_deb(pool: str, name: str = "openbook", ver: str = "156.0-1",
              payload: str = "x") -> None:
     with tempfile.TemporaryDirectory() as d:
         pkg = Path(d, "pkg")
@@ -107,11 +107,11 @@ def make_deb(pool: str, name: str = "openbook", ver: str = "155.0.1-1",
 
 
 def make_deb_named(pool: str, filename: str, name: str = "openbook",
-                   ver: str = "155.0.1-1", arch: str = "amd64",
+                   ver: str = "156.0-1", arch: str = "amd64",
                    payload: str = "x") -> None:
     """Build a .deb at an EXACT filename (control still says the real arch).
 
-    Used for T5-06: the packager emits `openbook-155.0.1-1-linux-x64.deb`, a
+    Used for T5-06: the packager emits `openbook-156.0-1-linux-x64.deb`, a
     name `dpkg-scanpackages --arch amd64` will not match; the fixed generator
     must select by control metadata and index it anyway.
     """
@@ -333,7 +333,7 @@ def _run_signed_controls(tmp: str, pool: str, gnupghome: str, keyid: str) -> Non
     _t5_09_legacy_layout_migration(tmp, gnupghome, signenv)
 
 
-REAL_DEB_NAME = "openbook-155.0.1-1-linux-x64.deb"  # exactly what package.sh emits
+REAL_DEB_NAME = "openbook-156.0-1-linux-x64.deb"  # exactly what package.sh emits
 
 
 def _t5_06_index_by_metadata(tmp: str, gnupghome: str, signenv: dict) -> None:
