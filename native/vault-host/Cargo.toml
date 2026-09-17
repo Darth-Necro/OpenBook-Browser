@@ -45,7 +45,7 @@ serde_json = "1"
 # generation and interoperate (verified by build). Let cargo resolve patch levels.
 argon2 = "0.5"
 chacha20poly1305 = "0.11"
-hkdf = "0.12"
+hkdf = "0.13"
 # HMAC-SHA256 authenticates the lockout policy (vault.json security fields) under
 # a key derived from the hardware secret, so tampered metadata is detected in
 # hardware-backed mode. Same digest generation as sha2/hkdf; pure Rust, no libs.
