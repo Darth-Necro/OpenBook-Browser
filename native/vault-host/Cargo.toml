@@ -49,7 +49,7 @@ hkdf = "0.12"
 # HMAC-SHA256 authenticates the lockout policy (vault.json security fields) under
 # a key derived from the hardware secret, so tampered metadata is detected in
 # hardware-backed mode. Same digest generation as sha2/hkdf; pure Rust, no libs.
-hmac = "0.12"
+hmac = "0.13"
 sha2 = "0.10"
 rand = "0.10"
 getrandom = "0.4"
