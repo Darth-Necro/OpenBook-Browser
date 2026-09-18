@@ -106,7 +106,11 @@ export class BringYourOwnKeyProvider implements Provider {
         Authorization: `Bearer ${this.apiKey}`
       },
       body,
-      signal
+      signal,
+      // A 3xx must NOT be followed: the granted host permission covers ONE
+      // origin, and following a redirect would replay this request — API key
+      // header included — to whatever origin the endpoint names.
+      redirect: "error"
     });
     if (!res.ok || !res.body) {
       throw new Error(`Provider request failed: ${res.status}`);

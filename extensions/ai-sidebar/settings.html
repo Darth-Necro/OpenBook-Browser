@@ -38,11 +38,27 @@
     <label for="model">Model</label>
     <input id="model" type="text" placeholder="e.g. llama3.1 or gpt-4o-mini" />
 
+    <label for="base-url">Base URL</label>
+    <input id="base-url" type="text" placeholder="https://api.openai.com/v1" />
+    <p class="muted">
+      Local model: <code>http://localhost:11434</code> or
+      <code>http://127.0.0.1:11434</code> only — those are the only endpoints
+      OpenBook can be granted access to, so anything else (including
+      <code>https://localhost</code> and other 127.x addresses) is refused
+      before the assistant is enabled. Bring-your-own-key: the
+      <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs
+      to <code>&lt;base URL&gt;/chat/completions</code> with your key in an
+      <code>Authorization: Bearer</code> header.
+    </p>
+
     <div id="byok-fields" hidden>
-      <label for="base-url">Base URL</label>
-      <input id="base-url" type="text" placeholder="https://api.example.com/v1" />
       <label for="api-key">API key</label>
       <input id="api-key" type="password" autocomplete="off" />
+      <p class="muted">
+        The key is stored in this browser profile's extension storage in plain
+        text. OpenBook does not encrypt it. Use “Forget saved settings” below to
+        delete it.
+      </p>
     </div>
 
     <div id="egress-warning" class="banner banner-warn" hidden>
@@ -50,6 +66,17 @@
       question and any page/selection context you include are sent to the
       endpoint you configured, under that operator's terms. OpenBook ships no
       key and no provider; this leaves your device.
+      <p>
+        Access can only be granted to a curated allowlist of 10 hosts —
+        <code>api.openai.com</code>, <code>api.anthropic.com</code>,
+        <code>api.mistral.ai</code>, <code>api.groq.com</code>,
+        <code>openrouter.ai</code>, <code>api.together.xyz</code>,
+        <code>api.deepseek.com</code>, <code>api.perplexity.ai</code>,
+        <code>generativelanguage.googleapis.com</code> and
+        <code>api.cohere.com</code>. Any other host is refused rather than
+        prompted for. The host must also speak the OpenAI-compatible
+        <code>/chat/completions</code> protocol.
+      </p>
       <div class="check">
         <input id="ack-egress" type="checkbox" />
         <label for="ack-egress"
@@ -59,6 +86,11 @@
     </div>
 
     <button id="save">Save</button>
+    <button id="forget" class="secondary">Forget saved settings</button>
+    <p class="muted">
+      “Forget saved settings” deletes the stored record — including any API key
+      — and revokes every host permission the assistant was granted.
+    </p>
     <p id="status" class="status" aria-live="polite"></p>
 
     <script type="module" src="dist/settings.js"></script>

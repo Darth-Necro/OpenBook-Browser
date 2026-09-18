@@ -1,0 +1,319 @@
+# OB6 workstream 'ai' — BEFORE evidence for OB6-SETTINGS
+# worktree: /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai  branch: t6/ai  base commit: 80a3710
+# extension sources restored to 80a3710 (git show 80a3710:<path>); ONLY the
+# regression test + nodetests/harness.ts are the new code under test.
+# date: 2026-09-18T14:09:30Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts
+TAP version 13
+# Subtest: OB6-SETTINGS: local provider with "https://collector.example:11434" fails closed BEFORE requesting permissions
+not ok 1 - OB6-SETTINGS: local provider with "https://collector.example:11434" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 35.856894
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: OB6-SETTINGS: local provider with "https://localhost:11434" fails closed BEFORE requesting permissions
+not ok 2 - OB6-SETTINGS: local provider with "https://localhost:11434" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 4.22146
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: local provider with "http://127.0.0.2:11434" fails closed BEFORE requesting permissions
+not ok 3 - OB6-SETTINGS: local provider with "http://127.0.0.2:11434" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 3.26977
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: local provider with "http://[::1]:11434" fails closed BEFORE requesting permissions
+not ok 4 - OB6-SETTINGS: local provider with "http://[::1]:11434" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 5.073801
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: local provider with "http://user:pass@localhost:11434" fails closed BEFORE requesting permissions
+not ok 5 - OB6-SETTINGS: local provider with "http://user:pass@localhost:11434" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 2.765635
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: local provider with "definitely not a url" fails closed BEFORE requesting permissions
+not ok 6 - OB6-SETTINGS: local provider with "definitely not a url" fails closed BEFORE requesting permissions
+  ---
+  duration_ms: 2.49342
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:58:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    no host permission may be requested for a rejected endpoint
+    + actual - expected
+    
+    + [
+    +   [
+    +     'http://localhost/*',
+    +     'http://127.0.0.1/*'
+    +   ]
+    + ]
+    - []
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: a VALID local endpoint enables, says so, and both lines agree
+not ok 7 - OB6-SETTINGS: a VALID local endpoint enables, says so, and both lines agree
+  ---
+  duration_ms: 3.445054
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:72:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      [
+        [
+          'http://localhost/*',
+    +     'http://127.0.0.1/*'
+        ]
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0:
+      0: 'http://localhost/*'
+  actual:
+    0:
+      0: 'http://localhost/*'
+      1: 'http://127.0.0.1/*'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:76:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: an ALLOWLISTED BYOK host enables, grants only that host, and admits the egress
+ok 8 - OB6-SETTINGS: an ALLOWLISTED BYOK host enables, grants only that host, and admits the egress
+  ---
+  duration_ms: 3.397693
+  type: 'test'
+  ...
+# Subtest: OB6-SETTINGS: BYOK without the egress acknowledgement does not enable and does not prompt
+ok 9 - OB6-SETTINGS: BYOK without the egress acknowledgement does not enable and does not prompt
+  ---
+  duration_ms: 2.927656
+  type: 'test'
+  ...
+# Subtest: OB6-SETTINGS: a BYOK host outside the allowlist is refused with a clear reason, no request
+ok 10 - OB6-SETTINGS: a BYOK host outside the allowlist is refused with a clear reason, no request
+  ---
+  duration_ms: 2.792846
+  type: 'test'
+  ...
+# Subtest: OB6-SETTINGS: a FAILED storage.set while enabling is reported, not claimed as saved
+not ok 11 - OB6-SETTINGS: a FAILED storage.set while enabling is reported, not claimed as saved
+  ---
+  duration_ms: 2.72684
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:136:1'
+  failureType: 'unhandledRejection'
+  error: 'QuotaExceededError'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:137:57)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: a FAILED storage.set while DISABLING is reported, not claimed as disabled
+not ok 12 - OB6-SETTINGS: a FAILED storage.set while DISABLING is reported, not claimed as disabled
+  ---
+  duration_ms: 5.630337
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:153:1'
+  failureType: 'unhandledRejection'
+  error: 'disk I/O error'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:164:14)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: 'Forget saved settings' deletes the stored record (API key included) and revokes access
+not ok 13 - OB6-SETTINGS: 'Forget saved settings' deletes the stored record (API key included) and revokes access
+  ---
+  duration_ms: 4.288729
+  type: 'test'
+  location: '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:192:1'
+  failureType: 'testCodeFailure'
+  error: 'fake document has no element #forget (missing from the shipped HTML?)'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    FakeDocument.el (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/harness.ts:64:19)
+    TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai/extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts:205:7)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-SETTINGS: switching away from BYOK does not keep the API key in storage
+ok 14 - OB6-SETTINGS: switching away from BYOK does not keep the API key in storage
+  ---
+  duration_ms: 10.574529
+  type: 'test'
+  ...
+1..14
+# tests 14
+# suites 0
+# pass 4
+# fail 10
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 526.383524
+EXIT=1

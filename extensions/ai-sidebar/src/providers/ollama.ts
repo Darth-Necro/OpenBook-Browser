@@ -92,7 +92,11 @@ export class LocalOllamaProvider implements Provider {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body,
-      signal
+      signal,
+      // A 3xx must NOT be followed: the granted host permission covers ONE
+      // loopback origin, so a redirect would carry the prompt off the machine
+      // while the UI still says "local only". fetch rejects instead.
+      redirect: "error"
     });
     if (!res.ok || !res.body) {
       throw new Error(`Ollama request failed: ${res.status}`);
