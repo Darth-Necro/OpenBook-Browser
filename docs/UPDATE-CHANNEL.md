@@ -120,19 +120,32 @@ exists:
   `InRelease`/`Release.gpg`) is built and validated in `"$OUT/.snapshots/"`, on
   the **same filesystem** as the live tree, without touching what is currently
   served.
-- **Signing must succeed before promotion.** No key, a signing failure, or an
-  incomplete candidate ⇒ exit nonzero and publish nothing; the previously
-  published repo is left byte-for-byte intact.
+- **Signing must succeed before promotion, with the key the operator named.**
+  No key, a signing failure, or an incomplete candidate ⇒ exit nonzero and
+  publish nothing; the previously published repo is left byte-for-byte intact.
+  `OPENBOOK_APT_SIGN_KEY` is *enforced*, not merely preferred: gpg's
+  `--default-key` is a preference — when the named key is absent gpg prints
+  `all values passed to '--default-key' ignored`, signs with **whatever** secret
+  key it can find and exits 0, so a real signing failure looked like a
+  successful publish and a repo could go out under an unintended key. The
+  publisher therefore (1) resolves `OPENBOOK_APT_SIGN_KEY` to **exactly one**
+  secret key and its full fingerprints (no match, or an ambiguous pattern, ⇒
+  exit 5), (2) signs with the **mandatory** `--local-user`, and (3) re-verifies
+  the `InRelease` and `Release.gpg` it just produced with `--status-fd` records
+  pinned by `build/scripts/pin-signer.sh` to those fingerprints. gpg's
+  human-readable output is never parsed (UIDs are attacker-controlled text).
 - Promotion flips a **single** `"$OUT/current"` symlink with one atomic same-fs
   `rename(2)` (`mv -T`). The client-facing `"$OUT/dists"` and `"$OUT/pool"` are
   stable symlinks *through* `current/`, so a client never observes a
   half-updated tree (the previous two-`mv` scheme could leave `dists` present but
   `pool` absent). A rename is atomic only within one filesystem, which is why the
   snapshot is staged under `$OUT`.
-- **Pool retention:** objects from the prior snapshot are hard-linked forward, so
-  a client still holding an earlier valid, signed index can still fetch its
-  `.deb`s. The current and immediately-previous snapshots are kept; older ones
-  are pruned.
+- **Pool retention:** objects from the live and previous snapshots are hard-linked
+  forward, so a client still holding an earlier valid, signed index can still
+  fetch its `.deb`s. The current and immediately-previous snapshots are kept
+  (`current` / `.previous`); older ones are pruned, and their pool objects
+  survive because every candidate inherits the live pool. See *Newest-only index
+  semantics* below.
 - Any interrupted/failed swap leaves the prior `current` symlink and its snapshot
   untouched. Returning a failure code *after* destroying prior output is not
   acceptable and no longer happens.
@@ -166,6 +179,19 @@ and are never copied into the snapshot — so opening read is safe. Clients and
 mirrors serve from a normal-permission tree; the maintainer still restricts
 write to the publishing user.
 
+**Testing this for real (OB6-16).** Asserting the modes of the published tree is
+not enough if the *fixture's own ancestor* is unreadable: the earlier gate put
+the public repository inside the `tempfile.TemporaryDirectory()` (mode `0700`)
+that also held the gpg homes, so the distinct-account traversal could never
+succeed on any ancestor and the assertion silently proved nothing.
+`tests/install-upgrade/test_apt_repo.py` now creates the public repositories in a
+**dedicated `0755` directory** while keeping the gpg homes in the `0700` private
+tree (the key material is never loosened). Run as root — e.g. inside the pinned
+build container — the gate performs a **real traversal as uid 65534 (`nobody`)**
+and reads the published `InRelease`; run unprivileged it asserts the on-disk
+modes of every directory from the public root down to `InRelease`. Neither path
+is a skip, and a missing world-traversable base under root is a FAILURE.
+
 ### Concurrency-safe publication via an interprocess lock (OBT5-08)
 
 The **entire** publish+retention transaction (build candidate → sign → validate
@@ -198,6 +224,84 @@ publisher **verifies the client-facing path resolves to THIS candidate's signed
 `InRelease`** before acknowledging success, so a failed or partial migration
 fails the publish instead of leaving clients on stale metadata.
 
+### Newest-only index semantics, version immutability, rollback (OB6-05)
+
+The publisher retains every pool object it has ever published but **counts and
+indexes them by Debian's ordinary rules**. Previously it counted *every* `.deb`
+in the candidate pool and then ran `dpkg-scanpackages` **without
+`--multiversion`**, which emits one stanza per `(Package, Architecture)`; two
+validated packages (`156.0-1` and `156.0-2`) therefore produced one index entry
+and publication stopped with `Packages index has 1 entries for 2 validated
+.deb(s)` (exit 5) — a self-inflicted outage on the completely ordinary
+N→N+1 case.
+
+- **Newest-only index.** The Packages index carries **exactly one stanza per
+  `(Package, Architecture)`**, naming the **newest** `Version` among the `.deb`s
+  in `--pool` (ordered with `dpkg --compare-versions`, never by filename or
+  string compare). The index is built over a scratch tree holding only the
+  selected objects, then *validated back*: one stanza per selection, the
+  expected version, a `Filename` that exists in the candidate pool, and a
+  `SHA256` that matches those bytes on disk. Anything else publishes nothing.
+- **Older objects are retained, never deleted.** Every candidate inherits the
+  live (and previous) snapshot's whole `pool/` by hard link, so the pool is the
+  union of everything published here. An object that is no longer indexed is
+  still **fetchable at its original path and hash**, which is what a client
+  still holding an earlier valid, signed `Packages` needs. Retention is never
+  implemented by pruning objects a valid index still references.
+- **Versions are immutable.** Re-publishing an already-live
+  `(Package, Version, Architecture)` with **different bytes** is refused with
+  **exit 9** and the live object is never replaced — whether the collision is
+  spotted by filename or by control metadata under a different filename. Fix a
+  bad build by bumping the version, never by re-cutting one.
+- **`--rollback`** flips `$OUT/current` back to `$OUT/.previous` — the
+  immediately-previous *validated* snapshot — with one atomic same-fs rename and
+  **re-signs and re-publishes nothing**; the previous `InRelease`/`Release`/
+  `Packages` are served as the original bytes. It refuses when there is no
+  previous snapshot, when the target is incomplete or its `Release` hashes no
+  longer match on disk, or when the target's `Valid-Until` has **passed** (apt
+  clients would reject it — republish the older pool with a fresh signature
+  instead). Before the flip, the pool objects of the snapshot being rolled back
+  *from* are hard-linked into the target's pool, so a client that already fetched
+  the newer, still-valid index can still download its `.deb`. A second
+  `--rollback` returns forward, again without republishing bytes.
+
+### Channel policy: approval-gated consumer channel (OB6-13, APT side)
+
+Unapproved bytes must not be able to reach the suite ordinary users track. The
+publisher refuses to run at all unless exactly one channel is selected.
+
+- **`--approval FILE` — required for the consumer channel.** `FILE` is the
+  shared `<candidate>.approval.json` (`approval_kind`
+  `openbook-candidate-approval`, `schema_version` 1) plus its detached
+  ASCII-armored `FILE.asc`. Verification order, all before any candidate is
+  built: the signature is checked with `gpgv --status-fd` against an **isolated**
+  keyring (`--approval-keyring` / `OPENBOOK_APPROVAL_KEYRING`, never the
+  publisher's own `GNUPGHOME`) and the signer is pinned by
+  `build/scripts/pin-signer.sh` to `--approval-signer` /
+  `OPENBOOK_APPROVAL_SIGNERS` (full 40-hex fingerprints only). Then
+  `approval.signing_identity` must itself be in that allowlist **and** be the key
+  that actually made the signature; `classification` must be `release`; every
+  entry of `mandatory_gates` must be `PASS` with a recognised `kind` and a
+  `candidate_sha256` equal to this candidate's; every `.deb` in `--pool` must
+  hash to `candidate.sha256` (or be byte-identical to an object already live in
+  this repo) with a control `Version` equal to `candidate.version`; and the
+  stanza the finished index names must **be** the approved candidate, so an
+  approval for an older candidate cannot silently re-publish a newer live object
+  or downgrade to an older one. Any failure ⇒ **exit 8**, nothing published.
+  Because only status records are parsed, a **decoy key whose UID contains the
+  approved fingerprint as text** is refused even when it is in the keyring.
+- **`--dev-channel`** publishes **only** to a suite named `dev`, writes a
+  `DEV-UNPROMOTABLE` marker into the snapshot, and refuses any consumer suite.
+  A repo serving a `DEV-UNPROMOTABLE` snapshot can never be promoted with
+  `--approval`, and `--approval` cannot target suite `dev`.
+- `--approval` and `--dev-channel` are **mutually exclusive** (exit 2), and with
+  **neither** the publisher refuses (exit 8). One `--out` serves one suite.
+
+**Exit codes:** `0` published; `2` usage; `3` pool; `4` missing tool; `5`
+candidate/signing/rollback-target invalid; `6` swap failed; `7` lock held; `8`
+channel policy or approval refused; `9` version immutability violated. On every
+nonzero exit the previously published repo is left byte-for-byte intact.
+
 ## Maintainer checklist — BLOCKED here (requires infra)
 
 Each step lists the exact command / input / expected output. None were executed
@@ -210,11 +314,19 @@ in this environment (no signing keys, no build host, no second build).
 2. **Sign** on maintainer hardware (keys never in CI):
    `build/scripts/sign.sh` over the artifacts + the APT `Release` file.
    Expected: `Release.gpg`/`InRelease` verifying against the pinned key.
-3. **Publish N**, install on a clean VM (see docs/CLICK-TO-LAUNCH.md), create a
-   profile, choose Normal browsing, add a shortcut, configure a proxy.
-4. **Publish N+1**, run the graphical updater. Expected: upgrade applies;
-   profile + shortcuts + connection choice + policy enforcement + app identity
-   all preserved.
+3. **Publish N** to the consumer suite — the approval is mandatory:
+   `OPENBOOK_APT_SIGN_KEY=<fpr> build/scripts/make-apt-repo.sh --pool <debs>
+   --out <repo> --approval <candidate>.approval.json --approval-keyring
+   <isolated.gpg> --approval-signer <40-hex>`. (Unapproved builds go to
+   `--dev-channel`, suite `dev`, which can never be promoted.) Then install on a
+   clean VM (see docs/CLICK-TO-LAUNCH.md), create a profile, choose Normal
+   browsing, add a shortcut, configure a proxy.
+4. **Publish N+1** the same way, with `--pool` holding **both** N and N+1 (the
+   index is newest-only; N stays fetchable for clients still on the old index),
+   and run the graphical updater. Expected: upgrade applies; profile + shortcuts
+   + connection choice + policy enforcement + app identity all preserved. If
+   N+1 must be withdrawn, `make-apt-repo.sh --out <repo> --rollback` returns
+   clients to N without re-signing anything.
 5. **Negative gates:** offer an update signed by a wrong key → rejected; a
    wrong-product/version package → rejected; interrupt mid-upgrade (kill during
    unpack) → recover to a working N (no profile loss). Record each verdict.

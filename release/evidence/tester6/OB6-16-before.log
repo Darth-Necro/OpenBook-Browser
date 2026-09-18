@@ -1,0 +1,43 @@
+OB6-16 (APT distinct-serving-user fixture) — BEFORE
+date: 2026-09-18T13:50:39Z   host user: greyhatcartel (uid 1000)
+sha256(old test_apt_repo.py @80a3710)=03487a4b08d47f4b43fa909db5604826815c565158229b4b4b4c72292b13819b
+
+OB6-16 is a defect in the FIXTURE, not in the publisher, so the 'before'
+run is the UNMODIFIED test @80a3710 (paired with the unmodified publisher).
+The old fixture published every repo under ONE tempfile.TemporaryDirectory,
+which python creates 0700, so the ancestor chain is not traversable by any
+other account. Two consequences, both wrong:
+  (a) as ROOT the real 'nobody' traversal FAILS on the 0700 ancestor;
+  (b) as non-root _try_traverse_as_other() returns immediately and
+      asserts NOTHING — a silent skip that hides (a).
+
+==========================================================================
+(a) OLD test + OLD publisher, AS REAL ROOT in the pinned build container
+==========================================================================
+$ docker run --rm -v <scratch>:<scratch> -w /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4old openbook-build-linux \
+      bash -lc 'id -u; python3 tests/install-upgrade/test_apt_repo.py'
+0
+  FAIL: T5-07: a distinct (nobody) account could NOT read the published InRelease
+
+FAILED: 1 of 51 checks
+EXIT=1
+
+==========================================================================
+(b) the same OLD test as NON-ROOT: the traversal check is a SILENT no-op
+==========================================================================
+$ cd /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4old && python3 tests/install-upgrade/test_apt_repo.py
+OK: apt repo generator — 50 checks passed.
+EXIT=0
+  -> passes WITHOUT ever exercising a distinct serving account, and without
+     asserting the on-disk traversability of the chain either.
+
+==========================================================================
+(c) the CURRENT OB6-16 group against the OLD publisher (RAW): no --dev-channel
+==========================================================================
+  FAIL: T5-07: publish must succeed; got 2
+make-apt-repo.sh: unknown arg --dev-channel
+
+  FAIL: T5-07: no published snapshot to inspect
+
+FAILED: 2 of 5 checks
+EXIT=1

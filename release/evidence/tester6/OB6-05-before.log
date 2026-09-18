@@ -1,0 +1,152 @@
+OB6-05 — BEFORE (UNMODIFIED publisher @80a3710, CURRENT regression suite)
+date: 2026-09-18T13:47:39Z   host user: greyhatcartel (uid 1000)
+harness RAW  : /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4       = build/scripts/{make-apt-repo,pin-signer}.sh from 'git show 80a3710:', tests/ from the fix branch
+harness SHIM : /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4shim   = same publisher behind an EVIDENCE-ONLY CLI adapter (never shipped):
+               --dev-channel -> --suite dev ; --approval* -> dropped ; --rollback -> exit 64
+               so the failures below are about OB6-05 SEMANTICS, not 'unknown arg'.
+sha256(old make-apt-repo.sh)=059b7ab8a5fa8c4cfa210cac8dd4a3cea2105ee5c8c87f9b83f580285f873f9a
+sha256(test_apt_repo.py)    =f795e5f7fe72c85139dfa5b6ff11e335ed2e56f3b5c6a25c37b04f00a4044541
+
+==========================================================================
+PART A — verbatim reproduction of the tester6 OB6-05 finding, OLD CLI
+==========================================================================
+$ ls -1 <pool>
+openbook-156.0-1-linux-x64.deb
+openbook-156.0-2-linux-x64.deb
+
+$ SOURCE_DATE_EPOCH=1600000000 OPENBOOK_APT_SIGN_KEY=D0A357F8C1397076F39B0905728BCB9C5688B6C7 \
+    bash build/scripts/make-apt-repo.sh --pool <pool> --out <out>     # OLD @80a3710
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+EXIT=5   <-- the tester's exit 5 / 'Packages index has 1 entries for 2 validated .deb(s)'
+
+==========================================================================
+PART B — the CURRENT OB6-05/13/16 regression groups vs the OLD publisher
+         (RAW: new CLI is simply unknown to the pre-fix publisher)
+==========================================================================
+$ cd /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4 && python3 tests/install-upgrade/test_apt_repo.py OB6-05
+  FAIL: OB6-05: a pool holding 156.0-1 AND 156.0-2 must publish (newest-only index), not stop with 'Packages index has 1 entries for 2 validated .deb(s)'; got 2
+make-apt-repo.sh: unknown arg --dev-channel
+
+  FAIL: OB6-05: EXACTLY ONE stanza per (Package, Architecture); got 0
+  FAIL: OB6-05: the older pool object is RETAINED on disk (not indexed, not deleted)
+  FAIL: OB6-05: v1 approved publish must succeed; got 2
+make-apt-repo.sh: unknown arg --approval
+
+  FAIL: OB6-05: v1 consumer publish did not produce InRelease/Packages; cannot continue
+
+FAILED: 5 of 9 checks
+EXIT=1
+
+==========================================================================
+PART C — SHIMMED: same OLD publisher, new CLI adapted away, so every
+         failure below is OB6-05 INDEX SEMANTICS
+==========================================================================
+$ cd /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/b4shim && python3 tests/install-upgrade/test_apt_repo.py OB6-05
+  FAIL: OB6-05: a pool holding 156.0-1 AND 156.0-2 must publish (newest-only index), not stop with 'Packages index has 1 entries for 2 validated .deb(s)'; got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: EXACTLY ONE stanza per (Package, Architecture); got 0
+  FAIL: OB6-05: the older pool object is RETAINED on disk (not indexed, not deleted)
+  FAIL: OB6-05: v1->v2 consumer publication must succeed; got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: after v1->v2 the consumer index has exactly one stanza naming 156.0-2; got ['156.0-1']
+  FAIL: OB6-05: the older version is NOT indexed (newest-only)
+  FAIL: OB6-05: v2 publication produced a fresh signed InRelease
+  FAIL: OB6-05: v2 is a new snapshot
+  FAIL: OB6-05: re-publishing 156.0-2 with DIFFERENT bytes must be REFUSED (exit 9, immutability); got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: the live v2 pool object is never replaced
+  FAIL: OB6-05: dev-channel re-publish of 156.0-2 with different bytes must be REFUSED (exit 9); got 0
+  FAIL: OB6-05: the same (Package, Version, Architecture) with different bytes under another filename must be REFUSED (exit 9); got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat; ignored that one and using data from pool/main/openbook_156.0-2_amd64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook_156.0-2_amd64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: an interrupted v1->v2 swap must fail at the promotion boundary; got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: --rollback after v2 must succeed; got 64
+make-apt-repo.orig.sh: no --rollback in the pre-fix publisher
+
+  FAIL: OB6-05: after rollback a client holding the still-valid v2 index can still fetch the v2 object
+  FAIL: OB6-05: rollback reports that nothing was re-signed/re-published
+  FAIL: OB6-05: a second --rollback returns to the v2 snapshot with its original bytes; got 64
+  FAIL: OB6-05: --rollback with no previous snapshot must be refused (exit 5); got 64
+  FAIL: OB6-05: v2 over an expired v1 publishes; got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+  FAIL: OB6-05: --rollback to a snapshot whose Valid-Until has passed must be refused (exit 5) and leave current unchanged; got 64
+  FAIL: OB6-05/13: an approval for 156.0-1 with a newer live 156.0-2 in the pool must be REFUSED (index would not name the candidate); got 5
+dpkg-scanpackages: warning: package openbook (filename pool/main/openbook-156.0-2-linux-x64.deb) is repeat but newer version; used that one and ignored data from pool/main/openbook-156.0-1-linux-x64.deb!
+dpkg-scanpackages: warning: Packages with multiple instances but no --multiversion specified:
+dpkg-scanpackages: warning: pool/main/openbook-156.0-1-linux-x64.deb
+dpkg-scanpackages: warning: pool/main/openbook-156.0-2-linux-x64.deb
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.orig.sh: Packages index has 1 entries for 2 validated .deb(s); NOT publishing.
+
+
+FAILED: 21 of 41 checks
+EXIT=1
+
+==========================================================================
+PART D — OB6-05 'signature failure publishes nothing' (the OLD publisher
+         used 'gpg --default-key', which gpg SILENTLY IGNORES when the
+         named key is absent: it signs with whatever secret key it finds
+         and exits 0). GNUPGHOME holds ONE unrelated key; the requested
+         signing key 0000000000000000 does not exist. Pool = ONE deb, so
+         the run reaches signing instead of stopping at the index bug.
+==========================================================================
+$ gpg --list-keys --with-colons   (the only key in GNUPGHOME)
+    uid: Unrelated Impostor Key <impostor@openbook.invalid>
+    fingerprint: 1C2FD006F701C45BD5143FC0BDBE38244BB183BE
+
+$ SOURCE_DATE_EPOCH=1600000000 OPENBOOK_APT_SIGN_KEY=0000000000000000 \
+    bash build/scripts/make-apt-repo.sh --pool <pool1> --out <out>   # OLD @80a3710
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+gpg: all values passed to '--default-key' ignored
+gpg: all values passed to '--default-key' ignored
+make-apt-repo.sh: signed hash-bearing APT repo PUBLISHED to /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/sigdemo/ev-old (suite=stable).
+make-apt-repo.sh: Valid-Until=Fri, 25 Sep 2026 13:48:43 UTC (window=604800s from publication). Enroll the key under /etc/apt/keyrings on clients.
+EXIT=0   <-- PUBLISHED although the requested signing key does not exist
+
+$ gpg --verify <out>/dists/stable/Release.gpg <out>/dists/stable/Release
+    gpg: Signature made Fri 18 Sep 2026 08:48:44 AM CDT
+    gpg:                using EDDSA key 1C2FD006F701C45BD5143FC0BDBE38244BB183BE
+    gpg: Good signature from "Unrelated Impostor Key <impostor@openbook.invalid>" [ultimate]
+  -> the published repo is signed by the UNRELATED key 1C2FD006F701C45BD5143FC0BDBE38244BB183BE,
+     NOT by OPENBOOK_APT_SIGN_KEY. A genuine signing failure looked like success.
