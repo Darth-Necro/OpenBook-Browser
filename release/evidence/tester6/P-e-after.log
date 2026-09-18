@@ -1,0 +1,13 @@
+=== PASS-AFTER evidence: P-e
+=== date:    2026-09-18T14:57:22Z
+=== command: cd tests/privacy-regression && python3 <runner> test_autoconfig_hardening.py test_nimbus_* test_asrouter_* test_sponsored_and_partner* test_weather_widget* test_report_broken_site* test_relay_integration*
+
+PASS test_asrouter_remote_message_providers_disabled
+PASS test_nimbus_remote_experiments_disabled
+PASS test_relay_integration_disabled
+PASS test_report_broken_site_off
+PASS test_sponsored_and_partner_endpoints_dead
+PASS test_weather_widget_off
+
+6 passed, 0 failed
+=== exit code: 0

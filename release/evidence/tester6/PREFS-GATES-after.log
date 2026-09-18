@@ -1,0 +1,39 @@
+=== FINAL GATE RUN (all gates covering the prefs workstream's owned files)
+=== date: 2026-09-18T15:03:45Z
+
+----- tests/phase0/test_phase0_structure.py
+      exit=0
+----- tests/phase1/test_phase1_config.py
+Phase 1 config checks passed.
+      exit=0
+----- tests/privacy-regression/test_autoconfig_hardening.py
+OK: openbook.cfg hardening verified (173 prefs parsed, 35 checks).
+      exit=0
+----- tests/privacy-regression/test_autoconfig_js.py
+OK: autoconfig.js verified (5 checks).
+      exit=0
+----- tests/privacy-regression/test_branding_assets.py
+OK branding assets + staging
+      exit=0
+----- tests/privacy-regression/test_build_failclosed.py
+OK build/package fail-closed wiring
+      exit=0
+----- tests/privacy-regression/test_mozconfig_branding.py
+OK mozconfig branding
+      exit=0
+----- tests/privacy-regression/test_no_telemetry_endpoints.py
+OK: no telemetry endpoints enabled in shipped config (4 checks). Live first-run egress test runs in CI (see FIRST_RUN_EGRESS.md).
+      exit=0
+----- tests/privacy-regression/test_policies_json.py
+OK: policies.json valid; 35 policies; 18 checks.
+      exit=0
+----- tests/privacy-regression/test_policy_cfg_agreement.py
+OK policy/cfg agreement (7 checks)
+      exit=0
+----- tests/release/test_scope_manifest.py
+OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (71 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@openbook.browser'] included-native=[]
+      exit=0
+----- tests/release/test_patch_scope.py
+  (set OPENBOOK_UPSTREAM_SRC=<pristine firefox source> to also dry-run on the real tree)
+OK: packaging patch patches/features/0002-package-openbook-hardening-layer.patch lists exactly the scope (hardening layer + 2 app-scope XPIs under browser/extensions/), apply-patches.sh fails closed on a missing target (38 checks)
+      exit=0

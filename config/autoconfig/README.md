@@ -53,6 +53,22 @@ packaging step copy these into place; see the per-platform packaging scripts in
   - `defaultPref` — set the default; user may change it. Use where there is a
     real UX tradeoff (RFP, DoH resolver, search suggestions, geo, WebGL).
   - `pref` — set the active value once; used sparingly.
+- **A `lockPref` on a pref the browser does not implement is a SILENT NO-OP.**
+  It reads as protection in review and in this file, and Firefox never consults
+  it. The Firefox 156 re-pin found 24 such dead prefs, including the Firefox
+  Accounts kill switch: the file locked `identity.fxa.enabled`, which is not and
+  never was a Firefox pref name (the real one is
+  `identity.fxaccounts.enabled`), so FxA was live the whole time.
+  `tests/privacy-regression/known_prefs_156.txt` is the committed allowlist of
+  every pref name this file may set, and
+  `test_autoconfig_hardening.py::test_every_pref_name_is_implemented_by_firefox_156`
+  fails on anything not in it. **Re-run the sweep documented in that file's
+  header on every upstream bump** — a bump that does not touch it has not been
+  swept.
+- **An enterprise policy can UNLOCK what this file locks.** AutoConfig runs
+  first; a policy group carrying `"Locked": false` strips the lock and
+  overwrites the default. See the "Locked is not optional" section in
+  `config/policies/README.md`.
 
 ## Permissions invariant (release blocker)
 

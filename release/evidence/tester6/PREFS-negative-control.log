@@ -1,0 +1,47 @@
+=== NEGATIVE CONTROL: do the new guards actually fire?
+=== date: 2026-09-18T15:04:56Z
+=== Each mutation is applied to the real file, the gate is run, and the file
+=== is restored immediately from a byte copy. A guard that cannot fail is not
+=== a guard. 'REAL exit code' is the test process's own exit status.
+
+--- [1] FirefoxSuggest Locked:true -> false (re-introduce the unlock hazard)
+    assert not offenders, (
+           ^^^^^^^^^^^^^
+AssertionError: an enterprise policy with Locked:false STRIPS the openbook.cfg lock on prefs it drives (it runs after AutoConfig): FirefoxSuggest (Locked:false) unlocks browser.urlbar.suggest.quicksuggest.all, browser.urlbar.suggest.quicksuggest.sponsored, browser.urlbar.quicksuggest.online.enabled
+    REAL exit code = 1
+
+--- [2] re-add the dead pref browser.ai.chatEnabled
+    assert not unknown, (
+           ^^^^^^^^^^^
+AssertionError: openbook.cfg sets preference names that are NOT in the Firefox 156 allowlist (tests/privacy-regression/known_prefs_156.txt). A pref upstream does not implement is a silent no-op. Re-run the sweep in that file's header, then add the name with its provenance: browser.ai.chatEnabled
+    REAL exit code = 1
+
+--- [3] duplicate an existing pref (P-b guard)
+    assert not dupes, (
+           ^^^^^^^^^
+AssertionError: preference assigned more than once in openbook.cfg — the last call silently wins, so reviewing the first is meaningless: beacon.enabled (first lockPref(false), again lockPref(false))
+    REAL exit code = 1
+
+--- [4] re-add the Homepage policy (P-c guard)
+    assert "Homepage" not in P, (
+           ^^^^^^^^^^^^^^^^^^^
+AssertionError: the Homepage policy overrides the extension's chrome_settings_overrides.homepage; the extension owns the home surface
+    REAL exit code = 1
+
+--- [5] blank identity.fxaccounts.enabled back to the dead identity.fxa.enabled
+    assert cfg_sets("identity.fxaccounts.enabled", "false"), (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: cfg must disable the REAL FxA pref identity.fxaccounts.enabled
+    REAL exit code = 1
+
+--- restored. byte-identical to pre-mutation?
+    openbook.cfg   IDENTICAL
+    policies.json  IDENTICAL
+
+--- clean-state confirmation:
+OK policy/cfg agreement (8 checks)
+    REAL exit code = 0
+OK: openbook.cfg hardening verified (173 prefs parsed, 35 checks).
+    REAL exit code = 0
+OK: policies.json valid; 35 policies; 18 checks.
+    REAL exit code = 0
