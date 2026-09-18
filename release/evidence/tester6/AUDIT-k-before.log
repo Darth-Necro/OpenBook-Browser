@@ -1,0 +1,55 @@
+# AUDIT-k FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-k
+  FAIL AUDIT-k: build/docker/vault-harness.Dockerfile pins rust:1.83 but vault-host needs 1.89+ (std::fs::File::lock) — the harness cannot build
+  FAIL AUDIT-k: the vault harness must use the same 1.90 toolchain as the build image
+
+FAILED: 2 of 2 checks
+# exit=1
+
+# ---- AUDIT-k RUNTIME FAIL-BEFORE: the real harness image, UNMODIFIED 80a3710 ----
+# date: 2026-09-18T14:05:15Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  docker build -f build/docker/vault-harness.Dockerfile -t openbook-vault-harness:t6ci-before .
+DEPRECATED: The legacy builder is deprecated and will be removed in a future release.
+            Install the buildx component to build images with BuildKit:
+            https://docs.docker.com/go/buildx/
+
+Sending build context to Docker daemon    488MB
+Step 1/5 : FROM rust:1.83-slim
+1.83-slim: Pulling from library/rust
+fd674058ff8f: Pulling fs layer
+67f017dc59dd: Pulling fs layer
+fd674058ff8f: Verifying Checksum
+fd674058ff8f: Download complete
+fd674058ff8f: Pull complete
+67f017dc59dd: Verifying Checksum
+67f017dc59dd: Download complete
+67f017dc59dd: Pull complete
+Digest: sha256:540c902e99c384163b688bbd8b5b8520e94e7731b27f7bd0eaa56ae1960627ab
+Status: Downloaded newer image for rust:1.83-slim
+ ---> 38f33650b7d1
+Step 2/5 : WORKDIR /opt/openbook
+ ---> Running in 4f49b3ad5cd3
+ ---> Removed intermediate container 4f49b3ad5cd3
+ ---> d4cd3cf6ef87
+Step 3/5 : COPY native/vault-host/ ./native/vault-host/
+ ---> 8f359a5bfd7a
+Step 4/5 : RUN cargo build --manifest-path native/vault-host/Cargo.toml
+ ---> Running in 709b4be38034
+[91m    Updating[0m[91m crates.io index
+[0m[91m Downloading crates ...
+[0m[91m  Downloaded block-buffer v0.12.1
+[0m[91merror[0m[91m: failed to parse manifest at `/usr/local/cargo/registry/src/index.crates.io-6f17d22bba15001f/block-buffer-0.12.1/Cargo.toml`
+
+Caused by:
+[0m[91m  feature `edition2024` is required
+
+  The package requires the Cargo feature called `edition2024`, but that feature is not stabilized in this version of Cargo (1.83.0 (5ffbef321 2024-10-29)).
+  Consider trying a newer version of Cargo (this may require the nightly release).
+  See https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#edition-2024 for more information about the status of this feature.
+[0mThe command '/bin/sh -c cargo build --manifest-path native/vault-host/Cargo.toml' returned a non-zero code: 101
+# exit=101

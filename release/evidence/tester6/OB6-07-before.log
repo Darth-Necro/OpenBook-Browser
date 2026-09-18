@@ -1,0 +1,21 @@
+# OB6-07 FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py OB6-07
+  FAIL OB6-07: tools/gate-deps/package-lock.json must exist (the LOCKED gate parser)
+  FAIL OB6-07: tools/gate-deps lockfile must pin es-module-lexer
+  FAIL OB6-07: tools/gate-deps lockfile must carry integrity hashes (npm ci, not npm install)
+  FAIL OB6-07: test_component_assembly.py must resolve the parser from tools/gate-deps FIRST
+  FAIL OB6-07: .github/workflows/ci.yml: the python-gates job must run 'npm ci --prefix tools/gate-deps'
+  FAIL OB6-07: .github/workflows/ci.yml: the gate-deps bootstrap must come BEFORE the component-assembly gate in the SAME job
+  FAIL OB6-07: .github/workflows/release.yml: the python-gates job must run 'npm ci --prefix tools/gate-deps'
+  FAIL OB6-07: .github/workflows/release.yml: the gate-deps bootstrap must come BEFORE the component-assembly gate in the SAME job
+  FAIL OB6-07: release-gate.sh must bootstrap tools/gate-deps
+  FAIL OB6-07: release-gate.sh must bootstrap the parser BEFORE running the Python gates
+  FAIL OB6-07: release-gate.sh must offer --clean (git archive export, or a pruned copy without .git) so the gate is proven on a tree with NO node_modules
+  FAIL OB6-07: release-gate.sh must treat exit 77 as NON-GREEN and say so
+
+FAILED: 12 of 18 checks
+# exit=1

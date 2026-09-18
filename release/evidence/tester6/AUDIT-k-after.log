@@ -1,0 +1,43 @@
+# AUDIT-k PASS-AFTER — the fixed tree (branch t6/ci), FINAL state.
+# date: 2026-09-18T14:02:42Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ci
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-k
+OK: CI/release-pipeline parity [AUDIT-k] — 2 checks passed.
+# exit=0
+
+# ---- AUDIT-k RUNTIME PASS-AFTER: the real harness image, branch t6/ci ----
+# date: 2026-09-18T14:07:08Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ci
+# cmd:  docker build -f build/docker/vault-harness.Dockerfile -t openbook-vault-harness:t6ci .
+# (full build log elided; result below)
+ ---> 6e4bada76bda
+Step 5/5 : CMD ["cargo", "test", "--manifest-path", "native/vault-host/Cargo.toml"]
+ ---> Using cache
+ ---> 7de04d53e243
+Successfully built 7de04d53e243
+Successfully tagged openbook-vault-harness:t6ci
+# exit=0
+
+# The destructive lockout/erasure tests this container exists to isolate now RUN.
+# cmd:  docker run --rm openbook-vault-harness:t6ci
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 4 tests
+test oversized_declared_length_rejected_without_allocation ... ok
+test parser_never_panics_on_malformed_payloads ... ok
+test dispatch_over_malformed_always_well_formed_error ... ok
+test mutated_seeds_never_panic_and_never_false_success ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.58s
+running 9 tests
+test setup_requires_no_recovery_ack ... ok
+test weak_secret_rejected_in_software_mode ... ok
+test explicit_erase_requires_confirm ... ok
+test erasure_destroys_on_disk_key_material ... ok
+test full_roundtrip_setup_unlock_lock_unlock_status ... ok
+test re_setup_after_erase_is_allowed ... ok
+test reaching_max_attempts_erases_permanently ... ok
+test wrong_secret_increments_and_escalates ... ok
+test counter_persists_across_process_restart ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+running 0 tests
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+# exit=0

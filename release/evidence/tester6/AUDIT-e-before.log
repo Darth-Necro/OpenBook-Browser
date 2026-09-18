@@ -1,0 +1,17 @@
+# AUDIT-e FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-e
+  FAIL AUDIT-e: .github/workflows/ci.yml: actions/checkout SHA 3d3c42e5… is v7.0.1, not v4 — a wrong pin comment defeats the point of pinning
+  FAIL AUDIT-e: .github/workflows/ci.yml: must not build/lint on a FLOATING 'stable' toolchain — pin 1.90.0 (the build image is 1.90.0)
+  FAIL AUDIT-e: .github/workflows/ci.yml: the Rust toolchain must be pinned to 1.90.0
+  FAIL AUDIT-e: .github/workflows/ci.yml: use the dtolnay/rust-toolchain 1.90.0 branch SHA (49fda20b…), not the floating-stable branch SHA
+  FAIL AUDIT-e: .github/workflows/release.yml: actions/checkout SHA 3d3c42e5… is v7.0.1, not v4 — a wrong pin comment defeats the point of pinning
+  FAIL AUDIT-e: .github/workflows/release.yml: must not build/lint on a FLOATING 'stable' toolchain — pin 1.90.0 (the build image is 1.90.0)
+  FAIL AUDIT-e: .github/workflows/release.yml: the Rust toolchain must be pinned to 1.90.0
+  FAIL AUDIT-e: .github/workflows/release.yml: use the dtolnay/rust-toolchain 1.90.0 branch SHA (49fda20b…), not the floating-stable branch SHA
+
+FAILED: 8 of 31 checks
+# exit=1

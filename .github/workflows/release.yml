@@ -2,25 +2,29 @@
 #
 # OpenBook release workflow (Build Plan §9, ADR-0017, docs/RELEASE-CHECKLIST.md).
 #
-# Trigger: a `v<VERSION>` tag (e.g. v145.0.2-1), or workflow_dispatch for a
-# dry-run that uploads the artifact set without creating a release.
+# Trigger: a `v<VERSION>` tag (e.g. v156.0-1), or workflow_dispatch for a dry-run
+# that uploads the artifact set without creating a release.
 #
-# What this produces — the component artifacts this repository can honestly
-# build on a hosted runner: extension XPIs, linux-x64 native hosts + manifests,
-# the settings overlay tarball, a CycloneDX SBOM, and SHA256SUMS — attached to
-# a DRAFT GitHub release. It is a draft on purpose:
+# What this produces — the COMPONENT artifacts a hosted runner can honestly
+# build: the XPIs for the extensions release/scope-manifest.json marks as
+# INCLUDED, the settings overlay tarball, CycloneDX SBOMs for those components,
+# and SHA256SUMS — attached to a DRAFT GitHub release. It is a draft on purpose:
 #
-#   * SIGNING NEVER HAPPENS HERE. Keys live in HSM / hardware tokens only
-#     (§11); build/scripts/sign.sh runs on maintainer hardware and the .asc
-#     signatures are uploaded to the draft by hand.
-#   * Full browser builds (linux/win/macos) run on per-OS build hosts via
-#     build/scripts/{fetch-verify-upstream,apply-patches,build,package}.sh
-#     (see phase1.yml's manually-gated build path), with the live egress,
-#     leak, and lockout acceptance gates from the checklist.
+#   * SIGNING NEVER HAPPENS HERE. Keys live in HSM / hardware tokens only (§11);
+#     build/scripts/sign.sh runs on maintainer hardware and the .asc signatures
+#     are uploaded to the draft by hand.
+#   * THE BROWSER IS NOT BUILT HERE. The linux-x64 tar.xz and .deb are produced
+#     on a build host by build/scripts/{fetch-verify-upstream,apply-patches,
+#     build,package}.sh and accepted by build/scripts/candidate-acceptance.sh
+#     (installed-runtime, live first-run egress, leak capture) before the draft
+#     is published. Nothing in this workflow is evidence about a running browser.
+#   * NO NATIVE HOSTS SHIP. vault-host and vpn-helper are EXCLUDED from the
+#     preview scope, so this workflow installs no Rust toolchain and builds no
+#     crates; their CI is .github/workflows/experimental.yml.
 #
 # The draft is published only after every box in docs/RELEASE-CHECKLIST.md is
-# checked. Fail-hard posture: a tag/VERSION mismatch, a failing gate, or an
-# incomplete SBOM aborts the whole workflow.
+# checked. Fail-hard posture: a tag/VERSION mismatch, an unreleased changelog
+# heading, a failing gate, or an incomplete SBOM aborts the whole workflow.
 
 name: OpenBook Release
 
@@ -34,10 +38,10 @@ permissions:
 
 jobs:
   verify-version:
-    name: Tag ↔ VERSION consistency (fail hard)
+    name: Tag ↔ VERSION ↔ CHANGELOG consistency (fail hard)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: VERSION format and upstream-pin agreement
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
@@ -53,37 +57,74 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           [[ "${GITHUB_REF}" == "refs/tags/v${version}" ]] || {
             echo "::error::Tag '${GITHUB_REF#refs/tags/}' does not match VERSION 'v${version}' — fix VERSION or re-tag"; exit 1; }
-      - name: CHANGELOG has a section for this version
+      - name: CHANGELOG has a FINALIZED section for this version
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
           # Match "## <version>" LITERALLY (awk index, not a regex): the version
           # contains '.' and '-' which as a regex would match any char and let a
-          # near-identical heading (e.g. '## 145.0.2-10') satisfy '145.0.2-1'.
-          # Require the heading to end there or be followed by a space.
-          awk -v ver="## $version" '
+          # near-identical heading (e.g. '## 156.0-10') satisfy '156.0-1'.
+          # Require the heading to end there or be followed by a space, and
+          # capture the rest of the heading so an UNRELEASED marker can be
+          # rejected: cutting a tag from a heading still marked "(unreleased)"
+          # publishes notes the maintainer has not finished writing.
+          rest="$(awk -v ver="## $version" '
             index($0, ver) == 1 {
               n = substr($0, length(ver) + 1, 1)
-              if (n == "" || n == " ") found = 1
+              if (n == "" || n == " ") { print substr($0, length(ver) + 1); found = 1; exit }
             }
             END { exit(found ? 0 : 1) }
-          ' CHANGELOG.md || {
+          ' CHANGELOG.md)" || {
             echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1; }
+          case "$rest" in
+            *"(unreleased)"*|*"(UNRELEASED)"*|*"(Unreleased)"*)
+              echo "::error::CHANGELOG.md heading for ${version} is still marked '(unreleased)' — finalize the release notes before tagging"
+              exit 1 ;;
+          esac
+          echo "CHANGELOG heading for ${version} is finalized."
+
+  scope:
+    name: Shipping scope (release/scope-manifest.json)
+    needs: verify-version
+    runs-on: ubuntu-latest
+    outputs:
+      extensions: ${{ steps.read.outputs.extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        name: Derive the extension matrix/loop from the scope manifest
+        run: |
+          # Same source of truth (and the same one-liner shape) as
+          # build/scripts/package-components.sh, so the jobs below can never
+          # test or build a component the assembler does not ship.
+          exts="$(python3 -c 'import json;s=json.load(open("release/scope-manifest.json"));print(json.dumps([c["id"] for c in s["preview"]["components"]["included"] if c.get("kind")=="extension"]))')"
+          echo "included extensions: $exts"
+          [ "$exts" != "[]" ] || { echo "::error::scope manifest lists no included extensions"; exit 1; }
+          echo "extensions=$exts" >> "$GITHUB_OUTPUT"
 
   python-gates:
-    name: Privacy / leak / repro gates
+    name: Privacy / leak / packaging / repro gates
     needs: verify-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
-      - name: All offline Python gates
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      # OB6-07: the component-assembly gate needs a REAL JS parser. Install the
+      # LOCKED one in the SAME job, BEFORE the gates, or the gate exits 77 (SKIP)
+      # and takes the step red.
+      - name: Bootstrap the locked gate parser (tools/gate-deps)
+        run: |
+          npm ci --prefix tools/gate-deps
+          node -e 'console.log("es-module-lexer", require("./tools/gate-deps/node_modules/es-module-lexer/package.json").version)'
+      - name: Offline Python gates (component layer — NOT installed-browser acceptance)
         run: |
           python3 tests/phase0/test_phase0_structure.py
-          for t in tests/privacy-regression/test_*.py tests/phase1/test_phase1_config.py \
-                   tests/release/test_release_layer.py tests/release/test_scope_manifest.py \
-                   tests/release/test_verify_permissions.py tests/release/test_package_identity.py; do
+          python3 tests/phase1/test_phase1_config.py
+          for t in tests/privacy-regression/test_*.py tests/release/test_*.py; do
             echo "== $t"; python3 "$t"
           done
           python3 tests/desktop-integration/test_desktop_and_launcher.py
@@ -94,37 +135,21 @@ jobs:
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py
+          python3 tests/repro/test_docker_base_pinned.py
       - name: Shell syntax
         run: |
-          find build/scripts ci -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
-
-  native-tests:
-    name: Native hosts (Rust)
-    needs: verify-version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
-        with:
-          toolchain: stable
-          components: clippy
-      - name: vault-host + vpn-helper — test + clippy
-        run: |
-          cargo test   --locked --manifest-path native/vault-host/Cargo.toml
-          cargo clippy --locked --manifest-path native/vault-host/Cargo.toml --all-targets -- -D warnings
-          cargo test   --locked --manifest-path native/vpn-helper/Cargo.toml
-          cargo clippy --locked --manifest-path native/vpn-helper/Cargo.toml --all-targets -- -D warnings
+          find build/scripts ci tests branding packaging tools -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 
   extension-tests:
     name: Extension (${{ matrix.ext }})
-    needs: verify-version
+    needs: scope
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        ext: [vault-ui, proxy-manager, ai-sidebar]
+        ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -140,7 +165,7 @@ jobs:
     needs: verify-version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -148,58 +173,53 @@ jobs:
         run: |
           tools/tsrun/run.sh \
             extensions/proxy-manager/nodetests/*.nodetest.ts \
-            extensions/ai-sidebar/nodetests/*.nodetest.ts \
-            frontend/home/nodetests/*.nodetest.ts
+            extensions/ai-sidebar/nodetests/*.nodetest.ts
 
   assemble:
     name: Assemble component artifacts + SBOM
     # The node:test regressions are a HARD dependency of assembly (T2-20): a
-    # failing regression MUST prevent release-artifact assembly, not run beside it.
-    needs: [python-gates, native-tests, extension-tests, node-logic-tests]
+    # failing regression MUST prevent release-artifact assembly, not run beside
+    # it. The EXCLUDED experimental components are deliberately NOT here — see
+    # .github/workflows/experimental.yml.
+    needs: [scope, python-gates, extension-tests, node-logic-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write # draft-release creation only
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
-      # Pinned toolchain for RELEASE binaries (supply chain §11). MUST match the
-      # reproducible-build images (build/docker/{repro,build.linux}.Dockerfile,
-      # RUST_VERSION=1.89.0) or a clean-room rebuild can never byte-match the
-      # published native hosts. vault-host requires MSRV 1.89 (std::fs::File::lock()).
-      # Deps are already pinned by the committed lockfiles.
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
-        with:
-          toolchain: 1.89.0
-      - name: Build all extensions
+      - name: Build the INCLUDED extensions
+        env:
+          INCLUDED_EXTS: ${{ needs.scope.outputs.extensions }}
         run: |
-          for ext in vault-ui proxy-manager ai-sidebar; do
+          # Loop over the scope manifest, never a hand-kept list: building an
+          # extension the assembler will not ship is dead work, and forgetting
+          # one is a fail-closed error inside package-components.sh.
+          for ext in $(printf '%s' "$INCLUDED_EXTS" | python3 -c 'import json,sys;print(" ".join(json.load(sys.stdin)))'); do
             npm --prefix "extensions/$ext" ci
             npm --prefix "extensions/$ext" run build
           done
-      - name: Install cargo-cyclonedx (release SBOM is CycloneDX, strict; pinned)
-        run: cargo install cargo-cyclonedx --version 0.5.7 --locked
       - name: Assemble artifacts (deterministic) + strict SBOM + SHA256SUMS
         run: |
+          # No Rust toolchain and no cargo-cyclonedx: the preview scope contains
+          # ZERO native hosts, so package-components.sh builds no crate and
+          # ci/sbom.sh inventories no crate. Installing them was pure latency.
           build/scripts/package-components.sh --out dist/release --with-sbom
       - name: Determinism self-check (re-assemble, byte-identical artifacts)
         run: |
-          # Re-assemble WITHOUT the native build and WITHOUT the SBOM. The Rust
-          # release binaries are only bit-reproducible inside the pinned repro
-          # container (that is the repro gate's job — RELEASE-CHECKLIST §5); a
-          # second `cargo build --release` on a generic hosted runner can differ
-          # and would false-fail this check (today it only passes by virtue of
-          # cargo's build cache). SBOM tools embed timestamps, so they're out too.
-          # This step asserts the determinism this script DOES own: the extension
-          # XPIs and the settings-overlay tarball are byte-identical across runs.
-          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2" --skip-native
-          # Compare only the files the second (native-free, SBOM-free) run made.
-          LC_ALL=C sort "$RUNNER_TEMP/release-2/SHA256SUMS" > "$RUNNER_TEMP/b"
-          awk '{print $2}' "$RUNNER_TEMP/b" > "$RUNNER_TEMP/names"
-          grep -F -f "$RUNNER_TEMP/names" dist/release/SHA256SUMS | LC_ALL=C sort > "$RUNNER_TEMP/a"
+          # Re-assemble into a second directory and require an EXACT match of the
+          # produced set. The old check ran the second pass with `--skip-native`
+          # (a no-op for an empty native scope) and compared with a substring
+          # `grep -F -f`, so a checksum that changed could still "match" a line
+          # containing it. SBOM tools embed timestamps, so the second run is
+          # SBOM-free and the SBOM entries are excluded from both sides.
+          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2"
+          grep -v '\.cdx\.json$' dist/release/SHA256SUMS         | LC_ALL=C sort > "$RUNNER_TEMP/a"
+          grep -v '\.cdx\.json$' "$RUNNER_TEMP/release-2/SHA256SUMS" | LC_ALL=C sort > "$RUNNER_TEMP/b"
           diff -u "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
-          echo "deterministic: XPIs + settings overlay are byte-identical across independent runs"
+          echo "deterministic: the XPIs and the settings overlay are byte-identical across independent runs"
       - name: Upload artifact set (always, incl. dry-runs)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -227,6 +247,15 @@ jobs:
 
           ---
 
+          ## What is in this release
+
+          OpenBook is a **Linux x64 developer preview**. The published set is the
+          browser as a `tar.xz` plus a Debian `.deb` (and the APT repository that
+          serves it), built on a maintainer build host, together with the
+          component artifacts this workflow assembled. No other package format
+          and no macOS or Windows build is produced: those targets are out of
+          scope — see `release/scope-manifest.json`.
+
           ## Verifying these artifacts
 
           1. Download `SHA256SUMS` and `SHA256SUMS.asc` (the `.asc` appears once
@@ -234,10 +263,6 @@ jobs:
           2. Verify the signature against the published OpenBook release key:
              `gpg --verify SHA256SUMS.asc SHA256SUMS`
           3. Verify every downloaded artifact: `sha256sum -c SHA256SUMS --ignore-missing`
-
-          The full browser packages (deb/rpm/flatpak/appimage, dmg/pkg, exe/msi) are
-          built on per-OS build hosts per `docs/RELEASE-CHECKLIST.md` and attached
-          before this draft is published.
           NOTES
           echo "The pinned upstream is Firefox \`${version%-*}\`, fetched and verified against Mozilla's signed SHA-256 manifest and detached signature." >> "$notes"
           # Upload EXACTLY the assembler's explicit asset manifest (OBT4-14) — never
@@ -260,9 +285,8 @@ jobs:
             fi
             echo "release $tag exists as a draft — reconciling ONLY component-owned assets (T5-11)"
             # This component job owns ONLY the artifacts package-components.sh
-            # produces: extension XPIs, the settings overlay, native-host binaries
-            # + manifests, and CycloneDX SBOMs. It MUST NOT delete the full browser
-            # packages (.deb/.rpm/.dmg/.pkg/.exe/.msi/.AppImage/.flatpak), their
+            # produces: extension XPIs, the settings overlay, and CycloneDX SBOMs.
+            # It MUST NOT delete the browser packages (.tar.xz/.deb), their
             # detached signatures (.asc/.sig), or installed-candidate acceptance
             # evidence that the release procedure has a maintainer/other job attach
             # separately (T5-11). So we delete a stale draft asset ONLY when its
@@ -270,7 +294,7 @@ jobs:
             # current intended set. Errors are fatal (no `|| true`).
             _is_component_owned() {
               case "$1" in
-                openbook-*.xpi|openbook-settings-*.tar.xz|org.openbook.*.json|*.cdx.json|openbook-*-linux-x64) return 0 ;;
+                openbook-*.xpi|openbook-settings-*.tar.xz|*.cdx.json) return 0 ;;
                 *) return 1 ;;
               esac
             }
@@ -294,4 +318,4 @@ jobs:
               --title "OpenBook ${version}" \
               --notes-file "$notes"
           fi
-          echo "DRAFT release $tag created. Publish only after docs/RELEASE-CHECKLIST.md is fully checked."
+          echo "DRAFT release $tag created. Publish only after docs/RELEASE-CHECKLIST.md is fully checked (incl. installed-candidate acceptance)."

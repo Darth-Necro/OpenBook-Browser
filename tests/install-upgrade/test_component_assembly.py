@@ -91,26 +91,35 @@ def _seed_dist(repo: str, sentinel: bytes) -> None:
 
 
 def _resolve_real_lexer() -> str:
-    """Locate the REAL repo's installed es-module-lexer CJS entry. The copied
-    worktree prunes node_modules (a released source tarball ships without it),
-    so the build script cannot auto-resolve the parser inside the copy — we pin
-    it explicitly via OPENBOOK_JS_LEXER, mirroring how a release build resolves
-    the parser from an installed extension. FAIL the test (not the script) if no
-    parser is installed, since these controls cannot run without one."""
-    for e in EXTS + ["vault-ui"]:
-        cand = ROOT / "extensions" / e / "node_modules" / "es-module-lexer" / "dist" / "lexer.cjs"
+    """Locate a REAL installed es-module-lexer CJS entry. The copied worktree
+    prunes node_modules (a released source tarball ships without it), so the
+    build script cannot auto-resolve the parser inside the copy — we pin it
+    explicitly via OPENBOOK_JS_LEXER.
+
+    Resolution order (OB6-07):
+      1. tools/gate-deps/node_modules — the LOCKED gate dependency installed by
+         `npm ci --prefix tools/gate-deps`. release-gate.sh and the CI
+         python-gates jobs install it in the SAME job BEFORE this gate runs, so
+         the gate no longer depends on an extension's toolchain having been
+         installed first (it never is in the python-gates job).
+      2. any extension's node_modules (developer convenience only).
+    Exit 77 (SKIP) when neither exists. 77 is NOT green: release-gate.sh and CI
+    both fail on it; it exists only so the diagnostic names the missing
+    bootstrap instead of a confusing parser error."""
+    cands = [ROOT / "tools" / "gate-deps" / "node_modules" / "es-module-lexer" / "dist" / "lexer.cjs"]
+    cands += [ROOT / "extensions" / e / "node_modules" / "es-module-lexer" / "dist" / "lexer.cjs"
+              for e in EXTS + ["vault-ui"]]
+    for cand in cands:
         if cand.is_file():
             return str(cand)
-    # Use the project SKIP convention (77) so a git-less tester copy without deps
-    # installed is treated as SKIPPED, not FAILED — run 'npm ci' first to exercise
-    # the real-parser closure.
-    print("SKIP: es-module-lexer not installed under any extension's node_modules; "
-          "run 'npm ci' in extensions/proxy-manager first to exercise the closure gate.",
-          file=sys.stderr)
+    print("SKIP (exit 77, NOT a pass): es-module-lexer is not installed. Bootstrap the locked "
+          "gate dependency first: npm ci --prefix tools/gate-deps  (release-gate.sh and CI do "
+          "this before the Python gates).", file=sys.stderr)
     sys.exit(77)
 
 
 _REAL_LEXER = _resolve_real_lexer()
+print(f"component-assembly: es-module-lexer = {os.path.relpath(_REAL_LEXER, ROOT)}")
 
 
 def _run(repo: str, out: str) -> subprocess.CompletedProcess:

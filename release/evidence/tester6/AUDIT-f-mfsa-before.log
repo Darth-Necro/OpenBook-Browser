@@ -1,0 +1,22 @@
+# AUDIT-f RUNTIME FAIL-BEFORE — the real tracker script, UNMODIFIED 80a3710, live network.
+# date: 2026-09-18T13:55:43Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  ci/mfsa-track.sh
+mfsa-track.sh: pinned Firefox version: 156.0
+mfsa-track.sh: fetching advisories from: https://www.mozilla.org/en-US/security/advisories/index.json
+mfsa-track.sh: WARN: advisory feed returned an HTTP error (curl exit 22) for https://www.mozilla.org/en-US/security/advisories/index.json.
+mfsa-track.sh: WARN: the MFSA source URL is wrong or moved — fix MFSA_JSON_URL / pass --url.
+mfsa-track.sh: manual index for review: https://www.mozilla.org/en-US/security/advisories/
+# exit=4   <-- the feed URL is a permanent 404: the tracker reported NOTHING, ever.
+
+# cmd: ci/mfsa-track.sh --check-pin   (the pin-currency gate; expect: no such mode)
+mfsa-track.sh: unknown argument: --check-pin (try -h)
+# exit=2
+
+# cmd: grep -rln 'mfsa-track' .github/workflows/   (expect: no workflow runs it at all)
+(none — the script was dead code)
+
+# cmd: grep -n 'FIREFOX_PIN="' ci/mfsa-track.sh; grep -n 'FIREFOX_VERSION="' build/scripts/fetch-verify-upstream.sh
+35:FIREFOX_PIN="156.0"
+71:      FIREFOX_PIN="$2"; shift 2 ;;
+12:FIREFOX_VERSION="156.0"
