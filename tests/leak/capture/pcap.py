@@ -304,7 +304,25 @@ def parse(data: bytes) -> Observation:
     return obs
 
 
-def to_flows(obs: Observation, *, local_prefixes=("127.", "::1"), mode: str = "normal") -> list:
+def _scope_of(addr: str) -> str:
+    """Classify a destination by reachability: 'loopback', 'link-local'
+    (LAN-scope: link-local unicast and multicast, which never leave the segment),
+    or 'routable'. Judging LAN-scope discovery traffic as internet egress made the
+    first real observation report a leak that could not reach the internet, while
+    saying nothing about what actually left the host."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return "routable"
+    if ip.is_loopback:
+        return "loopback"
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return "link-local"
+    return "routable"
+
+
+def to_flows(obs: Observation, *, local_prefixes=("127.", "::1"), mode: str = "normal",
+             harness_networks=(), return_local: bool = False):
     """Turn an Observation into the strict flow records classify_flow consumes.
 
     One record per (dst, dport, proto) conversation. Loopback is dropped: the
@@ -314,10 +332,40 @@ def to_flows(obs: Observation, *, local_prefixes=("127.", "::1"), mode: str = "n
     unnamed (hence unattributed) when neither is available.
     """
     seen = {}
+    local: dict = {}
+    harness_nets = []
+    for n in harness_networks or ():
+        try:
+            harness_nets.append(ipaddress.ip_network(n, strict=False))
+        except ValueError:
+            pass
+
+    def _harness(addr: str) -> bool:
+        """Traffic inside the observation harness's OWN container network is
+        infrastructure (the embedded DNS resolver, the bridge peer), not browser
+        egress. Only the networks the caller declares are excluded, so a real
+        proxy on a private address is still judged."""
+        if not harness_nets:
+            return False
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return False
+        return any(ip in n for n in harness_nets)
+
     for p in obs.packets:
         if any(p.dst.startswith(pref) for pref in local_prefixes):
             continue
+        scope = _scope_of(p.dst)
         key = (p.dst, p.dport, p.proto)
+        if scope != "routable" or _harness(p.dst):
+            # Recorded, never silently dropped: the observer writes these to the
+            # evidence so a reviewer sees exactly what was set aside and why.
+            if key not in local:
+                local[key] = {"proto": p.proto, "addr": p.dst, "port": int(p.dport),
+                              "ipv6": bool(p.ipv6),
+                              "scope": "harness-network" if _harness(p.dst) else scope}
+            continue
         if key in seen:
             continue
         is_dns = p.dport == 53 or p.sport == 53
@@ -345,4 +393,6 @@ def to_flows(obs: Observation, *, local_prefixes=("127.", "::1"), mode: str = "n
             "user_initiated": False,
             "doh_down": False,
         }
+    if return_local:
+        return list(seen.values()), list(local.values())
     return list(seen.values())
