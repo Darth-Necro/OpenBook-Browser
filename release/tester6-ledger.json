@@ -169,7 +169,7 @@
         "build/scripts/build.sh"
       ],
       "failing_before": "the running browser reported 0 of 2 first-party add-ons installed, with no error logged, in both candidate directories (release/evidence/tester6/OB6-14-addon-scope-before.log)",
-      "passing_after": "pending the rebuild with --allow-addon-sideload; recorded when candidate-acceptance re-runs",
+      "passing_after": "candidate-acceptance.sh on the rebuilt 156.0 package (sha256 4f1bb97cf7d5\u2026): installed-extension-activation PASS \u2014 the running browser reports both first-party add-ons ACTIVE in the application scope. release/evidence/tester6/OB6-15-acceptance-final.json",
       "remaining_risk": "Sideloading is enabled at build time and narrowed by a locked pref to the application scope only."
     },
     {
@@ -185,7 +185,7 @@
         "release/mandatory-gates.json"
       ],
       "failing_before": "no such command existed; the release checklist was prose",
-      "passing_after": "candidate-acceptance.sh runs seven gates against one artifact hash and reports PASS/FAIL/BLOCKED per gate with command, exit code and log",
+      "passing_after": "5 PASS / 0 FAIL / 2 BLOCKED against one artifact hash: permissions, launch, runtime hardening, extension activation and independent egress capture all pass on the real candidate. The two BLOCKED gates need the approved signing key and a previously published build.",
       "remaining_risk": "The GRAPHICAL install/launch path on a clean desktop VM, and the signed N->N+1 upgrade, are still BLOCKED: they need a desktop VM and a previously published signed build."
     },
     {

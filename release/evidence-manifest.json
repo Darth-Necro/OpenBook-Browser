@@ -326,6 +326,80 @@
       "exit_code": 0,
       "why_it_matters": "EXCLUDED from the preview artifact \u2014 nothing ships it \u2014 but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
       "result": "tests and clippy clean"
+    },
+    {
+      "id": "release-permissions-invariant",
+      "kind": "fixture-integration",
+      "status": "PASS",
+      "command": "verify-release-permissions.sh --archive <candidate> --full",
+      "exit_code": 0,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "privileged files in the shipped archive are root-owned and not user-writable"
+    },
+    {
+      "id": "package-identity-and-seal",
+      "kind": "fixture-integration",
+      "status": "BLOCKED",
+      "command": "verify_payload.py passed; re-run with --descriptor <artifact>.manifest.json to bind this artifact to its signed build",
+      "exit_code": 77,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "the artifact is the product it claims to be, and is linked to an authenticated build attestation"
+    },
+    {
+      "id": "installed-candidate-launch",
+      "kind": "installed-candidate",
+      "status": "PASS",
+      "command": "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written)",
+      "exit_code": 0,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "the browser starts as an ordinary user and writes a profile"
+    },
+    {
+      "id": "runtime-hardening-effective",
+      "kind": "installed-candidate",
+      "status": "PASS",
+      "command": "marionette_probe.py --binary <install>/openbook --expect expect-preview.json",
+      "exit_code": 0,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "the locked prefs are IN FORCE in the running browser, asked of the process rather than read from files"
+    },
+    {
+      "id": "installed-extension-activation",
+      "kind": "installed-candidate",
+      "status": "PASS",
+      "command": "marionette_probe.py (addons_enabled expectations)",
+      "exit_code": 0,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "the first-party add-ons are ACTIVE, not merely present on disk"
+    },
+    {
+      "id": "independent-egress-capture",
+      "kind": "installed-candidate",
+      "status": "PASS",
+      "command": "netns_egress_observer.py (negative control + browser scenarios)",
+      "exit_code": 0,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "what the browser actually sends, observed from outside it, with a negative control and a liveness assertion"
+    },
+    {
+      "id": "signed-update-n-to-n1",
+      "kind": "installed-candidate",
+      "status": "BLOCKED",
+      "command": "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N",
+      "exit_code": 77,
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "why_it_matters": "an older installed version really upgrades over the signed channel"
     }
-  ]
+  ],
+  "candidate": {
+    "archive": "openbook-156.0.en-US.linux-x86_64.tar.xz",
+    "sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+    "note": "A REAL built and packaged OpenBook 156.0. The installed-candidate rows below were observed on THIS artifact; build/scripts/promote.sh refuses evidence recorded against any other hash."
+  },
+  "candidate_acceptance_summary": {
+    "pass": 5,
+    "fail": 0,
+    "blocked": 2,
+    "blocked_reason": "package-identity-and-seal needs an authenticated descriptor, which needs a signed build attestation, which needs the approved release key \u2014 absent here. signed-update-n-to-n1 needs a previously published signed build. Neither is faked, and promotion refuses both exactly as it refuses a failure."
+  }
 }

@@ -103,26 +103,72 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Payload identity + the signed whole-tree seal.
+# 3. Payload identity, and the chain from the signed build.
+#
+#    The attestation seals the BUILD OUTPUT tree (<objdir>/dist/bin). `mach
+#    package` then TRANSFORMS that tree — loose default prefs and chrome are
+#    packed into omni.ja — so the packaged tree deliberately does not match the
+#    sealed one member for member, and comparing them would always fail. The
+#    chain is: the attestation seals the build output, package.sh verifies the
+#    build output against it before packaging, package.sh records the resulting
+#    archive's content_sha256 in the descriptor, and promote.sh binds every gate
+#    to that hash. So what this gate checks is the descriptor's link to THIS
+#    artifact, plus the payload identity of the unpacked tree.
 # ---------------------------------------------------------------------------
 UPSTREAM="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"; UPSTREAM="${UPSTREAM%-*}"
 OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
-PROV="$INSTALL_ROOT/openbook-build-provenance.json"
-_prov_args=(); [[ -f "$PROV" ]] && _prov_args=(--build-provenance "$PROV")
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
-     --scope-manifest "$REPO_ROOT/release/scope-manifest.json" "${_prov_args[@]}" \
+     --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
      >"$LOGS/payload.log" 2>&1; then
-  record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
-    "verify_payload.py --root <install> --build-provenance <attestation>"
+  payload_rc=0
 else
-  rc=$?
-  status=FAIL; [[ -f "$PROV" ]] || status=BLOCKED
-  record package-identity-and-seal "$status" fixture-integration "$rc" "$LOGS/payload.log" \
-    "verify_payload.py --root <install> --build-provenance <attestation>"
+  payload_rc=$?
 fi
 
-# ---------------------------------------------------------------------------
+if [[ "$payload_rc" -ne 0 ]]; then
+  record package-identity-and-seal FAIL fixture-integration "$payload_rc" "$LOGS/payload.log" \
+    "verify_payload.py --root <unpacked candidate>"
+elif [[ -z "$DESCRIPTOR" ]]; then
+  # No descriptor: the payload is right, but nothing ties this artifact to a
+  # signed build. That is missing evidence, not a pass.
+  echo "no --descriptor supplied: the payload identity is verified, but the link to a signed build is not" \
+    >> "$LOGS/payload.log"
+  record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
+    "verify_payload.py passed; re-run with --descriptor <artifact>.manifest.json to bind this artifact to its signed build"
+else
+  python3 - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
+      >>"$LOGS/payload.log" 2>&1 <<'PYD'
+import json, sys
+desc_path, sha, archive, version = sys.argv[1:5]
+d = json.load(open(desc_path, encoding="utf-8"))
+problems = []
+if (d.get("content_sha256") or "").lower() != sha:
+    problems.append("the descriptor describes a different artifact")
+if d.get("archive") and d["archive"] != archive:
+    problems.append(f"descriptor archive {d['archive']!r} != {archive!r}")
+if version and d.get("version") != version:
+    problems.append(f"descriptor version {d.get('version')!r} != {version!r}")
+prov = d.get("build_provenance") or {}
+if not prov.get("verified") or not prov.get("authenticated_signature"):
+    problems.append("the descriptor records no AUTHENTICATED build attestation")
+if problems:
+    print("descriptor does not bind this artifact to a signed build:")
+    for p in problems:
+        print("  -", p)
+    sys.exit(1)
+print("descriptor binds this exact artifact to an authenticated build attestation")
+PYD
+  chain_rc=$?
+  if [[ "$chain_rc" -eq 0 ]]; then
+    record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
+      "verify_payload.py + descriptor bound to an authenticated attestation"
+  else
+    record package-identity-and-seal FAIL fixture-integration "$chain_rc" "$LOGS/payload.log" \
+      "descriptor does not bind this artifact to a signed build"
+  fi
+fi
+
 # 4. It starts, as an ordinary user, and stays up.
 # ---------------------------------------------------------------------------
 BIN="$INSTALL_ROOT/openbook"

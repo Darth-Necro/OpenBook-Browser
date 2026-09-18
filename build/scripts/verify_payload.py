@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import zipfile
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +51,30 @@ BANNED_NATIVE = pm.BANNED_NATIVE
 def _read_bytes(path: str) -> bytes:
     with open(path, "rb") as f:
         return f.read()
+
+
+def _read_autoconfig_loader(root: str, loose_path: str):
+    """The AutoConfig loader's contents, wherever the packager put them.
+
+    `mach package` packs default pref files INTO the GRE omni.ja, so a genuine
+    Firefox package has no loose defaults/pref/autoconfig.js — verified against
+    the real 156.0 package on 2026-09-18, where demanding a loose file rejected
+    an otherwise correct artifact. The loader works identically from inside
+    omni.ja, and its integrity there is covered by the same permission and seal
+    checks that cover every other shipped file. Returns the text, or None when
+    the loader is genuinely absent.
+    """
+    if os.path.isfile(loose_path):
+        with open(loose_path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    omni = os.path.join(root, "omni.ja")
+    if not os.path.isfile(omni):
+        return None
+    try:
+        with zipfile.ZipFile(omni) as zf:
+            return zf.read("defaults/pref/autoconfig.js").decode("utf-8", "replace")
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return None
 
 
 def validate_root(root: str, upstream_version: str, scope: dict,
@@ -109,10 +134,11 @@ def validate_root(root: str, upstream_version: str, scope: dict,
     except pm.IdentityError as e:
         errors.append(str(e))
     try:
-        if not os.path.isfile(loader):
-            errors.append("missing defaults/pref/autoconfig.js")
+        loader_text = _read_autoconfig_loader(root, loader)
+        if loader_text is None:
+            errors.append("missing defaults/pref/autoconfig.js (not loose, and not inside omni.ja)")
         else:
-            pm.assert_autoconfig_loader(open(loader, encoding="utf-8", errors="replace").read())
+            pm.assert_autoconfig_loader(loader_text)
     except pm.IdentityError as e:
         errors.append(str(e))
     try:

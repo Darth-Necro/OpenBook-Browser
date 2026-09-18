@@ -1,0 +1,75 @@
+{
+  "candidate": {
+    "archive": "openbook-156.0.en-US.linux-x86_64.tar.xz",
+    "sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8"
+  },
+  "gates": [
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "verify-release-permissions.sh --archive <candidate> --full",
+      "exit_code": 0,
+      "id": "release-permissions-invariant",
+      "kind": "fixture-integration",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/permissions.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "verify_payload.py passed; re-run with --descriptor <artifact>.manifest.json to bind this artifact to its signed build",
+      "exit_code": 77,
+      "id": "package-identity-and-seal",
+      "kind": "fixture-integration",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/payload.log",
+      "status": "BLOCKED"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written)",
+      "exit_code": 0,
+      "id": "installed-candidate-launch",
+      "kind": "installed-candidate",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/launch.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "marionette_probe.py --binary <install>/openbook --expect expect-preview.json",
+      "exit_code": 0,
+      "id": "runtime-hardening-effective",
+      "kind": "installed-candidate",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/probe.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "marionette_probe.py (addons_enabled expectations)",
+      "exit_code": 0,
+      "id": "installed-extension-activation",
+      "kind": "installed-candidate",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/probe.json",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "netns_egress_observer.py (negative control + browser scenarios)",
+      "exit_code": 0,
+      "id": "independent-egress-capture",
+      "kind": "installed-candidate",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/egress.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "4f1bb97cf7d57017f83851d233536b450d0217d1763843da1aa604c8974bafb8",
+      "command": "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N",
+      "exit_code": 77,
+      "id": "signed-update-n-to-n1",
+      "kind": "installed-candidate",
+      "log": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/openbook-156.0.en-US.linux-x86_64.tar.xz.acceptance-logs/unpack.log",
+      "status": "BLOCKED"
+    }
+  ],
+  "generated_utc": "2026-09-18T15:04:02Z",
+  "manifest_kind": "openbook-candidate-acceptance",
+  "note": "Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED exactly like FAIL, so an unrunnable gate cannot pass by staying silent.",
+  "schema_version": 1
+}
