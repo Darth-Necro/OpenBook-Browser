@@ -32,10 +32,12 @@ Procedure (documented for the maintainer / build host):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 SKIP_EXIT = 77
@@ -239,46 +241,147 @@ def classify_flow(flow: dict, policy: dict) -> str:
     return "unattributed"
 
 
-def _missing_prereqs() -> list[str]:
+def _missing_prereqs(require_browser: bool = True) -> list[str]:
+    """Hard prerequisites for an OBSERVED run. Docker provides the namespace and
+    the privileged collector, so root on the host is not required; the browser is
+    only needed for the browser scenarios."""
     missing = []
-    if os.geteuid() != 0:
-        missing.append("root (netns + packet filter + capture)")
-    if not os.environ.get("OPENBOOK_BIN"):
-        missing.append("OPENBOOK_BIN (a real built browser)")
-    for tool in ("ip", "tcpdump"):
-        if shutil.which(tool) is None:
-            missing.append(f"tool: {tool}")
-    if shutil.which("nft") is None and shutil.which("iptables") is None:
-        missing.append("tool: nft or iptables")
+    sys.path.insert(0, str(ROOT / "tests" / "leak" / "capture"))
+    try:
+        import harness  # noqa: F401
+    except ImportError as exc:
+        missing.append(f"capture harness unavailable: {exc}")
+        return missing
+    ok, why = harness.have_docker()
+    if not ok:
+        missing.append(f"container runtime for the isolated namespace ({why})")
+    if require_browser and not (os.environ.get("OPENBOOK_BIN") or os.environ.get("OPENBOOK_DEB")):
+        missing.append("OPENBOOK_BIN or OPENBOOK_DEB (a real built browser to observe)")
     return missing
+
+
+def _evidence(out: Path, name: str, payload) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / name).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
+    """Run the negative control, then the browser scenarios, and judge them.
+
+    The negative control runs FIRST and is a precondition: a collector that
+    cannot see a deliberate leak cannot be trusted to report a clean run, so a
+    blind collector FAILS the whole observation instead of passing quietly.
+    """
+    sys.path.insert(0, str(ROOT / "tests" / "leak" / "capture"))
+    import harness
+    import pcap as pcapmod
+
+    policy = json.loads(POLICY.read_text(encoding="utf-8"))
+    policy_sha = hashlib.sha256(POLICY.read_bytes()).hexdigest()
+    results: dict = {"policy_sha256": policy_sha, "scenarios": {}}
+
+    # --- precondition: the collector must not be blind ----------------------
+    ctl_dir = out_dir / "negative-control"
+    info = harness.negative_control(ctl_dir, seconds=25)
+    data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
+    ctl_flows = pcapmod.to_flows(pcapmod.parse(data)) if data else []
+    ok_ctl, missing = harness.assess_negative_control(ctl_flows)
+    results["scenarios"]["negative-control"] = {
+        "observed_flows": len(ctl_flows), "pcap_bytes": info["pcap_bytes"],
+        "detected": ["DNS", "TCP", "UDP", "IPv6"] if ok_ctl else None,
+        "blind_to": missing, "verdict": "PASS" if ok_ctl else "FAIL",
+    }
+    _evidence(ctl_dir, "flows.json", ctl_flows)
+    if not ok_ctl:
+        results["verdict"] = "FAIL"
+        results["reason"] = f"collector is blind to: {', '.join(missing)}"
+        _evidence(out_dir, "verdicts.json", results)
+        print(f"egress observer: FAIL — collector blind to {', '.join(missing)}", file=sys.stderr)
+        return 1
+    print(f"egress observer: negative control OK ({len(ctl_flows)} flows; DNS/TCP/UDP/IPv6 all seen)")
+
+    if not browser_root:
+        results["verdict"] = "BLOCKED"
+        results["reason"] = ("capture pipeline verified by the negative control, but no built "
+                             "browser was supplied to observe (set OPENBOOK_BIN)")
+        _evidence(out_dir, "verdicts.json", results)
+        print("egress observer: BLOCKED — pipeline works; supply OPENBOOK_BIN to observe the browser")
+        return SKIP_EXIT
+
+    # --- the browser scenarios ----------------------------------------------
+    from scenarios import BROWSER_SCENARIOS, AUTOMATION_GATED
+    failed = False
+    for scen in BROWSER_SCENARIOS:
+        sdir = out_dir / scen["id"]
+        info = harness.capture(scen["command"](browser_root), image=harness.DEFAULT_IMAGE,
+                               seconds=scen.get("seconds", seconds), out_dir=sdir,
+                               mounts=[(browser_root, browser_root, "ro")])
+        data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
+        flows = pcapmod.to_flows(pcapmod.parse(data)) if data else []
+        verdicts = []
+        for f in flows:
+            try:
+                validate_flow(f)
+                verdicts.append({"flow": f, "verdict": classify_flow(f, policy)})
+            except FlowSchemaError as exc:
+                verdicts.append({"flow": f, "verdict": "unattributed", "schema_error": str(exc)})
+        bad = [v for v in verdicts if v["verdict"] != "allowed"]
+        results["scenarios"][scen["id"]] = {
+            "observed_flows": len(flows), "pcap_bytes": info["pcap_bytes"],
+            "subject_exit": info["subject_exit"],
+            "prohibited_or_unattributed": bad, "verdict": "PASS" if not bad else "FAIL",
+        }
+        _evidence(sdir, "flows.json", flows)
+        _evidence(sdir, "verdicts.json", verdicts)
+        if bad:
+            failed = True
+            print(f"egress observer: {scen['id']} FAIL — {len(bad)} non-allowed flow(s)", file=sys.stderr)
+            for v in bad[:8]:
+                print(f"    {v['verdict']}: {v['flow']['proto']} {v['flow']['addr']}:"
+                      f"{v['flow']['port']} host={v['flow']['host'] or '-'}", file=sys.stderr)
+        else:
+            print(f"egress observer: {scen['id']} PASS ({len(flows)} flows, all attributable)")
+
+    results["not_run"] = AUTOMATION_GATED
+    results["verdict"] = "FAIL" if failed else "PASS"
+    _evidence(out_dir, "verdicts.json", results)
+    print(f"egress observer: scenarios not run (need browser automation): "
+          f"{', '.join(s['id'] for s in AUTOMATION_GATED)}")
+    return 1 if failed else 0
 
 
 def main() -> int:
     if not POLICY.is_file():
         print(f"egress observer: missing policy {POLICY}", file=sys.stderr)
         return 2
-    # The policy must be loadable + evaluable regardless of run capability.
     policy = json.loads(POLICY.read_text(encoding="utf-8"))
     assert policy.get("verdict_rule"), "egress policy must define a verdict_rule"
-    assert policy.get("acceptance_status") == "BLOCKED", "policy must mark live acceptance BLOCKED until run"
 
-    missing = _missing_prereqs()
+    import argparse
+    ap = argparse.ArgumentParser(description="Independent egress observation of a built OpenBook")
+    ap.add_argument("--out", default="", help="evidence directory")
+    ap.add_argument("--seconds", type=int, default=60)
+    ap.add_argument("--negative-control-only", action="store_true",
+                    help="verify the capture pipeline can see a deliberate leak, without a browser")
+    args = ap.parse_args()
+
+    require_browser = not args.negative_control_only
+    missing = _missing_prereqs(require_browser=require_browser)
     if missing:
         print("egress observer: NOT RUN / BLOCKED — independent observation requires:")
         for m in missing:
             print(f"  - {m}")
-        print("This is a BLOCKED acceptance gate, not a pass. See the docstring for the")
-        print("exact netns/capture procedure; store the pcap + artifact/policy/OS hashes.")
+        print("This is a BLOCKED acceptance gate, not a pass.")
         return SKIP_EXIT
 
-    # Prereqs present (a real build host): the full netns+capture+classify run
-    # would execute here. It is intentionally not implemented as a silent stub —
-    # a maintainer wires the documented steps and this evaluator classifies the
-    # capture against `policy`. Until that is implemented on the build host, do
-    # not report a pass.
-    print("egress observer: prerequisites present but the netns capture pipeline "
-          "is not implemented in this checkout — wire it on the build host (BLOCKED).")
-    return SKIP_EXIT
+    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="openbook-egress-"))
+    browser_root = "" if args.negative_control_only else (
+        os.environ.get("OPENBOOK_BIN", "") or os.environ.get("OPENBOOK_DEB", ""))
+    if browser_root:
+        browser_root = str(Path(browser_root).resolve())
+    rc = observe(out, browser_root=browser_root, seconds=args.seconds)
+    print(f"egress observer: evidence in {out}")
+    return rc
 
 
 if __name__ == "__main__":
