@@ -1,0 +1,28 @@
+  ok: pre-fix implementation loadable from git (4dd1e17) to reproduce the defects
+  ok: an untouched tree verifies against its own attestation
+  ok: attestation seals the whole tree (17 members), not six paths
+  ok: mutation invalidates the attestation: replace omni.ja
+  ok: PRE-FIX build was blind to 'replace omni.ja' (reproduced: 0 errors)
+  ok: mutation invalidates the attestation: replace browser/omni.ja
+  ok: mutation invalidates the attestation: replace another shared library
+  ok: PRE-FIX build was blind to 'replace another shared library' (reproduced: 0 errors)
+  ok: mutation invalidates the attestation: add a defaults/pref file
+  ok: PRE-FIX build was blind to 'add a defaults/pref file' (reproduced: 0 errors)
+  ok: mutation invalidates the attestation: add an extra XPI
+  ok: mutation invalidates the attestation: remove a shipped XPI
+  ok: mutation invalidates the attestation: change the executable
+  ok: mutation invalidates the attestation: change a file mode
+  ok: mutation invalidates the attestation: set the setuid bit
+  ok: mutation invalidates the attestation: repoint a symlink
+  ok: the attestation, its signature and the package manifest are outside the seal
+  ok: generated an approved throwaway key
+  ok: generated a DIFFERENT key whose UID contains the approved fingerprint
+  ok: decoy key REJECTED by the fixed verifier (pin-signer: REJECT: signature by 9500B61ED989BEDDED2692C0E3FAE35B28C63)
+  ok: PRE-FIX verifier ACCEPTED the decoy key (reproduced: signature verified from the approved key)
+  ok: approved key accepted (pin-signer: pinned: signing-key B5ACFE4FC8D6B5C600DACAA321B652A708E0EC)
+  ok: refuses to authenticate without an explicit isolated keyring
+  ok: refuses to authenticate without an approved fingerprint
+  ok: refuses a short (16-hex) key id
+  ok: tampered attestation body fails signature verification
+
+26 checks, 0 failures

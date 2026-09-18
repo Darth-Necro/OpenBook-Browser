@@ -40,10 +40,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import pathlib
 import json
 import os
 import shutil
+import stat
 import subprocess
+import tempfile
 import sys
 
 PROVENANCE_KIND = "openbook-build-provenance"
@@ -60,7 +63,79 @@ CORE_ARTIFACTS = {
     "openbook_cfg": "openbook.cfg",
     "policies": "distribution/policies.json",
 }
-EXT_DIR = "distribution/extensions"
+# The application add-on scope, from release/scope-manifest.json
+# (install_root.extension_dir). Runtime-verified as <install>/browser/extensions.
+EXT_DIR = "browser/extensions"
+
+# Files that legitimately appear in a shipped tree but are NOT part of the sealed
+# runtime: the attestation itself (it cannot contain its own hash), its detached
+# signature, and the packager's manifest. Everything else is sealed — a member
+# that is added, removed, resized, re-moded, re-linked or re-hashed invalidates.
+SEAL_EXCLUSIONS = (
+    "openbook-build-provenance.json",
+    "openbook-build-provenance.json.asc",
+    "openbook-build-provenance.json.sig",
+)
+
+
+def _seal_excluded(rel: str) -> bool:
+    return rel in SEAL_EXCLUSIONS or rel.endswith(".manifest.json")
+
+
+def seal_tree(root: str) -> dict:
+    """Canonical inventory of EVERY member of an application tree.
+
+    tester6 OB6-02 showed the previous six-path inventory was blind: changing
+    omni.ja or adding defaults/pref/zzz-audit.js left verify_tree() returning no
+    errors, so a signed attestation certified a tree that no longer matched the
+    build. This records path -> {type, size, sha256, mode, target} for every file,
+    symlink and directory, so any mutation is detectable.
+    """
+    members: dict[str, dict] = {}
+    root = os.path.abspath(root)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for name in sorted(dirnames + filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if _seal_excluded(rel):
+                continue
+            st = os.lstat(full)
+            mode = stat.S_IMODE(st.st_mode)
+            if stat.S_ISLNK(st.st_mode):
+                members[rel] = {"type": "symlink", "target": os.readlink(full), "mode": mode}
+            elif stat.S_ISDIR(st.st_mode):
+                members[rel] = {"type": "dir", "mode": mode}
+            elif stat.S_ISREG(st.st_mode):
+                digest, size = _sha256_path(full)
+                members[rel] = {"type": "file", "sha256": digest, "size": size, "mode": mode,
+                                "setuid": bool(st.st_mode & stat.S_ISUID),
+                                "setgid": bool(st.st_mode & stat.S_ISGID),
+                                "exec": bool(mode & 0o111)}
+            else:
+                members[rel] = {"type": "other", "mode": mode}
+    return members
+
+
+def verify_seal(root: str, prov: dict) -> list[str]:
+    """Diff the sealed inventory BOTH ways: unexpected AND missing members fail."""
+    sealed = prov.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        return ["attestation carries no sealed_tree inventory (pre-OB6-02 format); refusing"]
+    found = seal_tree(root)
+    errors: list[str] = []
+    for rel in sorted(set(sealed) - set(found)):
+        errors.append(f"sealed member MISSING from the tree: {rel}")
+    for rel in sorted(set(found) - set(sealed)):
+        errors.append(f"UNEXPECTED member not covered by the attestation: {rel}")
+    for rel in sorted(set(sealed) & set(found)):
+        want, got = sealed[rel], found[rel]
+        for field in ("type", "sha256", "size", "mode", "target", "setuid", "setgid"):
+            if field in want and want[field] != got.get(field):
+                errors.append(
+                    f"sealed member {rel} {field}: shipped {got.get(field)!r} != attested {want[field]!r}")
+                break
+    return errors
 
 EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6
 
@@ -145,6 +220,7 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
             if fn.endswith(".xpi"):
                 _record(f"{EXT_DIR}/{fn}", "extension", required=True)
 
+    sealed = seal_tree(dist_root)
     return {
         "manifest_kind": PROVENANCE_KIND,
         "schema_version": SCHEMA_VERSION,
@@ -162,6 +238,11 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         "build_flags": build_flags or [],
         "builder": builder or (os.environ.get("OPENBOOK_BUILDER") or ""),
         "artifacts": artifacts,
+        # The COMPLETE application tree (OB6-02). `artifacts` keeps the
+        # role-tagged security-relevant subset for readable diagnostics; this is
+        # what actually binds the build: every file, symlink and directory.
+        "sealed_tree": sealed,
+        "sealed_member_count": len(sealed),
         # This attestation is meaningless until an approved key signs it; the
         # packager REFUSES a verified release without a valid signature.
         "signature_required": True,
@@ -189,6 +270,11 @@ def load(path: str) -> dict:
     for rel, meta in arts.items():
         if not isinstance(meta, dict) or len((meta.get("sha256") or "")) != 64:
             raise ProvenanceError(f"build-provenance artifact {rel!r} has no valid sha256")
+    sealed = obj.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        raise ProvenanceError(
+            "build-provenance manifest has no sealed_tree inventory — it can only bind six paths "
+            "and would certify a tree whose omni.ja or pref files were replaced (OB6-02)")
     return obj
 
 
@@ -203,10 +289,11 @@ def assert_identity(prov: dict, *, ob_version: str, upstream_version: str) -> No
 
 
 def verify_members(prov: dict, digests: dict) -> list[str]:
-    """Every artifact the attestation records must be present in `digests`
-    (relpath -> sha256) with a matching hash. `digests` is what the packager
-    actually found in the archive/tree. Extra shipped files are allowed; every
-    ATTESTED file must match exactly."""
+    """Role-tagged subset check (readable diagnostics).
+
+    NOTE: this deliberately tolerates extra files — it is NOT the binding check.
+    verify_seal() is, and it rejects unexpected members. Keeping both means a
+    failure names the security-relevant file by role when it can."""
     errors: list[str] = []
     for rel, meta in prov["artifacts"].items():
         got = digests.get(rel)
@@ -241,32 +328,68 @@ def verify_tree(root: str, prov: dict, *, ob_version: str, upstream_version: str
     except ProvenanceError as e:
         errors.append(str(e))
     errors.extend(verify_members(prov, digests_for_tree(root)))
+    # OB6-02: the role-tagged subset above is diagnostics; the SEAL is the bind.
+    errors.extend(verify_seal(root, prov))
     return errors
 
 
-def verify_signature(path: str, *, approved_key: str, sig_path: str = "") -> tuple[bool, str]:
-    """Verify a detached signature over the attestation with gpg, and require the
-    signing key to be the approved key. Returns (ok, reason). This is what turns
-    a hash record into an authenticated attestation (T5-01). No key/sig -> not ok."""
-    if not shutil.which("gpg"):
-        return False, "gpg not available to verify the attestation signature"
+def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
+                     keyring: str = "") -> tuple[bool, str]:
+    """Authenticate the attestation's detached signature. Returns (ok, reason).
+
+    tester6 OB6-01: the previous implementation concatenated gpg's stdout and
+    stderr, searched that text for "GOODSIG"/"VALIDSIG" anywhere, searched it for
+    the approved fingerprint anywhere, ignored gpg's exit status, and used the
+    invoking user's DEFAULT keyring. A DIFFERENT key whose user ID merely
+    contained the approved fingerprint therefore verified as approved.
+
+    Now: an explicitly supplied ISOLATED keyring, gpgv with machine-readable
+    --status-fd records, and the decision delegated to build/scripts/pin-signer.sh
+    — exactly one VALIDSIG, GOODSIG present, no BADSIG/ERRSIG/EXPSIG/EXPKEYSIG/
+    REVKEYSIG/KEYREVOKED/NO_PUBKEY/FAILURE, full 40-hex pins only, and an EXACT
+    match on the signing-key or its bound primary-key fingerprint.
+    """
+    if not approved_key:
+        return False, "no approved key fingerprint supplied — an attestation cannot be authenticated"
+    keyring = keyring or os.environ.get("OPENBOOK_PROVENANCE_KEYRING", "")
+    if not keyring:
+        return False, ("no approved KEYRING supplied (OPENBOOK_PROVENANCE_KEYRING / --approved-keyring); "
+                       "refusing to authenticate against the invoking user's default keyring")
+    if not os.path.isfile(keyring):
+        return False, f"approved keyring is not a file: {keyring}"
+    if not shutil.which("gpgv"):
+        return False, "gpgv not available to verify the attestation signature"
     sig = sig_path or (path + ".asc")
     if not os.path.isfile(sig):
         sig = path + ".sig"
     if not os.path.isfile(sig):
         return False, f"no detached signature next to {os.path.basename(path)} (.asc/.sig)"
+
+    pin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pin-signer.sh")
+    if not os.path.isfile(pin):
+        return False, "build/scripts/pin-signer.sh is missing — cannot evaluate the signature safely"
+    fd, status_path = tempfile.mkstemp(prefix="openbook-prov-status-")
+    os.close(fd)
     try:
-        r = subprocess.run(["gpg", "--status-fd=1", "--verify", sig, path],
-                           capture_output=True, text=True, timeout=30)
+        # Status records on fd 1 and human text on fd 2, so the file we hand to
+        # pin-signer.sh contains ONLY machine-readable records — never the
+        # attacker-influenced user-ID text that misled the old substring check.
+        r = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, sig, path],
+                           capture_output=True, text=True, timeout=60)
+        pathlib.Path(status_path).write_text(r.stdout)
+        if r.returncode != 0:
+            return False, f"gpgv rejected the signature (exit {r.returncode})"
+        pr = subprocess.run([pin, status_path, approved_key], capture_output=True, text=True, timeout=30)
+        if pr.returncode != 0:
+            return False, (pr.stderr.strip().splitlines() or ["signer is not the approved key"])[-1]
+        return True, pr.stdout.strip() or "signature authenticated against the approved key"
     except (OSError, subprocess.SubprocessError) as e:
-        return False, f"gpg verify failed to run: {e}"
-    status = r.stdout + r.stderr
-    if "VALIDSIG" not in status and "GOODSIG" not in status:
-        return False, "signature did not verify (no GOODSIG/VALIDSIG)"
-    # Require the approved key fingerprint/id to appear in the VALIDSIG line.
-    if approved_key and approved_key.upper() not in status.upper():
-        return False, f"signature is valid but NOT from the approved key {approved_key}"
-    return True, "signature verified from the approved key"
+        return False, f"signature verification failed to run: {e}"
+    finally:
+        try:
+            os.unlink(status_path)
+        except OSError:
+            pass
 
 
 def main(argv=None) -> int:
@@ -287,6 +410,8 @@ def main(argv=None) -> int:
     p.add_argument("--build-id", default="")
     p.add_argument("--source-date-epoch", default="")
     p.add_argument("--builder", default="")
+    p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""),
+                   help="ISOLATED keyring holding ONLY approved signing keys (never the user default)")
     p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""),
                    help="approved signing key id/fingerprint; --verify requires a signature from it")
     try:
@@ -319,7 +444,8 @@ def main(argv=None) -> int:
             return EXIT_USAGE
         prov = load(args.provenance)
         errors = verify_tree(args.root, prov, ob_version=args.version, upstream_version=args.upstream_version)
-        ok, reason = verify_signature(args.provenance, approved_key=args.approved_key)
+        ok, reason = verify_signature(args.provenance, approved_key=args.approved_key,
+                                      keyring=args.approved_keyring)
         if not ok:
             errors.append(f"attestation not authenticated: {reason}")
         if errors:
