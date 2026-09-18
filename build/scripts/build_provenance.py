@@ -130,11 +130,36 @@ def verify_seal(root: str, prov: dict) -> list[str]:
         errors.append(f"UNEXPECTED member not covered by the attestation: {rel}")
     for rel in sorted(set(sealed) & set(found)):
         want, got = sealed[rel], found[rel]
-        for field in ("type", "sha256", "size", "mode", "target", "setuid", "setgid"):
+        # CONTENT and shape must match exactly.
+        mismatched = None
+        for field in ("type", "sha256", "size", "target"):
             if field in want and want[field] != got.get(field):
-                errors.append(
-                    f"sealed member {rel} {field}: shipped {got.get(field)!r} != attested {want[field]!r}")
+                mismatched = (field, want[field], got.get(field))
                 break
+        if mismatched:
+            f, w, g = mismatched
+            errors.append(f"sealed member {rel} {f}: shipped {g!r} != attested {w!r}")
+            continue
+        # PERMISSIONS are compared DIRECTIONALLY. Packaging legitimately
+        # TIGHTENS modes between the build tree and the shipped tree (the .deb
+        # path chowns to root and strips group/other write; the tar path
+        # normalizes ownership), so an exact mode match would fail every real
+        # package for a safe reason. What must never happen is LOOSENING, so any
+        # permission bit the shipped file has that the attested file did not is a
+        # violation — as is gaining setuid/setgid or becoming executable.
+        w_mode, g_mode = want.get("mode"), got.get("mode")
+        if isinstance(w_mode, int) and isinstance(g_mode, int) and (g_mode & ~w_mode):
+            errors.append(
+                f"sealed member {rel} mode: shipped 0o{g_mode:o} is MORE permissive than attested "
+                f"0o{w_mode:o} (added {oct(g_mode & ~w_mode)})")
+            continue
+        for bit in ("setuid", "setgid"):
+            if got.get(bit) and not want.get(bit):
+                errors.append(f"sealed member {rel}: gained {bit} after the build")
+                break
+        else:
+            if got.get("exec") and want.get("exec") is False:
+                errors.append(f"sealed member {rel}: became executable after the build")
     return errors
 
 EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6

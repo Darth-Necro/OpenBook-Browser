@@ -81,7 +81,8 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
     src = os.path.join(d, "src")
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     os.makedirs(os.path.join(distbin, "defaults", "pref"))
-    os.makedirs(os.path.join(distbin, "distribution", "extensions"))
+    os.makedirs(os.path.join(distbin, "distribution"), exist_ok=True)
+    os.makedirs(os.path.join(distbin, *bp.EXT_DIR.split("/")), exist_ok=True)
     Path(distbin, "openbook.cfg").write_bytes(cfg)
     Path(distbin, "defaults", "pref", "autoconfig.js").write_bytes(REAL_LOADER)
     Path(distbin, "distribution", "policies.json").write_bytes(policies)
@@ -94,7 +95,11 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
         Path(distbin, "libxul.so").write_bytes(ELF_X86_64)  # real ELF shared object
     if include_exts:
         for addon in INCLUDED_XPIS:
-            Path(distbin, "distribution", "extensions", addon + ".xpi").write_bytes(_make_xpi(addon))
+            # The APPLICATION add-on scope from the scope manifest
+            # (browser/extensions), not the profile-scope distribution path.
+            xpi = Path(distbin, *bp.EXT_DIR.split("/"), addon + ".xpi")
+            xpi.parent.mkdir(parents=True, exist_ok=True)
+            xpi.write_bytes(_make_xpi(addon))
     for rel, data in (extra_files or {}).items():
         p = Path(distbin, rel); p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data if isinstance(data, bytes) else data.encode())
@@ -107,7 +112,7 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
 def _emit_and_sign(src: str, env: dict) -> None:
     """Model build.sh + sign.sh: emit the build attestation over dist/bin and
     detach-sign it with a disposable gpg key, so the release .deb path can reach
-    a VERIFIED release (T5-01). Sets OPENBOOK_PROVENANCE_PUBKEY + GNUPGHOME in env."""
+    a VERIFIED release (T5-01). Sets OPENBOOK_PROVENANCE_PUBKEY, OPENBOOK_PROVENANCE_KEYRING and GNUPGHOME."""
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     try:
@@ -126,6 +131,11 @@ def _emit_and_sign(src: str, env: dict) -> None:
                    env=genv, capture_output=True)
     r = subprocess.run(["gpg", "--list-keys", "--with-colons"], env=genv, capture_output=True, text=True)
     fpr = next((ln.split(":")[9] for ln in r.stdout.splitlines() if ln.startswith("fpr:")), "")
+    # OB6-01: the packager authenticates against an EXPLICIT isolated keyring.
+    keyring = os.path.join(src, "approved-keys.gpg")
+    with open(keyring, "wb") as kh:
+        kh.write(subprocess.run(["gpg", "--export", fpr], env=genv, capture_output=True).stdout)
+    env["OPENBOOK_PROVENANCE_KEYRING"] = keyring
     subprocess.run(["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-o", prov + ".asc", prov],
                    env=genv, capture_output=True)
     env["OPENBOOK_PROVENANCE_PUBKEY"] = fpr
@@ -234,7 +244,7 @@ def test_deb_rejects_excluded_vault_leak() -> None:
         "excluded vault-host + vault-ui.xpi leaked into dist",
         extra_files={
             "openbook-vault-host": ELF_X86_64,
-            "distribution/extensions/vault-ui@openbook.browser.xpi": b"PK\x03\x04",
+            f"{bp.EXT_DIR}/vault-ui@openbook.browser.xpi": b"PK\x03\x04",
         },
     )
 
