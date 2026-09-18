@@ -1,0 +1,85 @@
+# CONFIGURE-156 — pass-after evidence: real 'mach build' configure of verified Firefox 156.0 inside openbook-build-linux (Rust 1.90.0), 2026-09-16
+# command: docker run … openbook-build-linux build/scripts/build.sh --source /up/firefox-156.0 --target linux-x64 (SOURCE_DATE_EPOCH=1789562946, OPENBOOK_SOURCE_REVISION=80a3710)
+# fail-before: the previous image pinned Rust 1.89.0 < MINIMUM_RUST_VERSION 1.90.0 (python/mozboot/mozboot/util.py); the previous branding patch lacked content/locales build glue; mk_add_options MOZ_* lines were inert.
+1:stage-branding.sh: staging /src/branding/openbook -> /up/firefox-156.0/browser/branding/openbook
+2:generate-icons.sh: firefox branding rasters written into /up/firefox-156.0/browser/branding/openbook
+3:stage-branding.sh: staged and verified 28 branding files
+5:Creating local state directory: /root/.mozbuild/srcdirs/firefox-156.0-bd61199d9769
+6:Creating the 'mach' site at /root/.mozbuild/srcdirs/firefox-156.0-bd61199d9769/_virtualenvs/mach
+7:Creating the 'build' site at /root/.mozbuild/srcdirs/firefox-156.0-bd61199d9769/_virtualenvs/build
+13: 0:17.26 Adding configure options from /src/build/mozconfig/mozconfig.linux-x64
+15: 0:17.26   --with-branding=browser/branding/openbook
+19: 0:17.26   --enable-bootstrap
+26: 0:17.26 checking for vcs source checkout... no
+27: 0:17.29 checking for a shell... /usr/bin/sh
+28: 0:17.31 checking for host system type... x86_64-pc-linux-gnu
+29: 0:17.31 checking for target system type... x86_64-pc-linux-gnu
+32: 0:17.58 checking if configuration file configure.sh exists... /up/firefox-156.0/browser/branding/openbook/configure.sh
+33: 0:50.18 checking for bootstrappable toolchains... 234 found
+34: 0:52.01 Installing bootstrapped toolchain in /root/.mozbuild/clang
+35: 0:52.34 Creating the 'common' site at /root/.mozbuild/srcdirs/firefox-156.0-bd61199d9769/_virtualenvs/common
+37: 0:53.89 Downloading artifact to local cache: /root/.mozbuild/toolchains/c075dec3a683a2b2-public%2Fbuild%2Fclang.tar.zst
+60: 2:18.53 checking for the target C compiler... /root/.mozbuild/clang/bin/clang
+61: 2:18.53 checking for ccache... not found
+62: 2:19.95 Installing bootstrapped toolchain in /root/.mozbuild/sysroot-x86_64-linux-gnu
+64: 2:22.63 Downloading artifact to local cache: /root/.mozbuild/toolchains/0ff612c542fc0950-public%2Fbuild%2Fsysroot-x86_64-linux-gnu.tar.zst
+73: 2:33.36 checking for the target C++ compiler... /root/.mozbuild/clang/bin/clang++
+75: 2:33.40 checking for unwind.h... yes
+76: 2:33.41 checking for target linker... lld
+77: 2:33.43 checking for _Unwind_Backtrace... yes
+78: 2:33.44 checking for Python 3... /root/.mozbuild/srcdirs/firefox-156.0-bd61199d9769/_virtualenvs/build/bin/python (3.12.3)
+84: 2:33.46 checking for the host C compiler... /root/.mozbuild/clang/bin/clang
+88: 2:33.46 checking for the host C++ compiler... /root/.mozbuild/clang/bin/clang++
+92: 2:33.48 checking for host linker... lld
+93: 2:33.50 checking for 64-bit OS... yes
+94: 2:33.52 checking for new enough STL headers from libstdc++... yes
+95: 2:33.59 checking for __thread keyword for TLS variables... yes
+96: 2:33.59 checking for the assembler... /root/.mozbuild/clang/bin/clang
+97: 2:33.60 checking for llvm-objdump... /root/.mozbuild/clang/bin/llvm-objdump
+98: 2:33.61 checking for ar... /root/.mozbuild/clang/bin/llvm-ar
+100: 2:33.63 checking for host_ar... /root/.mozbuild/clang/bin/llvm-ar
+101: 2:33.64 checking for nm... /root/.mozbuild/clang/bin/llvm-nm
+102: 2:33.65 checking for -mavxvnni support... yes
+103: 2:33.66 checking for -mavx512bw support... yes
+104: 2:33.67 checking for -mavx512vnni support... yes
+105: 2:35.07 Installing bootstrapped toolchain in /root/.mozbuild/pkgconf
+107: 2:36.78 Downloading artifact to local cache: /root/.mozbuild/toolchains/124fe8f836307e85-public%2Fbuild%2Fpkgconf.tar.zst
+111: 2:37.64 checking for pkg_config... /root/.mozbuild/pkgconf/pkg-config
+112: 2:37.65 checking for pkg-config version... 2.5.1
+114: 2:37.67 checking for strndup... yes
+115: 2:37.70 checking for posix_memalign... yes
+116: 2:37.72 checking for memalign... yes
+117: 2:37.75 checking for malloc_usable_size... yes
+118: 2:37.76 checking for malloc.h... yes
+120: 2:37.79 checking for stdint.h... yes
+121: 2:37.80 checking for inttypes.h... yes
+122: 2:37.81 checking for alloca.h... yes
+123: 2:37.82 checking for sys/byteorder.h... no
+124: 2:37.83 checking for getopt.h... yes
+125: 2:37.84 checking for unistd.h... yes
+126: 2:37.86 checking for nl_types.h... yes
+127: 2:37.87 checking for cpuid.h... yes
+128: 2:37.88 checking for fts.h... yes
+129: 2:37.89 checking for sys/statvfs.h... yes
+130: 2:37.91 checking for sys/statfs.h... yes
+131: 2:37.92 checking for sys/vfs.h... yes
+132: 2:37.93 checking for sys/mount.h... yes
+133: 2:37.94 checking for sys/quota.h... yes
+134: 2:37.96 checking for linux/quota.h... yes
+135: 2:37.97 checking for linux/if_addr.h... yes
+136: 2:37.99 checking for linux/rtnetlink.h... yes
+137: 2:38.00 checking for sys/queue.h... yes
+138: 2:38.01 checking for sys/types.h... yes
+139: 2:38.03 checking for netinet/in.h... yes
+140: 2:38.04 checking for byteswap.h... yes
+141: 2:38.05 checking for memfd_create in sys/mman.h... no
+142: 2:38.08 checking for clock_gettime(CLOCK_MONOTONIC)... yes
+143: 2:38.12 checking for res_ninit()... yes
+144: 2:38.14 checking for dladdr... no
+145: 2:38.17 checking for dladdr in -ldl... yes
+146: 2:38.18 checking for dlfcn.h... yes
+147: 2:38.20 checking for dlopen in -ldl... yes
+148: 2:38.22 checking for gethostbyname_r in -lc_r... no
+149: 2:38.25 checking for socket in -lsocket... no
+# first compile line:
+670: 4:03.11    Compiling unicode-ident v1.0.6

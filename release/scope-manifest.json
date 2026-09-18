@@ -24,23 +24,41 @@
         "defaults/pref/autoconfig.js",
         "distribution/policies.json"
       ],
-      "extension_dir": "extensions",
-      "extension_dir_note": "SINGLE SOURCE for where the first-party XPIs live: <install root>/<extension_dir>/<addon_id>.xpi for every components.included extension. 'extensions' next to application.ini is Firefox's APPLICATION add-on scope (XRE_ADDON_APP_DIR), which --with-unsigned-addon-scopes=app in the mozconfig lets a release-channel build load UNSIGNED. NOT distribution/extensions/: add-ons auto-installed from there land in the PROFILE scope, where MOZ_REQUIRE_SIGNING refuses unsigned add-ons on a release build. The packaging patch (patches/features/0002-package-openbook-hardening-layer.patch, gate tests/release/test_patch_scope.py), the packager, provenance and install-tree checks derive every XPI path from this key; required_relative_paths lists only the config layer so the location is never written twice.",
+      "extension_dir": "browser/extensions",
+      "extension_dir_note": "Firefox's APPLICATION add-on scope. Verified against the running 156.0 build on 2026-09-18 by asking the browser itself: Services.dirsvc.get('XREAddonAppDir') resolves to <install>/browser (the XUL app directory, NOT the directory holding application.ini), so the add-on manager scans <install>/browser/extensions/<addon_id>.xpi. Evidence: release/evidence/tester6/OB6-14-addon-scope-after.log.",
       "privileged_pref_glob": "defaults/pref/*.js",
       "native_hosts": []
     },
     "components": {
       "included": [
-        { "id": "firefox-hardened", "kind": "browser", "source": "patches/, config/autoconfig/, build/mozconfig/" },
-        { "id": "autoconfig", "kind": "config", "path": "config/autoconfig/openbook.cfg" },
-        { "id": "policies", "kind": "policy", "path": "config/policies/policies.json" },
-        { "id": "branding", "kind": "branding", "path": "branding/openbook/" },
+        {
+          "id": "firefox-hardened",
+          "kind": "browser",
+          "source": "patches/, config/autoconfig/, build/mozconfig/"
+        },
+        {
+          "id": "autoconfig",
+          "kind": "config",
+          "path": "config/autoconfig/openbook.cfg"
+        },
+        {
+          "id": "policies",
+          "kind": "policy",
+          "path": "config/policies/policies.json"
+        },
+        {
+          "id": "branding",
+          "kind": "branding",
+          "path": "branding/openbook/"
+        },
         {
           "id": "proxy-manager",
           "kind": "extension",
           "addon_id": "proxy-manager@openbook.browser",
           "source": "extensions/proxy-manager",
-          "acceptance_gates": ["proxy-live-leak-capture"],
+          "acceptance_gates": [
+            "proxy-live-leak-capture"
+          ],
           "acceptance_status": "BLOCKED",
           "note": "R4-04 enforcement fixes implemented + unit-tested; live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture is a pre-ship gate that requires a VM/netns + a real build."
         },
@@ -50,7 +68,9 @@
           "addon_id": "ai-sidebar@openbook.browser",
           "source": "extensions/ai-sidebar",
           "default_state": "off",
-          "acceptance_gates": ["ai-provider-integration"],
+          "acceptance_gates": [
+            "ai-provider-integration"
+          ],
           "acceptance_status": "BLOCKED",
           "note": "R4-06/07 fixes implemented + unit-tested; off by default. Installed-browser provider/permission integration is a pre-ship gate."
         }
@@ -81,19 +101,51 @@
       ]
     },
     "capabilities": {
-      "zero_telemetry": { "status": "enforced-by-config", "runtime_proof": "BLOCKED", "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required and not yet run." },
-      "browser_local_proxy_failclosed": { "status": "retained", "acceptance_status": "BLOCKED" },
-      "ai_assistant_optin": { "status": "retained", "default": "off", "acceptance_status": "BLOCKED" },
-      "profile_encryption": { "status": "UNAVAILABLE", "note": "The Firefox profile is NOT encrypted at rest in this preview." },
-      "hardware_lockout_tpm_secure_enclave": { "status": "UNAVAILABLE" },
-      "destructive_cryptographic_erasure": { "status": "UNAVAILABLE" },
-      "vpn_system_killswitch": { "status": "UNAVAILABLE" }
+      "zero_telemetry": {
+        "status": "enforced-by-config",
+        "runtime_proof": "BLOCKED",
+        "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required and not yet run."
+      },
+      "browser_local_proxy_failclosed": {
+        "status": "retained",
+        "acceptance_status": "BLOCKED"
+      },
+      "ai_assistant_optin": {
+        "status": "retained",
+        "default": "off",
+        "acceptance_status": "BLOCKED"
+      },
+      "profile_encryption": {
+        "status": "UNAVAILABLE",
+        "note": "The Firefox profile is NOT encrypted at rest in this preview."
+      },
+      "hardware_lockout_tpm_secure_enclave": {
+        "status": "UNAVAILABLE"
+      },
+      "destructive_cryptographic_erasure": {
+        "status": "UNAVAILABLE"
+      },
+      "vpn_system_killswitch": {
+        "status": "UNAVAILABLE"
+      }
     },
     "allowed_background_services": [
-      { "name": "safe-browsing-updates", "why": "security block-list updates, not telemetry" },
-      { "name": "certificate-revocation", "why": "OCSP / CRLite revocation" },
-      { "name": "remote-settings", "why": "security blocklists / configuration" },
-      { "name": "doh-resolver", "why": "encrypted DNS to the pinned Quad9 resolver" }
+      {
+        "name": "safe-browsing-updates",
+        "why": "security block-list updates, not telemetry"
+      },
+      {
+        "name": "certificate-revocation",
+        "why": "OCSP / CRLite revocation"
+      },
+      {
+        "name": "remote-settings",
+        "why": "security blocklists / configuration"
+      },
+      {
+        "name": "doh-resolver",
+        "why": "encrypted DNS to the pinned Quad9 resolver"
+      }
     ]
   }
 }

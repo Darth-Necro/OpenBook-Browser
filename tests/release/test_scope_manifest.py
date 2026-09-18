@@ -103,17 +103,22 @@ def main() -> int:
 
     # --- single-source XPI install location (OB6-09) -------------------------
     # The bundled first-party XPIs ship UNSIGNED in Firefox's APPLICATION add-on
-    # scope: <install root>/extensions/<addon_id>.xpi (XRE_ADDON_APP_DIR, the
-    # directory holding application.ini; enabled by --with-unsigned-addon-scopes
-    # =app). The directory name lives in ONE place — install_root.extension_dir
+    # scope: <install root>/browser/extensions/<addon_id>.xpi. That is
+    # XRE_ADDON_APP_DIR/extensions, and XRE_ADDON_APP_DIR is the XUL app
+    # directory <install>/browser, NOT the directory holding application.ini —
+    # confirmed on 2026-09-18 by querying the running 156.0 build. Loading them
+    # unsigned needs --with-unsigned-addon-scopes=app AND --allow-addon-sideload
+    # (without the latter SCOPES_SIDELOAD is a constant SCOPE_PROFILE and the
+    # add-on manager skips them without any error). The directory name lives in ONE place — install_root.extension_dir
     # — and the packaging patch, packager, provenance and install-tree checks
     # derive every XPI path from it. It must be the literal Firefox app-scope
     # directory; the profile-scope distribution/ path would be refused unsigned
     # by MOZ_REQUIRE_SIGNING on a release build.
     root = prev["install_root"]
     ext_dir = root.get("extension_dir")
-    check(ext_dir == "extensions",
-          f"install_root.extension_dir must be 'extensions' (Firefox app add-on scope), got {ext_dir!r}")
+    check(ext_dir == "browser/extensions",
+          f"install_root.extension_dir must be 'browser/extensions' (XRE_ADDON_APP_DIR/extensions, "
+          f"runtime-verified), got {ext_dir!r}")
     req = root.get("required_relative_paths", [])
     check(all(isinstance(r, str) and r and not r.startswith("/") and ".." not in r.split("/") for r in req),
           "install_root.required_relative_paths must be plain relative paths")

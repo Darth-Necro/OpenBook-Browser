@@ -1,0 +1,14 @@
+# BUILD-OOM — fail-before evidence: first real 'mach build' of Firefox 156.0 on the 16 GB build host (8 CPUs), 2026-09-16, default parallelism (8) + debug symbols
+# outcome: gkrust LTO link SIGKILLed (OOM) at 22:04; build exit=2
+1235:11:41.44    Compiling gkrust-uniffi-components v0.1.0 (/up/firefox-156.0/toolkit/components/uniffi-bindgen-gecko-js/components)
+1283:12:49.94    Compiling gkrust_utils v0.1.0 (/up/firefox-156.0/xpcom/rust/gkrust_utils)
+1316:15:42.21    Compiling gkrust-shared v0.1.0 (/up/firefox-156.0/toolkit/library/rust/shared)
+1359:20:30.53    Compiling gkrust v0.1.0 (/up/firefox-156.0/toolkit/library/rust)
+1370:22:04.35 E error: could not compile `gkrust` (lib)
+1371:22:04.35 E Caused by:
+1372:22:04.36 E   process didn't exit successfully: `/usr/local/rustup/toolchains/1.90.0-x86_64-unknown-linux-gnu/bin/rustc --crate-name gkrust --edition=2015 toolkit/library/rust/lib.rs --error-format=json --json=diagno
+1373:22:17.50 E gmake[4]: *** [/up/firefox-156.0/config/makefiles/rust.mk:510: force-cargo-library-build] Error 101
+1374:22:17.51 E gmake[3]: *** [/up/firefox-156.0/config/recurse.mk:79: toolkit/library/rust/target-objects] Error 2
+1375:22:17.51 E gmake[3]: *** Waiting for unfinished jobs....
+1376:25:08.11 E gmake[2]: *** [/up/firefox-156.0/config/recurse.mk:34: compile] Error 2
+1377:25:08.14 E gmake[1]: *** [/up/firefox-156.0/config/rules.mk:345: default] Error 2

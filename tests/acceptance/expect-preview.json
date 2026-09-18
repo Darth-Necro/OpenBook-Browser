@@ -1,0 +1,70 @@
+{
+  "_comment": "Runtime expectations for the Linux x64 developer preview, checked against a BUILT candidate by tests/acceptance/marionette_probe.py. locked_* require the effective value AND prefIsLocked(); default_* are documented user-changeable defaults.",
+  "locked_bools": {
+    "toolkit.telemetry.enabled": false,
+    "toolkit.telemetry.unified": false,
+    "datareporting.healthreport.uploadEnabled": false,
+    "datareporting.policy.dataSubmissionEnabled": false,
+    "app.normandy.enabled": false,
+    "app.shield.optoutstudies.enabled": false,
+    "extensions.pocket.enabled": false,
+    "browser.ping-centre.telemetry": false,
+    "network.captive-portal-service.enabled": false,
+    "network.connectivity-service.enabled": false,
+    "network.proxy.failover_direct": false,
+    "network.proxy.socks_remote_dns": true,
+    "browser.search.suggest.enabled": false,
+    "browser.urlbar.quicksuggest.enabled": false,
+    "identity.fxa.enabled": false,
+    "services.sync.enabled": false,
+    "browser.ml.enable": false,
+    "media.eme.enabled": false,
+    "browser.send_pings": false,
+    "beacon.enabled": false,
+    "dom.private-attribution.submission.enabled": false,
+    "extensions.systemAddon.update.enabled": false,
+    "app.update.auto": false,
+    "browser.uitour.enabled": false
+  },
+  "locked_ints": {},
+  "locked_strings": {
+    "toolkit.telemetry.server": "",
+    "app.normandy.api_url": "",
+    "geo.provider.network.url": ""
+  },
+  "default_bools": {
+    "privacy.resistFingerprinting": true,
+    "privacy.trackingprotection.enabled": true,
+    "browser.safebrowsing.malware.enabled": true,
+    "browser.safebrowsing.phishing.enabled": true,
+    "geo.enabled": false,
+    "dom.push.enabled": false
+  },
+  "default_ints": {
+    "network.trr.mode": 2,
+    "network.cookie.cookieBehavior": 5
+  },
+  "probe_prefs": [
+    "general.config.filename",
+    "extensions.autoDisableScopes",
+    "extensions.enabledScopes",
+    "network.trr.uri",
+    "browser.startup.homepage",
+    "extensions.manifestV2.enabled",
+    "extensions.manifestV3.enabled",
+    "xpinstall.signatures.required",
+    "extensions.langpacks.signatures.required",
+    "extensions.install.requireBuiltInCerts",
+    "browser.contentblocking.category",
+    "browser.safebrowsing.provider.google4.updateURL"
+  ],
+  "addons_enabled": [
+    "proxy-manager@openbook.browser",
+    "ai-sidebar@openbook.browser"
+  ],
+  "policies_active": [
+    "DisableTelemetry",
+    "DisablePocket",
+    "DisableAppUpdate"
+  ]
+}

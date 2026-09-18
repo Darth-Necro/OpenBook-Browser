@@ -172,10 +172,18 @@ def main() -> int:
     scope = json.loads(SCOPE.read_text(encoding="utf-8"))["preview"]
     install_root = scope["install_root"]
     ext_dir = install_root.get("extension_dir")
-    check(isinstance(ext_dir, str) and ext_dir == "extensions",
-          "scope preview.install_root.extension_dir must be 'extensions' (Firefox's application "
-          "add-on scope, XRE_ADDON_APP_DIR = <dir of application.ini>/extensions)")
-    ext_dir = ext_dir if isinstance(ext_dir, str) and ext_dir else "extensions"
+    # RUNTIME-VERIFIED (2026-09-18, built 156.0 candidate): the application
+    # add-on scope is XRE_ADDON_APP_DIR/extensions, and XRE_ADDON_APP_DIR is the
+    # XUL APP directory <install>/browser — NOT the directory holding
+    # application.ini. Asking the running browser
+    # (Services.dirsvc.get("XREAddonAppDir")) returned <install>/browser, and
+    # XPIs placed one level up were silently never installed. This assertion
+    # previously encoded the unverified guess "extensions"; it now encodes what
+    # the browser does. Evidence: release/evidence/tester6/OB6-14-addon-scope-*.log
+    check(isinstance(ext_dir, str) and ext_dir == "browser/extensions",
+          "scope preview.install_root.extension_dir must be 'browser/extensions' "
+          "(XRE_ADDON_APP_DIR = <install>/browser, verified against the running build)")
+    ext_dir = ext_dir if isinstance(ext_dir, str) and ext_dir else "browser/extensions"
     included = [c for c in scope["components"]["included"] if c.get("kind") == "extension"]
     inc_ids = [c["addon_id"] for c in included]
     exc_ids = [c["addon_id"] for c in scope["components"]["excluded"] if c.get("kind") == "extension"]

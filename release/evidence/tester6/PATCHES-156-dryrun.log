@@ -1,0 +1,30 @@
+# PATCHES-156 — patch series verified against the signature-verified Firefox 156.0 source (2026-09-16)
+# fail-before (2026-09-15, Firefox 155.0.1 tree, `patch -p1 --forward --fuzz=0 --dry-run`):
+#   branding/0002-neutral-default-bookmarks-and-start.patch -> target file
+#     browser/locales/generic/profile/bookmarks.inc.html does NOT exist in 155+ (patch(1) prompted
+#     "File to patch:" — non-interactive apply would hang/fail); default bookmarks moved to
+#     browser/base/content/default-bookmarks.html
+#   privacy/0001-remove-default-telemetry-endpoints.patch -> Hunk #2 FAILED at 211
+#     (datareporting.healthreport.uploadEnabled moved from browser/app/profile/firefox.js into
+#     modules/libpref/init/all.js under #ifdef MOZ_SERVICES_HEALTHREPORT, 4-space indent;
+#     datareporting.usage.uploadEnabled is new)
+#   features/0002 -> applied at offset, but lists scope-EXCLUDED payloads (OB6-09; scope workstream)
+# pass-after (2026-09-16, Firefox 156.0 tree, inside openbook-build-linux via apply-patches.sh):
+Applying /src/patches/branding/0002-neutral-default-bookmarks-and-start.patch
+patching file browser/base/content/default-bookmarks.html
+Applying /src/patches/branding/0003-app-vendor-openbook.patch
+patching file browser/moz.configure
+Applying /src/patches/privacy/0001-remove-default-telemetry-endpoints.patch
+patching file modules/libpref/init/all.js
+Hunk #1 succeeded at 537 (offset -2 lines).
+Hunk #2 succeeded at 3778 (offset -2 lines).
+patching file browser/app/profile/firefox.js
+Hunk #1 succeeded at 3018 (offset 52 lines).
+Applying /src/patches/features/0002-register-native-messaging-hosts.patch
+patching file browser/installer/package-manifest.in
+Hunk #1 succeeded at 224 (offset 164 lines).
+Applied 4 patches.
+stage-branding.sh: staging /src/branding/openbook -> /up/firefox-156.0/browser/branding/openbook
+generate-icons.sh: firefox branding rasters written into /up/firefox-156.0/browser/branding/openbook
+stage-branding.sh: staged and verified 28 branding files
+# exit=0
