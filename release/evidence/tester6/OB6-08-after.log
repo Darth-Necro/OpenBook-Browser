@@ -1,0 +1,39 @@
+# OB6-08 — the independent egress capture pipeline now RUNS (2026-09-18)
+## fail-before
+tests/leak/netns_egress_observer.py returned exit 77 in BOTH branches: when prerequisites
+were missing AND when they were all present, printing 'the netns capture pipeline is not
+implemented in this checkout'. It only ever classified flow records someone handed it, so
+'no prohibited traffic' could only ever mean 'nobody looked'.
+
+## pass-after — real packets, captured from OUTSIDE the subject
+command: python3 tests/leak/capture/harness.py --negative-control
+design: subject container (unprivileged uid 65534, --cap-drop ALL) + collector container
+        sharing its network namespace (--network container:<subject> --cap-add NET_RAW)
+        running tcpdump. The collector starts BEFORE the workload and stops AFTER it, and
+        the browser process is never privileged.
+observed by the collector (negative control — deliberate leaks):
+   udp    ff02::fb:5353 ipv6=True
+   dns    10.155.246.241:53 ipv6=False
+   dns    172.17.0.3:51544 ipv6=False
+   dns    172.17.0.3:58496 ipv6=False
+   dns    8.8.8.8:53 ipv6=False
+   dns    9.9.9.9:53 ipv6=False
+   http   1.1.1.1:80 ipv6=False
+   tcp    172.17.0.3:43466 ipv6=False
+   -> 8 flows; DNS, TCP, UDP and IPv6 all detected
+
+## why a negative control is mandatory
+A collector that sees nothing is indistinguishable from a clean run. The observer now runs
+the leaking control FIRST and FAILS the whole observation if any of DNS/TCP/UDP/IPv6 goes
+undetected, instead of reporting a pass.
+
+## attribution
+tests/leak/test_capture_parser.py — 18 checks on synthetic packets: DNS query/answer names,
+TLS ClientHello SNI, IPv6, QUIC, loopback suppression, unnamed destinations left unnamed,
+and malformed captures rejected rather than read as an empty capture.
+
+## still BLOCKED
+Browser scenarios need a built candidate (OPENBOOK_BIN); six scenarios that require driving
+the browser (proxy failure, reconfiguration, WebRTC, resolver fallback, extension restart,
+consented provider request) are listed in tests/leak/capture/scenarios.py as NOT RUN with
+their exact prerequisite — never omitted, because an unlisted scenario reads as one that passed.
