@@ -1,0 +1,270 @@
+# OB6-06 fail-before (unmodified code, commit 80a3710)
+# test source: release/evidence/tester6/OB6-06-before.repro.ts (copied to extensions/proxy-manager/nodetests/ob606repro.nodetest.ts for this run, then removed)
+$ tools/tsrun/run.sh extensions/proxy-manager/nodetests/ob606repro.nodetest.ts
+TAP version 13
+# okA=true okB=true persisted=["https://b.win/"] rev=1
+# Subtest: OB6-06: two concurrent adds over one profile both persist, or one gets an explicit failure
+not ok 1 - OB6-06: two concurrent adds over one profile both persist, or one gets an explicit failure
+  ---
+  duration_ms: 17.333659
+  type: 'test'
+  location: '/workspace/openbook/wt/home/extensions/proxy-manager/nodetests/ob606repro.nodetest.ts:45:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    two success responses with a missing persisted record are FORBIDDEN (OB6-06)
+    + actual - expected
+    
+      [
+    -   'https://a.win/',
+        'https://b.win/'
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 'https://a.win/'
+    1: 'https://b.win/'
+  actual:
+    0: 'https://b.win/'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/home/extensions/proxy-manager/nodetests/ob606repro.nodetest.ts:62:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 420.455958
+exit=1
+
+############################################################################
+# PART 2 — the FULL new regression suite (nodetests/home.nodetest.ts) run
+# against the UNMODIFIED sources of commit 80a3710.
+# The pristine tree was rebuilt with 'git show HEAD:<path>' for every file I
+# changed; src/shortcutstore.ts was removed (it did not exist at 80a3710) and
+# frontend/ was restored. Tree: /workspace/openbook/ob606-before
+############################################################################
+# OB6-06 + home-surface fail-before — the NEW regression suite run against the
+# UNMODIFIED sources of commit 80a3710 (src/home.ts, manifest.json, background.html,
+# home.html, package-components.sh restored verbatim via 'git show HEAD:<path>';
+# src/shortcutstore.ts removed because it did not exist; frontend/ restored).
+# tree: /workspace/openbook/ob606-before
+$ tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts
+TAP version 13
+# node:internal/modules/run_main:123
+#     triggerUncaughtException(
+#     ^
+# Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/workspace/openbook/ob606-before/extensions/proxy-manager/src/shortcutstore.js' imported from /workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/home.nodetest.ts
+#     at finalizeResolution (node:internal/modules/esm/resolve:275:11)
+#     at moduleResolve (node:internal/modules/esm/resolve:861:10)
+#     at defaultResolve (node:internal/modules/esm/resolve:985:11)
+#     at nextResolve (node:internal/modules/esm/hooks:748:28)
+#     at resolve (file:///workspace/openbook/ob606-before/tools/tsrun/resolve-hook.mjs:23:10)
+#     at nextResolve (node:internal/modules/esm/hooks:748:28)
+#     at Hooks.resolve (node:internal/modules/esm/hooks:240:30)
+#     at handleMessage (node:internal/modules/esm/worker:199:24)
+#     at Immediate.checkForMessages (node:internal/modules/esm/worker:141:28)
+#     at process.processImmediate (node:internal/timers:484:21) {
+#   code: 'ERR_MODULE_NOT_FOUND',
+#   url: 'file:///workspace/openbook/ob606-before/extensions/proxy-manager/src/shortcutstore.js'
+# }
+# Node.js v22.22.2
+# Subtest: extensions/proxy-manager/nodetests/home.nodetest.ts
+not ok 1 - extensions/proxy-manager/nodetests/home.nodetest.ts
+  ---
+  duration_ms: 402.555959
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/home.nodetest.ts:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 417.679368
+exit=1
+
+############################################################################
+# PART 3 — the BEHAVIOURAL fail-before probes that do not need the new
+# module: the shipped manifest, the shipped background page, and the REAL
+# HomeController.add() at 80a3710.
+# tree: /workspace/openbook/ob606-before
+############################################################################
+$ tools/tsrun/run.sh extensions/proxy-manager/nodetests/ob6home.nodetest.ts
+TAP version 13
+# Subtest: the manifest makes home.html the browser HOME page, not just the new tab
+not ok 1 - the manifest makes home.html the browser HOME page, not just the new tab
+  ---
+  duration_ms: 1.86615
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:40:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    chrome_settings_overrides.homepage must register home.html as the home page too
+    + actual - expected
+    
+    + undefined
+    - 'home.html'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'home.html'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:42:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.start (node:internal/test_runner/test:944:17)
+    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)
+  ...
+# Subtest: the manifest description states the proxy/new-tab coupling honestly
+not ok 2 - the manifest description states the proxy/new-tab coupling honestly
+  ---
+  duration_ms: 0.573796
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:46:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    The input did not match the regular expression /home and new-tab/i. Input:
+    
+    'Per-profile proxy with fail-closed kill-switch and WebRTC/DNS/IPv6 leak controls for OpenBook.'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual: 'Per-profile proxy with fail-closed kill-switch and WebRTC/DNS/IPv6 leak controls for OpenBook.'
+  operator: 'match'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:48:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: background.html hosts the single shortcut mutation owner
+not ok 3 - background.html hosts the single shortcut mutation owner
+  ---
+  duration_ms: 0.31425
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:52:1'
+  failureType: 'testCodeFailure'
+  error: 'owner-activation marker present'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual: |-
+    <!DOCTYPE html>
+    <!-- SPDX-License-Identifier: MPL-2.0 -->
+    <!-- Persistent background page. Loads the background script as an ES module so
+         its imports resolve in the browser. The blocking webRequest listener (the
+         fail-closed kill-switch) is registered from here at startup. -->
+    <html lang="en">
+      <head>
+        <meta charset="utf-8" />
+        <title>OpenBook Proxy background</title>
+      </head>
+      <body>
+        <script type="module" src="dist/background.js"></script>
+      </body>
+    </html>
+    
+  operator: 'match'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:54:10)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# add('localhost:8080') -> false; persisted=[]
+# Subtest: add() accepts a bare host WITH A PORT (retry once with https://)
+not ok 4 - add() accepts a bare host WITH A PORT (retry once with https://)
+  ---
+  duration_ms: 12.974068
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:60:1'
+  failureType: 'testCodeFailure'
+  error: "'localhost:8080' must be accepted as a bare host:port"
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:67:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: add() accepts 'example.com:8443'
+not ok 5 - add() accepts 'example.com:8443'
+  ---
+  duration_ms: 3.264397
+  type: 'test'
+  location: '/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:71:1'
+  failureType: 'testCodeFailure'
+  error: "'example.com:8443' must be accepted as a bare host:port"
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/ob606-before/extensions/proxy-manager/nodetests/ob6home.nodetest.ts:76:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: a REAL non-http(s) scheme is never salvaged by the https:// retry
+ok 6 - a REAL non-http(s) scheme is never salvaged by the https:// retry
+  ---
+  duration_ms: 7.923867
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 1
+# fail 5
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 485.511631
+exit=1
+
+############################################################################
+# PART 4 — packaging entrypoint closure (build/scripts/package-components.sh).
+# SCENARIO: home.html — the page chrome_url_overrides.newtab (and, after the
+# fix, chrome_settings_overrides.homepage) names — is MISSING from the ship
+# set. At 80a3710 packaging SUCCEEDS and a release XPI ships a broken new tab.
+############################################################################
+$ OPENBOOK_JS_LEXER=... SOURCE_DATE_EPOCH=1600000000 bash build/scripts/package-components.sh --skip-native --out OUT   # PRISTINE tree, home.html deleted
+  openbook-proxy-manager-156.0-1.xpi: 12 files
+package-components.sh: built openbook-proxy-manager-156.0-1.xpi
+  openbook-ai-sidebar-156.0-1.xpi: 6 files
+package-components.sh: built openbook-ai-sidebar-156.0-1.xpi
+package-components.sh: scope includes no native hosts (vault-host/vpn-helper are excluded, experimental) — skipping native build
+package-components.sh: assembling settings overlay -> openbook-settings-156.0-1.tar.xz
+package-components.sh: writing SHA256SUMS
+package-components.sh: component assembly complete:
+  e1fb1b48bd3c4d4e5ad2232887217ca84e0ba9dfe6d6350cf8d57bfa5151d1b3  openbook-ai-sidebar-156.0-1.xpi
+  814000d5e08641f72c6f909e058456c757025d70a3324060f7a6a38813b98598  openbook-proxy-manager-156.0-1.xpi
+  1eecbd00ed1c4bb3f1933c85e6e35cda0a67d8e1c16972b825142b560c711dfe  openbook-settings-156.0-1.tar.xz
+package-components.sh: next: sign on maintainer hardware (build/scripts/sign.sh), see docs/RELEASE-CHECKLIST.md §5.
+exit=0   <-- DEFECT: a broken new-tab/home page shipped and packaging said OK
