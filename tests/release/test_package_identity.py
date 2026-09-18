@@ -150,10 +150,34 @@ def write_provenance(path: str, arc: str, *, version="156.0-1", upstream="156.0"
         pass
     artifacts = {rel: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b), "role": "x"}
                  for rel, b in rel_bytes.items()}
+    # OB6-02: an attestation without a sealed whole-tree inventory is refused by
+    # load(). Seal every regular member of the archive this fixture describes, so
+    # the fixture models an honest build rather than the old six-path record.
+    sealed: dict[str, dict] = {}
+    try:
+        with tarfile.open(arc, "r:*") as tf:
+            for ti in tf:
+                rel = "/".join(ti.name.lstrip("./").rstrip("/").split("/")[1:])
+                if not rel or bp._seal_excluded(rel):
+                    continue
+                if ti.isreg():
+                    f = tf.extractfile(ti)
+                    data = f.read() if f else b""
+                    sealed[rel] = {"type": "file", "sha256": hashlib.sha256(data).hexdigest(),
+                                   "size": len(data), "mode": ti.mode & 0o7777,
+                                   "setuid": bool(ti.mode & 0o4000), "setgid": bool(ti.mode & 0o2000),
+                                   "exec": bool(ti.mode & 0o111)}
+                elif ti.isdir():
+                    sealed[rel] = {"type": "dir", "mode": ti.mode & 0o7777}
+                elif ti.issym():
+                    sealed[rel] = {"type": "symlink", "target": ti.linkname, "mode": ti.mode & 0o7777}
+    except (tarfile.TarError, OSError, EOFError):
+        pass
     prov = {
         "manifest_kind": bp.PROVENANCE_KIND, "schema_version": bp.SCHEMA_VERSION,
         "openbook_build": version, "upstream": {"product": "firefox", "version": upstream, "source_sha256": None},
         "source_revision": "testrev0000", "artifacts": artifacts,
+        "sealed_tree": sealed, "sealed_member_count": len(sealed),
     }
     Path(path).write_text(json.dumps(prov))
     return path
@@ -203,9 +227,9 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
             add(tf, f"{top}/distribution", isdir=True)
             add(tf, f"{top}/distribution/policies.json", HARDENED_POLICIES)
             # Included extension XPIs (the e2e path passes the real scope manifest).
-            add(tf, f"{top}/distribution/extensions", isdir=True)
+            add(tf, f"{top}/{bp.EXT_DIR}", isdir=True)
             for addon in INCLUDED_ADDONS:
-                add(tf, f"{top}/distribution/extensions/{addon}.xpi", make_xpi(addon))
+                add(tf, f"{top}/{bp.EXT_DIR}/{addon}.xpi", make_xpi(addon))
 
 
 def run_manifest(archive: str, out: str, *, target="linux-x64",
@@ -404,6 +428,11 @@ def _emit_and_sign(src: str):
     fpr = next((ln.split(":")[9] for ln in r.stdout.splitlines() if ln.startswith("fpr:")), "")
     subprocess.run(["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-o", prov + ".asc", prov],
                    env=env, capture_output=True)
+    # OB6-01: the packager authenticates against an EXPLICIT isolated keyring, so
+    # a decoy key sitting in the invoking user's default keyring cannot qualify.
+    keyring = os.path.join(src, "approved-keys.gpg")
+    exported = subprocess.run(["gpg", "--export", fpr], env=env, capture_output=True)
+    Path(keyring).write_bytes(exported.stdout)
     return gnupghome, fpr
 
 
@@ -413,6 +442,7 @@ def _run_package_sh(src: str) -> subprocess.CompletedProcess:
     gnupghome, keyid = _emit_and_sign(src)
     if keyid:
         env["OPENBOOK_PROVENANCE_PUBKEY"] = keyid
+        env["OPENBOOK_PROVENANCE_KEYRING"] = os.path.join(src, "approved-keys.gpg")
         env["GNUPGHOME"] = gnupghome
     return subprocess.run(
         ["bash", str(ROOT / "build" / "scripts" / "package.sh"),
@@ -575,7 +605,7 @@ def test_multistream_xz_rejected() -> None:
 def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
                   binary_mode=0o755, libxul_data=ELF_X86_64, app_ini=APP_INI,
                   cfg=HARDENED_CFG, loader=REAL_LOADER, policies=HARDENED_POLICIES,
-                  xpis=None, ext_dir="distribution/extensions"):
+                  xpis=None, ext_dir=bp.EXT_DIR):
     with tarfile.open(path, "w:xz") as tf:
         def add(name, data=None, mode=0o644, isdir=False, kind="file"):
             ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
@@ -858,7 +888,7 @@ def test_obt4_manifest_only_xpi_rejected() -> None:
 
 
 def test_obt4_included_xpi_wrong_location_rejected() -> None:
-    # OBT4-04: a required XPI moved out of distribution/extensions/ (e.g. into
+    # OBT4-04: a required XPI moved out of the canonical app-scope dir (e.g. into
     # unused-xpis/) must NOT satisfy scope.
     with tempfile.TemporaryDirectory() as d:
         arc = os.path.join(d, "firefox-156.0.en-US.linux-x86_64.tar.xz")
@@ -866,7 +896,7 @@ def test_obt4_included_xpi_wrong_location_rejected() -> None:
             ("proxy-manager@openbook.browser", make_xpi("proxy-manager@openbook.browser")),
             ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
         _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
-                "included XPI outside canonical distribution/extensions/ must be REJECTED (OBT4-04)")
+                "included XPI outside the canonical app-scope extension dir must be REJECTED (OBT4-04)")
 
 
 def test_obt4_banned_native_in_tar_rejected() -> None:

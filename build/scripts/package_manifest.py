@@ -87,7 +87,22 @@ ELF64_HEADER_LEN = 64
 # Shipped extensions live at this canonical per-distribution install location; a
 # required XPI at any OTHER path (e.g. unused-xpis/) does NOT satisfy scope
 # (OBT4-04).
-EXT_DIR = "distribution/extensions"
+def _scope_extension_dir(default: str = "browser/extensions") -> str:
+    """The application add-on directory, from release/scope-manifest.json
+    (preview.install_root.extension_dir) — ONE source of truth shared with the
+    packaging patch, build.sh and the scope gates. Runtime-verified as
+    <install>/browser/extensions (XRE_ADDON_APP_DIR is the XUL app directory)."""
+    try:
+        import json as _json
+        _scope = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                               "release", "scope-manifest.json")
+        with open(_scope, encoding="utf-8") as fh:
+            return (_json.load(fh)["preview"]["install_root"].get("extension_dir") or default)
+    except Exception:
+        return default
+
+
+EXT_DIR = _scope_extension_dir()
 # Native-host artifacts that must NEVER appear in the preview payload (OBT4-04).
 BANNED_NATIVE = {
     "openbook-vault-host", "openbook-vpn-helper",

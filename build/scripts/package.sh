@@ -236,11 +236,15 @@ _prov_arg=()
 PROV_VERIFIED=0
 if [[ -f "$OB_PROV" ]]; then
   _prov_arg=(--build-provenance "$OB_PROV")
-  if [[ -n "${OPENBOOK_PROVENANCE_PUBKEY:-}" ]] \
+  # OB6-01: authentication needs BOTH the approved fingerprint and an EXPLICIT
+  # isolated keyring. Verifying against the invoking user's default keyring let a
+  # decoy key whose user ID merely contained the approved fingerprint pass.
+  if [[ -n "${OPENBOOK_PROVENANCE_PUBKEY:-}" && -n "${OPENBOOK_PROVENANCE_KEYRING:-}" ]] \
      && python3 "$REPO_ROOT/build/scripts/build_provenance.py" --verify \
           --root "$dist_dir" --provenance "$OB_PROV" \
           --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
-          --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" >/dev/null 2>&1; then
+          --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
+          --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING" >/dev/null 2>&1; then
     PROV_VERIFIED=1
     echo "$PROG: build attestation authenticated (signature from the approved key + bytes match)"
   else
@@ -250,7 +254,7 @@ else
   echo "$PROG: no build attestation in dist ($OB_PROV). build.sh must emit it (the packager never generates it)." >&2
 fi
 if [[ "$RELEASE_MODE" -eq 1 && "$PROV_VERIFIED" -ne 1 ]]; then
-  die 6 "release requires a SIGNED build attestation verified against OPENBOOK_PROVENANCE_PUBKEY (T5-01). The packager does not create it — build.sh emits it, sign.sh signs it. Without an authenticated attestation this is a DEV build only (pass --dev)."
+  die 6 "release requires a SIGNED build attestation verified against OPENBOOK_PROVENANCE_PUBKEY in the isolated keyring OPENBOOK_PROVENANCE_KEYRING (T5-01, OB6-01). The packager does not create it — build.sh emits it, sign.sh signs it. Without an authenticated attestation this is a DEV build only (pass --dev)."
 fi
 # Only an authenticated attestation marks the manifest verified=true.
 _verified_arg=(); [[ "$PROV_VERIFIED" -eq 1 ]] && _verified_arg=(--provenance-verified)

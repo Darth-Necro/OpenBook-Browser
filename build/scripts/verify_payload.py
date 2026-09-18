@@ -27,7 +27,22 @@ EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6
 
 # Bundled extensions are shipped as distribution extensions (a Firefox-standard
 # per-distribution install location).
-EXT_DIR = os.path.join("distribution", "extensions")
+def _scope_extension_dir(default: str = "browser/extensions") -> str:
+    """The application add-on directory, from release/scope-manifest.json
+    (preview.install_root.extension_dir) — ONE source of truth shared with the
+    packaging patch, build.sh and the scope gates. Runtime-verified as
+    <install>/browser/extensions (XRE_ADDON_APP_DIR is the XUL app directory)."""
+    try:
+        import json as _json
+        _scope = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                               "release", "scope-manifest.json")
+        with open(_scope, encoding="utf-8") as fh:
+            return (_json.load(fh)["preview"]["install_root"].get("extension_dir") or default)
+    except Exception:
+        return default
+
+
+EXT_DIR = _scope_extension_dir()
 # Native-host artifacts that must NOT appear in the preview payload.
 BANNED_NATIVE = pm.BANNED_NATIVE
 
