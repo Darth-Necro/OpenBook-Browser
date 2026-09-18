@@ -261,9 +261,20 @@ _add(bg.get("page")); _add(bg.get("scripts"))
 _add(man.get("sidebar_action", {}).get("default_panel"))
 _add(man.get("options_ui", {}).get("page"))
 _add((man.get("action") or man.get("browser_action") or {}).get("default_popup"))
+# Surfaces the browser itself opens: the new-tab override and the homepage
+# override. Both are declared entrypoints — if the page they name does not ship,
+# the user gets a broken new tab / home page, which "any dist/*.js is present"
+# would never catch. The homepage value is a relative URL resolved against the
+# extension root (Firefox: FORMATS.homepageUrl -> relativeUrl), so it is checked
+# against the ship set exactly like every other page reference; an ABSOLUTE
+# homepage URL is legal there too and is skipped by the scheme guard below.
+_add(man.get("chrome_url_overrides", {}).get("newtab"))
+_add(man.get("chrome_settings_overrides", {}).get("homepage"))
 for cs in man.get("content_scripts", []) or []:
     _add(cs.get("js")); _add(cs.get("css"))
 for r in refs:
+    if r.startswith(("http:", "https:", "data:", "//")):
+        continue  # not a packaged file (e.g. an absolute homepage URL)
     r = r.lstrip("./")
     if not r: continue
     if r not in shipset:

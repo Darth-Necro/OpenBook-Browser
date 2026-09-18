@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 // T2-19: local website-shortcut sanitization + CRUD.
+//
+// Moved here from frontend/home/nodetests/ (OB6 home bloat): frontend/home held
+// only re-export shims pointing at these SHIPPING sources, so the suite now
+// imports ../src/shortcuts.js directly and there is no second path to keep in
+// sync. What the UI does with a rejected address (retrying a bare host or
+// host:port with https://) is covered in home.nodetest.ts, against the real
+// controller — this file pins the sanitizer itself, which never guesses.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   sanitizeShortcutUrl, sanitizeTitle, addShortcut, removeShortcut,
   renameShortcut, reorderShortcut, isOpenable, type Shortcut
-} from "../shortcuts.js";
+} from "../src/shortcuts.js";
 
 let n = 0;
 const idGen = () => `id${++n}`;
