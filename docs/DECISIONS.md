@@ -434,3 +434,41 @@
 - **Evidence:** `release/evidence/tester6/UPSTREAM-PIN-{before,after}.log`
   (real run), `tests/release/test_pin_signer.py` (ephemeral keys incl. a decoy
   UID containing the pinned fingerprint).
+
+## ADR-0027 — Stripped release binaries are bound to the build attestation by GNU build-id (2026-09-18)
+
+- **Date:** 2026-09-18
+- **Context:** ADR-0023's whole-tree seal (OB6-02) binds every member of the
+  build output. `mach package` then **strips** the launcher and `libxul.so`, so
+  their packaged bytes cannot equal the sealed bytes — measured on the real
+  156.0 build, the launcher goes 727,616 → 578,512 and `libxul.so`
+  238,187,640 → 185,981,824. Comparing sha256 therefore rejected a *correct*
+  package (`rc=6`). The first response was to **exempt** the two members from
+  the attestation and rely on the archive's own `content_sha256`. That
+  reasoning is circular: the archive hash binds the artifact to itself, so any
+  bytes present before hashing are self-consistent. It establishes nothing
+  about whether they came from the verified build. Under the exemption
+  `package_manifest.py` certified an unrelated ELF as the launcher and a
+  foreign shared object as the Gecko runtime, both `rc=0`. The component gate's
+  negative regression caught it; code review did not.
+- **Decision:** the build attestation records the **GNU build-id** of every ELF
+  artifact, and the packager binds the stripped members by build-id rather than
+  by sha256. The build-id is computed by the linker over the linked image and
+  carried in a `PT_NOTE` segment that `strip` preserves byte-for-byte. It is
+  parsed from **program headers**, never section headers: a stripped binary may
+  carry no section table at all, and section names are attacker-controlled.
+  Corollaries: (a) an attestation that records no build-id for a stripped
+  member is **refused**, not exempted — there is nothing left that could bind
+  it; (b) the AutoConfig loader is not exempt either, because `mach package`
+  packs it into `omni.ja` verbatim, so it is extracted from the container and
+  bound by hash; (c) a build-id binds the linked *image*, not the source —
+  tying the image back to source remains `ci/repro-diff.sh`'s job and is a
+  separate gate.
+- **Evidence:** `tests/release/test_package_identity.py` — four negative cases
+  (foreign build-id on the launcher, foreign build-id on `libxul.so`, a shipped
+  binary carrying no build-id, an attestation recording none) and one positive
+  (a correctly stripped binary is ACCEPTED). All five fail against the
+  exemption and pass after. Demonstrated end to end: the attestation was
+  regenerated with build-ids, re-signed, and the browser repackaged in release
+  mode — `content_sha256 b8f7f128c3cb…`, §11 permissions verified, attestation
+  authenticated, acceptance 6 PASS / 0 FAIL / 1 BLOCKED.
