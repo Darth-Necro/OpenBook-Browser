@@ -15,7 +15,9 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 ## Invariants carried into all phases
 
-- No unsolicited telemetry or first-run network egress.
+- No unsolicited telemetry or first-run network egress. Proven by observing a built
+  browser from outside it, never by reading its own prefs — a value in a profile's
+  `prefs.js` says nothing about whether a pref is locked.
 - Source tarballs verified by hash **and** detached signature before patching; patch application
   fails hard on conflict.
 - Privileged config and native-host files are root-owned and not user-writable in release packages.
@@ -29,7 +31,7 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 | Adversary | Capability | Mitigation |
 |---|---|---|
 | Network attacker | Modifies downloads in transit | HTTPS + Mozilla SHA256 manifest and detached-signature verification (`gpgv`). |
-| Malicious mirror / stale cache | Serves the wrong source tarball | Exact version pin (145.0.2) + SHA256 entry matching the requested source path. |
+| Malicious mirror / stale cache | Serves the wrong source tarball | Exact version pin (Firefox 156.0, defined once in `build/scripts/fetch-verify-upstream.sh`) + SHA256 entry matching the requested source path. |
 | Patch drift | Causes silent partial patching | `apply-patches.sh` exits on the first failed patch. |
 | CI misconfiguration | Skips verification / builds wrong target | Matrix workflow runs static checks on every push; full builds are an explicit manual gate. |
 | Supply-chain (deps) | Compromised crate/npm package | Pinned dependencies, lockfiles, per-release SBOM (CycloneDX). |
@@ -38,7 +40,7 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 | Adversary | Capability | Mitigation |
 |---|---|---|
-| Default telemetry / phone-home | Browser emits data without consent | Telemetry/Normandy/data-reporting prefs `lockPref`-off in `openbook.cfg`, duplicated in `policies.json` (defense in depth); a first-run egress test is a release-blocking gate (specified in `FIRST_RUN_EGRESS.md`, not yet automated in CI — it needs a full browser build). |
+| Default telemetry / phone-home | Browser emits data without consent | Three distinct layers, not one: telemetry reporting is **compiled out** (`MOZ_TELEMETRY_REPORTING` exported empty); Normandy and Health Report are **not** compiled out but are neutralized by `lockPref` in `openbook.cfg` plus patched endpoints; `policies.json` duplicates the locks (defense in depth). The release-blocking proof is the live first-run egress capture (`build/scripts/candidate-acceptance.sh`, specified in `FIRST_RUN_EGRESS.md`) — CI runs only the static pref/policy gates, which cannot observe traffic. |
 | Fingerprinter | Correlates users across sites | `resistFingerprinting` (unlocked default, ADR-0014), `fingerprintingProtection`, tracking protection, cookie partitioning. |
 | Local privilege escalation | Writes privileged JS into a user-writable install dir | **Permissions invariant (§11):** `openbook.cfg` and `defaults/pref/*.js` ship root-owned, not user-writable. Treated as a release blocker. |
 | Pref/policy drift | New upstream pref re-opens a leak | Privacy-regression suite asserts the hardened values; rebased and re-run on every upstream stable. |

@@ -1,0 +1,6 @@
+=== OB6-16-DOC-DEAD — AFTER ===
+tree: worktree t6/docs with the documentation fixes applied
+cwd:  /workspace/openbook/wt/docs
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-DEAD
+OK: documentation consistent with code, scope manifest and filesystem (184 checks; pin=156.0, version=156.0-1, extension_dir=browser/extensions).
+EXIT=0
