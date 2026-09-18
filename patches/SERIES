@@ -10,4 +10,4 @@
 branding/0002-neutral-default-bookmarks-and-start.patch
 branding/0003-app-vendor-openbook.patch
 privacy/0001-remove-default-telemetry-endpoints.patch
-features/0002-register-native-messaging-hosts.patch
+features/0002-package-openbook-hardening-layer.patch

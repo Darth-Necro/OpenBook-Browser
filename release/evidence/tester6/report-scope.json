@@ -1,0 +1,132 @@
+{
+  "branch": "t6/scope",
+  "worktree": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/scope",
+  "findings": [
+    {
+      "id": "OB6-09",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "The active packaging patch (patches/features/0002-register-native-messaging-hosts.patch) predated the scope narrowing: it added to browser/installer/package-manifest.in three XPIs under @RESPATH@/distribution/extensions/ (including scope-EXCLUDED vault-ui), plus @RESPATH@/native-messaging-hosts/org.openbook.vault_host.json, org.openbook.vpn_helper.json and @BINPATH@/openbook-vault-host although install_root.native_hosts is []. `mach package` (run by package.sh) errors on every listed file absent from dist/, so the shipped series could never package. Two compounding defects: (1) distribution/extensions/ is Firefox's PROFILE-scope auto-install path, where MOZ_REQUIRE_SIGNING refuses the unsigned first-party XPIs on a release-milestone build — the design is the APPLICATION scope <install root>/extensions/<addon_id>.xpi (XRE_ADDON_APP_DIR, enabled by --with-unsigned-addon-scopes=app), and that location was written nowhere in the scope manifest (every consumer hardcoded its own copy); (2) build/scripts/apply-patches.sh invoked patch(1) without --batch, so a missing target file made a maintainer build hang on the interactive 'File to patch:' prompt instead of failing closed.",
+      "changed_files": [
+        "patches/features/0002-register-native-messaging-hosts.patch (deleted; retired)",
+        "patches/features/0002-package-openbook-hardening-layer.patch (new; hunk @@ -224,2 +224,18 @@ anchored on '; [Browser Chrome Files]' / '@RESPATH@/browser/chrome.manifest', additions only: autoconfig.js, openbook.cfg, policies.json, extensions/proxy-manager@openbook.browser.xpi, extensions/ai-sidebar@openbook.browser.xpi)",
+        "patches/SERIES",
+        "patches/README.md",
+        "build/scripts/apply-patches.sh (patch -p1 --forward --fuzz=0 --batch)",
+        "release/scope-manifest.json (preview.install_root.extension_dir = \"extensions\" + extension_dir_note)",
+        "tests/release/test_scope_manifest.py (extension_dir / required_relative_paths / native_hosts consistency checks added)",
+        "tests/release/test_patch_scope.py (new gate)",
+        "release/evidence/tester6/OB6-09-before.log",
+        "release/evidence/tester6/OB6-09-before-batch-rerun.log",
+        "release/evidence/tester6/OB6-09-after.log",
+        "release/evidence/tester6/OB6-09-upstream-dryrun.log",
+        "release/evidence/tester6/OB6-09-gates.log",
+        "release/evidence/tester6/report-scope.json"
+      ],
+      "failing_before": "release/evidence/tester6/OB6-09-before.log: on untouched 80a3710 (first session in-place, then INDEPENDENTLY re-run twice this session against a `git archive HEAD` snapshot with only the two tests copied in) `python3 tests/release/test_patch_scope.py` exit=1, FAILED 25 of 39 — old patch lists @RESPATH@/distribution/extensions/{vault-ui,proxy-manager,ai-sidebar}, native-messaging-hosts/*.json and @BINPATH@/openbook-vault-host, claims 'three' extensions, SERIES names the retired patch, no extensions/<id>.xpi lines, and build/scripts/apply-patches.sh run under a real controlling tty against a tree lacking package-manifest.in BLOCKS on patch(1)'s 'File to patch:' prompt (killed after 20s); `python3 tests/release/test_scope_manifest.py` exit=1, FAILED 1 of 74 (install_root.extension_dir missing). OB6-09-before-batch-rerun.log isolates the --batch half: with only apply-patches.sh reverted to HEAD, exactly the 4 prompt/--batch checks fail.",
+      "passing_after": "release/evidence/tester6/OB6-09-after.log: `OPENBOOK_UPSTREAM_SRC=<pristine firefox-156.0> python3 tests/release/test_patch_scope.py` exit=0 (39 checks: SERIES/rename, additions-only, anchor context is real upstream, payload == hardening layer + one extensions/<addon_id>.xpi per INCLUDED extension, no excluded id / native token / distribution/extensions anywhere in the patch text, real patch(1) with the runner's exact flags dry-runs AND applies on the upstream anchor fixture, dry-runs on the real pinned 156.0 package-manifest.in, apply-patches.sh under a real tty exits non-zero with 'No file to patch' and never prompts); plain run exit=0 (38); `python3 tests/release/test_scope_manifest.py` exit=0 (74). OB6-09-upstream-dryrun.log: pristine 156.0 manifest rebuilt from the READ-ONLY verified tree by reversing the retired hunk (Hunk #1 succeeded at 224, offset 164), new patch `patch -p1 --forward --fuzz=0 --batch --dry-run` exit=0, `git apply --check` exit=0, real apply on a copy shows exactly the 5 entries, re-apply with --forward refused (idempotent), RO tree sha256 unchanged before/after.",
+      "evidence_kind": "fixture-integration",
+      "remaining_risk": "Runtime acceptance NOT reached: `mach package` was not run (the parallel Docker build owns the tree). No build script yet stages the built XPIs into <objdir>/dist/bin/extensions/<addon_id>.xpi (package-components.sh emits openbook-<ext>-<version>.xpi into its OUT_DIR; package_manifest.py / build_provenance.py / verify_payload.py still hardcode distribution/extensions), so until the packager workstream stages them a real `mach package` with this patch fails on the two XPI lines — the intended fail-closed outcome, but it means the packaged-candidate gate is BLOCKED, not passed. The hunk keeps one context line on each side (as before) and --fuzz=0, so any upstream edit adjacent to '; [Browser Chrome Files]' fails the series closed on the next re-pin (desired, but must be re-verified per pin). Loading UNSIGNED app-scope XPIs depends on --with-unsigned-addon-scopes=app (mozconfig, landed in 80a3710) and extensions.enabledScopes=5 / autoDisableScopes=11 in openbook.cfg; that is not verified in a running browser here. tests/release/test_patch_scope.py is not yet listed in release-gate.sh / ci.yml / release.yml (files not owned by this workstream; see blocked_on)."
+    }
+  ],
+  "gates_run": [
+    {
+      "command": "python3 tests/release/test_scope_manifest.py",
+      "exit_code": 0,
+      "summary": "OK: 74 checks (incl. new extension_dir / required_relative_paths / native_hosts checks)"
+    },
+    {
+      "command": "OPENBOOK_UPSTREAM_SRC=<pristine firefox-156.0> python3 tests/release/test_patch_scope.py",
+      "exit_code": 0,
+      "summary": "OK: 39 checks; real patch(1) dry-run on the pinned 156.0 package-manifest.in rc=0"
+    },
+    {
+      "command": "python3 tests/release/test_patch_scope.py",
+      "exit_code": 0,
+      "summary": "OK: 38 checks (fixture + real apply-patches.sh under a controlling tty)"
+    },
+    {
+      "command": "python3 tests/phase0/test_phase0_structure.py",
+      "exit_code": 0,
+      "summary": "PASS"
+    },
+    {
+      "command": "python3 tests/phase1/test_phase1_config.py",
+      "exit_code": 0,
+      "summary": "Phase 1 config checks passed (SERIES + --fuzz=0 + stage-branding assertions)"
+    },
+    {
+      "command": "python3 tests/release/test_release_layer.py",
+      "exit_code": 0,
+      "summary": "OK: release layer verified (version 156.0-1, 25 checks)"
+    },
+    {
+      "command": "python3 tests/release/test_package_identity.py",
+      "exit_code": 0,
+      "summary": "OK: 69 checks across 53 tests"
+    },
+    {
+      "command": "python3 tests/release/test_verify_permissions.py",
+      "exit_code": 0,
+      "summary": "OK: 50 checks across 28 tests"
+    },
+    {
+      "command": "python3 tests/release/test_pin_signer.py",
+      "exit_code": 0,
+      "summary": "34 checks, 0 failures"
+    },
+    {
+      "command": "python3 tests/install-upgrade/test_deb_build.py",
+      "exit_code": 0,
+      "summary": "OK: 23 checks"
+    },
+    {
+      "command": "python3 tests/install-upgrade/test_component_assembly.py",
+      "exit_code": 0,
+      "summary": "OK: 19 checks (run with extensions/*/node_modules symlinked from the main checkout; without them it SKIPs with exit 77; symlinks removed afterwards)"
+    },
+    {
+      "command": "python3 tests/desktop-integration/test_desktop_and_launcher.py",
+      "exit_code": 0,
+      "summary": "OK: 16 checks"
+    },
+    {
+      "command": "for t in tests/privacy-regression/test_*.py; do python3 $t; done",
+      "exit_code": 0,
+      "summary": "8/8 PASS (autoconfig_hardening, autoconfig_js, branding_assets, build_failclosed, mozconfig_branding, no_telemetry_endpoints, policies_json, policy_cfg_agreement)"
+    },
+    {
+      "command": "bash -n build/scripts/apply-patches.sh",
+      "exit_code": 0,
+      "summary": "syntax OK"
+    },
+    {
+      "command": "find build packaging ci -name '*.sh' -print0 | xargs -0 -n1 bash -n",
+      "exit_code": 0,
+      "summary": "all shell scripts parse"
+    },
+    {
+      "command": "cd <pristine-156.0-copy> && patch -p1 --forward --fuzz=0 --batch --dry-run --input patches/features/0002-package-openbook-hardening-layer.patch",
+      "exit_code": 0,
+      "summary": "checking file browser/installer/package-manifest.in (hunk at 224, no offset)"
+    },
+    {
+      "command": "cd <pristine-156.0-copy> && git apply --check patches/features/0002-package-openbook-hardening-layer.patch",
+      "exit_code": 0,
+      "summary": "1 file changed, 16 insertions(+)"
+    },
+    {
+      "command": "cd <applied-copy> && patch -p1 --forward --fuzz=0 --batch --dry-run --input <new patch>",
+      "exit_code": 1,
+      "summary": "EXPECTED non-zero: 'Reversed (or previously applied) patch detected! Skipping patch.' (idempotence)"
+    }
+  ],
+  "blocked_on": [
+    "build/scripts/release-gate.sh lines 32-39 (not owned): add `tests/release/test_patch_scope.py` to the Python gate list right after `tests/release/test_scope_manifest.py`; likewise .github/workflows/ci.yml line 36 (`python3 tests/release/test_patch_scope.py`) and .github/workflows/release.yml line 85. Next command after the edit: `bash build/scripts/release-gate.sh`.",
+    "build/scripts/package_manifest.py:90, build/scripts/build_provenance.py:63, build/scripts/verify_payload.py:30 (packager/provenance workstream): replace `EXT_DIR = \"distribution/extensions\"` with the value of `preview.install_root.extension_dir` read from release/scope-manifest.json (fallback literal \"extensions\" with a comment naming that key). Then update the fixtures that encode the old location: tests/release/test_package_identity.py lines 206-208 (tar fixture dir), 578 (`ext_dir=\"distribution/extensions\"` default) and 861-869 (OBT4-04 canonical-path test — the canonical path becomes extensions/<addon_id>.xpi), and tests/install-upgrade/test_deb_build.py:237 (`distribution/extensions/vault-ui@openbook.browser.xpi` -> an INCLUDED id under `extensions/`). Verify with `python3 tests/release/test_package_identity.py && python3 tests/install-upgrade/test_deb_build.py`.",
+    "build/scripts/package.sh / package-components.sh (packager workstream): before `mach package`, copy each INCLUDED extension's built XPI to `<objdir>/dist/bin/<extension_dir>/<addon_id>.xpi` (extension_dir from the scope manifest = extensions/), so the two `@RESPATH@/extensions/<addon_id>.xpi` manifest lines resolve; keep them root-owned 0644 in the tar/.deb (invariant 6). Until this lands, `mach package` fails closed on those lines. Verify with a real `./mach package` in the Docker build (`build/scripts/package.sh`) once the parallel 156.0 build finishes.",
+    "docs/DECISIONS.md (not owned; CLAUDE.md requires logging): add an entry — 'OB6-09: first-party XPIs ship UNSIGNED in Firefox's APPLICATION add-on scope, <install root>/extensions/<addon_id>.xpi (XRE_ADDON_APP_DIR; --with-unsigned-addon-scopes=app), NOT distribution/extensions/ (profile scope; MOZ_REQUIRE_SIGNING refuses unsigned add-ons on a release build). The directory name lives only in release/scope-manifest.json preview.install_root.extension_dir; the packaging patch (features/0002-package-openbook-hardening-layer.patch) lists exactly the scope (hardening layer + included XPIs, no excluded/native lines) and is enforced by tests/release/test_patch_scope.py; apply-patches.sh passes --batch so a missing target fails closed instead of prompting.' Also supersede the DECISIONS.md:158 note that chose the distribution/extensions/ mechanism.",
+    "release/evidence-manifest.json (not owned): add a gate entry {id: OB6-09, status: PARTIAL, kind: fixture-integration, command: `python3 tests/release/test_patch_scope.py`, result: see release/evidence/tester6/OB6-09-*.log} — PARTIAL because `mach package` acceptance is BLOCKED on XPI staging.",
+    "CHANGELOG.md (not owned): note the patch rename, the application-scope XPI location, and --batch."
+  ],
+  "notes": "This session found the worktree already carrying a prior (interrupted) session's OB6-09 work with no progressive report; nothing was trusted: the fail-before and pass-after were re-run INDEPENDENTLY (fail-before against a `git archive HEAD` snapshot; pass-after with the real pinned 156.0 file), the pristine reconstruction was rebuilt from scratch from the read-only tree (byte-identical to the prior one; RO tree sha256 unchanged), every gate was re-run, and one parser weakness in the new test was tightened (a removed line starting with '- ' rendered as '-- text' was being mistaken for the git format-patch trailer and could have escaped the additions-only check; the trailer is now matched only as exactly '--'/'-- '). Decision on required_relative_paths: the XPIs were NOT added there — that list is consumed only by test_scope_manifest.py and adding `extensions/<id>.xpi` entries would write the location a second time; every consumer derives it from extension_dir + components.included (test_scope_manifest.py now asserts any .xpi entry that does appear there must be <extension_dir>/<included addon_id>.xpi and never distribution/extensions). The new hunk header is reconciled to the 156.0 line (224) so it applies at offset 0; it remains anchored on '; [Browser Chrome Files]' / '@RESPATH@/browser/chrome.manifest' with additions only. The patch's fail-before for the --batch half is inherently slow (20s tty hang) and only on the failure path. No git commit/add/etc. was run; extensions/*/node_modules symlinks used for the component-assembly gate were removed afterwards so the worktree contains only owned files. The read-only upstream tree was never modified and mach was never run."
+}

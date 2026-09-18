@@ -1,0 +1,70 @@
+From 0b60900000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: OpenBook Maintainers <goodhackersolutions@gmail.com>
+Date: Wed, 16 Sep 2026 00:00:05 +0000
+Subject: [PATCH 4/4] features: package the OpenBook hardening layer
+
+SPDX-License-Identifier: MPL-2.0
+
+Adds the OpenBook-installed files to the packaging manifest so `mach package`
+ships them. EVERY OpenBook line below is an ADDITION (+): none of these paths
+exist in upstream Firefox, so a patch that listed them as context could never
+apply - and worse, a package built without them would silently lack the
+telemetry-off/policy layer (a release-blocking fail-open). package.sh verifies
+the files in dist/ before packaging AND the packaged archive must contain them.
+
+The list is DRIVEN BY release/scope-manifest.json (OB6-09): `mach package`
+errors on a listed file that dist/ does not contain, so this manifest may name
+only what the preview scope actually ships:
+
+  - defaults/pref/autoconfig.js + openbook.cfg: the AutoConfig hardening layer
+    (installed into dist by build/scripts/install-config.sh after the build).
+  - distribution/policies.json: the enterprise-policy layer.
+  - extensions/<addon_id>.xpi for each scope-INCLUDED extension (proxy-manager,
+    ai-sidebar), UNSIGNED, in Firefox's APPLICATION add-on scope: the
+    `extensions/` directory next to application.ini (XRE_ADDON_APP_DIR), which
+    --with-unsigned-addon-scopes=app in the mozconfig lets a release-channel
+    build load without AMO signatures. They are deliberately NOT placed in the
+    profile-scope distribution directory: add-ons auto-installed from there
+    land in the PROFILE scope, where MOZ_REQUIRE_SIGNING refuses an unsigned
+    add-on on a release build. The directory name lives in ONE place - the
+    scope manifest's preview.install_root.extension_dir - and this hunk is
+    checked against it by tests/release/test_patch_scope.py.
+
+Scope-EXCLUDED components (the experimental vault UI and both native hosts;
+install_root.native_hosts is empty) are NOT listed: listing an absent file
+breaks `mach package`, and shipping one would advertise a protection that does
+not exist.
+
+Hunk line numbers are those of the pinned firefox-156.0 tree; the context
+anchor is the long-standing `[Browser Chrome Files]` section marker.
+apply-patches.sh runs patch with --forward --fuzz=0 --batch (exact context,
+offsets allowed, never an interactive prompt).
+---
+ browser/installer/package-manifest.in | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/browser/installer/package-manifest.in b/browser/installer/package-manifest.in
+index bbbbbbb..ccccccc 100644
+--- a/browser/installer/package-manifest.in
++++ b/browser/installer/package-manifest.in
+@@ -224,2 +224,18 @@
+ ; [Browser Chrome Files]
++; --- OpenBook hardening layer (release/scope-manifest.json) ------------------
++; Installed into dist by build/scripts/install-config.sh after the build; the
++; package MUST carry them or the shipped browser has no telemetry-off layer.
++@RESPATH@/defaults/pref/autoconfig.js
++@BINPATH@/openbook.cfg
++@RESPATH@/distribution/policies.json
++; Scope-INCLUDED first-party extensions, UNSIGNED, in Firefox's APPLICATION
++; add-on scope: <dir of application.ini>/extensions/<addon_id>.xpi
++; (XRE_ADDON_APP_DIR; loaded via --with-unsigned-addon-scopes=app in the
++; mozconfig). The directory is the scope manifest's install_root.extension_dir
++; and this list is exactly its components.included extensions - nothing else
++; may be listed, because `mach package` fails on a listed file that is absent
++; (gate: tests/release/test_patch_scope.py).
++@RESPATH@/extensions/proxy-manager@openbook.browser.xpi
++@RESPATH@/extensions/ai-sidebar@openbook.browser.xpi
++; --- end OpenBook ------------------------------------------------------------
+ @RESPATH@/browser/chrome.manifest
+--
+2.45.0

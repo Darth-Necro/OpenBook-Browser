@@ -24,6 +24,8 @@
         "defaults/pref/autoconfig.js",
         "distribution/policies.json"
       ],
+      "extension_dir": "extensions",
+      "extension_dir_note": "SINGLE SOURCE for where the first-party XPIs live: <install root>/<extension_dir>/<addon_id>.xpi for every components.included extension. 'extensions' next to application.ini is Firefox's APPLICATION add-on scope (XRE_ADDON_APP_DIR), which --with-unsigned-addon-scopes=app in the mozconfig lets a release-channel build load UNSIGNED. NOT distribution/extensions/: add-ons auto-installed from there land in the PROFILE scope, where MOZ_REQUIRE_SIGNING refuses unsigned add-ons on a release build. The packaging patch (patches/features/0002-package-openbook-hardening-layer.patch, gate tests/release/test_patch_scope.py), the packager, provenance and install-tree checks derive every XPI path from this key; required_relative_paths lists only the config layer so the location is never written twice.",
       "privileged_pref_glob": "defaults/pref/*.js",
       "native_hosts": []
     },

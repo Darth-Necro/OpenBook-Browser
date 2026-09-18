@@ -128,7 +128,11 @@ for patch_file in "${patches[@]}"; do
   else
     # --fuzz=0: a privacy/security hunk applying at a drifted offset is a
     # silent semantic change; demand exact context or fail hard.
-    patch -p1 --forward --fuzz=0 --input "$patch_file"
+    # --batch: never ask. Without it a hunk whose target file is missing makes
+    # patch(1) prompt "File to patch:" on the terminal and wait forever (a
+    # renamed upstream file would hang a maintainer build); with it the hunk
+    # is skipped with a non-zero exit, so `set -e` fails the series closed.
+    patch -p1 --forward --fuzz=0 --batch --input "$patch_file"
   fi
 done
 echo "Applied ${#patches[@]} patches."

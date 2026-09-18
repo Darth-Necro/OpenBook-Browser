@@ -101,6 +101,34 @@ def main() -> int:
     for eid in inc_ext_ids:
         check((ROOT / "extensions" / eid).is_dir(), f"included extension source missing: extensions/{eid}")
 
+    # --- single-source XPI install location (OB6-09) -------------------------
+    # The bundled first-party XPIs ship UNSIGNED in Firefox's APPLICATION add-on
+    # scope: <install root>/extensions/<addon_id>.xpi (XRE_ADDON_APP_DIR, the
+    # directory holding application.ini; enabled by --with-unsigned-addon-scopes
+    # =app). The directory name lives in ONE place — install_root.extension_dir
+    # — and the packaging patch, packager, provenance and install-tree checks
+    # derive every XPI path from it. It must be the literal Firefox app-scope
+    # directory; the profile-scope distribution/ path would be refused unsigned
+    # by MOZ_REQUIRE_SIGNING on a release build.
+    root = prev["install_root"]
+    ext_dir = root.get("extension_dir")
+    check(ext_dir == "extensions",
+          f"install_root.extension_dir must be 'extensions' (Firefox app add-on scope), got {ext_dir!r}")
+    req = root.get("required_relative_paths", [])
+    check(all(isinstance(r, str) and r and not r.startswith("/") and ".." not in r.split("/") for r in req),
+          "install_root.required_relative_paths must be plain relative paths")
+    for r in req:
+        if r.endswith(".xpi"):
+            d, _, base = r.rpartition("/")
+            check(d == ext_dir and base[:-4] in inc_ext,
+                  f"required XPI {r!r} must be <extension_dir>/<included addon_id>.xpi")
+    check(not any("distribution/extensions" in r for r in req),
+          "required_relative_paths must not point XPIs at the profile-scope distribution/extensions/")
+    check(root.get("native_hosts") == [] or all(
+        isinstance(h, dict) and h.get("id") in {c["id"] for c in prev["components"]["included"]}
+        for h in root.get("native_hosts", [])),
+          "install_root.native_hosts must be [] or name only INCLUDED native-host components")
+
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} scope-consistency checks", file=sys.stderr)
         return 1
