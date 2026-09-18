@@ -1,0 +1,102 @@
+# OB6 workstream 'ai' — BEFORE evidence for OB6-STREAM
+# worktree: /workspace/openbook/wt/ai  branch: t6/ai  base commit: 80a3710
+# extension sources restored to 80a3710 (git show 80a3710:<path>); ONLY the
+# regression test + nodetests/harness.ts are the new code under test.
+# date: 2026-09-18T14:04:00Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts
+TAP version 13
+# Subtest: OB6-STREAM: DISABLING mid-stream aborts the request AND says so
+not ok 1 - OB6-STREAM: DISABLING mid-stream aborts the request AND says so
+  ---
+  duration_ms: 94.934673
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:40:1'
+  failureType: 'testCodeFailure'
+  error: 'the user must be told the request ended: "Asking local model…"'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+  actual: 'Asking local model…'
+  operator: 'match'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:48:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: OB6-STREAM: CHANGING the provider mid-stream aborts the old request
+not ok 2 - OB6-STREAM: CHANGING the provider mid-stream aborts the old request
+  ---
+  duration_ms: 5.337293
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:57:1'
+  failureType: 'testCodeFailure'
+  error: 'the request against the OLD endpoint was aborted'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:65:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-STREAM: changing the API KEY mid-stream aborts the old request
+not ok 3 - OB6-STREAM: changing the API KEY mid-stream aborts the old request
+  ---
+  duration_ms: 5.377541
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:77:1'
+  failureType: 'testCodeFailure'
+  error: 'rotating the key must abort the request that used the old one'
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:99:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-STREAM: the user can STOP an in-flight request from the sidebar
+not ok 4 - OB6-STREAM: the user can STOP an in-flight request from the sidebar
+  ---
+  duration_ms: 4.715167
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:102:1'
+  failureType: 'testCodeFailure'
+  error: 'fake document has no element #stop (missing from the shipped HTML?)'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    FakeDocument.el (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/harness.ts:64:19)
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:105:20)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-STREAM: the stop control is hidden when nothing is in flight
+not ok 5 - OB6-STREAM: the stop control is hidden when nothing is in flight
+  ---
+  duration_ms: 7.465549
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:118:1'
+  failureType: 'testCodeFailure'
+  error: 'fake document has no element #stop (missing from the shipped HTML?)'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    FakeDocument.el (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/harness.ts:64:19)
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts:121:20)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 0
+# fail 5
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 463.616405
+EXIT=1

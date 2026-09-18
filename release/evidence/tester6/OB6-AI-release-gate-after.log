@@ -1,0 +1,43 @@
+# OB6 workstream 'ai' — full release gate, FINAL state of this worktree
+# worktree: /workspace/openbook/wt/ai  branch: t6/ai  date: 2026-09-18T14:14:48Z
+# NOTE: 80a3710 + this workstream only. tests/release/test_patch_scope.py (scope
+# workstream) is not present in this worktree and is not in the list below.
+
+$ build/scripts/release-gate.sh
+
+== Offline Python gates (logs: /tmp/openbook-gate.4d9yEc) ==
+  PASS tests/phase0/test_phase0_structure.py
+  PASS tests/privacy-regression/test_autoconfig_hardening.py
+  PASS tests/privacy-regression/test_autoconfig_js.py
+  PASS tests/privacy-regression/test_branding_assets.py
+  PASS tests/privacy-regression/test_build_failclosed.py
+  PASS tests/privacy-regression/test_mozconfig_branding.py
+  PASS tests/privacy-regression/test_no_telemetry_endpoints.py
+  PASS tests/privacy-regression/test_policies_json.py
+  PASS tests/privacy-regression/test_policy_cfg_agreement.py
+  PASS tests/phase1/test_phase1_config.py
+  PASS tests/release/test_release_layer.py
+  PASS tests/release/test_scope_manifest.py
+  PASS tests/release/test_verify_permissions.py
+  PASS tests/release/test_package_identity.py
+  PASS tests/desktop-integration/test_desktop_and_launcher.py
+  PASS tests/install-upgrade/test_deb_build.py
+  PASS tests/install-upgrade/test_component_assembly.py
+  PASS tests/install-upgrade/test_apt_repo.py
+  PASS tests/leak/test_egress_classifier.py
+  PASS tests/leak/failclosed_sim.py
+  PASS tests/leak/leak_assertions.py
+  PASS tests/repro/test_repro_diff.py
+  PASS tests/repro/test_docker_base_pinned.py
+
+== node:test regressions (deps-free) ==
+  # tests 203
+  # pass 203
+  # fail 0
+
+== Shell syntax ==
+  PASS
+
+== Locked extension build + test (strict compiler + Jest) ==
+  PASS extensions/proxy-manager (npm ci + build + test)
+  PASS extensions/ai-sidebar (npm ci + build + test)

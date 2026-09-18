@@ -1,0 +1,193 @@
+# OB6 workstream 'ai' — AFTER evidence for OB6-12
+# worktree: /workspace/openbook/wt/ai  branch: t6/ai  base commit: 80a3710 + this workstream's fix
+# date: 2026-09-18T14:09:47Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts
+TAP version 13
+# Subtest: OB6-12: enabled:"false" + acknowledgedEgress:"false" + remote provider -> OFF, no provider object, no fetch
+ok 1 - OB6-12: enabled:"false" + acknowledgedEgress:"false" + remote provider -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 3.055724
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:"true" (string, not boolean) -> OFF, no provider object, no fetch
+ok 2 - OB6-12: enabled:"true" (string, not boolean) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.471665
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:1 / ack:1 (numbers) -> OFF, no provider object, no fetch
+ok 3 - OB6-12: enabled:1 / ack:1 (numbers) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.348135
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:0 / ack:0 -> OFF, no provider object, no fetch
+ok 4 - OB6-12: enabled:0 / ack:0 -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.291508
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:null -> OFF, no provider object, no fetch
+ok 5 - OB6-12: enabled:null -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.281626
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:[] (array is truthy) -> OFF, no provider object, no fetch
+ok 6 - OB6-12: enabled:[] (array is truthy) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.392637
+  type: 'test'
+  ...
+# Subtest: OB6-12: enabled:{} (object is truthy) -> OFF, no provider object, no fetch
+ok 7 - OB6-12: enabled:{} (object is truthy) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.23586
+  type: 'test'
+  ...
+# Subtest: OB6-12: ack:"false" with enabled:true -> OFF, no provider object, no fetch
+ok 8 - OB6-12: ack:"false" with enabled:true -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.282392
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider is an array -> OFF, no provider object, no fetch
+ok 9 - OB6-12: provider is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.809712
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider is a string -> OFF, no provider object, no fetch
+ok 10 - OB6-12: provider is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.818199
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider is a number -> OFF, no provider object, no fetch
+ok 11 - OB6-12: provider is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.388399
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.id unknown -> OFF, no provider object, no fetch
+ok 12 - OB6-12: provider.id unknown -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.239576
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.id is not a string -> OFF, no provider object, no fetch
+ok 13 - OB6-12: provider.id is not a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.225749
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.model missing -> OFF, no provider object, no fetch
+ok 14 - OB6-12: provider.model missing -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.255883
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.model is a number -> OFF, no provider object, no fetch
+ok 15 - OB6-12: provider.model is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.209837
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.apiKey is an object -> OFF, no provider object, no fetch
+ok 16 - OB6-12: provider.apiKey is an object -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.233598
+  type: 'test'
+  ...
+# Subtest: OB6-12: provider.baseUrl is an array -> OFF, no provider object, no fetch
+ok 17 - OB6-12: provider.baseUrl is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.219815
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is an array -> OFF, no provider object, no fetch
+ok 18 - OB6-12: top-level record is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.21733
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is a string -> OFF, no provider object, no fetch
+ok 19 - OB6-12: top-level record is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.244721
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is a number -> OFF, no provider object, no fetch
+ok 20 - OB6-12: top-level record is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.213186
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is true -> OFF, no provider object, no fetch
+ok 21 - OB6-12: top-level record is true -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.222571
+  type: 'test'
+  ...
+# Subtest: OB6-12: unsupported FUTURE schema version -> OFF, no provider object, no fetch
+ok 22 - OB6-12: unsupported FUTURE schema version -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.243295
+  type: 'test'
+  ...
+# Subtest: OB6-12: schema version is a string -> OFF, no provider object, no fetch
+ok 23 - OB6-12: schema version is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.20896
+  type: 'test'
+  ...
+# Subtest: OB6-12: unknown persisted keys are dropped, not spread into the settings
+ok 24 - OB6-12: unknown persisted keys are dropped, not spread into the settings
+  ---
+  duration_ms: 1.56226
+  type: 'test'
+  ...
+# Subtest: OB6-12: a VALID versioned record still activates normally
+ok 25 - OB6-12: a VALID versioned record still activates normally
+  ---
+  duration_ms: 0.82282
+  type: 'test'
+  ...
+# Subtest: OB6-12: a legacy UNVERSIONED but type-valid record migrates without losing the opt-in
+ok 26 - OB6-12: a legacy UNVERSIONED but type-valid record migrates without losing the opt-in
+  ---
+  duration_ms: 26.993468
+  type: 'test'
+  ...
+# Subtest: OB6-12: a corrupt record is reported as a CODE, never by echoing the stored value
+ok 27 - OB6-12: a corrupt record is reported as a CODE, never by echoing the stored value
+  ---
+  duration_ms: 5.120086
+  type: 'test'
+  ...
+# Subtest: OB6-12: a storage.get failure fails closed to the off baseline
+ok 28 - OB6-12: a storage.get failure fails closed to the off baseline
+  ---
+  duration_ms: 1.939199
+  type: 'test'
+  ...
+# Subtest: OB6-12: the SIDEBAR page refuses to ask with a corrupt persisted record
+ok 29 - OB6-12: the SIDEBAR page refuses to ask with a corrupt persisted record
+  ---
+  duration_ms: 43.446945
+  type: 'test'
+  ...
+1..29
+# tests 29
+# suites 0
+# pass 29
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 554.326553
+EXIT=0
+
+$ cd extensions/ai-sidebar && npx tsc -p tsconfig.json --noEmit
+TSC_EXIT=0
