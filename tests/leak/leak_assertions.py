@@ -285,15 +285,31 @@ def check_failclosed(res, src):
             problems.append("BLACKHOLE_PROXY must set proxyDNS:true (no DNS leak to the OS resolver)")
 
     # 2. resolveProxyInfo routes a CANCELLED request to BLACKHOLE_PROXY, never
-    #    direct, and derives the decision from the fail-closed core decideRequest.
+    #    direct, and takes that decision from the ONE shared effective routing
+    #    view rather than evaluating state for itself.
+    #
+    #    This assertion used to demand a decideRequest() call INSIDE
+    #    resolveProxyInfo. That encoded the very structure tester6 reported as
+    #    OB6-03: two callbacks independently interpreting state, which is how the
+    #    page hook could cancel a request while proxy.onRequest returned
+    #    {type:"direct"} for it. The fix gives both callbacks one authoritative
+    #    decision, so requiring the second evaluation would now force the defect
+    #    back. What must hold is that resolveProxyInfo is a pure function of that
+    #    shared view.
     fn = re.search(r"function\s+resolveProxyInfo\b[\s\S]*?\n\}", code)
     if not fn:
         problems.append("resolveProxyInfo() not found")
     else:
         fbody = fn.group(0)
-        if "decideRequest" not in fbody:
-            problems.append("resolveProxyInfo must derive the block decision from decideRequest()")
-        cancel = re.search(r"\.cancel[\s\S]*?return\s+([A-Za-z_][A-Za-z0-9_]*)", fbody)
+        if not re.search(r"\bview\s*:\s*RoutingView\b", fbody):
+            problems.append(
+                "resolveProxyInfo must take the shared effective RoutingView — both routing paths "
+                "must read ONE decision, not evaluate state independently (OB6-03)")
+        if re.search(r"\bgetState\s*\(", fbody):
+            problems.append(
+                "resolveProxyInfo must not read live state directly; it may only use the shared "
+                "effective decision it is given (OB6-03)")
+        cancel = re.search(r"view\.cancel[\s\S]*?return\s+([A-Za-z_][A-Za-z0-9_]*)", fbody)
         if not cancel or cancel.group(1) != "BLACKHOLE_PROXY":
             got = cancel.group(1) if cancel else "<none>"
             problems.append(
