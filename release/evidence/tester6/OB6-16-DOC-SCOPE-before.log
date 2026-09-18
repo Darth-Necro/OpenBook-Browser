@@ -1,0 +1,16 @@
+=== OB6-16-DOC-SCOPE — BEFORE ===
+tree: pristine git HEAD ec389e420014e5ef82553d3691b5ca780f1c76f4, with ONLY
+      tests/release/test_doc_consistency.py added (the new regression gate).
+cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/docs-before
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-SCOPE
+  FAIL [OB6-16-DOC-SCOPE] ci/release-pipeline.md:~52: promises out-of-preview target(s) ['linux-arm64', 'macos-universal', 'win-x64'] without marking them out of scope: '| Target            | Arch            | Build host / runner             |'
+  FAIL [OB6-16-DOC-SCOPE] ci/release-pipeline.md:~59: promises out-of-preview target(s) ['/rpm', 'Authenticode', 'rpm repos'] without marking them out of scope: 'Frontend-only changes may use artifact builds; release builds are full,'
+  FAIL [OB6-16-DOC-SCOPE] ci/release-pipeline.md:~108: promises out-of-preview target(s) ['Chocolatey', 'Flatpak', 'winget'] without marking them out of scope: '**Start with Option 2 — OS package managers + Flatpak / winget / Chocolatey**'
+  FAIL [OB6-16-DOC-SCOPE] ci/release-pipeline.md:~111: promises out-of-preview target(s) ['.dmg', '.rpm', 'AppImage', 'Chocolatey', 'Flatpak', 'Homebrew', 'notariz', 'winget'] without marking them out of scope: '- **Linux:** `.deb`/`.rpm` from GPG-signed repos, Flatpak (own remote or Flathub),'
+  FAIL [OB6-16-DOC-SCOPE] docs/RELEASE-CHECKLIST.md:~39: promises out-of-preview target(s) ['macos-universal', 'win-x64'] without marking them out of scope: '- [ ] Fetch + verify upstream: `build/scripts/fetch-verify-upstream.sh`'
+  FAIL [OB6-16-DOC-SCOPE] docs/RELEASE-CHECKLIST.md:~64: promises out-of-preview target(s) ['flatpak'] without marking them out of scope: '- [ ] `build/scripts/package.sh` per target/format (deb, rpm, flatpak,'
+  FAIL [OB6-16-DOC-SCOPE] docs/RELEASE-CHECKLIST.md:~77: promises out-of-preview target(s) ['Authenticode', 'notariz'] without marking them out of scope: '- [ ] Independent rebuild in a clean container; `ci/repro-diff.sh REBUILD'
+  FAIL [OB6-16-DOC-SCOPE] docs/RELEASE-CHECKLIST.md:~102: promises out-of-preview target(s) ['/rpm', 'Chocolatey', 'Flatpak', 'Homebrew', 'rpm repos', 'winget'] without marking them out of scope: '- [ ] Package channels updated (deb/rpm repos re-signed, Flatpak remote,'
+
+FAILED: 8 of 9 documentation-consistency checks
+EXIT=1

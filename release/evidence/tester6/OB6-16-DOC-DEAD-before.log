@@ -1,0 +1,14 @@
+=== OB6-16-DOC-DEAD — BEFORE ===
+tree: pristine git HEAD ec389e420014e5ef82553d3691b5ca780f1c76f4, with ONLY
+      tests/release/test_doc_consistency.py added (the new regression gate).
+cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/docs-before
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-DEAD
+  FAIL [OB6-16-DOC-DEAD] docs/CLICK-TO-LAUNCH.md: references `frontend/home/nodetests/shortcuts.nodetest.ts`, which does not exist in the repo
+  FAIL [OB6-16-DOC-DEAD] docs/CLICK-TO-LAUNCH.md: references `frontend/home/shortcuts.ts`, which does not exist in the repo
+  FAIL [OB6-16-DOC-DEAD] branding/README.md: references `patches/branding/0001-branding-add-openbook-brand-directory.patch`, which does not exist in the repo
+  FAIL [OB6-16-DOC-DEAD] README.md repository layout names `config/distribution/`, which does not exist
+  FAIL [OB6-16-DOC-DEAD] README.md repository layout names `tests/native/`, which does not exist
+  FAIL [OB6-16-DOC-DEAD] README.md repository layout names `tests/extensions/`, which does not exist
+
+FAILED: 6 of 118 documentation-consistency checks
+EXIT=1

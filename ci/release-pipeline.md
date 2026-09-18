@@ -7,13 +7,17 @@ pinned, verified upstream Firefox release into signed, reproducible OpenBook
 artifacts. It is intentionally **fail-hard** at the trust-critical steps: a hash
 mismatch, a patch conflict, or a missing signing key **stops the release**.
 
-Pinned upstream: **Firefox 145.0.2** (the single pin lives in
-`build/scripts/fetch-verify-upstream.sh` and `ci/mfsa-track.sh`).
+Pinned upstream: **Firefox 156.0** (`FIREFOX_VERSION` in
+`build/scripts/fetch-verify-upstream.sh` is the only definition; `ci/mfsa-track.sh`
+reads it from there rather than keeping its own copy).
+
+Shipping scope is the **Linux x64 developer preview** defined in
+`release/scope-manifest.json`. Everything below describes that one target.
 
 ## Versioning and triggering (ADR-0017)
 
 Releases are versioned `<upstream-firefox-version>-<openbook-build>`
-(e.g. `145.0.2-1`; a rebuild over the same upstream increments the suffix, a
+(e.g. `156.0-1`; a rebuild over the same upstream increments the suffix, a
 re-pin resets it to `-1`). The single source of truth is the **`VERSION`** file
 at the repo root; `tests/release/test_release_layer.py` fails CI if it drifts
 from the upstream pin or the changelog, and the release workflow
@@ -35,7 +39,7 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
 ```
 
 1. **Fetch.** `build/scripts/fetch-verify-upstream.sh` downloads the exact pinned
-   `firefox-145.0.2.source.tar.xz` plus Mozilla's SHA-256 manifest and detached
+   `firefox-156.0.source.tar.xz` plus Mozilla's SHA-256 manifest and detached
    signature.
 2. **Verify — FAIL HARD.** Verify the SHA-256 against Mozilla's manifest **and**
    the detached GPG signature against Mozilla's signing key. Any mismatch aborts
@@ -46,27 +50,34 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    does not apply cleanly **stops the build and alerts** — we never force or
    partially apply a series (a half-applied privacy patch is a silent security
    regression).
-4. **Matrix build.** `build/scripts/build.sh` runs `mach` per target with the
-   pinned `mozconfig` inside the pinned container. The build **matrix** is:
+4. **Build.** `build/scripts/build.sh` runs `mach` with the pinned `mozconfig`
+   inside the pinned container. The preview builds **one** target:
 
-   | Target            | Arch            | Build host / runner             |
-   |-------------------|-----------------|---------------------------------|
-   | `linux-x64`       | x86_64          | Linux (containerized, pinned)   |
-   | `linux-arm64`     | aarch64         | Linux arm64 (native or emulated)|
-   | `win-x64`         | x86_64          | Windows                         |
-   | `macos-universal` | x86_64 + arm64  | macOS (universal binary)        |
+   | Target      | Arch   | Build host / runner           |
+   |-------------|--------|-------------------------------|
+   | `linux-x64` | x86_64 | Linux (containerized, pinned) |
 
-   Frontend-only changes may use artifact builds; release builds are full,
-   containerized, with pinned toolchains and `SOURCE_DATE_EPOCH` set for
-   reproducibility.
+   `build/mozconfig/` also carries `win-x64` and `macos-universal` files, but
+   those targets are **out of scope** for this preview: no Windows or macOS
+   build, package or channel is produced or advertised, and nothing here is
+   blocked on them. Release builds are full and containerized, with pinned
+   toolchains and `SOURCE_DATE_EPOCH` set for reproducibility.
+
+   Before staging `mach`, `build/scripts/stage-branding.sh` copies
+   `branding/openbook/` into the source tree and renders its rasters; there is no
+   branding patch.
 5. **Tests.** Run the gates:
    - Native (Rust): `cargo test` for `native/vault-host` and `native/vpn-helper`
      (+ the fuzz/property targets where configured).
    - Extensions (TS): jest unit + web-ext/Marionette/Playwright-Firefox integration.
    - Privacy regression: telemetry-off, RFP-on (static gates, automated today).
-   - **First-run egress test** (fails on any unexpected outbound connection):
-     *planned* — needs a full browser build; specified in `FIRST_RUN_EGRESS.md`,
-     currently a manual release-checklist gate, not yet automated here.
+   - **First-run egress capture** (fails on any unexpected outbound connection):
+     this is a **candidate-acceptance** stage, not a CI stage. CI runs the
+     static pref/policy gates only; the live capture observes a *built* browser
+     from outside it and runs via `build/scripts/candidate-acceptance.sh`
+     against a packaged candidate. It has been executed against the Firefox
+     156.0 build (zero routable flows on first launch, with a deliberately
+     leaking negative control proving the collector was not blind).
    - Leak suite: `tests/leak/failclosed_sim.py` and `tests/leak/leak_assertions.py`
      offline gates now; the live WebRTC/DNS/IPv6/tunnel-failure harness on a real
      build (see `tests/leak/README.md`).
@@ -78,18 +89,25 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    `defaults/pref/*.js`, the native host binary + manifest) MUST be packaged
    **root-owned and not user-writable** (§11) — a packaging-time invariant and a
    release blocker if violated.
-7. **Sign.** `build/scripts/sign.sh --target T --artifact PATH`:
-   - **Linux:** GPG detached signature + SHA-256 checksums; deb/rpm repos are
-     GPG-signed at publish time.
-   - **Windows:** Authenticode (signtool/osslsigncode), EV cert in HSM preferred.
-   - **macOS:** `codesign` (Developer ID, hardened runtime) → `notarytool submit`
-     → `stapler staple`.
+7. **Sign.** `build/scripts/sign.sh --target T --artifact PATH`. For the preview
+   this is **Linux only**: a GPG detached signature plus SHA-256 checksums, and
+   the APT repository metadata is GPG-signed at publish time.
+   Platform code-signing (Windows Authenticode, macOS codesign/notarization) is
+   **out of scope** for this preview — those targets are not built, so there is
+   nothing to sign.
    Keys live **only** in HSM / hardware tokens / platform signing services. The
    script **refuses (nonzero)** if the required key handle is unset — never embeds
    or generates a key. (§11 signing-key management.)
-8. **Publish.** Upload artifacts with their **SHA-256 checksums**, **detached
-   signatures**, and a **CycloneDX SBOM** (`ci/sbom.sh`). The SBOM is **required
-   per release** (§11 supply chain).
+8. **Accept, then publish.** `build/scripts/candidate-acceptance.sh` runs the
+   runtime gates against the packaged candidate, and `build/scripts/promote.sh`
+   refuses to promote unless every gate in `release/mandatory-gates.json` is PASS
+   **against that one artifact hash** — a missing, `SKIPPED`, `NOT_RUN`,
+   `BLOCKED` or `PARTIAL` gate refuses exactly like a `FAIL` (see
+   `docs/PROMOTION.md`). Only then are artifacts uploaded with their **SHA-256
+   checksums**, **detached signatures** and a **CycloneDX SBOM** (`ci/sbom.sh`).
+   The SBOM is **required per release** (§11 supply chain) and is scoped to the
+   components the preview actually ships — it is not a full shipped-runtime
+   (Gecko) inventory.
 
 ## Patch maintenance & upstream security tracking (§9)
 
@@ -105,18 +123,17 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
 
 ## Update distribution (§9 recommendation)
 
-**Start with Option 2 — OS package managers + Flatpak / winget / Chocolatey**
-(lowest operational burden; matches LibreWolf):
+**What the preview actually ships:** a `linux-x64` `tar.xz` and a `.deb`, plus a
+GPG-signed **APT** repository (`build/scripts/make-apt-repo.sh`). That is the
+whole delivery surface; see `docs/UPDATE-CHANNEL.md`.
 
-- **Linux:** `.deb`/`.rpm` from GPG-signed repos, Flatpak (own remote or Flathub),
-  AppImage.
-- **Windows:** signed installer + **winget** and/or **Chocolatey**; portable zip.
-- **macOS:** signed+notarized `.dmg`/`.pkg` (Homebrew cask optional).
+**Deferred, not offered (out of scope for this preview):** other Linux package
+formats and stores, and any Windows or macOS channel. None is built, signed or
+advertised.
 
-**Migrate later toward Option 1/3 — self-hosted Firefox-native updates (AUS/Balrog
-with signed MAR files)** if/when security patches need to be pushed faster than
-package channels allow (true in-browser auto-update; requires running update infra
-and managing MAR signing keys in HSM). This is the v2 distribution track.
+**Deferred to v2 — self-hosted Firefox-native updates (AUS/Balrog with signed MAR
+files)** if/when security patches must move faster than a package channel allows;
+that needs running update infrastructure and MAR signing keys in an HSM.
 
 ## Trust-critical fail-hard summary
 
@@ -125,7 +142,7 @@ and managing MAR signing keys in HSM). This is the v2 distribution track.
 | Source hash/signature verify | **Abort the release** (nonzero). |
 | Patch series apply | **Abort + alert** on any conflict (no partial apply). |
 | Privacy static gates | **Fail the build** on a missing/regressed hardening pref. |
-| First-run egress test (planned) | **Fail the build** on any unexpected outbound connection (once automated; manual release-checklist gate until then). |
+| First-run egress capture (candidate acceptance) | **Refuse the candidate** on any unexpected outbound connection (`build/scripts/candidate-acceptance.sh`; not a CI stage). |
 | Packaging prerequisite missing | **Fail closed** (no half-package). |
 | Signing key handle missing | **Refuse** (nonzero); keys only in HSM. |
 | Reproducible-build diff | **Fail** on MISMATCH; investigate before publish. |

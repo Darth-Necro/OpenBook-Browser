@@ -1,0 +1,6 @@
+=== OB6-16-DOC-SECTXT — AFTER ===
+tree: worktree t6/docs with the documentation fixes applied
+cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/docs
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-SECTXT
+OK: documentation consistent with code, scope manifest and filesystem (5 checks; pin=156.0, version=156.0-1, extension_dir=browser/extensions).
+EXIT=0

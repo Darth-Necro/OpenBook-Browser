@@ -27,20 +27,36 @@ Consequences enforced here:
 
 ## Layout
 
+This mirrors what Firefox 156's branding build glue expects, so the directory can
+be staged into the source tree as-is.
+
 ```
 branding/openbook/
-├── configure.sh                     # MOZ_APP_DISPLAYNAME=OpenBook, vendor, remoting name, bundle id, branding dir
-├── locales/en-US/
-│   ├── brand.ftl                    # Fluent brand terms ({ -brand-short-name } etc.) used across the front-end
-│   └── brand.properties             # legacy .properties brand strings still read in parts of the tree
+├── moz.build                        # branding dir entry point; pulls in content/ and locales/
+├── configure.sh                     # MOZ_APP_DISPLAYNAME=OpenBook, vendor, remoting name, bundle id
+├── locales/
+│   ├── moz.build
+│   ├── jar.mn
+│   └── en-US/
+│       ├── brand.ftl                # Fluent brand terms ({ -brand-short-name } etc.)
+│       └── brand.properties         # legacy .properties brand strings still read in parts of the tree
 ├── pref/
-│   └── firefox-branding.js          # branding-scoped default prefs (start page, neutral/blank support URLs) — NO phone-home
+│   └── firefox-branding.js          # branding-scoped default prefs (start page, neutral support URLs) — NO phone-home
 └── content/
-    ├── icon.svg                     # MASTER app icon (open-book glyph); source for all raster app icons
-    ├── about-logo.svg               # wordmark + glyph for about: surfaces / About dialog (about:logo)
-    ├── default-favicon.svg          # fallback favicon, simplified for 16px legibility
-    └── branding.json                # manifest: maps each SVG to the raster outputs + sizes generated at build time
+    ├── moz.build
+    ├── jar.mn                       # the authoritative list of branding assets the build packages
+    ├── icon.svg                     # MASTER app icon (open-book glyph); source for every raster
+    ├── about-logo.svg               # glyph for about: surfaces / About dialog
+    ├── about-wordmark.svg           # wordmark for about: surfaces
+    ├── firefox-wordmark.svg         # upstream-expected FILE NAME; the artwork inside is OpenBook's
+    ├── document_pdf.svg             # PDF document icon
+    └── aboutDialog.css              # About-dialog styling for the branding above
 ```
+
+**No raster is committed.** `default16/32/48/64/128.png` and the `about*.png`
+files are generated at staging time and are deliberately absent from git. There
+is no `branding.json`: `content/jar.mn` is the single list of assets, and
+`build/scripts/stage-branding.sh` verifies every entry in it resolves.
 
 > The file name `pref/firefox-branding.js` is the **upstream-expected path** that
 > Firefox's branding build logic loads; the *contents* are 100% OpenBook and
@@ -49,47 +65,63 @@ branding/openbook/
 
 ## How it maps into the Firefox source tree
 
-The branding patch `patches/branding/0001-branding-add-openbook-brand-directory.patch`:
+This directory is **staged, not patched**. `build/scripts/stage-branding.sh
+--source <firefox-tree>` (called by `apply-patches.sh` after the series, and by
+`build.sh` before `mach`):
 
-1. Adds this directory into the source checkout as
-   `browser/branding/openbook/`.
-2. Points the build at it (`MOZ_BRANDING_DIRECTORY=browser/branding/openbook`,
-   set via `configure.sh` / mozconfig) so the build uses OpenBook art and strings
-   instead of the Firefox "official"/"nightly"/"unofficial" branding dirs.
-3. Ensures the Firefox-trademarked default branding is **not** selected for
-   release builds.
+1. Copies this directory to `<source>/browser/branding/openbook/`.
+2. Renders the required rasters from the committed SVGs via
+   `build/scripts/generate-icons.sh --firefox-branding`.
+3. **Verifies the staged directory is complete** — every file referenced by
+   `moz.build`, `content/jar.mn`, `locales/jar.mn` and Firefox's
+   `branding-common.mozbuild` must exist, and no staged asset may carry a
+   Mozilla/Firefox reference outside comments. A missing rasterizer or a missing
+   referenced asset is a hard error (exit 4): a build without brand art would
+   fall back to Mozilla trademarks, which may not ship (§13).
 
+A copy step rather than a patch means there is nothing to rebase when upstream
+moves. The build selects it with `ac_add_options --with-branding=browser/branding/openbook`
+in `build/mozconfig/mozconfig.linux-x64`, so the Firefox-trademarked default
+branding is never chosen for a release build.
+
+Two patches still touch branding-adjacent files **outside** this directory:
 `patches/branding/0002-neutral-default-bookmarks-and-start.patch` neutralizes
-the Firefox-branded default bookmarks and start content that lives outside the
-branding dir.
+the Firefox-branded default bookmarks and start content, and
+`patches/branding/0003-app-vendor-openbook.patch` sets `MOZ_APP_VENDOR=OpenBook`.
+
+> **The application ID stays Firefox's** (`{ec8030f7-c20a-464f-9b0e-13a3a9e97384}`).
+> That is deliberate (ADR-0025): Remote Settings, the blocklist, GMP and the
+> search configuration are all keyed on it. The vendor and display name are
+> OpenBook; only the ID is inherited.
 
 ## How raster icons are generated
 
-The repository stays **text-only and reviewable**: we commit SVGs, not binary
-`.ico`/`.icns`/`.png`. The required raster names and pixel sizes are declared in
-`content/branding.json`. At build/packaging time a deterministic SVG→raster
-converter (e.g. `rsvg-convert` or `resvg`, pinned in the build image) renders
-them from the SVGs, for example:
+The repository stays **text-only and reviewable**: we commit SVGs, never binary
+`.png` files. `build/scripts/generate-icons.sh` renders them with a deterministic
+SVG→raster converter (`rsvg-convert`, pinned in the build image) in two modes:
 
 ```sh
-# Per-size PNGs from the master icon (sizes per content/branding.json):
-for s in 16 32 48 64 128 256; do
-  rsvg-convert -w "$s" -h "$s" content/icon.svg -o "default${s}.png"
-done
+# Branding rasters the Firefox build glue requires, into a staged brand dir:
+build/scripts/generate-icons.sh --firefox-branding <staged-branding-dir>
 
-# Windows .ico (multi-resolution) and macOS .icns are then packed from those
-# PNGs with icotool / iconutil (or png2icns) during packaging.
+# Desktop-integration icons (hicolor PNG set + scalable SVG) for packaging:
+build/scripts/generate-icons.sh --out <dir> --linux
 ```
 
-> The generated Windows/macOS icon files retain the upstream **file names**
-> (e.g. `firefox.ico`, `firefox.icns`) only because packaging code paths expect
-> those paths. The **image content is entirely OpenBook** and carries no Mozilla
-> mark. This is documented in `content/branding.json`.
+Both **fail closed** when no rasterizer is available rather than emitting a
+partial icon set. The required names come from `content/jar.mn` and from
+`stage-branding.sh`'s completeness list — there is no separate manifest file.
 
-## TODO (requires a real Firefox checkout / build host)
+> `content/firefox-wordmark.svg` keeps the upstream **file name** only because
+> the front-end references that path. Its **artwork is entirely OpenBook** and
+> carries no Mozilla mark; `stage-branding.sh` scans it like every other asset.
 
-- Verify exact branding asset filenames/sizes Firefox **145.0.2** expects
-  (`browser/branding/<channel>/`) and reconcile `content/branding.json` against
-  that list during the first real build; rebase the branding patch on it.
-- Confirm current Mozilla trademark/redistribution terms before any public
-  release (§13).
+## Outstanding
+
+- **Done:** the asset list was reconciled against what Firefox **156.0** expects
+  during a real build; `stage-branding.sh` now enforces it, so a drift in the
+  upstream branding glue fails staging instead of failing `mach build` late.
+- **TODO-maintainer:** confirm current Mozilla trademark/redistribution terms
+  before any public release (§13). This is a legal review, not a code change.
+- **TODO-maintainer:** installed visual QA (icon rendering across scales, the
+  About dialog, window identity) on a desktop session.

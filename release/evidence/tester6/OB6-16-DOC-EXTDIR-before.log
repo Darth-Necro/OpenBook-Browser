@@ -1,0 +1,9 @@
+=== OB6-16-DOC-EXTDIR — BEFORE ===
+tree: pristine git HEAD ec389e420014e5ef82553d3691b5ca780f1c76f4, with ONLY
+      tests/release/test_doc_consistency.py added (the new regression gate).
+cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/docs-before
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-EXTDIR
+  FAIL [OB6-16-DOC-EXTDIR] docs/INSTALL.md must state the app-scope extension directory 'browser/extensions'
+
+FAILED: 1 of 1 documentation-consistency checks
+EXIT=1

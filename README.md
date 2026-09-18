@@ -46,12 +46,20 @@ documented in `config/autoconfig/openbook.cfg` and separated from the zero-telem
 ## What OpenBook is for
 
 - **Zero telemetry and no tracking.** No usage analytics, crash reporters, advertising signals, or
-  fingerprinting endpoints. Background security services (certificate revocation, Remote Settings
-  security collections, resolver confirmation) are retained because they protect users and are
-  not telemetry; Safe Browsing is unavailable in this preview (see Preview scope); they are documented and auditable in `config/autoconfig/openbook.cfg`. A first-run
-  egress test is a release-blocking gate that verifies no prohibited connections occur
-  (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`; requires a full browser build and
-  is not yet automated in CI — the offline static gates that DO run do not substitute for this).
+  fingerprinting endpoints. Telemetry reporting is compiled out (`MOZ_TELEMETRY_REPORTING` is
+  exported empty); Normandy and Health Report are **not** compiled out — they are neutralized by
+  locked prefs plus patched endpoints. Background security services (certificate revocation,
+  Remote Settings security collections, resolver confirmation) are retained because they protect
+  users and are not telemetry; Safe Browsing is unavailable in this preview (see Preview scope).
+  All of it is documented and auditable in `config/autoconfig/openbook.cfg`.
+
+  The first-run egress claim is checked in **two different places, and they are not
+  interchangeable**: CI runs the static pref/policy gates, and the **live capture** observes a
+  *built* browser from outside it via `build/scripts/candidate-acceptance.sh`
+  (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`). The static gates do not
+  substitute for the capture. The capture has been run against the Firefox 156.0 build: zero
+  routable flows on first launch, with a deliberately leaking negative control proving the
+  collector was not blind.
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -67,9 +75,10 @@ documented in `config/autoconfig/openbook.cfg` and separated from the zero-telem
 These are enforced across all phases and are release blockers if violated. See `CLAUDE.md` and
 `docs/SECURITY.md`.
 
-1. Zero telemetry / no tracking egress (patch + policy today; background security services such as
-   Safe Browsing and revocation are permitted and documented; a first-run egress test that verifies
-   no prohibited connections occur is a release-blocking checklist gate, pending CI automation).
+1. Zero telemetry / no tracking egress (patch + policy; background security services such as
+   revocation are permitted and documented — Safe Browsing is unavailable in this preview). The
+   live first-run egress capture is a release-blocking **candidate-acceptance** gate
+   (`build/scripts/candidate-acceptance.sh`), not a CI gate; CI runs the static gates.
 2. Proxy/VPN fails **closed** — tunnel loss blocks traffic, never silent direct fallback.
 3. Erasure = cryptographic erasure (invalidate keys); deletion/overwrite is not the guarantee.
 4. Lockout counters hardware-enforced (TPM 2.0 / Secure Enclave) where available; otherwise a strong
@@ -83,15 +92,16 @@ These are enforced across all phases and are release blockers if violated. See `
 ## Repository layout
 
 ```
-build/       mozconfig/ scripts/ docker/        # fetch-verify, apply-patches, build, package, sign
+build/       mozconfig/ scripts/ docker/        # fetch-verify, stage-branding, build, package, sign
 patches/     branding/ privacy/ features/       # ordered, rebaseable patch series over upstream
-branding/    openbook/                           # OpenBook identity (rebrand is mandatory — §13)
-config/      autoconfig/ policies/ distribution/ # the settings + hardening layer
-extensions/  vault-ui/ proxy-manager/ ai-sidebar/# bundled first-party WebExtensions (TypeScript)
-native/      vault-host/ vpn-helper/             # Rust native messaging hosts (crypto/TPM/erasure)
+branding/    openbook/                          # OpenBook identity, STAGED (not patched) into the tree
+config/      autoconfig/ policies/              # the settings + hardening layer
+extensions/  proxy-manager/ ai-sidebar/ vault-ui/ # first-party WebExtensions; vault-ui is EXCLUDED
+native/      vault-host/ vpn-helper/            # Rust native hosts — both EXCLUDED from the preview
 ci/          sbom, repro-diff, MFSA tracking, pipeline docs
-tests/       native/ extensions/ privacy-regression/ leak/ repro/ phase0/
+tests/       acceptance/ privacy-regression/ leak/ release/ install-upgrade/ repro/ phase0/ phase1/
 docs/        Build-Plan, THREAT-MODEL, BUILD, SECURITY, DECISIONS (ADR log)
+release/     scope-manifest.json, evidence-manifest.json, mandatory-gates.json
 ```
 
 ## Build & verify (quick start)
@@ -108,12 +118,15 @@ python3 tests/privacy-regression/test_autoconfig_hardening.py
 python3 tests/leak/failclosed_sim.py
 python3 tests/repro/test_repro_diff.py
 
-# Native host (Rust)
-cargo test --manifest-path native/vault-host/Cargo.toml
+# Extensions (TypeScript) — proxy-manager is one of the two that actually ship
+npm --prefix extensions/proxy-manager ci && npm --prefix extensions/proxy-manager test
 
-# Extensions (TypeScript)
-npm --prefix extensions/vault-ui ci && npm --prefix extensions/vault-ui test
+# Everything above at once, the way CI runs it
+build/scripts/release-gate.sh
 ```
+
+The Rust hosts under `native/` are **excluded from the preview artifact**; they are
+kept compiling, but nothing that ships depends on them.
 
 Fetching, verifying, patching, and building actual Firefox happens on a suitable build host:
 
@@ -126,14 +139,21 @@ build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-156.0 --target 
 
 ## Releases
 
-Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `145.0.2-1`; ADR-0017), with the
+Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `156.0-1`; ADR-0017), with the
 `VERSION` file as the source of truth. Pushing tag `v<VERSION>` runs the release workflow:
-all gates re-run, and the component artifacts (extension XPIs, linux-x64 native hosts, the
-settings overlay tarball, CycloneDX SBOM, `SHA256SUMS`) are assembled deterministically into
-a **draft** GitHub release. Signing happens only on maintainer hardware (`build/scripts/sign.sh`),
-and the draft is published only after every box in `docs/RELEASE-CHECKLIST.md` is checked —
-including full per-OS browser builds, the live first-run egress test, the leak harness, the
-lockout acceptance run, the permissions-invariant audit, and the reproducible-build diff.
+all gates re-run, and the component artifacts (extension XPIs, the settings overlay tarball, a
+scoped CycloneDX SBOM, `SHA256SUMS`) are assembled deterministically into a **draft** GitHub
+release. The browser package itself comes from a linux-x64 build host, not from CI.
+
+The preview delivers **one target**: a `linux-x64` `tar.xz` and `.deb`, served from a GPG-signed
+APT repository. Signing happens only on maintainer hardware (`build/scripts/sign.sh`).
+
+A draft is published only after `build/scripts/candidate-acceptance.sh` has run against the
+packaged candidate and `build/scripts/promote.sh` approves it: promotion refuses unless every
+gate in `release/mandatory-gates.json` is PASS **for that one artifact hash**, with missing,
+`SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refusing exactly like `FAIL`
+(`docs/PROMOTION.md`). Profile encryption, hardware lockout and VPN acceptance are **not** on
+that list — those capabilities are UNAVAILABLE in this preview, not pending.
 
 To verify a published release: check `SHA256SUMS.asc` against the OpenBook release key, then
 `sha256sum -c SHA256SUMS --ignore-missing`. See `CHANGELOG.md` for what shipped.
