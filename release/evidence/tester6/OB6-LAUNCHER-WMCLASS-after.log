@@ -1,0 +1,91 @@
+# OB6-15 (StartupWMClass) AFTER. Generated 2026-09-18T14:34:59Z.
+#
+# StartupWMClass is now asserted EQUAL to the remoting name DERIVED from the pinned mozconfig,
+# and additionally corroborated against the REAL 156.0 build's application.ini when available.
+# The derivation mirrors Firefox 156's own chain; each step was read out of the pinned source
+# tree (READ-ONLY, never modified), not recalled from memory:
+
+$ grep -n -A6 'def moz_app_basename' /workspace/openbook/build/upstream156/firefox-156.0/build/moz.configure/init.configure
+1274:def moz_app_basename(value, target_is_android):
+1275-    if value:
+1276-        return value[0]
+1277-    if target_is_android:
+1278-        return "Fennec"
+1279-    return "Firefox"
+1280-
+
+$ grep -n -A4 'def update_channel' /workspace/openbook/build/upstream156/firefox-156.0/build/moz.configure/init.configure
+1194:def update_channel(channel):
+1195-    if not channel or channel[0] == "":
+1196-        return "default"
+1197-    return channel[0].lower()
+1198-
+
+$ grep -n -A7 'def moz_app_name' /workspace/openbook/build/upstream156/firefox-156.0/js/moz.configure
+29:def moz_app_name(value, js_standalone, moz_app_basename):
+30-    if value:
+31-        return value[0]
+32-    if js_standalone:
+33-        return "js"
+34-    return moz_app_basename.lower()
+35-
+36-
+
+$ grep -n -A6 'def moz_app_remotingname' /workspace/openbook/build/upstream156/firefox-156.0/toolkit/moz.configure
+3366:def moz_app_remotingname(value, moz_app_name, update_channel):
+3367-    if value:
+3368-        return value[0]
+3369-    if update_channel == "release":
+3370-        return moz_app_name
+3371-    return moz_app_name + "-" + update_channel
+3372-
+
+$ grep -n -B2 -A1 'g_set_prgname' /workspace/openbook/build/upstream156/firefox-156.0/toolkit/xre/nsAppRunner.cpp
+5110-
+5111-  // Set program name to the one defined in application.ini.
+5112:  g_set_prgname(gAppData->remotingName);
+5113-
+#   -> application.ini's RemotingName IS the X11 WM_CLASS / Wayland app id.
+
+## the REAL build agrees (read-only fixture, the browser that was actually built and observed):
+$ grep -E '^(Vendor|Name|RemotingName|Version|BuildID)=' <objdir>/dist/bin/application.ini
+Vendor=OpenBook
+Name=OpenBook
+RemotingName=openbook
+Version=156.0
+BuildID=20260916172247
+
+## (1) gate run, corroborated against that real application.ini
+$ OPENBOOK_APPLICATION_INI=<objdir>/dist/bin/application.ini python3 tests/.../test_desktop_and_launcher.py
+  NOTE: StartupWMClass corroborated against a real build: RemotingName='openbook' (/workspace/openbook/build/upstream156/firefox-156.0/obj-openbook-linux-x64/dist/bin/application.ini)
+  NOTE: desktop-file-validate ran on the rendered entry: rc=0
+  mode: ordinary user (uid 1000)
+  NOTE: root refusal exercised dynamically under fakeroot (geteuid()->0 for the launcher)
+OK: desktop entry + launcher arg-safety — 44 checks passed.
+# exit=0
+
+## (2) desktop-file-validate, run on the RENDERED entry (the task asked for this, recorded here)
+$ command -v desktop-file-validate
+/usr/bin/desktop-file-validate
+$ desktop-file-validate <rendered openbook.desktop>; echo exit=$?
+exit=0  (no output above = spec-clean)
+
+## (3) the new assertions are load-bearing — four mutations, each run for real
+### M1: the entry drifts — StartupWMClass=openbook -> firefox
+  FAIL: StartupWMClass='firefox' must equal the MOZ_APP_REMOTINGNAME the mozconfig produces ('openbook'); otherwise the dock/taskbar shows a generic icon
+FAILED: 1 of 43 checks
+# exit=1
+### M2: the mozconfig drifts — --enable-update-channel=release -> beta
+  FAIL: build/mozconfig/mozconfig.linux-x64 must produce the remoting name 'openbook' (--with-app-name=openbook + --enable-update-channel=release); it produces 'openbook-beta'
+  FAIL: StartupWMClass='openbook' must equal the MOZ_APP_REMOTINGNAME the mozconfig produces ('openbook-beta'); otherwise the dock/taskbar shows a generic icon
+FAILED: 2 of 43 checks
+# exit=1
+### M3: --with-app-name dropped — must NOT fail: moz_app_name falls back to
+###     moz_app_basename.lower() and --with-app-basename=OpenBook still yields 'openbook'.
+###     (Modelling this is what keeps the derivation from raising a FALSE failure.)
+OK: desktop entry + launcher arg-safety — 43 checks passed.
+# exit=0
+### M4: a built browser that disagrees — application.ini RemotingName=firefox
+  FAIL: the built browser reports RemotingName='firefox' (application.ini -> g_set_prgname -> WM_CLASS) but the desktop entry declares StartupWMClass='openbook'; the dock/taskbar would show a generic icon
+FAILED: 1 of 44 checks
+# exit=1
