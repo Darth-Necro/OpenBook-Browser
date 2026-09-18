@@ -1,0 +1,31 @@
+# OB6 workstream 'ai' — AFTER evidence for OB6-REDIRECT
+# worktree: /workspace/openbook/wt/ai  branch: t6/ai  base commit: 80a3710 + this workstream's fix
+# date: 2026-09-18T14:10:00Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/redirect-guard.nodetest.ts
+TAP version 13
+# Subtest: OB6-REDIRECT: the local provider refuses to follow redirects
+ok 1 - OB6-REDIRECT: the local provider refuses to follow redirects
+  ---
+  duration_ms: 1.914396
+  type: 'test'
+  ...
+# Subtest: OB6-REDIRECT: the BYOK provider refuses to follow redirects (key must not be replayed)
+ok 2 - OB6-REDIRECT: the BYOK provider refuses to follow redirects (key must not be replayed)
+  ---
+  duration_ms: 0.690368
+  type: 'test'
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 2
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 364.532015
+EXIT=0
+
+$ cd extensions/ai-sidebar && npx tsc -p tsconfig.json --noEmit
+TSC_EXIT=0

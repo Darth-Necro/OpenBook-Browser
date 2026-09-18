@@ -23,9 +23,21 @@ config is complete). With the defaults there is simply no provider object to
 call — `networkAllowed(DEFAULT_SETTINGS) === false`. No provider, no network
 call, no telemetry until the user explicitly opts in. This is unit-tested.
 
-Because host permissions are optional and only requested at opt-in time
-(`settings.ts` → `browser.permissions.request`), the extension cannot reach any
-origin out of the box even if code tried to.
+Host permissions are optional and requested only at opt-in time (`settings.ts`
+→ `browser.permissions.request`). Be precise about what that buys: a host
+permission is what lets an extension page read a **cross-origin** response
+(it bypasses CORS) — it is not a network kill switch, and an extension page can
+still *issue* a request to an origin it holds no permission for. The guarantee
+this extension actually makes is the one above: with the shipped defaults there
+is **no provider object to call**, so nothing issues a request at all. Two
+further narrowings back that up:
+
+- `manifest.json` declares a `content_security_policy` whose `connect-src` is
+  limited to the loopback endpoints plus the BYOK allowlist, so the browser
+  itself blocks a connection to anywhere else from these pages; and
+- both providers pass `redirect: "error"`, so a configured endpoint cannot
+  bounce a request (BYOK: including the `Authorization` header) to another
+  origin with a 3xx.
 
 ## Providers (Option 3, defaulting to Option 1 local)
 
@@ -44,6 +56,78 @@ needed — implementations use plain `fetch`:
 
 `src/registry.ts` constructs **no active provider** until configured + enabled.
 Zero providers are enabled at ship time.
+
+### Supported wire protocol (there is no provider SDK)
+
+| | Local model | Bring your own key |
+|---|---|---|
+| Endpoint | `POST <base URL>/api/chat` (Ollama NDJSON stream) | `POST <base URL>/chat/completions` (OpenAI-compatible SSE stream) |
+| Base URL | `http://localhost:<port>` or `http://127.0.0.1:<port>` **only** | any `https://` URL on the allowlist below |
+| Auth | none | `Authorization: Bearer <your key>` |
+| Model | sent as `model` in the JSON body | sent as `model` in the JSON body |
+| Streaming | `stream: true`; `message.content` deltas | `stream: true`; `choices[0].delta.content` deltas, terminated by `data: [DONE]` |
+
+A BYOK host must therefore both be on the allowlist **and** speak the
+OpenAI-compatible `/chat/completions` protocol. No further providers are
+planned here; a provider that needs its own protocol needs its own module.
+
+### The canonical endpoint model (one rule, three consumers)
+
+`classifyEndpoint(providerId, baseUrl)` in `src/registry.ts` is the single
+decision point for endpoint validation, the settings-page message, and the host
+permission that gets requested. It accepts:
+
+- local: `http://localhost:<port>` and `http://127.0.0.1:<port>`;
+- BYOK: `https://<allowlisted host>[:port][/path]`.
+
+Everything else is refused **before** the assistant is enabled and before any
+permission prompt: `https://localhost` (no `https://localhost/*` pattern is
+declared, so it could never be granted), other `127.0.0.0/8` addresses, `[::1]`
+(a WebExtension match pattern cannot name an IPv6 literal), `http://` BYOK
+endpoints (they would put the API key on the wire in the clear), URLs with
+embedded `user:password@` credentials, and anything unparseable. The grant is
+derived from the same parse, so exactly one origin is requested — the one the
+request needs.
+
+### BYOK host allowlist (10 hosts)
+
+`optional_permissions` declares no wildcard host. A BYOK base URL must resolve
+to one of these, or the settings page refuses it instead of prompting:
+
+`api.openai.com`, `api.anthropic.com`, `api.mistral.ai`, `api.groq.com`,
+`openrouter.ai`, `api.together.xyz`, `api.deepseek.com`, `api.perplexity.ai`,
+`generativelanguage.googleapis.com`, `api.cohere.com`.
+
+### Local models and OpenBook's proxy protection
+
+Stated, not yet runtime-verified (it is part of the blocked
+`ai-provider-integration` acceptance gate): the local provider talks to a daemon
+on the loopback interface, and Firefox does not send loopback requests through a
+configured proxy unless `network.proxy.allow_hijacking_localhost` is true —
+OpenBook leaves it at the upstream default (false). The proxy extension's
+fail-closed listener is a different matter: it registers for `<all_urls>`, which
+**includes** `http://localhost/*`, so while protection is failing closed the
+local model is blocked along with everything else. That is the intended
+direction (fail closed), not an exemption.
+
+### Settings persistence and retention
+
+Settings live in `storage.local` under one key, in a **versioned, validated**
+record (`v`, `enabled`, `provider`, `acknowledgedEgress`). That store is
+untrusted input — it survives profile copies, downgrades and anything else with
+write access to the profile — so `parseSettings` re-validates it from `unknown`
+on every read: only a literal `true` enables the assistant or acknowledges
+egress, an unknown provider id or a field of the wrong type fails closed to the
+off-by-default baseline, and a record from a newer schema version is refused
+rather than guessed at.
+
+A BYOK `apiKey` is stored **in plain text** in the profile's extension storage.
+**OpenBook does not encrypt it**, and the profile itself is not encrypted at
+rest in this preview. It is user-supplied and never bundled; routing it through
+the vault host is a tracked hardening follow-up. It is written only for the
+provider that uses it (switching away from BYOK drops it), and
+“Forget saved settings” on the settings page deletes the whole record and
+revokes every granted host permission.
 
 ## Prompt-injection stance (§7)
 
@@ -82,25 +166,36 @@ network calls possible are provider calls that happen **after** explicit opt-in
 - `src/providers/provider.ts` — `Provider` interface + config types.
 - `src/providers/ollama.ts` — local provider (NDJSON stream parse).
 - `src/providers/byok.ts` — BYOK OpenAI-compatible provider (SSE parse).
-- `src/registry.ts` — `getActiveProvider` / `networkAllowed`, `DEFAULT_SETTINGS`.
+- `src/providers/streaming.ts` — shared stream limits + UTF-8 output accounting.
+- `src/registry.ts` — the settings schema (`parseSettings`), the canonical
+  endpoint model (`classifyEndpoint` / `originsFor`), and `getActiveProvider` /
+  `networkAllowed` / `DEFAULT_SETTINGS`.
 - `src/promptguard.ts` — pure untrusted-content wrapping.
 - `src/actions.ts` — per-action confirmation gate.
-- `src/storage.ts` — settings persistence (off-by-default baseline merge). NOTE: a BYOK
-  `apiKey` is stored in plain `storage.local` (the browser profile). It is user-supplied,
-  never bundled; routing it through the vault host is a tracked hardening follow-up.
-- `sidebar.html` / `src/sidebar.ts` — the sidebar UI (disabled-state when off).
-- `settings.html` / `src/settings.ts` — opt-in toggle, provider pick, BYOK egress
-  warning + acknowledgement, optional-permission request.
+- `src/confirmgate.ts` — the gate's DOM lifecycle (one settle per click,
+  symmetric listener cleanup).
+- `src/storage.ts` — storage.local glue: validated reads, non-throwing writes
+  (`SaveResult`), and `forgetSettings`.
+- `sidebar.html` / `src/sidebar.ts` — the sidebar UI (disabled-state when off,
+  stop control, aborts in flight when the provider changes).
+- `settings.html` / `src/settings.ts` — opt-in toggle, provider pick, endpoint
+  validation, BYOK egress warning + acknowledgement, optional-permission
+  request, truthful save/failure feedback.
 - `sidebar.css` — shared styling.
-- `src/__tests__/` — jest unit tests.
+- `src/__tests__/` — jest unit tests (the authoritative, locked CI gate).
+- `nodetests/` — dependency-free `node:test` regressions run by
+  `tools/tsrun/run.sh`; these drive the REAL page controllers through their
+  `DOMContentLoaded` entry point against a fake `document` + `browser`.
 
 ## Build / test
 
 ```sh
-npm install
+npm ci
 npm run build   # tsc -p tsconfig.json (strict, zero errors)
 npm test        # jest
-npm run lint    # web-ext lint (best-effort)
+
+# dependency-free regressions (no npm install needed), from the repo root:
+tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts
 ```
 
 ## TODO (needs a real Firefox build)
