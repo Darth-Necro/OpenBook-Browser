@@ -420,6 +420,9 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     policies_text: str | None = None
     cfg_raw: bytes = b""
     loader_raw: bytes = b""
+    # The GRE omni.ja, kept so the AutoConfig loader can be read from inside it
+    # when `mach package` has packed the loose defaults/pref/*.js away.
+    omni_raw: bytes = b""
     policies_raw: bytes = b""
     app_ini_bytes: bytes = b""
     xpi_by_path: dict[str, bytes] = {}   # FULL rel path -> bytes (OBT4-04)
@@ -463,6 +466,12 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                     f = tf.extractfile(ti); cfg_raw = f.read() if f else b""; cfg_text = cfg_raw.decode("utf-8", "replace")
                 if rel == "defaults/pref/autoconfig.js" and ti.isreg():
                     f = tf.extractfile(ti); loader_raw = f.read() if f else b""; loader_text = loader_raw.decode("utf-8", "replace")
+                # `mach package` packs default pref files INTO the GRE omni.ja, so
+                # a genuine Firefox package carries no loose
+                # defaults/pref/autoconfig.js. Keep the archive member so the
+                # loader can be read from inside it when the loose file is absent.
+                if rel == "omni.ja" and ti.isreg():
+                    f = tf.extractfile(ti); omni_raw = f.read() if f else b""
                 if rel == "distribution/policies.json" and ti.isreg():
                     f = tf.extractfile(ti); policies_raw = f.read() if f else b""; policies_text = policies_raw.decode("utf-8", "replace")
                 # XPIs are indexed by FULL rel path — a required XPI moved out of
@@ -522,8 +531,23 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     if cfg_text is None:
         raise IdentityError("openbook.cfg missing")
     assert_autoconfig_hardened(cfg_text)
+    if loader_text is None and omni_raw:
+        # Read it out of omni.ja. Verified against the real 156.0 package on
+        # 2026-09-18: requiring a loose file rejected an otherwise correct
+        # artifact. The loader is equally effective from inside omni.ja, and
+        # omni.ja is covered by the same §11 permission and seal checks.
+        try:
+            import io as _io
+            import zipfile as _zipfile
+            with _zipfile.ZipFile(_io.BytesIO(omni_raw)) as _zf:
+                loader_raw = _zf.read("defaults/pref/autoconfig.js")
+                loader_text = loader_raw.decode("utf-8", "replace")
+        except (KeyError, OSError, _zipfile.BadZipFile):
+            loader_text = None
     if loader_text is None:
-        raise IdentityError("defaults/pref/autoconfig.js missing")
+        raise IdentityError(
+            "defaults/pref/autoconfig.js missing (not loose, and not inside omni.ja) — "
+            "openbook.cfg would never be read")
     assert_autoconfig_loader(loader_text)
     if policies_text is None:
         raise IdentityError("distribution/policies.json missing")
