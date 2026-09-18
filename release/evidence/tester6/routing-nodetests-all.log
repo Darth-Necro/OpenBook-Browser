@@ -1,0 +1,523 @@
+TAP version 13
+# Subtest: set() true => verified ok
+ok 1 - set() true => verified ok
+  ---
+  duration_ms: 26.852418
+  type: 'test'
+  ...
+# Subtest: set() false but effective value matches => verified ok
+ok 2 - set() false but effective value matches => verified ok
+  ---
+  duration_ms: 0.47538
+  type: 'test'
+  ...
+# Subtest: set() false and effective value MISMATCHES => NOT ok
+ok 3 - set() false and effective value MISMATCHES => NOT ok
+  ---
+  duration_ms: 0.377236
+  type: 'test'
+  ...
+# Subtest: set() rejects, readback mismatches => NOT ok
+ok 4 - set() rejects, readback mismatches => NOT ok
+  ---
+  duration_ms: 0.343647
+  type: 'test'
+  ...
+# Subtest: competing controller controls it with an UNSAFE value => NOT ok
+ok 5 - competing controller controls it with an UNSAFE value => NOT ok
+  ---
+  duration_ms: 0.389067
+  type: 'test'
+  ...
+# Subtest: competing controller controls it with a SAFE value => ok
+ok 6 - competing controller controls it with a SAFE value => ok
+  ---
+  duration_ms: 0.275405
+  type: 'test'
+  ...
+# Subtest: API disappearance (get throws) => NOT ok
+ok 7 - API disappearance (get throws) => NOT ok
+  ---
+  duration_ms: 0.336742
+  type: 'test'
+  ...
+# Subtest: stale apply result cannot clear a current failure (R4-04 defect \#1)
+ok 8 - stale apply result cannot clear a current failure (R4-04 defect \#1)
+  ---
+  duration_ms: 33.706221
+  type: 'test'
+  ...
+# Subtest: superseded request that never ran does not apply a stale policy
+ok 9 - superseded request that never ran does not apply a stale policy
+  ---
+  duration_ms: 7.013391
+  type: 'test'
+  ...
+# Subtest: false/rejected apply marks control failed (block in protected mode)
+ok 10 - false/rejected apply marks control failed (block in protected mode)
+  ---
+  duration_ms: 2.111292
+  type: 'test'
+  ...
+# Subtest: verified apply clears the failure
+ok 11 - verified apply clears the failure
+  ---
+  duration_ms: 5.725582
+  type: 'test'
+  ...
+# Subtest: onDrift to an unsafe effective value blocks then re-asserts
+ok 12 - onDrift to an unsafe effective value blocks then re-asserts
+  ---
+  duration_ms: 6.339653
+  type: 'test'
+  ...
+# Subtest: onDrift matching desired value still re-asserts without a forced block-only state
+ok 13 - onDrift matching desired value still re-asserts without a forced block-only state
+  ---
+  duration_ms: 0.505707
+  type: 'test'
+  ...
+# Subtest: packaged manifest registers the new-tab override to home.html
+ok 14 - packaged manifest registers the new-tab override to home.html
+  ---
+  duration_ms: 2.027392
+  type: 'test'
+  ...
+# Subtest: home page + compiled JS are in the XPI ship set (closure inputs)
+ok 15 - home page + compiled JS are in the XPI ship set (closure inputs)
+  ---
+  duration_ms: 7.737553
+  type: 'test'
+  ...
+# Subtest: add / open / rename / reorder / remove drive the controller + render controls
+ok 16 - add / open / rename / reorder / remove drive the controller + render controls
+  ---
+  duration_ms: 35.111634
+  type: 'test'
+  ...
+# Subtest: READ ERROR must NOT authorize overwriting the unknown saved record (T5-05a)
+ok 17 - READ ERROR must NOT authorize overwriting the unknown saved record (T5-05a)
+  ---
+  duration_ms: 0.7952
+  type: 'test'
+  ...
+# Subtest: missing storage API surfaces an EXPLICIT error (no silent no-op) (T5-05c)
+ok 18 - missing storage API surfaces an EXPLICIT error (no silent no-op) (T5-05c)
+  ---
+  duration_ms: 0.508041
+  type: 'test'
+  ...
+# Subtest: two-window conflict does not lose an entry (conflict-aware CAS) (T5-05b)
+ok 19 - two-window conflict does not lose an entry (conflict-aware CAS) (T5-05b)
+  ---
+  duration_ms: 1.0553
+  type: 'test'
+  ...
+# Subtest: write FAILURE keeps the form and returns not-success (T5-05d)
+ok 20 - write FAILURE keeps the form and returns not-success (T5-05d)
+  ---
+  duration_ms: 29.726121
+  type: 'test'
+  ...
+# Subtest: successful add clears the form ONLY after the write persists (T5-05d)
+ok 21 - successful add clears the form ONLY after the write persists (T5-05d)
+  ---
+  duration_ms: 12.582829
+  type: 'test'
+  ...
+# Subtest: loadDoc distinguishes ok / unreadable / unsupported
+ok 22 - loadDoc distinguishes ok / unreadable / unsupported
+  ---
+  duration_ms: 1.215858
+  type: 'test'
+  ...
+# Subtest: OPENING THE PAGE PERFORMS NO NETWORK ACCESS (fetch/XHR forbidden)
+ok 23 - OPENING THE PAGE PERFORMS NO NETWORK ACCESS (fetch/XHR forbidden)
+  ---
+  duration_ms: 7.22174
+  type: 'test'
+  ...
+# Subtest: migrateHomeDoc drops non-http(s) tiles and preserves rev
+ok 24 - migrateHomeDoc drops non-http(s) tiles and preserves rev
+  ---
+  duration_ms: 0.39958
+  type: 'test'
+  ...
+# Subtest: manifest declares options_ui pointing at a packaged options.html
+ok 25 - manifest declares options_ui pointing at a packaged options.html
+  ---
+  duration_ms: 3.549188
+  type: 'test'
+  ...
+# Subtest: options.html loads dist/options.js as an ES module and has an error surface
+ok 26 - options.html loads dist/options.js as an ES module and has an error surface
+  ---
+  duration_ms: 10.496473
+  type: 'test'
+  ...
+# Subtest: OBT4-07: Configure Proxy AWAITS a successful open (resolves, no error)
+ok 27 - OBT4-07: Configure Proxy AWAITS a successful open (resolves, no error)
+  ---
+  duration_ms: 35.879376
+  type: 'test'
+  ...
+# Subtest: OBT4-07: a REJECTED open is surfaced (recoverable), no unhandled rejection
+ok 28 - OBT4-07: a REJECTED open is surfaced (recoverable), no unhandled rejection
+  ---
+  duration_ms: 10.5795
+  type: 'test'
+  ...
+# Subtest: renderState reflects the PERSISTED proxy config + kill switch
+ok 29 - renderState reflects the PERSISTED proxy config + kill switch
+  ---
+  duration_ms: 0.880372
+  type: 'test'
+  ...
+# Subtest: renderState on a corrupt/config-error state shows a fail-closed error (not direct)
+ok 30 - renderState on a corrupt/config-error state shows a fail-closed error (not direct)
+  ---
+  duration_ms: 0.415073
+  type: 'test'
+  ...
+# Subtest: readForm validates locally; an invalid endpoint is rejected
+ok 31 - readForm validates locally; an invalid endpoint is rejected
+  ---
+  duration_ms: 4.254564
+  type: 'test'
+  ...
+# Subtest: wireOptions sends setProxy through the port and re-renders on ok
+ok 32 - wireOptions sends setProxy through the port and re-renders on ok
+  ---
+  duration_ms: 15.515065
+  type: 'test'
+  ...
+# Subtest: wireOptions surfaces a background ok:false (e.g. failed persist) as an error
+ok 33 - wireOptions surfaces a background ok:false (e.g. failed persist) as an error
+  ---
+  duration_ms: 14.560907
+  type: 'test'
+  ...
+# Subtest: T2-02: proxy A's paused enforcement cannot certify a newly-configured proxy B
+ok 34 - T2-02: proxy A's paused enforcement cannot certify a newly-configured proxy B
+  ---
+  duration_ms: 1129.432508
+  type: 'test'
+  ...
+# Subtest: restart round-trip: a persisted 'healthy' never re-opens routing on its own
+ok 35 - restart round-trip: a persisted 'healthy' never re-opens routing on its own
+  ---
+  duration_ms: 630.321709
+  type: 'test'
+  ...
+# Subtest: a fresh successful probe of the CURRENT path opens routing
+ok 36 - a fresh successful probe of the CURRENT path opens routing
+  ---
+  duration_ms: 34.595337
+  type: 'test'
+  ...
+# Subtest: OB6-04: a WebRTC drift revokes SYNCHRONOUSLY even with an unrelated write held open
+ok 37 - OB6-04: a WebRTC drift revokes SYNCHRONOUSLY even with an unrelated write held open
+  ---
+  duration_ms: 62.68748
+  type: 'test'
+  ...
+# Subtest: re-opening requires a SUCCESSFUL verification of the CURRENT configuration
+ok 38 - re-opening requires a SUCCESSFUL verification of the CURRENT configuration
+  ---
+  duration_ms: 73.230661
+  type: 'test'
+  ...
+# [openbook-proxy] could not persist webRtcControlFailed: Error: QuotaExceededError
+#     at TestContext.<anonymous> (/workspace/openbook/wt/routing/extensions/proxy-manager/nodetests/revocation.nodetest.ts:200:22)
+#     at Test.runInAsyncScope (node:async_hooks:214:14)
+#     at Test.run (node:internal/test_runner/test:1047:25)
+#     at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+#     at Test.postRun (node:internal/test_runner/test:1173:19)
+#     at Test.run (node:internal/test_runner/test:1101:12)
+#     at async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+# Subtest: OB6-04: a WebRTC API failure revokes SYNCHRONOUSLY with a write held open
+ok 39 - OB6-04: a WebRTC API failure revokes SYNCHRONOUSLY with a write held open
+  ---
+  duration_ms: 104.630313
+  type: 'test'
+  ...
+# Subtest: a storage failure while persisting the revocation still closes routing
+ok 40 - a storage failure while persisting the revocation still closes routing
+  ---
+  duration_ms: 97.991051
+  type: 'test'
+  ...
+# Subtest: health degradation from consecutive probe failures closes both callbacks
+ok 41 - health degradation from consecutive probe failures closes both callbacks
+  ---
+  duration_ms: 110.734809
+  type: 'test'
+  ...
+# Subtest: an OBSOLETE successful probe can never certify a NEW configuration
+ok 42 - an OBSOLETE successful probe can never certify a NEW configuration
+  ---
+  duration_ms: 51.743984
+  type: 'test'
+  ...
+# Subtest: boot registers BOTH routing callbacks (the production entry points)
+ok 43 - boot registers BOTH routing callbacks (the production entry points)
+  ---
+  duration_ms: 591.001918
+  type: 'test'
+  ...
+# Subtest: first-run unset: both callbacks block, and the proxy answer is the dead end
+ok 44 - first-run unset: both callbacks block, and the proxy answer is the dead end
+  ---
+  duration_ms: 6.855278
+  type: 'test'
+  ...
+# Subtest: OB6-03: a PENDING first-run normal choice must not route direct (never-settling write)
+ok 45 - OB6-03: a PENDING first-run normal choice must not route direct (never-settling write)
+  ---
+  duration_ms: 57.504255
+  type: 'test'
+  ...
+# Subtest: a DURABLY committed normal choice is the only path to direct — both callbacks agree
+ok 46 - a DURABLY committed normal choice is the only path to direct — both callbacks agree
+  ---
+  duration_ms: 4.842176
+  type: 'test'
+  ...
+# Subtest: rapid direct->proxy change: the pending proxy window blocks on BOTH callbacks
+ok 47 - rapid direct->proxy change: the pending proxy window blocks on BOTH callbacks
+  ---
+  duration_ms: 37.609852
+  type: 'test'
+  ...
+# Subtest: a proven proxy routes BOTH callbacks through the configured endpoint
+ok 48 - a proven proxy routes BOTH callbacks through the configured endpoint
+  ---
+  duration_ms: 29.904446
+  type: 'test'
+  ...
+# Subtest: rapid proxy->proxy change: the new, unproven config blocks both callbacks immediately
+ok 49 - rapid proxy->proxy change: the new, unproven config blocks both callbacks immediately
+  ---
+  duration_ms: 16.892108
+  type: 'test'
+  ...
+# Subtest: requests racing extension startup are blocked by BOTH registered callbacks
+ok 50 - requests racing extension startup are blocked by BOTH registered callbacks
+  ---
+  duration_ms: 634.000797
+  type: 'test'
+  ...
+# Subtest: absent storage => fresh, fail-closed, connectionChoice unset
+ok 51 - absent storage => fresh, fail-closed, connectionChoice unset
+  ---
+  duration_ms: 12.066434
+  type: 'test'
+  ...
+# Subtest: present but non-object => corrupt, fail-closed, NOT reset to direct
+ok 52 - present but non-object => corrupt, fail-closed, NOT reset to direct
+  ---
+  duration_ms: 0.515015
+  type: 'test'
+  ...
+# Subtest: explicit normal choice is honored (direct browsing, not blocked)
+ok 53 - explicit normal choice is honored (direct browsing, not blocked)
+  ---
+  duration_ms: 0.374008
+  type: 'test'
+  ...
+# Subtest: invalid saved proxy (type 'direct') => proxy nulled, kill switch forced on, corrupt
+ok 54 - invalid saved proxy (type 'direct') => proxy nulled, kill switch forced on, corrupt
+  ---
+  duration_ms: 0.398449
+  type: 'test'
+  ...
+# Subtest: SOCKS without proxyDNS is rejected as invalid (leak) => forced closed
+ok 55 - SOCKS without proxyDNS is rejected as invalid (leak) => forced closed
+  ---
+  duration_ms: 0.454303
+  type: 'test'
+  ...
+# Subtest: proxy chosen but disabled => blocked, not direct
+ok 56 - proxy chosen but disabled => blocked, not direct
+  ---
+  duration_ms: 11.438879
+  type: 'test'
+  ...
+# Subtest: valid proxy config loads, health forced unknown, webRtc unverified
+ok 57 - valid proxy config loads, health forced unknown, webRtc unverified
+  ---
+  duration_ms: 0.647535
+  type: 'test'
+  ...
+# Subtest: migration: old shape without schemaVersion is upgraded
+ok 58 - migration: old shape without schemaVersion is upgraded
+  ---
+  duration_ms: 0.282113
+  type: 'test'
+  ...
+# Subtest: T2-03: proxyEnabled true with MISSING proxy + killSwitch false => blocked, not direct
+ok 59 - T2-03: proxyEnabled true with MISSING proxy + killSwitch false => blocked, not direct
+  ---
+  duration_ms: 0.555352
+  type: 'test'
+  ...
+# Subtest: T2-03: non-boolean proxyEnabled ('yes') + killSwitch false => blocked, not direct
+ok 60 - T2-03: non-boolean proxyEnabled ('yes') + killSwitch false => blocked, not direct
+  ---
+  duration_ms: 0.660457
+  type: 'test'
+  ...
+# Subtest: T2-03: unknown schemaVersion + invalid connectionChoice + killSwitch false => blocked
+ok 61 - T2-03: unknown schemaVersion + invalid connectionChoice + killSwitch false => blocked
+  ---
+  duration_ms: 0.563851
+  type: 'test'
+  ...
+# Subtest: T2-03: non-boolean killSwitch => corrupt (not silently coerced)
+ok 62 - T2-03: non-boolean killSwitch => corrupt (not silently coerced)
+  ---
+  duration_ms: 0.243411
+  type: 'test'
+  ...
+# Subtest: T2-03: choice 'normal' but proxyEnabled true => inconsistent => blocked
+ok 63 - T2-03: choice 'normal' but proxyEnabled true => inconsistent => blocked
+  ---
+  duration_ms: 0.328705
+  type: 'test'
+  ...
+# Subtest: T2-03: only an explicit, coherent 'normal' record yields direct
+ok 64 - T2-03: only an explicit, coherent 'normal' record yields direct
+  ---
+  duration_ms: 8.909434
+  type: 'test'
+  ...
+# Subtest: connectionMode: proxy-active only when healthy AND webRtc verified
+ok 65 - connectionMode: proxy-active only when healthy AND webRtc verified
+  ---
+  duration_ms: 0.390675
+  type: 'test'
+  ...
+# Subtest: boot the controller on a fresh profile (committed baseline = fail-closed)
+ok 66 - boot the controller on a fresh profile (committed baseline = fail-closed)
+  ---
+  duration_ms: 448.261939
+  type: 'test'
+  ...
+# Subtest: T5-03 defect 1a: chooseNormal THEN setProxy, reject in order — ends fail-closed, NEVER allow-direct
+ok 67 - T5-03 defect 1a: chooseNormal THEN setProxy, reject in order — ends fail-closed, NEVER allow-direct
+  ---
+  duration_ms: 12.612703
+  type: 'test'
+  ...
+# Subtest: T5-03 defect 1b: setProxy THEN chooseNormal, reject in order — ends fail-closed, NEVER allow-direct
+ok 68 - T5-03 defect 1b: setProxy THEN chooseNormal, reject in order — ends fail-closed, NEVER allow-direct
+  ---
+  duration_ms: 4.007033
+  type: 'test'
+  ...
+# Subtest: T5-03: a single pending choice must NOT allow-direct before it commits
+ok 69 - T5-03: a single pending choice must NOT allow-direct before it commits
+  ---
+  duration_ms: 12.919628
+  type: 'test'
+  ...
+# Subtest: T5-03 defect 2: obsolete write cannot overwrite a newer acknowledged record (serialized => in order)
+ok 70 - T5-03 defect 2: obsolete write cannot overwrite a newer acknowledged record (serialized => in order)
+  ---
+  duration_ms: 8.14126
+  type: 'test'
+  ...
+# Subtest: boot: returning proxy user loads with a proxy committed baseline (blocking, not direct)
+ok 71 - boot: returning proxy user loads with a proxy committed baseline (blocking, not direct)
+  ---
+  duration_ms: 397.140435
+  type: 'test'
+  ...
+# Subtest: T5-03: a FAILED chooseNormal for a returning proxy user rolls back to the proxy, NEVER to direct
+ok 72 - T5-03: a FAILED chooseNormal for a returning proxy user rolls back to the proxy, NEVER to direct
+  ---
+  duration_ms: 38.102005
+  type: 'test'
+  ...
+# Subtest: T5-03: overlapping options+onboarding (setProxy fails, chooseNormal fails) — stays on committed proxy
+ok 73 - T5-03: overlapping options+onboarding (setProxy fails, chooseNormal fails) — stays on committed proxy
+  ---
+  duration_ms: 36.452823
+  type: 'test'
+  ...
+# [openbook-proxy] initial load superseded by a newer committed choice; discarding stale read.
+# Subtest: OBT4-06B: a late-resolving initial read cannot clobber a committed choice
+ok 74 - OBT4-06B: a late-resolving initial read cannot clobber a committed choice
+  ---
+  duration_ms: 833.918325
+  type: 'test'
+  ...
+# Subtest: boot the controller on a fresh profile
+ok 75 - boot the controller on a fresh profile
+  ---
+  duration_ms: 645.765723
+  type: 'test'
+  ...
+# Subtest: OBT4-06A: a REJECTED write => ok:false, onboarding stays visible, no silent success
+ok 76 - OBT4-06A: a REJECTED write => ok:false, onboarding stays visible, no silent success
+  ---
+  duration_ms: 41.808571
+  type: 'test'
+  ...
+# Subtest: OBT4-06 success: a durable write confirms + persists normal and dismisses onboarding
+ok 77 - OBT4-06 success: a durable write confirms + persists normal and dismisses onboarding
+  ---
+  duration_ms: 15.03874
+  type: 'test'
+  ...
+# Subtest: OBT4-06: duplicate Start Browsing submissions commit exactly once
+ok 78 - OBT4-06: duplicate Start Browsing submissions commit exactly once
+  ---
+  duration_ms: 6.110535
+  type: 'test'
+  ...
+# Subtest: startBrowsingMessage is exactly {cmd:'chooseNormal'}
+ok 79 - startBrowsingMessage is exactly {cmd:'chooseNormal'}
+  ---
+  duration_ms: 16.725758
+  type: 'test'
+  ...
+# Subtest: isNormalConfirmed requires ok + persisted normal state
+ok 80 - isNormalConfirmed requires ok + persisted normal state
+  ---
+  duration_ms: 0.716872
+  type: 'test'
+  ...
+# Subtest: welcome.html loads the module as type=module (not a classic script)
+ok 81 - welcome.html loads the module as type=module (not a classic script)
+  ---
+  duration_ms: 11.504471
+  type: 'test'
+  ...
+# Subtest: bootstrap wires real buttons; Start Browsing invokes chooseNormal and closes on confirmed ok
+ok 82 - bootstrap wires real buttons; Start Browsing invokes chooseNormal and closes on confirmed ok
+  ---
+  duration_ms: 69.59956
+  type: 'test'
+  ...
+# Subtest: failed / rejected / unconfirmed responses keep onboarding visible (no dismiss)
+ok 83 - failed / rejected / unconfirmed responses keep onboarding visible (no dismiss)
+  ---
+  duration_ms: 31.909935
+  type: 'test'
+  ...
+# Subtest: duplicate Start Browsing clicks send only one command
+ok 84 - duplicate Start Browsing clicks send only one command
+  ---
+  duration_ms: 26.377188
+  type: 'test'
+  ...
+1..84
+# tests 84
+# suites 0
+# pass 84
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4721.154335

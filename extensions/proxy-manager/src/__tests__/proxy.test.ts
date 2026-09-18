@@ -7,8 +7,9 @@
 // passing through the webRequest blocking listener, so "direct" here is a real
 // IP leak. It must be routed to a dead-end proxy instead.
 
-import { resolveProxyInfo, BLACKHOLE_PROXY } from '../proxy';
+import { resolveProxyInfo, BLACKHOLE_PROXY, type RoutingView } from '../proxy';
 import { type ProxyManagerState, type ProxyConfig, DEFAULT_STATE } from '../types';
+import { decideRequest } from '../failclosed';
 
 const proxy: ProxyConfig = {
   type: 'socks',
@@ -21,28 +22,40 @@ function state(overrides: Partial<ProxyManagerState>): ProxyManagerState {
   return { ...DEFAULT_STATE, ...overrides };
 }
 
+/**
+ * OB6-03: resolveProxyInfo no longer decides anything — it is handed the ONE
+ * effective decision background.ts also applies in webRequest.onBeforeRequest.
+ * These unit tests therefore compose the decision explicitly. The end-to-end
+ * proof that the two REGISTERED callbacks agree lives in
+ * nodetests/routingdecision.nodetest.ts, which drives the real callbacks.
+ */
+function view(overrides: Partial<ProxyManagerState>): RoutingView {
+  const s = state(overrides);
+  return { cancel: decideRequest(s).cancel, proxy: s.proxy, proxyEnabled: s.proxyEnabled };
+}
+
 describe('resolveProxyInfo (fail-closed proxy answer)', () => {
   it('routes a blocked request to the blackhole proxy, never direct', () => {
     // kill-switch on, proxy enabled but unhealthy => decideRequest cancels.
-    const info = resolveProxyInfo(state({ proxyEnabled: true, proxy, health: 'failing' }));
+    const info = resolveProxyInfo(view({ proxyEnabled: true, proxy, health: 'failing' }));
     expect(info).toEqual(BLACKHOLE_PROXY);
     expect(info.type).not.toBe('direct');
     expect(info.proxyDNS).toBe(true); // DNS cannot leak to the OS resolver
   });
 
   it('blocks (blackhole, not direct) when kill-switch on and no proxy configured', () => {
-    const info = resolveProxyInfo(state({ killSwitch: true, proxyEnabled: false, proxy: null }));
+    const info = resolveProxyInfo(view({ killSwitch: true, proxyEnabled: false, proxy: null }));
     expect(info).toEqual(BLACKHOLE_PROXY);
     expect(info.type).not.toBe('direct');
   });
 
   it('blocks (blackhole) on unknown health with the kill-switch engaged', () => {
-    const info = resolveProxyInfo(state({ proxyEnabled: true, proxy, health: 'unknown' }));
+    const info = resolveProxyInfo(view({ proxyEnabled: true, proxy, health: 'unknown' }));
     expect(info).toEqual(BLACKHOLE_PROXY);
   });
 
   it('routes through the configured proxy when enabled + healthy', () => {
-    const info = resolveProxyInfo(state({ proxyEnabled: true, proxy, health: 'healthy' }));
+    const info = resolveProxyInfo(view({ proxyEnabled: true, proxy, health: 'healthy' }));
     expect(info.type).toBe('socks');
     expect(info.host).toBe('10.0.0.2');
     expect(info.port).toBe(1080);
@@ -50,13 +63,13 @@ describe('resolveProxyInfo (fail-closed proxy answer)', () => {
   });
 
   it('only returns direct for intentional plain browsing (nothing engaged)', () => {
-    const info = resolveProxyInfo(state({ killSwitch: false, proxyEnabled: false, proxy: null }));
+    const info = resolveProxyInfo(view({ killSwitch: false, proxyEnabled: false, proxy: null }));
     expect(info.type).toBe('direct');
   });
 
   it('routes the health probe through the configured proxy even while unhealthy', () => {
     const info = resolveProxyInfo(
-      state({ proxyEnabled: true, proxy, health: 'unknown' }),
+      view({ proxyEnabled: true, proxy, health: 'unknown' }),
       { isProbe: true }
     );
     expect(info.type).toBe('socks');
