@@ -12,9 +12,11 @@ Terminal=false
 Icon=openbook
 Categories=Network;WebBrowser;
 StartupNotify=true
-# Must match MOZ_APP_REMOTINGNAME (branding/openbook/configure.sh) so the Wayland
-# app id / X11 WM class the running browser reports matches this entry — otherwise
-# the taskbar/dock shows a generic icon instead of OpenBook's.
+# Must match MOZ_APP_REMOTINGNAME, which Firefox derives from the pinned mozconfig
+# (build/mozconfig/mozconfig.linux-x64: --with-app-name=openbook on the release
+# channel; toolkit/moz.configure) so the Wayland app id / X11 WM class the running
+# browser reports matches this entry — otherwise the taskbar/dock shows a generic
+# icon instead of OpenBook's. tests/desktop-integration re-derives it from the mozconfig.
 StartupWMClass=openbook
 # Only the associations OpenBook actually implements (proposal §7/§9): http(s) and
 # local HTML. No mailto or other handlers for features OpenBook does not provide.

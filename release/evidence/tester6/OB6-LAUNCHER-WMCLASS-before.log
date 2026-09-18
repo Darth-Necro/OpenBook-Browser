@@ -1,0 +1,32 @@
+# OB6-15 (StartupWMClass) FAIL-BEFORE. Generated 2026-09-18T14:34:58Z.
+#
+# The value was already 'openbook' at 80a3710 and the old gate did assert it — but as a
+# HARDCODED literal, disconnected from the mozconfig that actually produces the name:
+$ git show HEAD:tests/desktop-integration/test_desktop_and_launcher.py | grep -n -A1 StartupWMClass
+58:    check(d.get("StartupWMClass") == "openbook",
+59:          "StartupWMClass must match MOZ_APP_REMOTINGNAME (openbook)")
+60-    check(d.get("Icon") == "openbook", "Icon must be the themed name 'openbook'")
+#
+# So the assertion could not catch the drift that actually changes the WM class: a change to
+# the mozconfig. The demonstration is a mozconfig mutation — the shipped value is untouched.
+
+## MUTATION: --enable-update-channel=release -> beta in build/mozconfig/mozconfig.linux-x64
+## (Firefox 156 toolkit/moz.configure:3366-3371: off the release channel the remoting name
+##  becomes '<app-name>-<channel>', i.e. 'openbook-beta', and the dock icon breaks.)
+$ python3 $EV/wmb/tests/.../test_desktop_and_launcher.py    # OLD gate, mutated mozconfig
+OK: desktop entry + launcher arg-safety — 16 checks passed.
+# exit=0
+#   -> the OLD gate passes. The mozconfig now produces 'openbook-beta' while the entry still
+#      says 'openbook'; the dock/taskbar would show a generic icon and nothing caught it.
+
+## The same mutation against the NEW gate:
+$ python3 $EV/wmb/tests/.../test_desktop_and_launcher.py    # NEW gate, mutated mozconfig
+  FAIL: build/mozconfig/mozconfig.linux-x64 must produce the remoting name 'openbook' (--with-app-name=openbook + --enable-update-channel=release); it produces 'openbook-beta'
+  FAIL: StartupWMClass='openbook' must equal the MOZ_APP_REMOTINGNAME the mozconfig produces ('openbook-beta'); otherwise the dock/taskbar shows a generic icon
+FAILED: 2 of 43 checks
+# exit=1
+
+## desktop-file-validate was never run by the old gate at all:
+$ git show HEAD:tests/desktop-integration/test_desktop_and_launcher.py | grep -c desktop-file-validate
+0
+0  (not run)

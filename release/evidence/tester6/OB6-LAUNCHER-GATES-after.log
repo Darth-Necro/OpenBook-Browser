@@ -1,0 +1,30 @@
+# Gates re-run by this session at the FINAL worktree state. 2026-09-18T14:35:23Z
+# HEAD=ec389e4 branch=t6/desktop
+
+$ python3 tests/desktop-integration/test_desktop_and_launcher.py
+  NOTE: OPENBOOK_APPLICATION_INI not set to a built application.ini — StartupWMClass verified against the mozconfig derivation only (set it to <objdir>/dist/bin/application.ini to corroborate against a real build)
+  NOTE: desktop-file-validate ran on the rendered entry: rc=0
+  mode: ordinary user (uid 1000)
+  NOTE: root refusal exercised dynamically under fakeroot (geteuid()->0 for the launcher)
+OK: desktop entry + launcher arg-safety — 43 checks passed.
+# exit=0
+
+$ python3 tests/install-upgrade/test_deb_build.py    # consumes the .desktop + launcher via package.sh
+OK: .deb packaging recipe — 23 checks passed.
+# exit=0
+
+$ python3 tests/install-upgrade/test_component_assembly.py
+component-assembly: es-module-lexer = tools/gate-deps/node_modules/es-module-lexer/dist/lexer.cjs
+OK: component assembly — 19 checks passed.
+# exit=0
+
+$ bash -n packaging/linux/openbook-launcher.sh
+# exit=0
+
+$ docker run --rm -v <worktree>:/src:ro openbook-build-linux ... test_desktop_and_launcher.py   # REAL root
+uid=0(root) gid=0(root) groups=0(root)
+  NOTE: OPENBOOK_APPLICATION_INI not set to a built application.ini — StartupWMClass verified against the mozconfig derivation only (set it to <objdir>/dist/bin/application.ini to corroborate against a real build)
+  NOTE: desktop-file-validate not installed — spec validation of the rendered entry NOT RUN (install desktop-file-utils to run it)
+  mode: root — pass-through checks run as nobody (uid 65534) via setpriv
+OK: desktop entry + launcher arg-safety — 34 checks passed.
+# exit=0
