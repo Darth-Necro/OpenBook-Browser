@@ -1,0 +1,19 @@
+=== FAIL-BEFORE evidence: P-g2
+=== date:    2026-09-18T14:52:53Z
+=== HEAD:    ec389e4
+=== config/ modified at this point: NO ('git diff --name-only config/' is empty)
+=== command: cd tests/privacy-regression && python3 <runner> test_policies_json.py test_firefox_suggest_is_locked
+
+FAIL test_firefox_suggest_is_locked
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 90, in test_firefox_suggest_is_locked
+        assert fs.get("Locked") is True, (
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+    AssertionError: FirefoxSuggest must be Locked:true — Locked:false UNLOCKS the openbook.cfg quicksuggest locks (PoliciesUtils.setDefaultPref)
+
+
+0 passed, 1 failed
+=== exit code: 1

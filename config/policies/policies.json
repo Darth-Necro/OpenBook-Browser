@@ -35,8 +35,10 @@
       "Highlights": false,
       "Pocket": false,
       "SponsoredPocket": false,
-      "Snippets": false,
-      "Locked": false
+      "Locked": false,
+      "Stories": false,
+      "SponsoredStories": false,
+      "Weather": false
     },
     "UserMessaging": {
       "ExtensionRecommendations": false,
@@ -45,13 +47,14 @@
       "SkipOnboarding": true,
       "MoreFromMozilla": false,
       "WhatsNew": false,
-      "Locked": true
+      "Locked": true,
+      "FirefoxLabs": false
     },
     "FirefoxSuggest": {
       "WebSuggestions": false,
       "SponsoredSuggestions": false,
-      "ImproveSuggest": false,
-      "Locked": false
+      "Locked": true,
+      "OnlineEnabled": false
     },
     "SearchSuggestEnabled": false,
     "SearchEngines": {
@@ -108,11 +111,6 @@
       "Default": true,
       "Locked": false
     },
-    "Homepage": {
-      "URL": "about:home",
-      "Locked": false,
-      "StartPage": "homepage"
-    },
     "EncryptedMediaExtensions": {
       "Enabled": false,
       "Locked": true
@@ -128,6 +126,13 @@
       "Downloads": false,
       "SiteSettings": false,
       "Locked": false
-    }
+    },
+    "AIControls": {
+      "Default": {
+        "Value": "blocked",
+        "Locked": true
+      }
+    },
+    "DisableRemoteImprovements": true
   }
 }

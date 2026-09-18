@@ -1,0 +1,19 @@
+=== FAIL-BEFORE evidence: P-b
+=== date:    2026-09-18T14:52:53Z
+=== HEAD:    ec389e4
+=== config/ modified at this point: NO ('git diff --name-only config/' is empty)
+=== command: cd tests/privacy-regression && python3 <runner> test_autoconfig_hardening.py test_no_duplicate_pref_assignments
+
+FAIL test_no_duplicate_pref_assignments
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 376, in test_no_duplicate_pref_assignments
+        assert not dupes, (
+               ^^^^^^^^^
+    AssertionError: preference assigned more than once in openbook.cfg — the last call silently wins, so reviewing the first is meaningless: extensions.getAddons.cache.enabled (first lockPref(false), again lockPref(false))
+
+
+0 passed, 1 failed
+=== exit code: 1
