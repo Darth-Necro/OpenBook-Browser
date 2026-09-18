@@ -1,0 +1,43 @@
+$ bash build/scripts/release-gate.sh   (branch t6/apt, 2026-09-18T13:53:23Z)
+
+== Offline Python gates (logs: /tmp/openbook-gate.zMu4wi) ==
+  PASS tests/phase0/test_phase0_structure.py
+  PASS tests/privacy-regression/test_autoconfig_hardening.py
+  PASS tests/privacy-regression/test_autoconfig_js.py
+  PASS tests/privacy-regression/test_branding_assets.py
+  PASS tests/privacy-regression/test_build_failclosed.py
+  PASS tests/privacy-regression/test_mozconfig_branding.py
+  PASS tests/privacy-regression/test_no_telemetry_endpoints.py
+  PASS tests/privacy-regression/test_policies_json.py
+  PASS tests/privacy-regression/test_policy_cfg_agreement.py
+  PASS tests/phase1/test_phase1_config.py
+  PASS tests/release/test_release_layer.py
+  PASS tests/release/test_scope_manifest.py
+  PASS tests/release/test_verify_permissions.py
+  PASS tests/release/test_package_identity.py
+  PASS tests/desktop-integration/test_desktop_and_launcher.py
+  PASS tests/install-upgrade/test_deb_build.py
+  PASS tests/install-upgrade/test_component_assembly.py
+  PASS tests/install-upgrade/test_apt_repo.py
+  PASS tests/leak/test_egress_classifier.py
+  PASS tests/leak/failclosed_sim.py
+  PASS tests/leak/leak_assertions.py
+  PASS tests/repro/test_repro_diff.py
+  PASS tests/repro/test_docker_base_pinned.py
+
+== node:test regressions (deps-free) ==
+  # tests 111
+  # pass 111
+  # fail 0
+
+== Shell syntax ==
+  PASS
+
+== Locked extension build + test (strict compiler + Jest) ==
+  PASS extensions/proxy-manager (npm ci + build + test)
+  PASS extensions/ai-sidebar (npm ci + build + test)
+  PASS extensions/vault-ui (npm ci + build + test)
+
+== Result ==
+RELEASE GATE: PASS (all gates incl. locked compile + Jest)
+EXIT=0

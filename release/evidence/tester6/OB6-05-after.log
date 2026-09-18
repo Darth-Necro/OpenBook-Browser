@@ -1,0 +1,70 @@
+OB6-05 — AFTER (fixed publisher + fixed fixture, branch t6/apt)
+date: 2026-09-18T13:49:01Z   host user: greyhatcartel (uid 1000)
+sha256(make-apt-repo.sh)=9f579f8ab620888cc91cfc292fbe3936f9d9232ef039f79deafd52254b4952e0
+sha256(test_apt_repo.py)=f795e5f7fe72c85139dfa5b6ff11e335ed2e56f3b5c6a25c37b04f00a4044541
+
+==========================================================================
+PART A' — the tester's EXACT input (inert amd64 156.0-1 + 156.0-2), FIXED
+==========================================================================
+$ ls -1 <pool>
+openbook-156.0-1-linux-x64.deb
+openbook-156.0-2-linux-x64.deb
+
+$ SOURCE_DATE_EPOCH=1600000000 OPENBOOK_APT_SIGN_KEY=D0A357F8C1397076F39B0905728BCB9C5688B6C7 \
+    bash build/scripts/make-apt-repo.sh --pool <pool> --out <out> --dev-channel
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.sh: signed hash-bearing APT repo PUBLISHED to /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/ob605A/ev-new (suite=dev, channel=dev/UNPROMOTABLE).
+make-apt-repo.sh: Valid-Until=Fri, 25 Sep 2026 13:49:01 UTC (window=604800s from publication). Enroll the key under /etc/apt/keyrings on clients.
+EXIT=0
+
+$ grep -E '^(Package|Version|Architecture|Filename):' <out>/dists/dev/main/binary-amd64/Packages
+    Package: openbook
+    Version: 156.0-2
+    Architecture: amd64
+    Filename: pool/main/openbook-156.0-2-linux-x64.deb
+  -> EXACTLY ONE stanza per (Package, Architecture), naming the NEWEST version 156.0-2.
+
+$ ls -1 <out>/pool/main/     # older object RETAINED, never deleted
+    openbook-156.0-1-linux-x64.deb
+    openbook-156.0-2-linux-x64.deb
+  -> 156.0-1 is retained on disk (fetchable by a stale client) but NOT indexed.
+
+==========================================================================
+PART B' — the OB6-05 regression group against the FIXED publisher
+==========================================================================
+$ cd <worktree> && python3 tests/install-upgrade/test_apt_repo.py OB6-05
+OK: apt repo publisher — 42 checks passed ['OB6-05'].
+EXIT=0
+
+==========================================================================
+PART C' — the same group as REAL ROOT in the pinned build container
+==========================================================================
+$ docker run --rm -v <scratch>:<scratch> -w <worktree> openbook-build-linux \
+      bash -lc 'id -u; python3 tests/install-upgrade/test_apt_repo.py OB6-05'
+0
+OK: apt repo publisher — 42 checks passed ['OB6-05'].
+EXIT=0
+
+==========================================================================
+PART D' — OB6-05 'signature failure publishes nothing', FIXED publisher.
+  Same GNUPGHOME (one unrelated key), same nonexistent requested key.
+==========================================================================
+$ SOURCE_DATE_EPOCH=1600000000 OPENBOOK_APT_SIGN_KEY=0000000000000000 \
+    bash build/scripts/make-apt-repo.sh --pool <pool1> --out <out> --dev-channel
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.sh: signing FAILED — OPENBOOK_APT_SIGN_KEY '0000000000000000' matches 0 secret key(s) in GNUPGHOME (need exactly 1); NOT publishing. The previously published repo (if any) is left untouched.
+EXIT=5   <-- fail closed
+$ ls <out>/dists <out>/current
+    ls: cannot access '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/sigdemo/ev-new/dists': No such file or directory
+    ls: cannot access '/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/sigdemo/ev-new/current': No such file or directory
+  -> nothing published.
+
+$ # naming the key that DOES exist (1C2FD006F701C45BD5143FC0BDBE38244BB183BE) publishes, signed by exactly it:
+dpkg-scanpackages: info: Wrote 1 entries to output Packages file.
+make-apt-repo.sh: signed hash-bearing APT repo PUBLISHED to /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/sigdemo/ev-new2 (suite=dev, channel=dev/UNPROMOTABLE).
+make-apt-repo.sh: Valid-Until=Fri, 25 Sep 2026 13:49:26 UTC (window=604800s from publication). Enroll the key under /etc/apt/keyrings on clients.
+EXIT=0
+$ gpg --verify <out2>/dists/dev/Release.gpg <out2>/dists/dev/Release
+    gpg: Signature made Fri 18 Sep 2026 08:49:26 AM CDT
+    gpg:                using EDDSA key 1C2FD006F701C45BD5143FC0BDBE38244BB183BE
+    gpg: Good signature from "Unrelated Impostor Key <impostor@openbook.invalid>" [ultimate]
