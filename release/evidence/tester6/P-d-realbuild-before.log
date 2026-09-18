@@ -1,0 +1,56 @@
+=== FAIL-BEFORE (finding P-d) — the REAL BUILT BROWSER as the oracle
+=== date:     2026-09-18T15:01:47Z
+=== artifact: /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/build/upstream156/firefox-156.0/obj-openbook-linux-x64/dist/bin
+===           real ELF 'openbook' + libxul.so; application.ini Version=156.0
+===           BuildID=20260916172247 Vendor=OpenBook  (read-only, never modified)
+=== script:   release/evidence/tester6/P-d-realbuild_check.py (committed alongside)
+=== command:  python3 P-d-realbuild_check.py <dist/bin> <shipped_files.txt> \
+===             config/autoconfig/openbook.cfg @ HEAD ec389e4 (UNMODIFIED, via git show)
+=== notes:
+===   * dist/bin is an UNPACKAGED build: 7476/7998 entries are symlinks to the
+===     container path /up/firefox-156.0/... , resolved back to the host source
+===     root to recover the exact set of files this browser ships.
+===   * OpenBook's OWN installed openbook.cfg / autoconfig.js / policies.json are
+===     EXCLUDED. The build installs them into dist/bin, so leaving them in makes
+===     the check circular — every pref finds ITSELF and nothing is ever dead.
+===     (First run of this check had that bug and reported 0 dead for a cfg with
+===     25 dead prefs.)
+
+cfg under test                              : /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/openbook.cfg.HEAD
+shipped files searched                      : 7990
+  (OpenBook's own config layer excluded)    : 4
+pref names set by the cfg                   : 158
+  declared in the built pref defaults       : 80
+  runtime-created, found in a shipped file  : 54
+  compiled out of this build (documented)   : 1
+  DEAD (present in NO shipped file)         : 24
+
+COMPILED OUT (not dead): app.update.background.scheduling.enabled
+  reason: read by toolkit/mozapps/update/BackgroundUpdate.sys.mjs, which toolkit/mozapps/update/moz.build ships only when MOZ_UPDATE_AGENT is set. OpenBook builds --disable-updater, so the background update agent is compiled out entirely - a stronger guarantee than the pref. The lock is kept as belt-and-braces for a build that re-enables the updater.
+
+DEAD PREFS - these calls are SILENT NO-OPS in the built browser:
+  DEAD  browser.ai.chatEnabled
+  DEAD  browser.messaging-system.whatsNewPanel.enabled
+  DEAD  browser.newtabpage.activity-stream.feeds.snippets
+  DEAD  browser.newtabpage.activity-stream.feeds.telemetry
+  DEAD  browser.newtabpage.activity-stream.section.highlights.includePocket
+  DEAD  browser.newtabpage.activity-stream.telemetry.ut.events
+  DEAD  browser.ping-centre.telemetry
+  DEAD  browser.safebrowsing.reportMalwareMistakeURL
+  DEAD  browser.safebrowsing.reportPhishMistakeURL
+  DEAD  browser.shopping.experience2023.enabled
+  DEAD  browser.urlbar.quicksuggest.remoteSettings.enabled
+  DEAD  dom.private-attribution.submission.enabled
+  DEAD  extensions.pocket.api
+  DEAD  extensions.pocket.enabled
+  DEAD  extensions.pocket.site
+  DEAD  geo.provider.ml.enabled
+  DEAD  identity.fxa.enabled
+  DEAD  media.gmp-gmpopenh264.autoupdate
+  DEAD  media.gmp-widevinecdm.autoupdate
+  DEAD  network.predictor.enabled
+  DEAD  services.sync.enabled
+  DEAD  toolkit.telemetry.coverage.opt-out
+  DEAD  toolkit.telemetry.dap_enabled
+  DEAD  trailhead.firstrun.branches
+=== exit code: 1

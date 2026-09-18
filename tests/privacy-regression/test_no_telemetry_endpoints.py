@@ -37,6 +37,11 @@ POLICIES = ROOT / "config" / "policies" / "policies.json"
 # Hostnames that, if pointed at by an enabled pref, mean telemetry egress.
 TELEMETRY_HOSTS = (
     "incoming.telemetry.mozilla.org",
+    # Firefox 156 background-service hosts reached by the SERVER_PREFS above.
+    "contile.services.mozilla.com",
+    "merino.services.mozilla.com",
+    "topsites.services.mozilla.com",
+    "model-hub.mozilla.org",
     "telemetry.mozilla.org",
     "normandy.cdn.mozilla.net",
     "normandy.mozilla.org",
@@ -51,6 +56,17 @@ SERVER_PREFS = (
     "toolkit.telemetry.server",
     "toolkit.coverage.endpoint.base",
     "app.normandy.api_url",
+    # Firefox 156 endpoints that ship pointing at live Mozilla/partner hosts.
+    # Each is a background fetch a fresh profile would otherwise make, so each
+    # must be blank for the same reason as the telemetry server above.
+    "browser.smartwindow.endpoint",          # Mozilla AI inference
+    "browser.topsites.contile.endpoint",     # sponsored tiles
+    "browser.partnerlink.attributionURL",    # sponsored tile attribution
+    "browser.urlbar.merino.endpointURL",     # urlbar suggestions
+    "browser.urlbar.merino.weather.hourlyEndpointURL",
+    "browser.urlbar.merino.weather.reportEndpointURL",
+    "browser.ml.modelHubRootUrl",            # ML model downloads
+    "extensions.webcompat-reporter.newIssueEndpoint",
 )
 
 _CALL = re.compile(

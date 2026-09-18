@@ -1,0 +1,59 @@
+=== FAIL-BEFORE evidence: P-c
+=== date:    2026-09-18T14:52:53Z
+=== HEAD:    ec389e4
+=== config/ modified at this point: NO ('git diff --name-only config/' is empty)
+=== command: cd tests/privacy-regression && python3 <runner> test_policies_json.py test_homepage_policy_absent test_firefox_home_* test_ai_controls_blocked* test_remote_experiments*
+
+FAIL test_ai_controls_blocked_and_locked
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 153, in test_ai_controls_blocked_and_locked
+        assert isinstance(ai, dict), "AIControls policy missing (Firefox 156 AI control)"
+               ^^^^^^^^^^^^^^^^^^^^
+    AssertionError: AIControls policy missing (Firefox 156 AI control)
+
+FAIL test_firefox_home_carries_no_dead_keys
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 129, in test_firefox_home_carries_no_dead_keys
+        assert "Snippets" not in fh, (
+               ^^^^^^^^^^^^^^^^^^^^
+    AssertionError: FirefoxHome.Snippets is schema-only in Firefox 156 (no handler in Policies.sys.mjs); remove the dead key
+
+FAIL test_firefox_home_no_sponsored_or_pocket
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 118, in test_firefox_home_no_sponsored_or_pocket
+        assert fh.get("Stories") is False, "FirefoxHome.Stories must be false in 156"
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AssertionError: FirefoxHome.Stories must be false in 156
+
+FAIL test_homepage_policy_absent
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 142, in test_homepage_policy_absent
+        assert "Homepage" not in P, (
+               ^^^^^^^^^^^^^^^^^^^
+    AssertionError: the Homepage policy overrides the extension's chrome_settings_overrides.homepage; the extension owns the home surface
+
+FAIL test_remote_experiments_disabled
+    Traceback (most recent call last):
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/prefs/tests/privacy-regression/test_policies_json.py", line 174, in test_remote_experiments_disabled
+        assert P.get("DisableRemoteImprovements") is True, (
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AssertionError: DisableRemoteImprovements must be true; without it NimbusRollouts stays allowed and remote experiment recipes are still applied
+
+
+0 passed, 5 failed
+=== exit code: 1
