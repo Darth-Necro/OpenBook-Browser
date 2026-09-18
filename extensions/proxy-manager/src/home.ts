@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MPL-2.0
-// OpenBook local home / new-tab renderer (OBT4-08, T5-04/T5-05). A REAL,
-// framework-free renderer + local storage adapter for editable website-shortcut
-// tiles, built on the security-critical shortcuts.ts model (the sanitizer/CRUD
-// core stays the single source of validation truth — this module never
-// re-implements URL checks).
+// OpenBook local home / new-tab renderer (OBT4-08, T5-04/T5-05, OB6-06). A REAL,
+// framework-free renderer built on the security-critical shortcuts.ts model (the
+// sanitizer/CRUD core stays the single source of validation truth — this module
+// never re-implements URL checks).
 //
-// This module is the SHIPPING new-tab surface: it is compiled to dist/home.js
-// and loaded by extensions/proxy-manager/home.html, which the manifest registers
-// via chrome_url_overrides.newtab. The XPI packaging closure gate ships
-// home.html + dist/home.js (+ its dist/shortcuts.js import) and verifies every
-// reference resolves.
+// This module is the SHIPPING home surface: it compiles to dist/home.js and is
+// loaded by extensions/proxy-manager/home.html, which the manifest registers as
+// BOTH the new-tab page (chrome_url_overrides.newtab) and the browser home page
+// (chrome_settings_overrides.homepage). The XPI packaging closure gate ships
+// home.html + dist/home.js (+ its dist/shortcuts.js and dist/shortcutstore.js
+// imports) and verifies every reference resolves.
 //
 // PRIVACY (invariant 1, CTL-4): opening this page performs NO network I/O — no
 // third-party favicon service, no pinned-site/ad/analytics/wallpaper endpoint,
@@ -18,160 +18,82 @@
 // render as textContent only (never HTML), so a shortcut name can never inject
 // markup. Only sanitized http(s) URLs are ever opened.
 //
-// PERSISTENCE (T5-05): the loader distinguishes three storage outcomes and never
-// lets a read failure authorize destroying the unknown saved record:
+// READS (T5-05) go straight to browser.storage.local through the shared adapter
+// in shortcutstore.ts, which distinguishes three outcomes and never lets a read
+// failure authorize destroying the unknown saved record:
 //   * ok         — a value was read (absent value => genuinely empty fresh doc);
 //                   mutations are allowed.
 //   * unreadable — the read threw; the saved collection is UNKNOWN. Mutations are
 //                   REFUSED so an add() can never overwrite real saved data.
 //   * unsupported— the production storage API is absent. Surfaced as an explicit
 //                   error; writes never silently succeed as no-ops.
-// Writes are conflict-aware: every mutation re-reads the current stored doc,
-// applies the single operation onto that fresh base, and compare-and-sets on a
-// monotonically-increasing revision, retrying on a losing race. Two windows
-// therefore MERGE instead of clobbering. storage.onChanged refreshes the grid.
-// A mutation resolves success ONLY after the write actually persists; on failure
-// the caller keeps the form contents.
 //
-// BLOCKED (no build host): rendering inside a BUILT Firefox new-tab surface, and
-// restart/upgrade persistence in a real profile, cannot be exercised here. Those
-// remain acceptance items behind a build + GUI. This module + its adapter ARE
-// unit-tested against a fake adapter and a minimal DOM shim.
+// WRITES (OB6-06) do NOT happen here. This page owns no write path at all: every
+// mutation is sent with a stable op id to the single serialized owner in the
+// background page (src/shortcutstore.ts) via browser.runtime.sendMessage. The
+// page-side compare-and-set this module used to run was unsound — two pages
+// could both read rev N, both write rev N+1, and both be told "saved" while only
+// one record survived. See shortcutstore.ts for the owner's contract.
+//
+// Because Firefox resolves runtime.sendMessage with Promise.race over EVERY
+// onMessage listener that answers (ExtensionChild.sys.mjs, MessageEvent.emit),
+// and background.js answers every message from this extension, the owner's reply
+// is not guaranteed to be the one we receive. So a reply that is not ours is not
+// treated as a failure: the persisted op journal is consulted instead, the same
+// op id is retried (the owner makes a replay idempotent), and if the outcome
+// still cannot be established the caller is told UNKNOWN-COMMIT explicitly —
+// never "saved".
+//
+// BLOCKED (acceptance, not implementation): rendering inside a BUILT Firefox
+// new-tab/home surface and restart persistence in a real profile are acceptance
+// items behind an installed browser. This module, the owner, and the wire
+// protocol between them ARE unit-tested against a DOM shim, a fake storage
+// adapter, and a mocked browser.runtime that reproduces Firefox's Promise.race
+// listener dispatch.
 
+import { type Shortcut, sanitizeShortcutUrl, isOpenable } from "./shortcuts.js";
 import {
-  type Shortcut,
-  addShortcut,
-  removeShortcut,
-  renameShortcut,
-  reorderShortcut,
-  sanitizeShortcutUrl,
-  isOpenable
-} from "./shortcuts.js";
+  type HomeStorageAdapter,
+  type ShortcutError,
+  type ShortcutMutateRequest,
+  type ShortcutMutateResponse,
+  type ShortcutOp,
+  SHORTCUT_MUTATE,
+  SHORTCUT_STORAGE_KEY,
+  browserStorageAdapter,
+  loadDoc,
+  makeIdGen,
+  parseMutateResponse
+} from "./shortcutstore.js";
 
-/** Persisted document shape. Versioned so the adapter can migrate old profiles
- * forward deterministically, and revisioned so concurrent writers can detect a
- * lost race (compare-and-set) instead of silently clobbering each other. */
-export interface HomeDoc {
-  version: number;
-  /** Monotonic write counter used for compare-and-set conflict detection. */
-  rev: number;
-  shortcuts: Shortcut[];
-}
-
-/** Current on-disk schema version for the home document. */
-export const HOME_SCHEMA_VERSION = 1;
-const STORAGE_KEY = "openbookHomeShortcuts";
-const MAX_SHORTCUTS = 100;
-const MAX_WRITE_ATTEMPTS = 5;
+/** How many times a single logical mutation is sent (same op id both times). */
+const MAX_SEND_ATTEMPTS = 2;
+/** How many confirming journal reads are made before giving up on an answer. */
+const MAX_CONFIRM_READS = 3;
 
 /**
- * Injectable persistence. Production wraps browser.storage.local; tests pass a
- * fake. The adapter deals ONLY in raw values — validation/migration lives here.
+ * Normalize what a user typed into something the shared sanitizer accepts.
+ * Returns the SANITIZED url, or null when the input is not salvageable.
  *
- * `get` MUST throw/reject to signal an unreadable store; returning `undefined`
- * means "no value stored" (a genuinely fresh profile), which is NOT an error.
- * A `supported` flag lets the production adapter report an ABSENT storage API
- * without pretending a write succeeded (T5-05c: no silent no-op). It is treated
- * as supported UNLESS explicitly `false`, so a minimal in-memory test adapter
- * (which is always "supported") need not set it.
+ *   * already a valid http(s) URL          -> returned sanitized
+ *   * "example.com", "example.com/path"    -> retried once with https:// prepended
+ *   * "localhost:8080", "example.com:8443" -> ALSO retried (OB6-06 follow-up): the
+ *     URL parser reads "localhost:8080" as scheme "localhost", so the old
+ *     "does it look like it has a scheme?" test wrongly classified a bare
+ *     host:port as an explicit non-http scheme and rejected it outright.
+ *   * anything carrying a REAL scheme (javascript:, data:, file:, about:,
+ *     chrome:, ftp:, mailto:) -> null. These are NOT retried: prepending
+ *     https:// to "file:///etc/passwd" would silently turn an address the
+ *     sanitizer rejected into the accepted URL https://file///etc/passwd.
  */
-export interface HomeStorageAdapter {
-  /** Explicitly `false` when the underlying browser.storage.local API is
-   * unavailable; omitted/true means supported. */
-  supported?: boolean;
-  get(key: string): Promise<unknown>;
-  set(key: string, value: unknown): Promise<void>;
-  /** Optional cross-window change subscription. Returns an unsubscribe fn. */
-  subscribe?(key: string, cb: () => void): () => void;
-}
-
-/**
- * Migrate an untrusted stored value into a trusted HomeDoc. Handles:
- *   * absent / non-object          => empty doc (fresh profile)
- *   * legacy bare array of tiles   => wrap into a versioned doc (migration)
- *   * versioned doc                => re-validate every tile through the sanitizer
- * Every shortcut is re-sanitized on load: a tile whose URL is not http(s) (e.g.
- * a value that predates a stricter sanitizer, or was tampered with on disk) is
- * DROPPED rather than rendered clickable. PURE.
- */
-export function migrateHomeDoc(raw: unknown): HomeDoc {
-  let rawList: unknown[];
-  let rev = 0;
-  if (Array.isArray(raw)) {
-    // Legacy shape: a bare array of shortcuts (pre-versioning, pre-revisioning).
-    rawList = raw;
-  } else if (raw && typeof raw === "object" && Array.isArray((raw as { shortcuts?: unknown }).shortcuts)) {
-    rawList = (raw as { shortcuts: unknown[] }).shortcuts;
-    const r = (raw as { rev?: unknown }).rev;
-    if (typeof r === "number" && Number.isFinite(r) && r >= 0) rev = Math.floor(r);
-  } else {
-    return { version: HOME_SCHEMA_VERSION, rev: 0, shortcuts: [] };
-  }
-  const clean: Shortcut[] = [];
-  for (const item of rawList) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as { id?: unknown; title?: unknown; url?: unknown };
-    const safeUrl = sanitizeShortcutUrl(rec.url);
-    if (safeUrl === null) continue; // drop non-http(s) / invalid tiles
-    const id = typeof rec.id === "string" && rec.id ? rec.id : `sc-${clean.length}-${Date.now()}`;
-    const title = typeof rec.title === "string" ? rec.title : safeUrl;
-    clean.push({ id, title: title.slice(0, 100) || safeUrl, url: safeUrl });
-    if (clean.length >= MAX_SHORTCUTS) break;
-  }
-  return { version: HOME_SCHEMA_VERSION, rev, shortcuts: clean };
-}
-
-/** The three distinguishable outcomes of reading the store (T5-05a/c). */
-export type LoadResult =
-  | { status: "ok"; doc: HomeDoc }
-  | { status: "unreadable"; error: unknown }
-  | { status: "unsupported" };
-
-/**
- * Load + migrate the shortcut document from storage, distinguishing:
- *   * an ABSENT value (undefined) => a genuinely empty, mutable fresh doc;
- *   * a READ ERROR (adapter threw) => "unreadable" — the saved record is UNKNOWN,
- *     so the caller MUST NOT authorize an overwrite;
- *   * an UNSUPPORTED storage API   => "unsupported" — surfaced explicitly.
- * Never throws.
- */
-export async function loadDoc(store: HomeStorageAdapter): Promise<LoadResult> {
-  if (store.supported === false) return { status: "unsupported" };
-  let raw: unknown;
-  try {
-    raw = await store.get(STORAGE_KEY);
-  } catch (error) {
-    return { status: "unreadable", error };
-  }
-  return { status: "ok", doc: migrateHomeDoc(raw) };
-}
-
-/**
- * Legacy helper retained for the frontend/home node:tests and any caller that
- * only wants the tile list on a successful read. On an unreadable store or an
- * unsupported API it THROWS — it must never masquerade an error as an empty list
- * (which is exactly the T5-05a data-loss bug: returning [] then overwriting).
- */
-export async function loadShortcuts(store: HomeStorageAdapter): Promise<Shortcut[]> {
-  const res = await loadDoc(store);
-  if (res.status === "ok") return res.doc.shortcuts;
-  if (res.status === "unsupported") throw new Error("home storage API is unavailable");
-  throw new Error("home storage is unreadable");
-}
-
-/** Persist a document, bumping its revision (compare-and-set token). */
-export async function saveShortcuts(store: HomeStorageAdapter, list: readonly Shortcut[]): Promise<void> {
-  if (store.supported === false) throw new Error("home storage API is unavailable");
-  const doc: HomeDoc = { version: HOME_SCHEMA_VERSION, rev: 0, shortcuts: [...list] };
-  await store.set(STORAGE_KEY, doc);
-}
-
-/** A stable id generator (crypto.randomUUID when available, else a counter). */
-export function makeIdGen(): () => string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (c && typeof c.randomUUID === "function") return () => c.randomUUID!();
-  let n = 0;
-  return () => `sc-${Date.now()}-${++n}`;
+export function normalizeTypedUrl(raw: unknown): string | null {
+  const typed = typeof raw === "string" ? raw.trim() : "";
+  if (typed === "") return null;
+  const asTyped = sanitizeShortcutUrl(typed);
+  if (asTyped !== null) return asTyped;
+  // Only "host", "host:port" and "host[:port]/path?query#frag" are salvageable.
+  if (!/^[^\s/:?#]+(?::\d+)?(?:[/?#].*)?$/.test(typed)) return null;
+  return sanitizeShortcutUrl(`https://${typed}`);
 }
 
 /** First-letter fallback label for a LOCAL tile icon (no network favicon). */
@@ -201,16 +123,60 @@ export interface HomeCallbacks {
   promptTitle?(current: string): string | null;
 }
 
-/** A single conflict-mergeable mutation applied against a freshly-read list. */
-type Mutation = (list: Shortcut[], idGen: () => string) =>
-  | { ok: true; list: Shortcut[] }
-  | { ok: false; error: "invalid-url" | "too-many-shortcuts" | "not-found" };
+/**
+ * How a mutation reaches the single owner. Production is
+ * browser.runtime.sendMessage; tests wire the REAL owner behind a mocked
+ * runtime. `supported: false` means the messaging API is absent, which is an
+ * explicit failure — never a silent no-op.
+ */
+export interface HomeMutationTransport {
+  supported?: boolean;
+  send(request: ShortcutMutateRequest): Promise<unknown>;
+}
+
+/** Production transport: browser.runtime.sendMessage to the background owner. */
+export function runtimeMutationTransport(): HomeMutationTransport {
+  const rt = (globalThis as {
+    browser?: { runtime?: { sendMessage?(msg: unknown): Promise<unknown> } };
+  }).browser?.runtime;
+  const send = rt && typeof rt.sendMessage === "function" ? rt.sendMessage.bind(rt) : null;
+  return {
+    supported: send !== null,
+    async send(request: ShortcutMutateRequest): Promise<unknown> {
+      if (!send) throw new Error("browser.runtime.sendMessage is unavailable");
+      return send(request);
+    }
+  };
+}
 
 /**
- * The home controller. Owns the in-memory list, persists every mutation through
- * the adapter with a conflict-aware compare-and-set, and re-renders. Exposed
- * methods let tests drive add/edit/reorder/delete without synthesizing DOM
- * events, while render() builds the real tiles with visible controls.
+ * The outcome of one mutation. UNKNOWN-COMMIT is a first-class result, not a
+ * boolean: "we could not establish whether this persisted" is materially
+ * different from both success and refusal, and collapsing it into either one is
+ * what OB6-06 is about.
+ */
+export type CommitOutcome =
+  | { status: "applied" }
+  | { status: "rejected"; error: ShortcutError }
+  | { status: "unknown-commit"; reason: string };
+
+function messageFor(error: ShortcutError): string {
+  switch (error) {
+    case "invalid-url": return "Enter a valid website address (http:// or https:// only).";
+    case "too-many-shortcuts": return "You have reached the maximum number of shortcuts.";
+    case "not-found": return "That shortcut no longer exists.";
+    case "unsupported": return "Shortcut storage is unavailable; your change was not saved.";
+    case "unreadable": return "Could not read saved shortcuts; your change was not saved (editing disabled).";
+    case "write-failed": return "Could not save your shortcuts. Your change was not saved.";
+    case "bad-request": return "That change could not be applied.";
+  }
+}
+
+/**
+ * The home controller. Owns the in-memory list and the rendering, reads the
+ * persisted document directly, and routes every mutation to the background
+ * owner. Exposed methods let tests drive add/edit/reorder/delete without
+ * synthesizing DOM events, while render() builds the real tiles.
  */
 export class HomeController {
   private list: Shortcut[] = [];
@@ -220,16 +186,17 @@ export class HomeController {
   /** Why mutations are disabled, so the guard surfaces the right message. */
   private disableReason: "unreadable" | "unsupported" | null = "unreadable";
   private unsubscribe: (() => void) | null = null;
-  private readonly idGen: () => string;
+  private readonly opIdGen: () => string;
 
   constructor(
     private readonly doc: Document,
     private readonly els: HomeElements,
     private readonly store: HomeStorageAdapter,
     private readonly cb: HomeCallbacks,
-    idGen: () => string = makeIdGen()
+    private readonly transport: HomeMutationTransport = runtimeMutationTransport(),
+    opIdGen: () => string = makeIdGen()
   ) {
-    this.idGen = idGen;
+    this.opIdGen = opIdGen;
   }
 
   getList(): readonly Shortcut[] {
@@ -259,9 +226,9 @@ export class HomeController {
       this.disableReason = "unreadable";
       this.setError("Could not read your saved shortcuts. Editing is disabled to avoid overwriting them. Reload to retry.");
     }
-    // Live-refresh when another window writes (T5-05b).
+    // Live-refresh when the owner writes (T5-05b).
     if (this.store.subscribe && this.unsubscribe === null) {
-      this.unsubscribe = this.store.subscribe(STORAGE_KEY, () => { void this.refresh(); });
+      this.unsubscribe = this.store.subscribe(SHORTCUT_STORAGE_KEY, () => { void this.refresh(); });
     }
     this.render();
   }
@@ -292,109 +259,103 @@ export class HomeController {
   }
 
   /**
-   * Conflict-aware commit. Re-reads the current stored doc, applies the single
-   * `mutation` onto that FRESH base, and compare-and-sets on the revision. If a
-   * concurrent writer advanced the revision after our read, the set races: we
-   * detect the mismatch on re-read and retry, so two windows MERGE. Resolves
-   * true ONLY after the write actually persisted (T5-05d).
+   * Send one operation to the single serialized owner and report exactly what
+   * happened. The op id is stable across both send attempts, so the owner's
+   * journal turns a retry into a no-op that reports the committed result.
    */
-  private async commit(mutation: Mutation): Promise<boolean> {
+  private async commit(op: ShortcutOp): Promise<CommitOutcome> {
     if (!this.mutationsAllowed) {
-      this.setError(this.disableReason === "unsupported"
-        ? "Shortcut storage is unavailable; your change was not saved."
-        : "Editing is disabled because saved shortcuts could not be read. Reload to retry.");
-      return false;
+      this.setError(messageFor(this.disableReason === "unsupported" ? "unsupported" : "unreadable"));
+      return { status: "rejected", error: this.disableReason === "unsupported" ? "unsupported" : "unreadable" };
     }
-    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt++) {
-      // 1. Re-read the authoritative current state (never trust stale memory).
-      const res = await loadDoc(this.store);
-      if (res.status !== "ok") {
-        // Storage became unreadable/unsupported mid-edit: refuse, do not clobber.
-        this.mutationsAllowed = false;
-        this.disableReason = res.status === "unsupported" ? "unsupported" : "unreadable";
-        this.setError(res.status === "unsupported"
-          ? "Shortcut storage is unavailable; your change was not saved."
-          : "Could not read saved shortcuts; your change was not saved (editing disabled).");
-        this.render();
-        return false;
-      }
-      const base = res.doc;
-      // 2. Apply our operation onto the fresh base.
-      const applied = mutation(base.shortcuts, this.idGen);
-      if (!applied.ok) {
-        this.setError(applied.error === "invalid-url"
-          ? "Enter a valid website address (http:// or https:// only)."
-          : applied.error === "too-many-shortcuts"
-            ? "You have reached the maximum number of shortcuts."
-            : "That shortcut no longer exists.");
-        // Adopt the fresh base so the view reflects what another window did.
-        this.list = base.shortcuts;
-        this.render();
-        return false;
-      }
-      // 3. Compare-and-set: write with an incremented revision.
-      const next: HomeDoc = {
-        version: HOME_SCHEMA_VERSION,
-        rev: base.rev + 1,
-        shortcuts: applied.list
-      };
+    if (this.transport.supported === false) {
+      this.setError(messageFor("unsupported"));
+      return { status: "rejected", error: "unsupported" };
+    }
+    const opId = this.opIdGen();
+    for (let attempt = 0; attempt < MAX_SEND_ATTEMPTS; attempt++) {
+      const request: ShortcutMutateRequest = { type: SHORTCUT_MUTATE, opId, op };
+      let answer: unknown;
       try {
-        await this.store.set(STORAGE_KEY, next);
+        answer = await this.transport.send(request);
       } catch {
-        this.setError("Could not save your shortcuts. Your change was not saved.");
-        return false; // NOT success — caller must keep the form contents.
+        answer = undefined;
       }
-      // 4. Verify we actually won the race. If another writer's revision landed
-      //    between our read and our set, re-read shows a rev we did not author;
-      //    retry so their entry is not lost.
-      const after = await loadDoc(this.store);
-      if (after.status === "ok" && after.doc.rev !== next.rev) {
-        continue; // lost the race — reapply onto the newer base
+      const resp = parseMutateResponse(answer, opId);
+      if (resp) return this.adopt(resp);
+      // We did not get the owner's answer (messaging failed, or another
+      // background listener won Promise.race). The persisted journal decides.
+      const confirmed = await this.confirm(opId);
+      if (confirmed === "applied") {
+        this.setError("");
+        return { status: "applied" };
       }
-      this.list = applied.list;
+      if (confirmed === "unreadable") return this.unknownCommit(
+        "the confirming read failed; whether the change persisted is unknown");
+      // "absent": the op has not landed — retry with the SAME op id.
+    }
+    return this.unknownCommit(
+      "the change was sent but no result could be confirmed; reload to see the current shortcuts");
+  }
+
+  /** Look for `opId` in the persisted journal. Each attempt costs one storage
+   * round-trip, which is also the time the owner needs to land its write. */
+  private async confirm(opId: string): Promise<"applied" | "absent" | "unreadable"> {
+    for (let i = 0; i < MAX_CONFIRM_READS; i++) {
+      const res = await loadDoc(this.store);
+      if (res.status !== "ok") return "unreadable";
+      if (res.doc.ops.some((o) => o.opId === opId)) {
+        this.list = res.doc.shortcuts;
+        this.render();
+        return "applied";
+      }
+    }
+    return "absent";
+  }
+
+  private unknownCommit(reason: string): CommitOutcome {
+    this.setError(`Your change may or may not have been saved (${reason}).`);
+    return { status: "unknown-commit", reason };
+  }
+
+  private adopt(resp: ShortcutMutateResponse): CommitOutcome {
+    if (resp.status === "applied") {
+      this.list = resp.shortcuts;
       this.setError("");
       this.render();
-      return true;
+      return { status: "applied" };
     }
-    this.setError("Could not save your shortcuts (too many concurrent changes). Try again.");
-    return false;
-  }
-
-  /** Add a tile. Rejects a non-http(s) URL via the shared sanitizer (may prepend
-   * https:// once for a bare host, then re-validate). Resolves true only after
-   * the write persists; on failure the caller keeps the form (T5-05d). */
-  async add(title: string, url: string): Promise<boolean> {
-    let candidate = url.trim();
-    if (candidate !== "" && sanitizeShortcutUrl(candidate) === null && !/^[a-z][a-z0-9+.-]*:/i.test(candidate)) {
-      candidate = `https://${candidate}`; // bare host -> default to https
+    if (resp.status === "rejected") {
+      if (resp.error === "unreadable" || resp.error === "unsupported") {
+        this.mutationsAllowed = false;
+        this.disableReason = resp.error;
+      }
+      // Adopt whatever the owner read, so the view reflects reality.
+      if (resp.shortcuts) this.list = resp.shortcuts;
+      this.setError(messageFor(resp.error));
+      this.render();
+      return { status: "rejected", error: resp.error };
     }
-    return this.commit((list, idGen) => {
-      const res = addShortcut(list, title, candidate, idGen);
-      return res.ok
-        ? { ok: true, list: res.list }
-        : { ok: false, error: (res.error as "invalid-url" | "too-many-shortcuts") ?? "invalid-url" };
-    });
+    return this.unknownCommit(resp.reason);
   }
 
-  async rename(id: string, title: string): Promise<boolean> {
-    return this.commit((list) => {
-      if (!list.some((s) => s.id === id)) return { ok: false, error: "not-found" };
-      return { ok: true, list: renameShortcut(list, id, title) };
-    });
+  /** Add a tile. The typed address is normalized (a bare host or host:port gets
+   * https:// once); validation itself stays in the shared sanitizer. */
+  async add(title: string, url: string): Promise<CommitOutcome> {
+    const candidate = normalizeTypedUrl(url);
+    return this.commit({ kind: "add", title, url: candidate ?? String(url).trim() });
   }
 
-  async remove(id: string): Promise<boolean> {
-    return this.commit((list) => {
-      if (!list.some((s) => s.id === id)) return { ok: false, error: "not-found" };
-      return { ok: true, list: removeShortcut(list, id) };
-    });
+  async rename(id: string, title: string): Promise<CommitOutcome> {
+    return this.commit({ kind: "rename", id, title });
   }
 
-  async reorder(id: string, newIndex: number): Promise<boolean> {
-    return this.commit((list) => {
-      if (!list.some((s) => s.id === id)) return { ok: false, error: "not-found" };
-      return { ok: true, list: reorderShortcut(list, id, newIndex) };
-    });
+  async remove(id: string): Promise<CommitOutcome> {
+    return this.commit({ kind: "remove", id });
+  }
+
+  async reorder(id: string, newIndex: number): Promise<CommitOutcome> {
+    return this.commit({ kind: "reorder", id, index: newIndex });
   }
 
   open(id: string): void {
@@ -480,17 +441,16 @@ export class HomeController {
     });
   }
 
-  /** Wire the add form to add(). Retains the form contents on failure so the user
-   * does not lose their input when a write fails (T5-05d). Submitting via Enter
-   * in either input also adds (keyboard access). */
+  /** Wire the add form to add(). The form is cleared ONLY on a confirmed
+   * commit — a refusal AND an unknown commit both keep the user's input, so a
+   * change we cannot prove was saved never looks like one that was (T5-05d). */
   wire(): void {
     const submit = (): void => {
-      void this.add(this.els.titleInput.value, this.els.urlInput.value).then((ok) => {
-        if (ok) {
+      void this.add(this.els.titleInput.value, this.els.urlInput.value).then((outcome) => {
+        if (outcome.status === "applied") {
           this.els.titleInput.value = "";
           this.els.urlInput.value = "";
         }
-        // On failure: leave the inputs untouched (form retained).
       });
     };
     this.els.addButton.addEventListener("click", submit);
@@ -503,45 +463,6 @@ export class HomeController {
     this.els.titleInput.addEventListener("keydown", onKey);
     this.els.urlInput.addEventListener("keydown", onKey);
   }
-}
-
-/** Build a browser.storage.local-backed adapter (production).
- *
- * `supported` is false when browser.storage.local is absent — the controller
- * then surfaces an explicit error instead of pretending a write succeeded
- * (T5-05c: no silent no-op). `subscribe` bridges storage.onChanged so a change
- * committed in another window refreshes this grid (T5-05b). */
-export function browserStorageAdapter(): HomeStorageAdapter {
-  const b = (globalThis as {
-    browser?: {
-      storage?: {
-        local?: { get(k: string): Promise<Record<string, unknown>>; set(o: Record<string, unknown>): Promise<void> };
-        onChanged?: { addListener(cb: (changes: Record<string, unknown>, area: string) => void): void; removeListener(cb: (changes: Record<string, unknown>, area: string) => void): void };
-      };
-    };
-  }).browser;
-  const local = b?.storage?.local;
-  const onChanged = b?.storage?.onChanged;
-  return {
-    supported: !!local,
-    async get(key: string): Promise<unknown> {
-      if (!local) throw new Error("browser.storage.local is unavailable");
-      const got = await local.get(key);
-      return got ? got[key] : undefined;
-    },
-    async set(key: string, value: unknown): Promise<void> {
-      if (!local) throw new Error("browser.storage.local is unavailable");
-      await local.set({ [key]: value });
-    },
-    subscribe(key: string, cb: () => void): () => void {
-      if (!onChanged) return () => {};
-      const listener = (changes: Record<string, unknown>, area: string): void => {
-        if (area === "local" && Object.prototype.hasOwnProperty.call(changes, key)) cb();
-      };
-      onChanged.addListener(listener);
-      return () => onChanged.removeListener(listener);
-    }
-  };
 }
 
 /** Bootstrap in a real new-tab/home document. */
