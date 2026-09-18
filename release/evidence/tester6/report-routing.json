@@ -1,0 +1,132 @@
+{
+  "branch": "t6/routing",
+  "worktree": "/workspace/openbook/wt/routing",
+  "findings": [
+    {
+      "id": "OB6-03",
+      "status": "FIXED-UNIT",
+      "root_cause": "Two registered browser callbacks computed two different routing decisions for the same request. installProxyHandler(getState, ...) handed proxy.onRequest the LIVE state (which commit() assigns BEFORE awaiting durable persistence), while webRequest.onBeforeRequest applied the stricter live-AND-committed rule via shouldCancel(). During the window where a gate-opening choice was assigned to `state` but not yet durably written, the blocking listener cancelled page loads while proxy.onRequest answered {type:'direct'} for the same request - a real egress for browser-initiated traffic (OCSP/cert fetches) that never reaches webRequest at all. Rejecting the write rolled `state` back but never removed the window. A second manifestation: handleMessage('setProxy') bumps configEpoch synchronously, but routing stayed open on the OLD proven config until the queued write ran. FIX: one authoritative routingDecision() in background.ts is handed to BOTH callbacks; proxy.ts no longer calls decideRequest() at all and consumes a RoutingView {cancel, proxy, proxyEnabled}. A cancelling decision still routes to the dead loopback SOCKS endpoint (never 'direct'), independent of page cancellation.",
+      "changed_files": [
+        "extensions/proxy-manager/src/proxy.ts",
+        "extensions/proxy-manager/src/background.ts",
+        "extensions/proxy-manager/nodetests/routingdecision.nodetest.ts",
+        "extensions/proxy-manager/nodetests/startupgate.nodetest.ts",
+        "extensions/proxy-manager/nodetests/txnhelpers.ts",
+        "extensions/proxy-manager/src/__tests__/proxy.test.ts",
+        "extensions/proxy-manager/src/__tests__/leakcontrols.test.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/routingdecision.nodetest.ts -> exit 1, 2/7 fail. Test 3 fails with 'proxy.onRequest answered {type:\"direct\"} for a request webRequest cancelled (OB6-03)'; test 7 fails 'a just-changed proxy configuration is unproven => block (false !== true)'. Captured against src/background.ts + src/proxy.ts restored from 80a3710 via `git show`.",
+      "passing_after": "same command -> exit 0, 7/7 pass.",
+      "evidence_kind": "unit",
+      "log_paths": [
+        "release/evidence/tester6/OB6-03-before.log",
+        "release/evidence/tester6/OB6-03-after.log"
+      ],
+      "remaining_risk": "Proven only against a mocked browser.*. The tests drive the REAL callbacks background.ts registers on browser.webRequest.onBeforeRequest and browser.proxy.onRequest, but no installed-browser run has confirmed that proxy.onRequest actually receives OCSP/cert traffic in Firefox 156, nor that no packet escapes. That is runtime acceptance, planned in tests/acceptance/installed-extension-boundary.md (steps 2, 6, 7) and gated by proxy-live-leak-capture in release/scope-manifest.json. Behaviour change worth review: a persisted profile with connectionChoice 'unset' AND killSwitch false AND proxyEnabled false now blocks (previously allow-direct). That matches the documented first-run intent in types.ts but is reachable only from a hand-edited profile."
+    },
+    {
+      "id": "OB6-04",
+      "status": "FIXED-UNIT",
+      "root_cause": "Revocation travelled through the SAME serialized persistence queue as user preferences. setControlFailed() called persistDerived(), whose reducer (and therefore the in-memory flag change) only ran when the queued job reached the front of the chain. With any unrelated durable write held open, an observed WebRTC drift left wouldCancel() false, webRtcControlFailed false and health 'healthy' - traffic kept flowing through a path whose leak control had just been seen to drift. FIX: three concerns separated. (1) DURABLE INTENT stays on the single serialized owner, unchanged. (2) TRANSIENT HEALTH becomes two epoch stamps (webRtcVerifiedEpoch, pathProvenEpoch) held OUTSIDE the queue. (3) A SYNCHRONOUS safety-deny latch: revokeSafety() drops both stamps and invalidates the in-memory health/webRtcControlFailed in the SAME synchronous turn as the event, before any storage await. It is called on drift, privacy-API failure, unverifiable or stale enforcement, probe failure and obsolete probes. Re-opening requires webRtcVerifiedEpoch === configEpoch AND pathProvenEpoch === configEpoch, so an obsolete successful probe of a previous proxy and a late enforcement verification certify nothing; configEpoch++ on a config change invalidates both stamps for free. Captured epochs are re-checked when the queued write ACTUALLY executes (the persistDerived reducer refuses to record 'healthy' unless currentlyCertified() still holds at execution time). The latch gates protected paths only (protectionExpected), so an explicit normal/direct choice is not blocked by a WebRTC drift - normal-mode video calls are not globally broken.",
+      "changed_files": [
+        "extensions/proxy-manager/src/background.ts",
+        "extensions/proxy-manager/nodetests/revocation.nodetest.ts",
+        "extensions/proxy-manager/nodetests/txnhelpers.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/revocation.nodetest.ts -> exit 1, 5/8 fail. Test 3 reproduces the tester's observation verbatim: after firing the REAL registered browser.privacy.network.peerConnectionEnabled.onChange callback with an unrelated durable write held open, 'drift did not revoke: wouldCancel still false while a write was held (OB6-04)' (false !== true). Tests 4-7 cascade from the un-revoked state.",
+      "passing_after": "same command -> exit 0, 8/8 pass.",
+      "evidence_kind": "unit",
+      "log_paths": [
+        "release/evidence/tester6/OB6-04-before.log",
+        "release/evidence/tester6/OB6-04-after.log"
+      ],
+      "remaining_risk": "The drift signal is BrowserSetting.onChange, which does not observe about:config edits; the periodic probe-driven re-verification and the policy-locked pref remain the backstop, unchanged. Revocation is proven synchronous against a mocked browser only - no installed-browser run has confirmed that Firefox 156 fires peerConnectionEnabled.onChange for a competing controller, or that revoking the extension's routing actually stops an in-flight WebRTC media stream (it does not: an already-negotiated peer connection is not torn down by these prefs). docs/PROTECTED-MODE.md states that limit."
+    },
+    {
+      "id": "OB6-14-prep",
+      "status": "PARTIAL",
+      "root_cause": "Not a defect fix - the assigned preparation. OB6-14 (first-party extensions actually load in the built browser) was marked FIXED at commit 9498413 on the strength of packaging changes, but nothing had confirmed the boundary at runtime, and no document stated honestly what the extension does NOT protect. Two deliverables were written: tests/acceptance/installed-extension-boundary.md (an executable 8-step plan against a built browser) and docs/PROTECTED-MODE.md (the honest boundary).",
+      "changed_files": [
+        "tests/acceptance/installed-extension-boundary.md",
+        "docs/PROTECTED-MODE.md",
+        "extensions/proxy-manager/README.md"
+      ],
+      "failing_before": "n/a - no prior document or plan existed; this is new material, not a regression fix. No fail-before log is claimed for it.",
+      "passing_after": "Documents written and grounded in the REAL packaged build. Verified by inspection of obj-openbook-linux-x64/dist/openbook/: install root holds ./openbook and ./application.ini, the two XPIs are at <root>/extensions/<addon_id>.xpi (root-owned 0444), openbook.cfg and distribution/policies.json are root-owned 0444, and defaults/pref/autoconfig.js ships INSIDE omni.ja containing pref(\"general.config.filename\",\"openbook.cfg\") - so the AutoConfig chain is intact in the package. The plan is NOT executed: it requires a netns capture harness and a maintainer run.",
+      "evidence_kind": "reproducibility",
+      "log_paths": [],
+      "remaining_risk": "PLAN ONLY - not executed, so OB6-14 remains implementation-complete but NOT runtime-accepted. The plan deliberately records the missing-XPI, corrupt-XPI and user-disabled cases as OBSERVATIONS, not passes: 'the browser still launches' is not 'the user is still protected'. Step 1 also has to settle a real discrepancy I found: browser/installer/package-manifest.in lists the XPIs at @RESPATH@/browser/extensions/<id>.xpi, but the packaged tree actually has them at <root>/extensions/<id>.xpi and <root>/browser/extensions/ does not exist. Both paths cannot be right; the packaged layout is what the add-on manager will read, and <root> is where application.ini lives."
+    },
+    {
+      "id": "OB6-BLOAT-proxy-manager",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "package.json carried a web-ext devDependency and a `lint` script that shelled out to `web-ext lint`. Nothing invoked it: no CI workflow, no build/scripts/release-gate.sh step, no tests/extensions/run.sh step (verified by grep across *.sh, *.yml, *.json, *.py). It pulled 283 transitive packages into every locked install.",
+      "changed_files": [
+        "extensions/proxy-manager/package.json",
+        "extensions/proxy-manager/package-lock.json",
+        "extensions/proxy-manager/README.md"
+      ],
+      "failing_before": "package-lock.json 308384 bytes, 633 node_modules entries, web-ext present.",
+      "passing_after": "npm install --package-lock-only then npm ci in the worktree: package-lock.json 178579 bytes, 350 node_modules entries, 0 occurrences of web-ext, node_modules 95M / 192 dirs. npm run build && npm test -> exit 0, 4 suites, 58 tests pass (unchanged count).",
+      "evidence_kind": "installed-candidate",
+      "log_paths": [
+        "release/evidence/tester6/routing-npm-build-test.log",
+        "release/evidence/tester6/routing-release-gate.log"
+      ],
+      "remaining_risk": "extensions/ai-sidebar and extensions/vault-ui still carry the same unused web-ext devDependency and lint script; they are outside this workstream's owned files, so they were left alone. Removing the script means a maintainer who relied on `npm run lint` locally must call web-ext via npx; the README now says so and points at tools/tsrun/run.sh."
+    }
+  ],
+  "gates_run": [
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/routingdecision.nodetest.ts (BEFORE, src restored from 80a3710)",
+      "exit_code": 1,
+      "summary": "2/7 fail - OB6-03 reproduced at the registered callbacks"
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/routingdecision.nodetest.ts (AFTER)",
+      "exit_code": 0,
+      "summary": "7/7 pass"
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/revocation.nodetest.ts (BEFORE, src restored from 80a3710)",
+      "exit_code": 1,
+      "summary": "5/8 fail - OB6-04 reproduced at the registered onChange callback"
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/revocation.nodetest.ts (AFTER)",
+      "exit_code": 0,
+      "summary": "8/8 pass"
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/startupgate.nodetest.ts",
+      "exit_code": 0,
+      "summary": "1/1 pass. Ordering guard, NOT a fail-before regression: it passes against the unmodified code too, and is reported as such."
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/*.nodetest.ts",
+      "exit_code": 0,
+      "summary": "84/84 pass. Pre-existing baseline re-measured at 68/68 with the three new files excluded, so the count rose 68 -> 84 and nothing was dropped or skipped."
+    },
+    {
+      "command": "cd extensions/proxy-manager && npm ci && npm run build && npm test",
+      "exit_code": 0,
+      "summary": "4 suites, 58 tests pass after the lockfile regeneration"
+    },
+    {
+      "command": "build/scripts/release-gate.sh",
+      "exit_code": 1,
+      "summary": "22/23 Python gates PASS, 127/127 node:test PASS (was 111 at 80a3710; +16 new), 3/3 locked extension npm ci+build+test PASS. The ONE failure is tests/leak/leak_assertions.py, an UNOWNED file whose control-4 check still requires resolveProxyInfo to call decideRequest() itself - the exact duplication that caused OB6-03. Exact verified replacement is in blocked_on."
+    },
+    {
+      "command": "python3 tests/leak/leak_assertions.py with the blocked_on patch applied, run in a scratch copy against BOTH the fixed and the 80a3710 sources",
+      "exit_code": 0,
+      "summary": "Verified not-weaker: PASSES on the fixed sources (5/5 controls) and still FAILS on the 80a3710 sources, naming the OB6-03 defect. Proves the proposed edit strengthens rather than relaxes the gate."
+    }
+  ],
+  "blocked_on": [
+    "tests/leak/leak_assertions.py is NOT in this workstream's owned file list, so it was not edited, and build/scripts/release-gate.sh therefore still exits 1. Its control-4 check encodes the PRE-FIX structure. EXACT EDIT (prototyped and verified in a scratch copy - passes on the fixed sources, still fails on 80a3710): (1) In the resolveProxyInfo block around line 293, REPLACE the two lines `if \"decideRequest\" not in fbody:` / `problems.append(\"resolveProxyInfo must derive the block decision from decideRequest()\")` WITH `if not re.search(r\"\\\\bcancel\\\\b\", fbody):` / `problems.append(\"resolveProxyInfo must gate on the shared routing decision's `cancel` field\")`. (2) INSERT a new block immediately before the `# 3. The behavioral authority (jest)` comment: read `bg_ts = os.path.join(PROXY_MANAGER_DIR, \"src\", \"background.ts\")`, `bg = strip_js_comments(_read_text(bg_ts))`, then append a problem if `not re.search(r\"installProxyHandler\\\\(\\\\s*routingDecision\\\\b\", bg)` ('background.ts must pass routingDecision (the ONE shared decision) to installProxyHandler, not the raw state getter (OB6-03)') and another if `not re.search(r\"routingDecision\\\\(\\\\)\\\\.cancel\", bg)` ('the webRequest.onBeforeRequest listener must answer from routingDecision() so both callbacks share one decision (OB6-03)'). (3) Update the res.ok() success string from 'via decideRequest()' to 'via the ONE shared routingDecision() that background.ts also gives webRequest.onBeforeRequest (OB6-03)'. This keeps the BLACKHOLE_PROXY checks and the returns-BLACKHOLE_PROXY-on-cancel check untouched.",
+    "release/scope-manifest.json preview.install_root.extension_dir is still absent at this branch point (the scope workstream adds it). tests/acceptance/installed-extension-boundary.md reads that key with a documented fallback to the literal 'extensions', so it needs no edit once scope lands - but the fallback should be removed after the key exists.",
+    "Runtime acceptance for OB6-03/OB6-04/OB6-14 needs a maintainer to execute tests/acceptance/installed-extension-boundary.md against the packaged candidate inside a netns capture harness. Next command: python3 tests/acceptance/marionette_probe.py --binary <install>/openbook --profile $(mktemp -d) --expect tests/acceptance/expect-preview.json --json release/evidence/acceptance/ob6-14/01-fresh-profile.json --timeout 180"
+  ],
+  "notes": "All work is confined to the owned file list; no unowned file was modified. Both P1 findings were reproduced at the ACTUAL production entry points - the callbacks background.ts registers on the mocked browser.webRequest.onBeforeRequest, browser.proxy.onRequest and browser.privacy.network.peerConnectionEnabled.onChange - not at helper functions. The fail-before logs were re-captured with the FINAL test files against src/background.ts and src/proxy.ts restored from 80a3710 with `git show`, so before and after differ only in production code. No test was deleted, skipped or weakened. Two pre-existing Jest tests (proxy.test.ts, leakcontrols.test.ts) were updated because resolveProxyInfo's signature changed from (state) to (RoutingView); their assertions are unchanged and they now compose the decision explicitly, with a comment pointing at the nodetests that drive the real callbacks. nodetests/txnhelpers.ts gained callback capture plus a drainGates() teardown, because a failed assertion inside a gated-write window otherwise deadlocked the rest of the file and hid the remaining failures behind a timeout. Verified against the REAL 2026-09-16 packaged build (read-only, never modified): XPIs at <root>/extensions/<id>.xpi root-owned 0444, and defaults/pref/autoconfig.js present inside omni.ja with pref('general.config.filename','openbook.cfg') - I initially suspected it was missing from the package and confirmed it is not. One genuine discrepancy for the packaging workstream: package-manifest.in lists the XPIs under @RESPATH@/browser/extensions/ but the packaged tree has them at <root>/extensions/ and <root>/browser/extensions/ does not exist. No VPN, vault, Electron, Gecko rewrite, platform-scope expansion or hardware-backed claim was introduced; no browser run was fabricated; no signing keys or personal profiles were touched."
+}

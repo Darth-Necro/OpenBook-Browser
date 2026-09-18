@@ -1,0 +1,63 @@
+# Routing workstream — gate evidence (t6/routing)
+# 22/23 Python gates PASS; 127/127 node:test PASS; 3/3 locked extension npm ci+build+test PASS.
+# The single FAIL is tests/leak/leak_assertions.py, which is NOT an owned file and whose
+# control-4 check still encodes the PRE-FIX structure (it requires resolveProxyInfo to call
+# decideRequest() itself — the exact duplication that caused OB6-03). Exact verified edit is
+# in the report's blocked_on.
+
+
+== Offline Python gates (logs: /tmp/openbook-gate.ul9eWZ) ==
+  PASS tests/phase0/test_phase0_structure.py
+  PASS tests/privacy-regression/test_autoconfig_hardening.py
+  PASS tests/privacy-regression/test_autoconfig_js.py
+  PASS tests/privacy-regression/test_branding_assets.py
+  PASS tests/privacy-regression/test_build_failclosed.py
+  PASS tests/privacy-regression/test_mozconfig_branding.py
+  PASS tests/privacy-regression/test_no_telemetry_endpoints.py
+  PASS tests/privacy-regression/test_policies_json.py
+  PASS tests/privacy-regression/test_policy_cfg_agreement.py
+  PASS tests/phase1/test_phase1_config.py
+  PASS tests/release/test_release_layer.py
+  PASS tests/release/test_scope_manifest.py
+  PASS tests/release/test_verify_permissions.py
+  PASS tests/release/test_package_identity.py
+  PASS tests/desktop-integration/test_desktop_and_launcher.py
+  PASS tests/install-upgrade/test_deb_build.py
+  PASS tests/install-upgrade/test_component_assembly.py
+  PASS tests/install-upgrade/test_apt_repo.py
+  PASS tests/leak/test_egress_classifier.py
+  PASS tests/leak/failclosed_sim.py
+  FAIL tests/leak/leak_assertions.py (see /tmp/openbook-gate.ul9eWZ/tests_leak_leak_assertions.py.log)
+    
+    [control 1] WebRTC
+      PASS: WebRTC leak control referenced (peerconnection/ICE handling in settings and/or proxy-manager)
+    
+    [control 2] DNS
+      PASS: DNS-through-proxy intent referenced (socks_remote_dns and/or DoH/trr.mode)
+    
+    [control 3] IPv6
+      PASS: IPv6 stance referenced in settings layer (disableIPv6 / documented IPv6 handling)
+    
+    [control 4] fail-closed (proxy-manager)
+      FAIL: fail-closed structure broken in proxy-manager: resolveProxyInfo must derive the block decision from decideRequest()
+    
+    Result: 4 passed, 1 failed, 0 skipped.
+    FAIL: an owning source has landed but omits a required leak control. Fix the settings/extension track before release.
+  PASS tests/repro/test_repro_diff.py
+  PASS tests/repro/test_docker_base_pinned.py
+
+== node:test regressions (deps-free) ==
+  # tests 127
+  # pass 127
+  # fail 0
+
+== Shell syntax ==
+  PASS
+
+== Locked extension build + test (strict compiler + Jest) ==
+  PASS extensions/proxy-manager (npm ci + build + test)
+  PASS extensions/ai-sidebar (npm ci + build + test)
+  PASS extensions/vault-ui (npm ci + build + test)
+
+== Result ==
+RELEASE GATE: FAIL
