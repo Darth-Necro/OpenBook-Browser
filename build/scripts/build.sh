@@ -122,6 +122,14 @@ if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
   fi
 fi
 export SOURCE_DATE_EPOCH
+# Derive the Gecko BuildID from SOURCE_DATE_EPOCH so two builds of the same
+# source produce the same application.ini BuildID (OB6-10). Without this the
+# BuildID is wall-clock and every rebuild differs, which makes the attestation's
+# build identity unreproducible and a repro-diff meaningless.
+if [[ -z "${MOZ_BUILD_DATE:-}" ]]; then
+  MOZ_BUILD_DATE="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || true)"
+  [[ -n "$MOZ_BUILD_DATE" ]] && export MOZ_BUILD_DATE
+fi
 
 echo "Building target ${TARGET} with MOZCONFIG=${MOZCONFIG}."
 ./mach build
@@ -209,16 +217,35 @@ if [[ -f "$REPO_ROOT/VERSION" ]]; then
   UPSTREAM_VERSION="${OB_VERSION%-*}"
   SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
   UPSTREAM_DIGEST="${OPENBOOK_UPSTREAM_SHA256:-}"
-  BUILD_ID="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo "")"
+  # The real BuildID is read from the built application.ini by build_provenance;
+  # this is only the deterministic value we asked Gecko to use.
+  BUILD_ID="${MOZ_BUILD_DATE:-$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo "")}"
   OB_PROV="$dist_dir/openbook-build-provenance.json"
-  if [[ -n "$SRC_REV" ]] && python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit \
+  # A release attestation must identify the build: verified upstream digest,
+  # clean tree, builder, flags and the SERIES-ordered patch receipt (OB6-10).
+  _release_args=()
+  if [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then
+    _release_args+=(--release)
+    if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+       && [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]]; then
+      _release_args+=(--source-dirty)
+    fi
+  fi
+  if [[ -z "$SRC_REV" ]]; then
+    echo "Error: no source revision — cannot emit a build attestation." >&2
+    [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && exit 4
+  elif python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit \
         --dist "$dist_dir" --repo-root "$REPO_ROOT" --version "$OB_VERSION" \
         --upstream-version "$UPSTREAM_VERSION" --source-revision "$SRC_REV" \
         --upstream-digest "$UPSTREAM_DIGEST" --build-id "$BUILD_ID" \
+        --mozconfig "$MOZCONFIG_PATH" --build-flag-file "$MOZCONFIG_PATH" \
+        "${_release_args[@]}" \
         --source-date-epoch "$SOURCE_DATE_EPOCH" --out "$OB_PROV"; then
     echo "OpenBook build attestation written: $OB_PROV — SIGN IT (build/scripts/sign.sh) before packaging."
   else
-    echo "WARNING: could not write the build attestation (missing source revision or artifacts). A release build MUST produce and sign it." >&2
+    echo "Error: could not write the build attestation. A release build MUST produce and sign it." >&2
+    # OB6-10: in release mode this is FATAL, never a warning that still reports success.
+    [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && exit 4
   fi
 fi
 echo "OpenBook build complete for ${TARGET}: branding staged; AutoConfig + policies installed into $dist_dir."

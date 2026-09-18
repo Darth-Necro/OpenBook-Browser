@@ -254,6 +254,68 @@ def main() -> int:
         ok, _ = mod.verify_signature(str(prov_path), approved_key=a_fpr, keyring=str(keyring))
         check(not ok, "tampered attestation body fails signature verification")
 
+        # ---------------- OB6-10: the identity must identify the build -------
+        repo = tmp / "repo"
+        (repo / "patches" / "a").mkdir(parents=True)
+        (repo / "patches" / "b").mkdir(parents=True)
+        (repo / "patches" / "a" / "0001-one.patch").write_text("--- one ---\n")
+        (repo / "patches" / "b" / "0002-two.patch").write_text("--- two ---\n")
+        series = repo / "patches" / "SERIES"
+        series.write_text("# ordered\na/0001-one.patch\nb/0002-two.patch\n")
+        forward = mod.patch_receipt(str(repo))
+        series.write_text("# ordered\nb/0002-two.patch\na/0001-one.patch\n")
+        reversed_ = mod.patch_receipt(str(repo))
+        check(forward["sha256"] != reversed_["sha256"],
+              "reversing patches/SERIES changes the recorded patch-set identity")
+        check([e["path"] for e in forward["order"]] == ["a/0001-one.patch", "b/0002-two.patch"],
+              "the receipt records SERIES order, not a filename sort")
+        if old is not None:
+            series.write_text("# ordered\na/0001-one.patch\nb/0002-two.patch\n")
+            old_fwd = old._patch_set_sha256(str(repo))
+            series.write_text("# ordered\nb/0002-two.patch\na/0001-one.patch\n")
+            old_rev = old._patch_set_sha256(str(repo))
+            check(old_fwd == old_rev,
+                  "PRE-FIX patch hash was blind to SERIES order (reproduced: identical hashes)")
+        series.write_text("# ordered\na/0001-one.patch\nb/0002-two.patch\n")
+        (repo / "patches" / "SERIES").write_text("a/0001-one.patch\nmissing/0003.patch\n")
+        try:
+            mod.patch_receipt(str(repo))
+            check(False, "a SERIES entry with no patch file must fail closed")
+        except mod.ProvenanceError:
+            check(True, "a SERIES entry with no patch file fails closed")
+        (repo / "patches" / "SERIES").write_text("a/0001-one.patch\nb/0002-two.patch\n")
+
+        # BuildID comes from the built application.ini, not from the caller.
+        bdist = tmp / "bdist"
+        make_dist(bdist, ext_dir)
+        (bdist / "application.ini").write_text(
+            "[App]\nVendor=OpenBook\nName=OpenBook\nVersion=156.0\nBuildID=20260916172247\n")
+        prov_b = mod.generate(str(bdist), ob_version="156.0-1", upstream_version="156.0",
+                              source_revision="0" * 40, repo_root=str(repo),
+                              build_id="19700101000000")
+        check(prov_b.get("build_id") == "20260916172247",
+              "build_id is read from the built application.ini, overriding the caller's value")
+        check(bool(prov_b.get("build_id_note")), "a caller/application.ini BuildID mismatch is recorded")
+
+        # Release mode: an incomplete identity is fatal, not a warning.
+        def release_gen(**kw):
+            args = dict(ob_version="156.0-1", upstream_version="156.0", source_revision="0" * 40,
+                        repo_root=str(repo), upstream_source_sha256="a" * 64,
+                        builder="build-host-1", build_flags=["--disable-eme"], release=True)
+            args.update(kw)
+            return mod.generate(str(bdist), **args)
+
+        check(bool(release_gen()), "a complete release identity is accepted")
+        for label, kw in (("missing upstream source digest", {"upstream_source_sha256": ""}),
+                          ("missing builder identity", {"builder": ""}),
+                          ("missing effective build flags", {"build_flags": []}),
+                          ("a dirty source tree", {"source_dirty": True})):
+            try:
+                release_gen(**kw)
+                check(False, f"release mode must REFUSE {label}")
+            except mod.ProvenanceError:
+                check(True, f"release mode refuses {label}")
+
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
 

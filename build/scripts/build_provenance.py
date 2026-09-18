@@ -158,22 +158,50 @@ def _sha256_path(path: str) -> tuple[str, int]:
     return h.hexdigest(), n
 
 
-def _patch_set_sha256(repo_root: str) -> str:
-    """Deterministic hash over the ordered OpenBook patch series — binds the
-    attestation to the exact transformation applied to upstream."""
+def patch_receipt(repo_root: str) -> dict:
+    """The ORDERED applied-patch receipt (OB6-10).
+
+    The previous implementation walked the patches directory and sorted by
+    filename, ignoring patches/SERIES — the file that actually determines apply
+    order. tester6 reproduced the consequence: REVERSING SERIES left the hash
+    unchanged, so two builds with different transformations of upstream had the
+    same recorded identity. Order matters (a later patch can depend on, or undo,
+    an earlier one), so the receipt is built strictly from SERIES and the hash
+    covers the sequence, each entry's position and its bytes.
+
+    Returns {"order": [{"index", "path", "sha256"}...], "sha256": <digest>}.
+    """
     patch_dir = os.path.join(repo_root, "patches")
+    series_path = os.path.join(patch_dir, "SERIES")
+    if not os.path.isfile(series_path):
+        raise ProvenanceError(
+            "patches/SERIES is missing — the applied-patch order cannot be recorded, so the "
+            "build identity would not identify the build (OB6-10)")
+    entries: list[dict] = []
     h = hashlib.sha256()
-    files = []
-    if os.path.isdir(patch_dir):
-        for dirpath, _dirs, names in os.walk(patch_dir):
-            for n in names:
-                if n.endswith((".patch", ".diff")):
-                    files.append(os.path.join(dirpath, n))
-    for p in sorted(files, key=lambda x: os.path.relpath(x, patch_dir)):
-        h.update(os.path.relpath(p, patch_dir).encode())
-        with open(p, "rb") as fh:
-            h.update(fh.read())
-    return h.hexdigest()
+    h.update(b"openbook-patch-series-v2\n")
+    with open(series_path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            full = os.path.join(patch_dir, line)
+            if not os.path.isfile(full):
+                raise ProvenanceError(f"patches/SERIES lists a missing patch: {line}")
+            with open(full, "rb") as pf:
+                data = pf.read()
+            digest = hashlib.sha256(data).hexdigest()
+            idx = len(entries)
+            entries.append({"index": idx, "path": line, "sha256": digest})
+            # Position is part of the hash, so reversing SERIES changes it.
+            h.update(f"{idx}\0{line}\0{digest}\n".encode())
+    if not entries:
+        raise ProvenanceError("patches/SERIES lists no patches — refusing to record an empty transformation")
+    return {"order": entries, "sha256": h.hexdigest()}
+
+
+def _patch_set_sha256(repo_root: str) -> str:
+    return patch_receipt(repo_root)["sha256"]
 
 
 def _toolchain() -> dict:
@@ -191,15 +219,84 @@ def _toolchain() -> dict:
     return out
 
 
+def _effective_build_flags(path: str) -> list:
+    """The configure-visible options of the mozconfig actually used (OB6-10).
+
+    Only lines configure reads are recorded: ac_add_options and exported
+    environment options. mk_add_options lines are make variables that never reach
+    configure, so recording them would overstate what the build enforced."""
+    flags: list[str] = []
+    if not path or not os.path.isfile(path):
+        return flags
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if line.startswith("ac_add_options "):
+                flags.append(line[len("ac_add_options "):].strip())
+            elif line.startswith("export "):
+                flags.append(line.strip())
+    return flags
+
+
+def read_application_ini_build_id(dist_root: str) -> str:
+    """The BuildID the BUILD actually produced, read from application.ini.
+
+    OB6-10: deriving it from SOURCE_DATE_EPOCH recorded what the packager wished
+    the build id were, not what the binary carries."""
+    ini = os.path.join(dist_root, "application.ini")
+    if not os.path.isfile(ini):
+        return ""
+    section = ""
+    with open(ini, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].lower()
+            elif section == "app" and line.lower().startswith("buildid="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
 def generate(dist_root: str, *, ob_version: str, upstream_version: str,
              source_revision: str, repo_root: str = "",
              upstream_source_sha256: str = "", build_id: str = "",
              source_date_epoch: str = "", builder: str = "",
-             build_flags: list | None = None) -> dict:
+             build_flags: list | None = None, release: bool = False,
+             mozconfig: str = "", source_dirty: bool = False) -> dict:
     """Hash the FULL security-relevant inventory under a build/dist root and record
     the build identity. Run ONLY by build.sh at the trusted-build boundary."""
     if not source_revision:
         raise ProvenanceError("build provenance requires a non-empty source_revision")
+    # The BuildID the build really produced always wins over a caller-supplied one.
+    actual_build_id = read_application_ini_build_id(dist_root)
+    if actual_build_id and build_id and actual_build_id != build_id:
+        # Not fatal by itself — but the attestation records what shipped, and the
+        # mismatch is recorded so a reproducibility diff can explain itself.
+        build_id_note = f"caller passed {build_id!r}; application.ini says {actual_build_id!r}"
+    else:
+        build_id_note = ""
+    build_id = actual_build_id or build_id
+    receipt = patch_receipt(repo_root) if repo_root else None
+    builder = builder or os.environ.get("OPENBOOK_BUILDER") or ""
+    if release:
+        # OB6-10: release-mode identity gaps are FATAL, never a warning.
+        missing = []
+        if not upstream_source_sha256:
+            missing.append("upstream source_sha256 (set OPENBOOK_UPSTREAM_SHA256)")
+        if not build_id:
+            missing.append("build_id (application.ini had none)")
+        if not builder:
+            missing.append("builder identity (set OPENBOOK_BUILDER)")
+        if not build_flags:
+            missing.append("effective build flags")
+        if not receipt:
+            missing.append("applied-patch receipt (no repo root)")
+        if source_dirty:
+            missing.append("a CLEAN source tree (the working tree has uncommitted changes)")
+        if missing:
+            raise ProvenanceError(
+                "release build identity is incomplete: " + "; ".join(missing) +
+                " — refusing to emit an attestation that does not identify the build")
     artifacts: dict[str, dict] = {}
 
     def _record(rel: str, role: str, required: bool):
@@ -230,7 +327,14 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
             "version": upstream_version,
             "source_sha256": upstream_source_sha256 or None,
         },
-        "patch_set_sha256": _patch_set_sha256(repo_root) if repo_root else None,
+        "patch_set_sha256": receipt["sha256"] if receipt else None,
+        # The ordered receipt itself, so a reviewer can see WHICH patches in WHICH
+        # order produced this build (reversing SERIES changes patch_set_sha256).
+        "applied_patches": receipt["order"] if receipt else None,
+        "source_dirty": bool(source_dirty),
+        "mozconfig_sha256": (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
+                             if mozconfig and os.path.isfile(mozconfig) else None),
+        "build_id_note": build_id_note or None,
         "source_revision": source_revision,
         "build_id": build_id or None,
         "source_date_epoch": source_date_epoch or None,
@@ -410,6 +514,13 @@ def main(argv=None) -> int:
     p.add_argument("--build-id", default="")
     p.add_argument("--source-date-epoch", default="")
     p.add_argument("--builder", default="")
+    p.add_argument("--release", action="store_true",
+                   help="release mode: an incomplete build identity is FATAL (OB6-10)")
+    p.add_argument("--source-dirty", action="store_true",
+                   help="the source tree had uncommitted changes (refused in release mode)")
+    p.add_argument("--mozconfig", default="", help="mozconfig to bind by hash")
+    p.add_argument("--build-flag-file", default="",
+                   help="file whose ac_add_options/export lines are recorded as the effective flags")
     p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""),
                    help="ISOLATED keyring holding ONLY approved signing keys (never the user default)")
     p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""),
@@ -431,7 +542,11 @@ def main(argv=None) -> int:
                             upstream_source_sha256=args.upstream_digest,
                             build_id=args.build_id,
                             source_date_epoch=args.source_date_epoch,
-                            builder=args.builder)
+                            builder=args.builder,
+                            release=args.release,
+                            source_dirty=args.source_dirty,
+                            mozconfig=args.mozconfig,
+                            build_flags=_effective_build_flags(args.build_flag_file))
             text = json.dumps(prov, indent=2, sort_keys=True)
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")
