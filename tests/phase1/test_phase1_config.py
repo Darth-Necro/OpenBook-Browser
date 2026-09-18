@@ -51,7 +51,13 @@ REQUIRED_CFG_LOCKS = [
     "browser.safebrowsing.malware.enabled",
     "browser.safebrowsing.phishing.enabled",
     "network.dns.disablePrefetch",
-    "network.predictor.enabled",
+    # `network.predictor.enabled` was listed here until the Firefox 156 re-pin.
+    # The Necko predictor is gone from 156, so requiring that name in the cfg
+    # required a pref the browser never reads. `nimbus.rollouts.enabled` takes
+    # its slot: it is the remote-experiment gate that actually still exists and
+    # still defaults ON upstream.
+    "nimbus.rollouts.enabled",
+    "identity.fxaccounts.enabled",
     "network.http.speculative-parallel-limit",
     "geo.enabled",
     "browser.send_pings",

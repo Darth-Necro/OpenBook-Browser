@@ -1,0 +1,60 @@
+=== FAIL-BEFORE evidence: P-d
+=== date:    2026-09-18T14:52:53Z
+=== HEAD:    ec389e4
+=== config/ modified at this point: NO ('git diff --name-only config/' is empty)
+=== command: cd tests/privacy-regression && python3 <runner> test_autoconfig_hardening.py test_every_pref_name* test_allowlist_has_no_stale* test_no_dead_firefox156* test_dead_prefs_are_not* test_firefox_accounts_kill_switch* test_pocket_prefs_not_carried*
+
+FAIL test_allowlist_has_no_stale_entries
+    Traceback (most recent call last):
+      File "/workspace/openbook/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/workspace/openbook/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 446, in test_allowlist_has_no_stale_entries
+        assert not stale, (
+               ^^^^^^^^^
+    AssertionError: known_prefs_156.txt lists prefs openbook.cfg no longer sets; remove them in the same commit: browser.ai.control.default, browser.ai.control.linkPreviewKeyPoints, browser.ai.control.pdfjsAltText, browser.ai.control.sidebarChatbot, browser.ai.control.smartTabGroups, browser.ai.control.smartWindow, browser.ai.control.translations, browser.ml.chat.page, browser.newtabpage.activity-stream.asrouter.providers.cfr, browser.newtabpage.activity-stream.asrouter.providers.message-groups, browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments, browser.newtabpage.activity-stream.asrouter.useRemoteL10n, browser.newtabpage.activity-stream.showWeather, browser.partnerlink.attributionURL, browser.preferences.moreFromMozilla, browser.smartwindow.enabled, browser.smartwindow.endpoint, browser.smartwindow.memories.generateFromConversation, browser.smartwindow.memories.generateFromHistory, browser.tabs.groups.smart.userEnabled, browser.topsites.contile.enabled, browser.topsites.contile.endpoint, browser.translations.automaticallyPopup, browser.translations.enable, browser.urlbar.merino.endpointURL, browser.urlbar.merino.weather.hourlyEndpointURL, browser.urlbar.merino.weather.reportEndpointURL, browser.urlbar.quicksuggest.online.enabled, browser.urlbar.suggest.quicksuggest.all, browser.vpn_promo.enabled, extensions.webcompat-reporter.enabled, extensions.webcompat-reporter.newIssueEndpoint, identity.fxaccounts.enabled, identity.fxaccounts.toolbar.enabled, nimbus.rollouts.enabled, pdfjs.enableAltText, pdfjs.enableAltTextModelDownload, signon.firefoxRelay.feature, ui.new-webcompat-reporter.enabled
+
+PASS test_dead_prefs_are_not_on_the_allowlist
+FAIL test_every_pref_name_is_implemented_by_firefox_156
+    Traceback (most recent call last):
+      File "/workspace/openbook/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/workspace/openbook/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 433, in test_every_pref_name_is_implemented_by_firefox_156
+        assert not unknown, (
+               ^^^^^^^^^^^
+    AssertionError: openbook.cfg sets preference names that are NOT in the Firefox 156 allowlist (tests/privacy-regression/known_prefs_156.txt). A pref upstream does not implement is a silent no-op. Re-run the sweep in that file's header, then add the name with its provenance: browser.ai.chatEnabled, browser.messaging-system.whatsNewPanel.enabled, browser.newtabpage.activity-stream.feeds.snippets, browser.newtabpage.activity-stream.feeds.telemetry, browser.newtabpage.activity-stream.section.highlights.includePocket, browser.newtabpage.activity-stream.telemetry.ut.events, browser.ping-centre.telemetry, browser.safebrowsing.reportMalwareMistakeURL, browser.safebrowsing.reportPhishMistakeURL, browser.shopping.experience2023.enabled, browser.urlbar.quicksuggest.remoteSettings.enabled, dom.private-attribution.submission.enabled, extensions.pocket.api, extensions.pocket.enabled, extensions.pocket.site, geo.provider.ml.enabled, identity.fxa.enabled, media.gmp-gmpopenh264.autoupdate, media.gmp-widevinecdm.autoupdate, network.predictor.enabled, services.sync.enabled, toolkit.telemetry.coverage.opt-out, toolkit.telemetry.dap_enabled, trailhead.firstrun.branches
+
+FAIL test_firefox_accounts_kill_switch_uses_the_real_pref
+    Traceback (most recent call last):
+      File "/workspace/openbook/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/workspace/openbook/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 475, in test_firefox_accounts_kill_switch_uses_the_real_pref
+        assert "identity.fxa.enabled" not in PREFS, (
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    AssertionError: identity.fxa.enabled is not a Firefox pref and never was; the lock was a no-op that left Firefox Accounts enabled
+
+FAIL test_no_dead_firefox156_prefs
+    Traceback (most recent call last):
+      File "/workspace/openbook/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/workspace/openbook/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 454, in test_no_dead_firefox156_prefs
+        assert not present, (
+               ^^^^^^^^^^^
+    AssertionError: openbook.cfg sets preferences Firefox 156 does not implement (silent no-ops that read as protection): browser.ai.chatEnabled, browser.messaging-system.whatsNewPanel.enabled, browser.newtabpage.activity-stream.feeds.snippets, browser.newtabpage.activity-stream.feeds.telemetry, browser.newtabpage.activity-stream.section.highlights.includePocket, browser.newtabpage.activity-stream.telemetry.ut.events, browser.ping-centre.telemetry, browser.safebrowsing.reportMalwareMistakeURL, browser.safebrowsing.reportPhishMistakeURL, browser.shopping.experience2023.enabled, browser.urlbar.quicksuggest.remoteSettings.enabled, dom.private-attribution.submission.enabled, extensions.pocket.api, extensions.pocket.enabled, extensions.pocket.site, geo.provider.ml.enabled, identity.fxa.enabled, media.gmp-gmpopenh264.autoupdate, media.gmp-widevinecdm.autoupdate, network.predictor.enabled, services.sync.enabled, toolkit.telemetry.coverage.opt-out, toolkit.telemetry.dap_enabled, trailhead.firstrun.branches
+
+FAIL test_pocket_prefs_not_carried_for_retired_feature
+    Traceback (most recent call last):
+      File "/workspace/openbook/prefswork/runtests.py", line 15, in <module>
+        getattr(m, n)(); print(f"PASS {n}")
+        ^^^^^^^^^^^^^^^
+      File "/workspace/openbook/wt/prefs/tests/privacy-regression/test_autoconfig_hardening.py", line 192, in test_pocket_prefs_not_carried_for_retired_feature
+        assert dead not in PREFS, (
+               ^^^^^^^^^^^^^^^^^
+    AssertionError: extensions.pocket.enabled does not exist in Firefox 156 (Pocket is retired upstream); setting it is a silent no-op that reads as protection
+
+
+1 passed, 5 failed
+=== exit code: 1

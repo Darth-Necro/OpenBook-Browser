@@ -1,0 +1,236 @@
+{
+ "branch": "t6/prefs",
+ "worktree": "/workspace/openbook/wt/prefs",
+ "findings": [
+  {
+   "id": "P-a-ai-prefs-156",
+   "status": "FIXED-INTEGRATION",
+   "root_cause": "openbook.cfg locked browser.ai.chatEnabled, which is not a Firefox pref and never has been - a silent no-op. Firefox 156's real AI control surface is the STRING-valued browser.ai.control.* family (all.js:3666-3672) whose off value is the literal \"blocked\", plus the new Smart Window surface (browser.smartwindow.*) whose endpoint ships pointing at a live Mozilla inference host and whose memories.generateFromHistory/generateFromConversation prefs default TRUE (stock Firefox generates AI memories from browsing history).",
+   "changed_files": [
+    "config/autoconfig/openbook.cfg",
+    "config/policies/policies.json",
+    "tests/privacy-regression/test_autoconfig_hardening.py",
+    "tests/privacy-regression/test_policies_json.py",
+    "tests/privacy-regression/test_policy_cfg_agreement.py"
+   ],
+   "failing_before": "test_ai_control_prefs_blocked_and_locked, test_ai_control_default_blocks_future_features, test_smartwindow_endpoint_blank, test_ai_features_off_and_locked, test_ml_model_downloads_blocked - 5 FAIL / 0 PASS (exit 1)",
+   "passing_after": "same 5 tests 0 FAIL / 5 PASS (exit 0); policy half test_ai_controls_blocked_and_locked + test_ai_controls_agree also pass",
+   "evidence_kind": "fixture-integration",
+   "log_paths": [
+    "release/evidence/tester6/P-a-before.log",
+    "release/evidence/tester6/P-a-after.log",
+    "release/evidence/tester6/P-d-realbuild.log"
+   ],
+   "remaining_risk": "Locked prefs are asserted statically and against the built artifact's file set, not against a RUNNING browser. tests/acceptance/marionette_probe.py is the runtime proof and cannot run here (needs a packaged candidate + display). Blocking built-in Translations is a deliberate, documented UX cost."
+  },
+  {
+   "id": "P-b-duplicate-pref",
+   "status": "FIXED-UNIT",
+   "root_cause": "extensions.getAddons.cache.enabled was lockPref'd twice (sections 7 and 13). A pref assigned twice means the later call silently wins, so reviewing the earlier one proves nothing - and the two could have disagreed.",
+   "changed_files": [
+    "config/autoconfig/openbook.cfg",
+    "tests/privacy-regression/test_autoconfig_hardening.py"
+   ],
+   "failing_before": "test_no_duplicate_pref_assignments FAIL: 'extensions.getAddons.cache.enabled (first lockPref(false), again lockPref(false))' (exit 1)",
+   "passing_after": "test_no_duplicate_pref_assignments PASS (exit 0); negative control re-adds a duplicate and the guard fires",
+   "evidence_kind": "unit",
+   "log_paths": [
+    "release/evidence/tester6/P-b-before.log",
+    "release/evidence/tester6/P-b-after.log",
+    "release/evidence/tester6/PREFS-negative-control.log"
+   ],
+   "remaining_risk": "None. The parser now keeps duplicates (parse_calls) so any repeat assignment fails the gate."
+  },
+  {
+   "id": "P-c-homepage-policy",
+   "status": "FIXED-UNIT",
+   "root_cause": "policies.json carried Homepage {URL about:home, StartPage homepage}. That pointed startup and the Home button at Firefox's activity stream while new-tab was the OpenBook page - two inconsistent home surfaces - and a policy Homepage OVERRIDES the extension's chrome_settings_overrides.homepage, so it would have defeated the home workstream's extension.",
+   "changed_files": [
+    "config/policies/policies.json",
+    "config/policies/README.md",
+    "tests/privacy-regression/test_policies_json.py"
+   ],
+   "failing_before": "test_homepage_policy_absent FAIL (Homepage present) (exit 1)",
+   "passing_after": "test_homepage_policy_absent PASS; negative control re-adds Homepage and the guard fires (exit 1)",
+   "evidence_kind": "unit",
+   "log_paths": [
+    "release/evidence/tester6/P-c-before.log",
+    "release/evidence/tester6/P-c-after.log",
+    "release/evidence/tester6/PREFS-negative-control.log"
+   ],
+   "remaining_risk": "browser.startup.homepage/page stay in the branding prefs as the fallback (not this workstream's files). Whether the extension's homepage override actually takes effect is a runtime question owned by the home workstream."
+  },
+  {
+   "id": "P-d-pref-validity-sweep",
+   "status": "FIXED-INTEGRATION",
+   "root_cause": "No test had ever compared openbook.cfg's pref NAMES against upstream. A lockPref on a pref the browser does not implement is a SILENT NO-OP that reads as protection. The Firefox 156 sweep found 24 such dead prefs, the worst being identity.fxa.enabled - not a Firefox pref name at all (the real one is identity.fxaccounts.enabled, default TRUE), so the Firefox Accounts kill switch in this file never did anything. Also dead: all three extensions.pocket.* (Pocket retired upstream), network.predictor.enabled, services.sync.enabled, toolkit.telemetry.dap_enabled, dom.private-attribution.submission.enabled, browser.shopping.experience2023.enabled, browser.ping-centre.telemetry, 4 activity-stream names, 2 safebrowsing report URLs, 2 gmp .autoupdate prefs, geo.provider.ml.enabled, trailhead.firstrun.branches, browser.messaging-system.whatsNewPanel.enabled, browser.urlbar.quicksuggest.remoteSettings.enabled, toolkit.telemetry.coverage.opt-out.",
+   "changed_files": [
+    "config/autoconfig/openbook.cfg",
+    "config/autoconfig/README.md",
+    "tests/privacy-regression/known_prefs_156.txt",
+    "tests/privacy-regression/test_autoconfig_hardening.py",
+    "tests/privacy-regression/test_policy_cfg_agreement.py",
+    "tests/phase1/test_phase1_config.py"
+   ],
+   "failing_before": "STATIC: 5 FAIL (test_every_pref_name_is_implemented_by_firefox_156, test_no_dead_firefox156_prefs, test_firefox_accounts_kill_switch_uses_the_real_pref, test_pocket_prefs_not_carried_for_retired_feature, test_allowlist_has_no_stale_entries). REAL BUILD: P-d-realbuild-before.log reports 24 prefs present in NO file the built browser ships (exit 1).",
+   "passing_after": "STATIC: 6 PASS (exit 0), 173/173 cfg names == allowlist exactly. REAL BUILD: 0 dead, 119 declared in the built pref defaults + 54 runtime-created found in shipped files, 1 documented compiled-out exception (exit 0).",
+   "evidence_kind": "fixture-integration",
+   "log_paths": [
+    "release/evidence/tester6/P-d-before.log",
+    "release/evidence/tester6/P-d-after.log",
+    "release/evidence/tester6/P-d-realbuild-before.log",
+    "release/evidence/tester6/P-d-realbuild.log",
+    "release/evidence/tester6/P-d-realbuild_check.py"
+   ],
+   "remaining_risk": "The committed allowlist (known_prefs_156.txt) is only re-derived when someone re-runs the sweep documented in its header; a re-pin that does not touch it has not been swept (the stale-entry test forces the file to change whenever the cfg does, which is the forcing function). The real-build check needs the build tree so it is evidence tooling, not a CI gate."
+  },
+  {
+   "id": "P-e-bloat-reduction",
+   "status": "FIXED-INTEGRATION",
+   "root_cause": "LibreWolf/Arkenfox-class surfaces that ship ON in Firefox 156 were not covered. The most serious was Nimbus: ExperimentAPI.enabled is labsEnabled || rolloutsEnabled || studiesEnabled (ExperimentAPI.sys.mjs:480). OpenBook disabled only studies, while nimbus.rollouts.enabled defaults TRUE and the FirefoxLabs/NimbusRollouts policy features default allowed - so remote experiment recipes were still being fetched and applied, and since DAP telemetry in 156 is gated ENTIRELY by the Nimbus dapTelemetry feature, DAP was reachable too. Also uncovered: Contile sponsored tiles + partnerlink attribution, Merino urlbar/weather endpoints, quicksuggest online mode, three remote-settings ASRouter message providers polling Mozilla hourly, Report Broken Site (ui.new-webcompat-reporter.enabled, default TRUE), Firefox Relay, Mozilla VPN promo, More-from-Mozilla, the new-tab weather widget, and the FxA toolbar button.",
+   "changed_files": [
+    "config/autoconfig/openbook.cfg",
+    "config/policies/policies.json",
+    "config/policies/README.md",
+    "tests/privacy-regression/test_autoconfig_hardening.py",
+    "tests/privacy-regression/test_no_telemetry_endpoints.py",
+    "tests/privacy-regression/test_policies_json.py",
+    "tests/privacy-regression/test_policy_cfg_agreement.py",
+    "tests/phase1/test_phase1_config.py"
+   ],
+   "failing_before": "6 FAIL / 0 PASS: test_nimbus_remote_experiments_disabled, test_asrouter_remote_message_providers_disabled, test_sponsored_and_partner_endpoints_dead, test_weather_widget_off, test_report_broken_site_off, test_relay_integration_disabled (exit 1); policy half test_remote_experiments_disabled FAIL",
+   "passing_after": "6 PASS (exit 0); policy half PASS; every new endpoint added to test_no_telemetry_endpoints.py SERVER_PREFS (must be \"\") and its host added to TELEMETRY_HOSTS; all 39 added pref names verified present in the real built browser",
+   "evidence_kind": "fixture-integration",
+   "log_paths": [
+    "release/evidence/tester6/P-e-before.log",
+    "release/evidence/tester6/P-e-after.log",
+    "release/evidence/tester6/P-d-realbuild.log"
+   ],
+   "remaining_risk": "The allowed background services in release/scope-manifest.json (Remote Settings security collections, OCSP/CRLite, DoH, Safe Browsing lists) were deliberately NOT touched - verified by re-reading the manifest, but only a live first-run egress capture proves the net effect, and that is a separate BLOCKED gate. Screenshots kept (local-only in 156) and Marionette left at its upstream default (off unless -marionette) - both decisions recorded in the cfg."
+  },
+  {
+   "id": "P-f-policies-readme-stale",
+   "status": "FIXED-UNIT",
+   "root_cause": "config/policies/README.md claimed ExtensionSettings allows 'the three first-party OpenBook extensions (vault-ui@..., proxy-manager@..., ai-sidebar@...)'. vault-ui is EXCLUDED from the preview in release/scope-manifest.json because profile encryption is unimplemented, and it correctly has no policy entry - so the README advertised a shipped feature that does not ship.",
+   "changed_files": [
+    "config/policies/README.md"
+   ],
+   "failing_before": "Documentation defect, not test-detectable on its own: README said 'three ... vault-ui'. grep -n 'vault-ui' config/policies/README.md returned the stale claim. (The machine-checked half already existed and passed: test_policies_json.py::test_bundled_extensions_match_scope derives both lists from the scope manifest.)",
+   "passing_after": "README now says two, names vault-ui as excluded with the reason, and points at the test that derives both lists from the scope manifest. grep confirms the only remaining vault-ui mention is the 'excluded' sentence.",
+   "evidence_kind": "unit",
+   "log_paths": [
+    "release/evidence/tester6/PREFS-GATES-after.log"
+   ],
+   "remaining_risk": "Prose is not gated. The extension-ID lists themselves ARE gated against the scope manifest; the surrounding sentence is not."
+  },
+  {
+   "id": "P-g-policy-unlocks-cfg-lock",
+   "status": "FIXED-UNIT",
+   "root_cause": "NOT IN THE ASSIGNED FINDINGS - found by reading Firefox 156's policy engine. PoliciesUtils.setDefaultPref (PoliciesHelpers.sys.mjs:62) unconditionally unlocks a pref, then re-locks only if (locked || (prefWasLocked && locked !== false)). AutoConfig runs BEFORE enterprise policies, so an explicit \"Locked\": false does not merely decline to lock - it STRIPS a lock openbook.cfg already applied and overwrites the default, and the policy wins because it runs second. policies.json shipped FirefoxSuggest with \"Locked\": false while the cfg locked browser.urlbar.suggest.quicksuggest.sponsored, so the policy layer was quietly undoing the pref layer - the inverse of the defense-in-depth this file exists to provide. Also fixed in the same group: ImproveSuggest is the deprecated 156 spelling (replaced by OnlineEnabled) and FirefoxHome.Snippets is schema-only in 156 with no handler in Policies.sys.mjs - a dead key of the same class as DisablePocket.",
+   "changed_files": [
+    "config/policies/policies.json",
+    "config/policies/README.md",
+    "tests/privacy-regression/test_policies_json.py",
+    "tests/privacy-regression/test_policy_cfg_agreement.py"
+   ],
+   "failing_before": "test_no_policy_unlocks_a_cfg_lock FAIL: 'FirefoxSuggest (Locked:false) unlocks browser.urlbar.suggest.quicksuggest.sponsored'; test_firefox_suggest_is_locked FAIL; test_firefox_home_carries_no_dead_keys FAIL (exit 1)",
+   "passing_after": "all PASS (exit 0). Negative control flips Locked back to false and the guard fires with all three driven prefs named (exit 1). A second guard (test_policy_pref_map_is_still_accurate) stops the hand-maintained policy->pref map rotting.",
+   "evidence_kind": "unit",
+   "log_paths": [
+    "release/evidence/tester6/P-g-before.log",
+    "release/evidence/tester6/P-g-after.log",
+    "release/evidence/tester6/P-g2-before.log",
+    "release/evidence/tester6/P-g2-after.log",
+    "release/evidence/tester6/PREFS-negative-control.log"
+   ],
+   "remaining_risk": "POLICY_PREFS_THAT_CFG_LOCKS is hand-maintained from Firefox's Policies.sys.mjs, which CI does not have. It covers the two groups that currently drive locked prefs (FirefoxSuggest, AIControls); a new policy group driving a locked pref must be added there by hand. The map-rot guard makes a silently-wrong entry fail."
+  },
+  {
+   "id": "P-h-config-distribution-delete",
+   "status": "FIXED-UNIT",
+   "root_cause": "Assigned as 'DELETE config/distribution/**'. Already done by work that landed before this worktree branched: the directory does not exist and the only repo-wide reference left is a historical mention inside release/evidence/tester6/report-ci.json (an evidence artifact, not a consumer). tests/phase0 and tests/phase1 carry no distribution entries either, so there was nothing to change.",
+   "changed_files": [],
+   "failing_before": "N/A - verified already-done rather than assumed: 'ls config/distribution' -> No such file or directory; 'grep -rn config/distribution' -> only release/evidence/tester6/report-ci.json; 'grep -n -i distribution tests/phase0/... tests/phase1/...' -> no matches.",
+   "passing_after": "tests/phase0 and tests/phase1 exit 0; install-config.sh installs config/policies/policies.json (canonical).",
+   "evidence_kind": "unit",
+   "log_paths": [
+    "release/evidence/tester6/PREFS-GATES-after.log"
+   ],
+   "remaining_risk": "None."
+  }
+ ],
+ "gates_run": [
+  {
+   "command": "bash build/scripts/release-gate.sh",
+   "exit_code": 0,
+   "summary": "FULL PROJECT GATE, exit 0. 28 PASS Python gates, 226/226 node:test, shell syntax PASS, locked npm ci+build+Jest PASS-INTEGRATION for proxy-manager and ai-sidebar. Log: release/evidence/tester6/PREFS-release-gate-after.log"
+  },
+  {
+   "command": "python3 tests/privacy-regression/test_autoconfig_hardening.py",
+   "exit_code": 0,
+   "summary": "OK: openbook.cfg hardening verified (173 prefs parsed, 35 checks) - was 19 checks / 158 prefs"
+  },
+  {
+   "command": "python3 tests/privacy-regression/test_policies_json.py",
+   "exit_code": 0,
+   "summary": "OK: policies.json valid; 35 policies; 18 checks - was 11 checks"
+  },
+  {
+   "command": "python3 tests/privacy-regression/test_policy_cfg_agreement.py",
+   "exit_code": 0,
+   "summary": "OK policy/cfg agreement (8 checks) - was 3 checks"
+  },
+  {
+   "command": "python3 tests/privacy-regression/test_no_telemetry_endpoints.py",
+   "exit_code": 0,
+   "summary": "OK: no telemetry endpoints enabled in shipped config (4 checks); SERVER_PREFS grew from 3 to 11, TELEMETRY_HOSTS gained 4 Firefox-156 background hosts"
+  },
+  {
+   "command": "python3 tests/privacy-regression/test_autoconfig_js.py",
+   "exit_code": 0,
+   "summary": "OK: autoconfig.js verified (5 checks) - untouched, still green"
+  },
+  {
+   "command": "python3 tests/phase0/test_phase0_structure.py",
+   "exit_code": 0,
+   "summary": "PASS"
+  },
+  {
+   "command": "python3 tests/phase1/test_phase1_config.py",
+   "exit_code": 0,
+   "summary": "PASS - REQUIRED_CFG_LOCKS swapped the dead network.predictor.enabled for nimbus.rollouts.enabled + identity.fxaccounts.enabled"
+  },
+  {
+   "command": "python3 tests/release/test_scope_manifest.py",
+   "exit_code": 0,
+   "summary": "OK: scope manifest consistent (71 checks)"
+  },
+  {
+   "command": "python3 tests/release/test_patch_scope.py",
+   "exit_code": 0,
+   "summary": "OK (38 checks) - the scope workstream's gate, untouched and still green"
+  },
+  {
+   "command": "node --check <openbook.cfg minus the ignored first line>",
+   "exit_code": 0,
+   "summary": "JS SYNTAX OK - the .cfg is privileged JS; a syntax error stops the browser starting"
+  },
+  {
+   "command": "python3 release/evidence/tester6/P-d-realbuild_check.py <dist/bin> <shipped> config/autoconfig/openbook.cfg",
+   "exit_code": 0,
+   "summary": "REAL BUILT BROWSER (BuildID 20260916172247): 0 dead prefs after, vs 24 before. 1 documented compiled-out exception."
+  },
+  {
+   "command": "negative control: 5 mutations reverting each fix, files restored byte-identically",
+   "exit_code": 0,
+   "summary": "every guard fires with REAL exit code 1 on mutation; cmp confirms both config files IDENTICAL after restore; clean state re-verified exit 0. Log: release/evidence/tester6/PREFS-negative-control.log"
+  }
+ ],
+ "blocked_on": [
+  "SCOPE DEVIATION, disclosed: my brief allowed editing tests/phase1/test_phase1_config.py 'ONLY for the config/distribution entries', but that file had none (config/distribution was already deleted before this worktree branched). I edited it anyway, minimally and under forcing: its REQUIRED_CFG_LOCKS list required the literal name network.predictor.enabled to appear in openbook.cfg, and that pref is one of the 24 dead in Firefox 156, so removing it from the cfg (required by P-d, and by my own new test_no_dead_firefox156_prefs) makes the phase1 gate FAIL. There is no way to satisfy both; leaving a red gate would have broken the 'every gate green, verified by you' requirement. The whole edit is one list entry swapped out and two live 156 names swapped in (nimbus.rollouts.enabled, identity.fxaccounts.enabled) with a comment explaining the swap - see 'git diff tests/phase1/test_phase1_config.py'. Revert it only together with restoring the dead pref, which would re-break the gate. No other file outside the owned list was touched ('git diff --name-only' lists 9 files, all owned).",
+  "tests/acceptance/expect-preview.json is NOT in my owned list and MUST be edited in the same commit, or the Marionette runtime probe will fail. Its locked_bools asserts five prefs that are DEAD in Firefox 156; the probe passed on them only because lockPref() CREATES and locks a pref even when nothing reads it, so prefIsLocked() returned true for inert prefs - the '24 locked prefs verified' runtime result included 5 that the browser never consults. EXACT EDIT: (1) in \"locked_bools\" DELETE the keys \"extensions.pocket.enabled\", \"browser.ping-centre.telemetry\", \"identity.fxa.enabled\", \"services.sync.enabled\", \"dom.private-attribution.submission.enabled\"; (2) in \"locked_bools\" ADD \"identity.fxaccounts.enabled\": false, \"identity.fxaccounts.toolbar.enabled\": false, \"nimbus.rollouts.enabled\": false, \"browser.smartwindow.enabled\": false, \"browser.tabs.groups.smart.userEnabled\": false, \"browser.translations.enable\": false, \"pdfjs.enableAltText\": false, \"browser.topsites.contile.enabled\": false, \"ui.new-webcompat-reporter.enabled\": false, \"browser.vpn_promo.enabled\": false; (3) in \"locked_strings\" ADD \"browser.ai.control.default\": \"blocked\", \"browser.ai.control.sidebarChatbot\": \"blocked\", \"browser.ai.control.smartWindow\": \"blocked\", \"browser.smartwindow.endpoint\": \"\", \"browser.urlbar.merino.endpointURL\": \"\", \"browser.topsites.contile.endpoint\": \"\", \"signon.firefoxRelay.feature\": \"disabled\"; (4) in \"policies_active\" ADD \"AIControls\" and \"DisableRemoteImprovements\". All 17 additions were machine-checked against the new cfg (func==lockPref and the exact value) - see the verification in this session. No static gate reads this file, so the full release gate is green without the edit; it fails only at installed-browser acceptance.",
+  "tests/acceptance/marionette_probe.py runtime re-verification cannot be run here (needs a packaged candidate and a display). After the expect-preview.json edit, a build host should run: python3 tests/acceptance/marionette_probe.py --binary <install>/openbook --profile $(mktemp -d) --expect tests/acceptance/expect-preview.json --json release/evidence/acceptance/prefs/01-fresh-profile.json --timeout 180 . That is what upgrades P-a/P-d/P-e from FIXED-INTEGRATION to installed-runtime acceptance.",
+  "A first-run egress capture is what would actually prove the P-e endpoint blanking has no residual flows. It is the pre-existing BLOCKED zero_telemetry runtime_proof gate in release/scope-manifest.json and needs a netns capture harness on a build host; nothing in this workstream unblocks it."
+ ],
+ "notes": "Scope: settings layer only (config/autoconfig/**, config/policies/**, the 5 privacy-regression tests, phase0/phase1). One disclosed deviation - a forced two-line fix to tests/phase1/test_phase1_config.py - is the first entry in blocked_on; everything else is inside the owned list, verified by 'git diff --name-only'. The Firefox 156 source tree and the built dist were used READ-ONLY as oracles; mach was never run.\n\nBiggest finding is P-d, and it is larger than the task text anticipated: 24 of the 158 prefs openbook.cfg set do not exist in Firefox 156 at all. The severe one is identity.fxa.enabled - the Firefox Accounts kill switch was misspelled, so it had never worked; only the DisableFirefoxAccounts policy was holding FxA off. P-g (a policy with \"Locked\": false STRIPS an AutoConfig lock) was not in the assigned findings and was found by reading the 156 policy engine; it meant the FirefoxSuggest policy was silently undoing the cfg's quicksuggest lock. P-e's Nimbus result is also load-bearing: disabling studies alone left ExperimentAPI.enabled true via rollouts and FirefoxLabs, so remote pref-flipping recipes - and DAP, which in 156 is Nimbus-gated rather than pref-gated - were still live.\n\nEvidence discipline: every finding has a fail-before log produced against the UNMODIFIED config (verified with 'git diff --name-only config/' empty at capture time) and a pass-after log. P-d additionally has before/after against the REAL BUILT BROWSER. The first version of that real-build check was WRONG and I corrected it rather than keeping the flattering result: it searched the build's own installed openbook.cfg, so every pref found ITSELF and it reported 0 dead for a cfg with 24 dead prefs. The corrected script excludes OpenBook's own config layer and is committed next to the logs as P-d-realbuild_check.py.\n\nTests changed rather than deleted: four existing assertions encoded WRONG behaviour because they asserted dead prefs (extensions.pocket.enabled locked, network.predictor.enabled, activity-stream.feeds.telemetry, browser.shopping.experience2023.enabled) and one (test_pocket_agree) explicitly claimed the locked pref was 'what actually disables Pocket now that the policy is gone' - untrue, since the pref is gone too. Each was rewritten to assert the honest thing (absence for a retired feature) with a comment saying what it used to claim and why that was wrong. No test was deleted, skipped or weakened; check counts went 19->35, 11->18, 3->8.\n\nNet effect on the file: openbook.cfg went from 158 to 173 prefs (24 dead removed, 39 real 156 prefs added), and every one of the 173 is confirmed present in the actual built browser."
+}

@@ -33,6 +33,22 @@ _CALL = re.compile(
 )
 
 
+def parse_calls() -> list[tuple[str, str, str]]:
+    """Every AutoConfig call in file order as (func, name, raw_value).
+
+    Unlike parse_prefs() this keeps DUPLICATES, so a pref assigned twice is
+    visible. A duplicate is not harmless: the two calls can disagree (or one can
+    be a lockPref and the other a defaultPref), and whichever runs last silently
+    wins, so review of the first one is meaningless."""
+    text = CFG.read_text(encoding="utf-8")
+    body = "\n".join(text.splitlines()[1:])
+    code = strip_js_comments(body)
+    return [
+        (m.group("func"), m.group("name"), (m.group("value") or "").strip())
+        for m in _CALL.finditer(code)
+    ]
+
+
 def parse_prefs() -> dict[str, tuple[str, str]]:
     """Return {pref_name: (func, raw_value_literal)} for the last assignment
     of each pref. JS comments (both // and /* */) are stripped first — via a
@@ -52,6 +68,7 @@ def parse_prefs() -> dict[str, tuple[str, str]]:
 
 
 PREFS = parse_prefs()
+CALLS = parse_calls()
 
 
 def _val(name: str) -> str:
@@ -112,7 +129,11 @@ def test_coverage_endpoint_blank() -> None:
 
 def test_discovery_and_newtab_telemetry_off() -> None:
     assert _val("browser.discovery.enabled") == "false"
-    assert _val("browser.newtabpage.activity-stream.feeds.telemetry") == "false"
+    # NOTE: this used to also assert
+    # `browser.newtabpage.activity-stream.feeds.telemetry`, which Firefox 156
+    # no longer implements (zero references in the pinned source). Asserting a
+    # dead pref proves nothing, so the check moved to the live pref below and
+    # the dead name is now rejected by test_no_dead_firefox156_prefs.
     assert _val("browser.newtabpage.activity-stream.telemetry") == "false"
 
 
@@ -151,19 +172,35 @@ def test_dns_and_connection_hardening() -> None:
     assert _val("network.proxy.socks_remote_dns") == "true"
     assert _func("network.proxy.socks_remote_dns") == "lockPref"
     assert _val("network.dns.disablePrefetch") == "true"
-    assert _val("network.predictor.enabled") == "false"
+    # `network.predictor.enabled` was asserted here until the 156 re-pin. The
+    # Necko predictor is GONE from Firefox 156 (only the unrelated
+    # network.predictor.enable-hover-on-ssl survives), so the assertion tested a
+    # pref the browser never reads. Speculative connections are now covered by
+    # the prefetch/speculative-limit prefs that 156 does implement.
     assert _val("network.prefetch-next") == "false"
     assert _val("browser.urlbar.speculativeConnect.enabled") == "false"
 
 
-def test_pocket_disabled_and_locked() -> None:
-    assert _val("extensions.pocket.enabled") == "false"
-    assert _func("extensions.pocket.enabled") == "lockPref"
+def test_pocket_prefs_not_carried_for_retired_feature() -> None:
+    """Pocket was retired upstream and Firefox 156 ships NO extensions.pocket.*
+    pref at all. The previous test asserted `extensions.pocket.enabled` was
+    locked false, which was a no-op the browser never reads — it read as
+    protection while proving nothing. The honest assertion is that the dead
+    prefs are gone from the shipped config."""
+    for dead in ("extensions.pocket.enabled", "extensions.pocket.api",
+                 "extensions.pocket.site"):
+        assert dead not in PREFS, (
+            f"{dead} does not exist in Firefox 156 (Pocket is retired upstream); "
+            "setting it is a silent no-op that reads as protection")
 
 
 def test_sponsored_and_firstrun_off() -> None:
     assert _val("browser.newtabpage.activity-stream.showSponsored") == "false"
-    assert _val("browser.shopping.experience2023.enabled") == "false"
+    assert _val("browser.newtabpage.activity-stream.showSponsoredTopSites") == "false"
+    # `browser.shopping.experience2023.enabled` was asserted here; Review Checker
+    # / Shopping was removed in Firefox 156 and the pref no longer exists.
+    # Sponsored TOP SITES still do, and are now asserted above plus at their
+    # real egress source (Contile) in test_sponsored_and_partner_endpoints_dead.
     assert _val("browser.aboutwelcome.enabled") == "false"
 
 
@@ -173,12 +210,27 @@ def test_sponsored_and_firstrun_off() -> None:
 # downgrade of lockPref→defaultPref (which would let a profile turn it on) is
 # caught. Previously only a bare presence substring-check existed (phase1), which
 # a `lockPref("browser.ml.enable", true)` would have satisfied.
+# Extended for Firefox 156: the feature prefs the AIControls enterprise policy
+# also drives (Policies.sys.mjs AIControls) plus Smart Window, so the cfg and the
+# policy layer are asserted to the SAME off state. The string-valued
+# browser.ai.control.* family is checked separately (AI_CONTROL_PREFS) because
+# its off value is "blocked", not false.
 AI_ML_PREFS = (
     "browser.ml.enable",
     "browser.ml.chat.enabled",
     "browser.ml.chat.menu",
+    "browser.ml.chat.page",
     "browser.ml.linkPreview.enabled",
     "extensions.ml.enabled",
+    "browser.tabs.groups.smart.enabled",
+    "browser.tabs.groups.smart.userEnabled",
+    "browser.translations.enable",
+    "browser.translations.automaticallyPopup",
+    "pdfjs.enableAltText",
+    "pdfjs.enableAltTextModelDownload",
+    "browser.smartwindow.enabled",
+    "browser.smartwindow.memories.generateFromHistory",
+    "browser.smartwindow.memories.generateFromConversation",
 )
 
 
@@ -244,6 +296,284 @@ def test_remaining_background_egress_controlled() -> None:
     assert "DOCUMENTED EXCEPTIONS" in text
     for exception in ("Remote Settings", "Safe Browsing", "gmp", "DoH"):
         assert exception in text, f"egress exception not documented: {exception}"
+
+
+# ===========================================================================
+# Firefox 156 AI control surface (finding P-a).
+#
+# `browser.ai.chatEnabled` — locked in openbook.cfg until the 156 re-pin — does
+# not exist in Firefox 156. The real control surface is the string-valued
+# `browser.ai.control.*` family (modules/libpref/init/all.js:3666-3672), whose
+# OFF value is the literal "blocked" (browser/components/enterprisepolicies/
+# schemas/policies-schema.json AIControls, and the aiwindow browser tests).
+# ===========================================================================
+AI_CONTROL_PREFS = (
+    "browser.ai.control.default",
+    "browser.ai.control.translations",
+    "browser.ai.control.pdfjsAltText",
+    "browser.ai.control.smartTabGroups",
+    "browser.ai.control.linkPreviewKeyPoints",
+    "browser.ai.control.sidebarChatbot",
+    "browser.ai.control.smartWindow",
+)
+
+def test_ai_control_prefs_blocked_and_locked() -> None:
+    for name in AI_CONTROL_PREFS:
+        assert _val(name) == '"blocked"', (
+            f'{name} must be the literal "blocked" (the 156 AI-off value), '
+            f"got {_val(name)!r}"
+        )
+        assert _func(name) == "lockPref", (
+            f"{name} must be lockPref so a profile cannot re-enable Gecko AI, "
+            f"got {_func(name)!r}"
+        )
+
+
+def test_ai_control_default_blocks_future_features() -> None:
+    """`browser.ai.control.default` is the family fallback: a feature whose own
+    control pref is absent inherits it. Locking it to "blocked" is what makes a
+    FUTURE upstream AI feature off-by-default on the next re-pin instead of
+    silently shipping enabled."""
+    assert _val("browser.ai.control.default") == '"blocked"'
+    assert _func("browser.ai.control.default") == "lockPref"
+
+
+def test_smartwindow_endpoint_blank() -> None:
+    """Smart Window is a Mozilla-cloud AI surface added in 156. Its flags are in
+    AI_ML_PREFS above (note `memories.generateFrom*` default TRUE upstream — i.e.
+    stock Firefox generates AI "memories" from browsing history). This asserts
+    the remaining half: there is no endpoint to reach even if a code path
+    ignores the flags."""
+    assert _val("browser.smartwindow.endpoint") in ('""', "''"), (
+        "browser.smartwindow.endpoint must be blank (stock Firefox points it at "
+        "a Mozilla cloud inference URL)"
+    )
+    assert _func("browser.smartwindow.endpoint") == "lockPref"
+
+
+def test_ml_model_downloads_blocked() -> None:
+    """ML model fetches are outbound connections to Mozilla infrastructure
+    (invariant #1). The hub root must be blank and the pdf.js alt-text model
+    download — which defaults TRUE upstream — off."""
+    assert _val("browser.ml.modelHubRootUrl") in ('""', "''")
+    assert _func("browser.ml.modelHubRootUrl") == "lockPref"
+    assert _val("pdfjs.enableAltTextModelDownload") == "false"
+    assert _val("browser.translations.automaticallyPopup") == "false", (
+        "the translations popup triggers an unsolicited model download"
+    )
+
+
+# ===========================================================================
+# Finding P-b: no preference may be assigned twice.
+# ===========================================================================
+def test_no_duplicate_pref_assignments() -> None:
+    seen: dict[str, str] = {}
+    dupes = []
+    for func, name, value in CALLS:
+        if name in seen:
+            dupes.append(f"{name} (first {seen[name]}, again {func}({value}))")
+        seen[name] = f"{func}({value})"
+    assert not dupes, (
+        "preference assigned more than once in openbook.cfg — the last call "
+        "silently wins, so reviewing the first is meaningless: " + "; ".join(dupes)
+    )
+
+
+# ===========================================================================
+# Finding P-d: every pref name must exist in the pinned Firefox 156.
+#
+# A lockPref() on a pref upstream does not implement is a SILENT NO-OP that
+# reads as protection. known_prefs_156.txt is the committed result of the
+# source-tree sweep; see its header for the re-pin procedure.
+# ===========================================================================
+ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_156.txt"
+
+
+def _allowlist() -> set[str]:
+    return {
+        ln.strip()
+        for ln in ALLOWLIST.read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+    }
+
+
+# Names proven DEAD in Firefox 156 by the 2026-09-18 sweep: zero references in
+# the pinned source tree outside test fixtures. Listed explicitly (not just
+# "absent from the allowlist") so a future re-add is rejected with the reason.
+DEAD_IN_156 = (
+    "browser.ai.chatEnabled",
+    "browser.messaging-system.whatsNewPanel.enabled",
+    "browser.newtabpage.activity-stream.feeds.snippets",
+    "browser.newtabpage.activity-stream.feeds.telemetry",
+    "browser.newtabpage.activity-stream.section.highlights.includePocket",
+    "browser.newtabpage.activity-stream.telemetry.ut.events",
+    "browser.ping-centre.telemetry",
+    "browser.safebrowsing.reportMalwareMistakeURL",
+    "browser.safebrowsing.reportPhishMistakeURL",
+    "browser.shopping.experience2023.enabled",
+    "browser.urlbar.quicksuggest.remoteSettings.enabled",
+    "dom.private-attribution.submission.enabled",
+    "extensions.pocket.api",
+    "extensions.pocket.enabled",
+    "extensions.pocket.site",
+    "geo.provider.ml.enabled",
+    "identity.fxa.enabled",
+    "media.gmp-gmpopenh264.autoupdate",
+    "media.gmp-widevinecdm.autoupdate",
+    "network.predictor.enabled",
+    "services.sync.enabled",
+    "toolkit.telemetry.coverage.opt-out",
+    "toolkit.telemetry.dap_enabled",
+    "trailhead.firstrun.branches",
+)
+
+
+def test_every_pref_name_is_implemented_by_firefox_156() -> None:
+    unknown = sorted(set(PREFS) - _allowlist())
+    assert not unknown, (
+        "openbook.cfg sets preference names that are NOT in the Firefox 156 "
+        "allowlist (tests/privacy-regression/known_prefs_156.txt). A pref "
+        "upstream does not implement is a silent no-op. Re-run the sweep in "
+        "that file's header, then add the name with its provenance: "
+        + ", ".join(unknown)
+    )
+
+
+def test_allowlist_has_no_stale_entries() -> None:
+    """The allowlist must not outlive the cfg either: a name left behind after a
+    pref is dropped would silently re-authorise it later."""
+    stale = sorted(_allowlist() - set(PREFS))
+    assert not stale, (
+        "known_prefs_156.txt lists prefs openbook.cfg no longer sets; remove "
+        "them in the same commit: " + ", ".join(stale)
+    )
+
+
+def test_no_dead_firefox156_prefs() -> None:
+    present = sorted(n for n in DEAD_IN_156 if n in PREFS)
+    assert not present, (
+        "openbook.cfg sets preferences Firefox 156 does not implement (silent "
+        "no-ops that read as protection): " + ", ".join(present)
+    )
+
+
+def test_dead_prefs_are_not_on_the_allowlist() -> None:
+    leaked = sorted(set(DEAD_IN_156) & _allowlist())
+    assert not leaked, (
+        "known_prefs_156.txt allowlists prefs proven dead in 156: " + ", ".join(leaked)
+    )
+
+
+# ===========================================================================
+# Finding P-d follow-up: the Firefox Accounts / Sync kill switch.
+#
+# openbook.cfg locked `identity.fxa.enabled` — a name Firefox has never used.
+# The real pref is `identity.fxaccounts.enabled` (browser/app/profile/
+# firefox.js:2464, default TRUE). The lock was a no-op, so FxA was live.
+# ===========================================================================
+def test_firefox_accounts_kill_switch_uses_the_real_pref() -> None:
+    assert "identity.fxa.enabled" not in PREFS, (
+        "identity.fxa.enabled is not a Firefox pref and never was; the lock was "
+        "a no-op that left Firefox Accounts enabled"
+    )
+    assert _val("identity.fxaccounts.enabled") == "false", (
+        "identity.fxaccounts.enabled (the real 156 FxA gate) must be false"
+    )
+    assert _func("identity.fxaccounts.enabled") == "lockPref"
+    # The FxA toolbar button is a separate pref and defaults true upstream.
+    assert _val("identity.fxaccounts.toolbar.enabled") == "false"
+    assert _func("identity.fxaccounts.toolbar.enabled") == "lockPref"
+
+
+# ===========================================================================
+# Finding P-e: remote-configuration and sponsored/partner surfaces.
+# ===========================================================================
+def test_nimbus_remote_experiments_disabled() -> None:
+    """Nimbus is what lets Mozilla flip prefs in a shipped browser remotely, and
+    it is ALSO the only gate left on DAP telemetry in 156 (toolkit/components/
+    dap/* is Nimbus-gated, which is why the old `toolkit.telemetry.dap_enabled`
+    lock is both dead and unnecessary).
+
+    ExperimentAPI.enabled == labsEnabled || rolloutsEnabled || studiesEnabled
+    (toolkit/components/nimbus/ExperimentAPI.sys.mjs:480). Disabling studies —
+    all openbook.cfg did — leaves ROLLOUTS on, because `nimbus.rollouts.enabled`
+    defaults TRUE. So experiment recipes were still being fetched and applied.
+    """
+    assert _val("nimbus.rollouts.enabled") == "false", (
+        "nimbus.rollouts.enabled defaults TRUE upstream; with studies off it is "
+        "what keeps ExperimentAPI.enabled true and remote recipes flowing"
+    )
+    assert _func("nimbus.rollouts.enabled") == "lockPref"
+    assert _val("app.normandy.enabled") == "false"
+    assert _val("app.shield.optoutstudies.enabled") == "false"
+
+
+def test_asrouter_remote_message_providers_disabled() -> None:
+    """The cfr / message-groups / messaging-experiments providers are
+    `"type":"remote-settings"` (or remote-experiments) JSON configs that poll
+    Mozilla hourly for messages to show. Blanked so ASRouter has no remote
+    provider to poll. `onboarding` is `"type":"local"` and is left alone."""
+    for name in (
+        "browser.newtabpage.activity-stream.asrouter.providers.cfr",
+        "browser.newtabpage.activity-stream.asrouter.providers.message-groups",
+        "browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments",
+    ):
+        assert _val(name) in ('""', "''"), (
+            f"{name} must be blank; upstream ships a remote-settings provider "
+            f"config that polls Mozilla hourly, got {_val(name)!r}"
+        )
+        assert _func(name) == "lockPref"
+    assert _val("browser.newtabpage.activity-stream.asrouter.useRemoteL10n") == "false"
+
+
+def test_sponsored_and_partner_endpoints_dead() -> None:
+    """Sponsored top sites are fetched from Contile and attributed through
+    partnerlink; urlbar suggestions are fetched from Merino. Each flag is off
+    AND each endpoint is blank, so there is no host to reach."""
+    for name in ("browser.topsites.contile.enabled",
+                 "browser.urlbar.quicksuggest.online.enabled",
+                 "browser.urlbar.suggest.quicksuggest.all",
+                 "browser.vpn_promo.enabled",
+                 "browser.preferences.moreFromMozilla"):
+        assert _val(name) == "false", f"{name} must be false, got {_val(name)!r}"
+        assert _func(name) == "lockPref", f"{name} must be lockPref"
+    for name in ("browser.topsites.contile.endpoint",
+                 "browser.partnerlink.attributionURL",
+                 "browser.urlbar.merino.endpointURL",
+                 "browser.urlbar.merino.weather.hourlyEndpointURL",
+                 "browser.urlbar.merino.weather.reportEndpointURL"):
+        assert _val(name) in ('""', "''"), (
+            f"{name} must be blank (it is a live Mozilla/partner endpoint "
+            f"upstream), got {_val(name)!r}"
+        )
+        assert _func(name) == "lockPref", f"{name} must be lockPref"
+
+
+def test_weather_widget_off() -> None:
+    """The new-tab weather widget calls the Merino weather endpoints, which
+    implies a coarse location. Off by default."""
+    assert _val("browser.newtabpage.activity-stream.showWeather") == "false"
+
+
+def test_report_broken_site_off() -> None:
+    """Report Broken Site uploads the URL plus browser/graphics details to
+    webcompat.com. In 156 the live pref is `ui.new-webcompat-reporter.enabled`
+    (default TRUE); the older `extensions.webcompat-reporter.enabled` gates the
+    legacy system add-on. Both off, endpoint blank."""
+    assert _val("ui.new-webcompat-reporter.enabled") == "false"
+    assert _func("ui.new-webcompat-reporter.enabled") == "lockPref"
+    assert _val("extensions.webcompat-reporter.enabled") == "false"
+    assert _val("extensions.webcompat-reporter.newIssueEndpoint") in ('""', "''")
+
+
+def test_relay_integration_disabled() -> None:
+    """Firefox Relay is a Mozilla account service offered in the password
+    manager. "disabled" is the pref's own off value (browser/components/
+    preferences/config/privacy.mjs)."""
+    assert _val("signon.firefoxRelay.feature") == '"disabled"', (
+        f'signon.firefoxRelay.feature must be "disabled", got {_val("signon.firefoxRelay.feature")!r}'
+    )
+    assert _func("signon.firefoxRelay.feature") == "lockPref"
 
 
 def main() -> None:
