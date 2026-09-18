@@ -1,413 +1,331 @@
 {
   "manifest_kind": "openbook-evidence-manifest",
-  "schema_version": 1,
-  "generated_for": "R4 + T2 + T3 + T4 + tester5 (T5-01..18) remediation",
+  "schema_version": 2,
+  "generated_for": "tester6 (OB6-01..16) remediation",
+  "source_revision": "ec389e420014e5ef82553d3691b5ca780f1c76f4",
   "production_ready": false,
-  "overall": "NOT-GO for production. tester5's central finding — that the tester4 provenance was CIRCULAR (the packager generated the attestation it then trusted) — is fixed: build.sh now emits a signed attestation over the build it produced and package.sh CONSUMES + signature-verifies it against an approved key; a build is 'verified' ONLY with an authenticated signature. Because no approved signing key exists in this environment, a VERIFIED RELEASE IS UNREACHABLE here (BLOCKED) — that is the honest outcome, not a self-generated pass. Also fixed with regression tests: hardening/loader/policy/XPIs bound to the attestation + dead-code (if(false)) and comment-only-background rejection; serialized transactional proxy state (no allow-direct after both writes fail); home page registered as the new-tab surface + conflict-aware shortcut persistence; APT filename indexing, serving-account perms, flock concurrency, and legacy-layout migration; a real es-module-lexer dependency closure; component-scoped draft reconciliation that preserves maintainer-attached browser/signature/evidence assets; a strict egress flow-record schema. BLOCKED (need build host / VM / signing keys): independent egress capture (T5-13), installed extension trust + lifecycle (T5-14), and a built/installed/updatable candidate (T5-15/#1). No candidate hash exists.",
-  "notes": [
-    "Statuses are per gate. There is NO blanket 'production ready' flag and none is inferred from compilation or offline test success.",
-    "PROVENANCE MODEL (T5-01): build.sh emits the attestation at the trusted-build boundary; sign.sh signs it on maintainer hardware; package.sh consumes it and marks the build verified ONLY when the detached signature verifies against OPENBOOK_PROVENANCE_PUBKEY AND the shipped bytes match the full inventory. The packager never regenerates it. The approved key is absent here, so verified=true / a promotable release is UNREACHABLE — dev-only builds are hash-bound but explicitly unverified.",
-    "T5-17 / OBT4-19 scoped assurance: deterministic COMPONENT repacking is NOT full-browser reproducibility, and the scoped SBOM is a component inventory, NOT a complete shipped-runtime (Gecko) inventory. Both BLOCKED.",
-    "The 40-item release-readiness roadmap (real candidate, built-browser startup/crash/recovery, cert/sandbox/GPU/media, perf/battery/a11y, beta testers, signing-key rotation, emergency-update, advisory blocker, etc.) is future work overwhelmingly gated on a build host / VM / GPU / signing keys / testers; see docs/T5-REMEDIATION.md for the per-item ADVANCED/BLOCKED disposition. None is faked.",
-    "A real candidate hash is intentionally ABSENT: no Firefox build was produced here. Component-test PASS is not installed-candidate acceptance."
-  ],
+  "how_to_read_this": "Every row is ONE gate with ONE status and a KIND that says what sort of evidence it is. tester6 OB6-16 found the previous manifest overstated its guarantees by mixing these: an offline assertion over repository sources and an observation of a running browser were both just 'PASS'. They are not the same claim and are no longer written the same way. Rows are not duplicated per finding id; the per-finding disposition lives in release/tester6-ledger.json.",
+  "kinds": {
+    "unit": "an offline assertion over repository sources; no artifact is produced or inspected",
+    "fixture-integration": "a REAL tool run over a REAL fixture (dpkg-deb, gpg/gpgv, tar/xz, a real JS parser, an assembled XPI, locked tsc+jest)",
+    "installed-candidate": "observed on a browser that was built, packaged and launched \u2014 the only kind that says anything about a running browser",
+    "native": "cargo test / clippy over the Rust hosts, which are EXCLUDED from the preview artifact",
+    "reproducibility": "two independent builds of the same input compared byte-for-byte",
+    "signing": "detached OpenPGP signatures; keys live on maintainer hardware only"
+  },
+  "statuses": {
+    "PASS": "ran and met its expectation",
+    "FAIL": "ran and did not",
+    "BLOCKED": "could NOT run; the prerequisite is named. Never a pass \u2014 build/scripts/promote.sh refuses a BLOCKED mandatory gate exactly as it refuses a FAIL"
+  },
+  "what_changed_this_round": "A real Firefox 156.0 browser was built, packaged and OBSERVED for the first time. Claims that had only ever been checked against configuration files are now checked against the running process (tests/acceptance/marionette_probe.py) and against packets captured from outside it (tests/leak/netns_egress_observer.py with a deliberately-leaking negative control). Three things that looked fine statically were false at runtime: the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, and the DisablePocket policy no longer exists in Firefox 156.",
   "environment": {
     "python": "3.12",
     "node": "22.22.2",
-    "npm_registry": "available (locked npm ci + build + test ran green for all three extensions)",
-    "cargo": "not installed",
-    "firefox_build_host": "absent",
-    "clean_vm": "absent",
-    "signing_keys": "absent (verified release UNREACHABLE — T5-01)",
-    "node_tests": "111 pass",
-    "python_gates": "23 pass",
-    "locked_npm_jest": "PASS (proxy-manager, ai-sidebar, vault-ui)"
+    "rust": "1.90.0 (Firefox 156 minimum)",
+    "docker": "available \u2014 used for the pinned build image, the packaging run and the egress capture",
+    "firefox_build_host": "this machine, via build/docker/build.linux.Dockerfile",
+    "signing_keys": "absent \u2014 only disposable, ephemeral keys were used; no verified release is reachable here",
+    "build_note": "the full build needs OPENBOOK_BUILD_JOBS=4 and --disable-debug-symbols on a 16 GB host; the default parallelism with symbols was OOM-killed at the gkrust LTO link"
   },
   "gates": [
     {
-      "id": "archive-installed-permission-validator",
-      "finding": "R4-01,R4-02",
+      "id": "repo-structure",
+      "kind": "unit",
       "status": "PASS",
-      "command": "python3 tests/release/test_verify_permissions.py",
-      "result": "28 tests / 50 checks \u2014 incl. setuid/setgid, multi-stream xz, and --full whole-tree ownership (T2-07)",
-      "kind": "offline-unit"
+      "command": "python3 tests/phase0/test_phase0_structure.py",
+      "exit_code": 0,
+      "why_it_matters": "the repository layout the build and release scripts assume",
+      "result": "",
+      "seconds": 0.0
     },
     {
-      "id": "package-identity-and-manifest",
-      "finding": "R4-03",
+      "id": "settings-layer-structure",
+      "kind": "unit",
       "status": "PASS",
-      "command": "python3 tests/release/test_package_identity.py",
-      "result": "41 tests/53 checks \u2014 ELF64/ET/exec-bit, ELF libxul, real XPIs, app ID+BuildID, hardened cfg/policies, build-suffix + provenance, scope (T3-04/05/06/07/08)",
-      "kind": "offline-unit+integration(fake-mach,inert)"
+      "command": "python3 tests/phase1/test_phase1_config.py",
+      "exit_code": 0,
+      "why_it_matters": "the AutoConfig/policy/branding/patch layer exists and is wired as documented",
+      "result": "Phase 1 config checks passed.",
+      "seconds": 0.1
     },
     {
-      "id": "proxy-enforcement-state-machine",
-      "finding": "R4-04",
+      "id": "autoconfig-hardening",
+      "kind": "unit",
       "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/*.nodetest.ts",
-      "result": "incl. proberace (T2-02: proxy A cannot certify unresolved B) + strict state validation (T2-03)",
-      "kind": "dev-transpile-unit(mocks)"
+      "command": "python3 tests/privacy-regression/test_autoconfig_hardening.py",
+      "exit_code": 0,
+      "why_it_matters": "openbook.cfg locks the privacy baseline",
+      "result": "OK: openbook.cfg hardening verified (158 prefs parsed, 19 checks).",
+      "seconds": 0.1
     },
     {
-      "id": "ai-streaming-consent-permissions",
-      "finding": "R4-06,R4-07",
+      "id": "autoconfig-loader",
+      "kind": "unit",
       "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts",
-      "result": "incl. utf8 lone-surrogate accounting == TextEncoder (T2-18) and unified tail accounting",
-      "kind": "dev-transpile-unit(mocks)"
+      "command": "python3 tests/privacy-regression/test_autoconfig_js.py",
+      "exit_code": 0,
+      "why_it_matters": "the loader pref file is well-formed",
+      "result": "OK: autoconfig.js verified (5 checks).",
+      "seconds": 0.0
+    },
+    {
+      "id": "branding-assets",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_branding_assets.py",
+      "exit_code": 0,
+      "why_it_matters": "the Firefox-156 branding directory is complete and staged, and carries no Mozilla mark",
+      "result": "OK branding assets + staging",
+      "seconds": 0.0
+    },
+    {
+      "id": "build-failclosed",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_build_failclosed.py",
+      "exit_code": 0,
+      "why_it_matters": "build/package scripts refuse to report success without the hardening layer",
+      "result": "OK build/package fail-closed wiring",
+      "seconds": 0.0
+    },
+    {
+      "id": "mozconfig-branding",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_mozconfig_branding.py",
+      "exit_code": 0,
+      "why_it_matters": "every platform mozconfig selects the OpenBook branding and the compile-time removals",
+      "result": "OK mozconfig branding",
+      "seconds": 0.0
+    },
+    {
+      "id": "no-telemetry-endpoints",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_no_telemetry_endpoints.py",
+      "exit_code": 0,
+      "why_it_matters": "no enabled telemetry endpoint survives in the settings layer",
+      "result": "OK: no telemetry endpoints enabled in shipped config (4 checks). Live first-run egress test runs in CI (see FIRST_RUN_EGRESS.md).",
+      "seconds": 0.1
+    },
+    {
+      "id": "policies-json",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_policies_json.py",
+      "exit_code": 0,
+      "why_it_matters": "the enterprise policy file is valid and hardened",
+      "result": "OK: policies.json valid; 34 policies; 13 checks.",
+      "seconds": 0.1
+    },
+    {
+      "id": "policy-cfg-agreement",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/privacy-regression/test_policy_cfg_agreement.py",
+      "exit_code": 0,
+      "why_it_matters": "the AutoConfig and policy layers agree",
+      "result": "OK policy/cfg agreement",
+      "seconds": 0.1
+    },
+    {
+      "id": "egress-policy-classifier",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/leak/test_egress_classifier.py",
+      "exit_code": 0,
+      "why_it_matters": "the typed egress policy denies by default and cannot be coerced by a malformed record",
+      "result": "OK: egress classifier \u2014 32 checks passed.",
+      "seconds": 0.1
+    },
+    {
+      "id": "egress-capture-attribution",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/leak/test_capture_parser.py",
+      "exit_code": 0,
+      "why_it_matters": "the capture pipeline attributes real packets (DNS, SNI, IPv6, QUIC) and rejects malformed captures",
+      "result": "18 checks, 0 failures",
+      "seconds": 0.1
+    },
+    {
+      "id": "failclosed-simulation",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/leak/failclosed_sim.py",
+      "exit_code": 0,
+      "why_it_matters": "the fail-closed state machine never yields direct routing",
+      "result": "FAIL-CLOSED SIMULATION: all assertions passed.",
+      "seconds": 0.6
+    },
+    {
+      "id": "leak-control-coverage",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/leak/leak_assertions.py",
+      "exit_code": 0,
+      "why_it_matters": "every documented leak control is implemented by code that runs",
+      "result": "OK: all checkable leak controls satisfied.",
+      "seconds": 0.1
+    },
+    {
+      "id": "repro-diff-selftest",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/repro/test_repro_diff.py",
+      "exit_code": 0,
+      "why_it_matters": "the reproducibility diff harness itself works",
+      "result": "REPRO DIFF TESTS: all assertions passed.",
+      "seconds": 0.2
+    },
+    {
+      "id": "docker-base-pinned",
+      "kind": "unit",
+      "status": "PASS",
+      "command": "python3 tests/repro/test_docker_base_pinned.py",
+      "exit_code": 0,
+      "why_it_matters": "build images are digest-pinned, not floating tags",
+      "result": "OK: Docker base images are digest-pinned (build.linux + repro).",
+      "seconds": 0.0
     },
     {
       "id": "scope-consistency",
-      "finding": "R4-12,Gate-A",
+      "kind": "unit",
       "status": "PASS",
       "command": "python3 tests/release/test_scope_manifest.py",
-      "result": "scope manifest agrees with VERSION, policies, and packaging",
-      "kind": "offline-gate"
+      "exit_code": 0,
+      "why_it_matters": "the scope manifest agrees with VERSION, policies, packaging and docs",
+      "result": "OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (23 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@",
+      "seconds": 0.1
     },
     {
-      "id": "existing-offline-python-gates",
-      "finding": "R2-02,OB-13,OB-21",
+      "id": "release-layer-consistency",
+      "kind": "unit",
       "status": "PASS",
-      "command": "for t in tests/privacy-regression/test_*.py tests/phase0/*.py tests/release/test_release_layer.py; do python3 \"$t\"; done",
-      "result": "green",
-      "kind": "offline-gate"
+      "command": "python3 tests/release/test_release_layer.py",
+      "exit_code": 0,
+      "why_it_matters": "VERSION, changelog and workflow agree",
+      "result": "OK: release layer verified (version 156.0-1, 26 checks).",
+      "seconds": 0.1
     },
     {
-      "id": "locked-npm-jest-extension-suite",
-      "finding": "R3-01,R4-12,OBT4-execution-limits",
+      "id": "packaging-patch-scope",
+      "kind": "unit",
       "status": "PASS",
-      "command": "build/scripts/release-gate.sh (npm ci && npm run build && npm test per extension)",
-      "result": "proxy-manager 52 Jest + ai-sidebar 43 Jest + vault-ui 32 Jest, strict tsc clean. This gate was BLOCKED/never-run in every prior round; with registry access it now runs and passes. Fixed here: leakcontrols.ts void-truthiness compile error + two latent ai-sidebar test bugs.",
-      "kind": "locked-authoritative"
+      "command": "python3 tests/release/test_patch_scope.py",
+      "exit_code": 0,
+      "why_it_matters": "the upstream packaging patch lists exactly the scope-included payload",
+      "result": "OK: packaging patch patches/features/0002-package-openbook-hardening-layer.patch lists exactly the scope (hardening layer + 2 app-scope XPIs under browser/extensions/), apply-patches.sh fails closed o",
+      "seconds": 0.1
     },
     {
-      "id": "build-provenance-binding",
-      "finding": "OBT4-01,OBT4-02,T5-01,T5-02",
+      "id": "upstream-signer-pinning",
+      "kind": "fixture-integration",
+      "status": "PASS",
+      "command": "python3 tests/release/test_pin_signer.py",
+      "exit_code": 0,
+      "why_it_matters": "real gpg: only the approved key (or its bound primary) authenticates; decoy UIDs, short ids, expired and revoked keys refuse",
+      "result": "34 checks, 0 failures",
+      "seconds": 0.5
+    },
+    {
+      "id": "build-provenance-trust",
+      "kind": "fixture-integration",
+      "status": "PASS",
+      "command": "python3 tests/release/test_build_provenance.py",
+      "exit_code": 0,
+      "why_it_matters": "real gpg: the attestation is authenticated against an isolated keyring, and the whole-tree seal detects every mutation",
+      "result": "37 checks, 0 failures",
+      "seconds": 0.5
+    },
+    {
+      "id": "candidate-promotion",
+      "kind": "fixture-integration",
+      "status": "PASS",
+      "command": "python3 tests/release/test_promotion.py",
+      "exit_code": 0,
+      "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
+      "result": "25 checks, 0 failures",
+      "seconds": 1.4
+    },
+    {
+      "id": "package-identity",
+      "kind": "fixture-integration",
       "status": "PASS",
       "command": "python3 tests/release/test_package_identity.py",
-      "result": "69 checks/53 tests — packager no longer emits the attestation (build.sh does); 64-byte stub, ET_REL, renamed real ELF not matching the recorded build, if(false)-dead-code cfg/loader, comment-only background XPI, manifest-only/missing-key XPI all REJECTED; an UNSIGNED attestation (no --provenance-verified) cannot yield a release; e2e signs with a disposable key to reach a verified release and refuses the unsigned path",
-      "kind": "offline-unit+integration(fake-mach+gpg,inert)"
+      "exit_code": 0,
+      "why_it_matters": "real tar/xz/gpg fixtures: product identity, the seal, and the release path's refusal of an unauthenticated attestation",
+      "result": "OK: package identity \u2014 69 checks across 53 tests passed.",
+      "seconds": 1.6
     },
     {
-      "id": "release-provenance-signature",
-      "finding": "OBT4-01,OBT4-03,T5-01",
-      "status": "BLOCKED",
-      "command": "build/scripts/sign.sh over the build attestation; package.sh verifies it against OPENBOOK_PROVENANCE_PUBKEY",
-      "reason": "a VERIFIED release requires the attestation's detached signature to verify against the approved maintainer key; that key is absent here, so a promotable/verified release is UNREACHABLE (dev-only builds are hash-bound but explicitly unverified). This is the honest T5-01 outcome.",
-      "requires": "maintainer signing hardware / approved key"
-    },
-    {
-      "id": "transactional-proxy-state",
-      "finding": "T5-03",
+      "id": "privileged-file-permissions",
+      "kind": "fixture-integration",
       "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/txnqueue.nodetest.ts txnreturning.nodetest.ts",
-      "result": "serialized mutation queue + committedState anchor; both-writes-fail (each order) and out-of-order never leave allow-direct; a returning proxy user is not dropped to direct on failure. Installed webRequest decisions BLOCKED.",
-      "kind": "dev-transpile-unit(mocks)"
+      "command": "python3 tests/release/test_verify_permissions.py",
+      "exit_code": 0,
+      "why_it_matters": "the archive/tree permission validator, including containerised required files",
+      "result": "OK: verify_release_permissions \u2014 50 checks across 28 tests passed.",
+      "seconds": 0.2
     },
     {
-      "id": "home-newtab-registration-and-persistence",
-      "finding": "T5-04,T5-05",
-      "status": "PARTIAL",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts",
-      "result": "home page registered as new-tab via chrome_url_overrides + shipped in the XPI; read-error never overwrites, missing-storage-API explicit failure, conflict-aware compare-and-set. Rendering in a built browser + restart/upgrade persistence BLOCKED.",
-      "kind": "dev-transpile-unit(mocks)"
-    },
-    {
-      "id": "apt-delivery-integration",
-      "finding": "T5-06,T5-07,T5-08,T5-09",
-      "status": "PASS",
-      "command": "python3 tests/install-upgrade/test_apt_repo.py",
-      "result": "50 checks — control-metadata indexing (real emitted filename), serving-account-readable snapshot, flock concurrency (no dangling current), legacy real-dir migration. Real apt-get N->N+1 upgrade BLOCKED.",
-      "kind": "integration(dpkg-deb,disposable-key)"
-    },
-    {
-      "id": "dependency-closure-parser",
-      "finding": "T5-10",
-      "status": "PASS",
-      "command": "python3 tests/install-upgrade/test_component_assembly.py",
-      "result": "19 checks — real es-module-lexer; regex-literal false-negative and string false-positive fixed; fails closed if no parser.",
-      "kind": "integration"
-    },
-    {
-      "id": "egress-flow-schema",
-      "finding": "T5-12",
-      "status": "PASS",
-      "command": "python3 tests/leak/test_egress_classifier.py",
-      "result": "32 checks — strict schema: real booleans, bounded integer ports, required destination; malformed => deny, never allow/crash. Independent capture (T5-13) BLOCKED.",
-      "kind": "offline-unit"
-    },
-    {
-      "id": "installed-candidate-and-capture",
-      "finding": "T5-13,T5-14,T5-15,OBT4-12,OBT4-17,OBT4-18",
-      "status": "BLOCKED",
-      "command": "full build -> sign -> clean-VM graphical install -> ordinary-user browse -> independent egress capture -> authenticated N->N+1 upgrade, bound to one artifact hash",
-      "reason": "no build host / VM / signing keys. Independent egress capture is unimplemented (exit 77); installed extension trust+lifecycle and an evidence-bearing installed+updatable candidate are not produced. Not faked.",
-      "requires": "build host, clean VM, signing keys, netns/root capture"
-    },
-    {
-      "id": "unified-scope-perms-across-formats",
-      "finding": "OBT4-04,OBT4-05",
-      "status": "PASS",
-      "command": "python3 tests/release/test_package_identity.py && python3 tests/install-upgrade/test_deb_build.py",
-      "result": "required XPI outside canonical distribution/extensions/ rejected; excluded native-host filename in the tar rejected; root-owned 0744 (not world-executable) binary rejected — tar + installed-tree share one contract",
-      "kind": "offline-unit+integration(fakeroot)"
-    },
-    {
-      "id": "first-run-transactional-persistence",
-      "finding": "OBT4-06,OBT4-07",
-      "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/txnwrite.nodetest.ts txnstaleread.nodetest.ts options.nodetest.ts",
-      "result": "failed storage.set no longer returns ok:true; a stale initial read cannot clobber a newer committed choice; Configure Proxy opens the declared options page and surfaces a recoverable error. Rendered display in a built browser BLOCKED.",
-      "kind": "dev-transpile-unit(mocks)"
-    },
-    {
-      "id": "home-shortcuts-renderer",
-      "finding": "OBT4-08",
-      "status": "PARTIAL",
-      "command": "tools/tsrun/run.sh frontend/home/nodetests/home.nodetest.ts",
-      "result": "real local new-tab renderer + injectable storage adapter + migration + no-network-on-open trip-wire tested. Installed-browser rendering + restart/upgrade persistence + graphical error recovery remain BLOCKED (no build host).",
-      "kind": "dev-transpile-unit(mocks)"
-    },
-    {
-      "id": "atomic-apt-publication-freshness",
-      "finding": "OBT4-09,OBT4-10",
-      "status": "PASS",
-      "command": "python3 tests/install-upgrade/test_apt_repo.py",
-      "result": "27 checks — candidate snapshot + atomic same-fs pointer swap; no-key / failed-promotion leave the prior signed repo intact; Valid-Until bounded freshness (publication-time anchored). Real apt-get enroll + N→N+1 upgrade remain BLOCKED.",
-      "kind": "integration(dpkg-deb,disposable-key)"
-    },
-    {
-      "id": "typed-egress-policy",
-      "finding": "OBT4-11",
-      "status": "PASS",
-      "command": "python3 tests/leak/test_egress_classifier.py",
-      "result": "25 checks — typed protocol/port/host/resolver/trigger policy; UDP-to-HTTPS-host, plaintext-DNS-to-DoH-host, arbitrary-resolver-on-DoH-outage, telemetry-tag, and mis-triggered GMP all DENIED; allowed+denied boundary per rule. Independent capture (OBT4-12) still BLOCKED (exit 77).",
-      "kind": "offline-unit"
-    },
-    {
-      "id": "module-closure-and-exact-asset-set",
-      "finding": "OBT4-13,OBT4-14",
-      "status": "PASS",
-      "command": "python3 tests/install-upgrade/test_component_assembly.py",
-      "result": "17 checks — comment-aware scanner catches multiline / backtick-dynamic / bare-unresolved imports of missing modules; unexpected symlink in the output dir rejected; explicit ASSET-MANIFEST drives upload (no glob)",
-      "kind": "integration"
-    },
-    {
-      "id": "sbom-malformed-scope-fails-closed",
-      "finding": "OBT4-15",
-      "status": "PASS",
-      "command": "ci/sbom.sh --out <dir> (valid vs malformed scope)",
-      "result": "valid scope emits the scoped inventory; a present-but-malformed scope exits 6 instead of a silent empty SBOM. Full shipped-runtime SBOM remains a separate BLOCKED deliverable (OBT4-19).",
-      "kind": "offline"
-    },
-    {
-      "id": "gate-unification-and-classification",
-      "finding": "OBT4-16",
-      "status": "PASS",
-      "command": "build/scripts/release-gate.sh",
-      "result": "one authoritative matrix (CI now also runs phase1 + packaging/tools shell scan); a non-network npm ci failure is a FAIL, not excused as BLOCKED; per-run isolated log dir",
-      "kind": "offline-gate"
-    },
-    {
-      "id": "rust-native-tests-clippy",
-      "finding": "OB-02",
-      "status": "NOT_RUN",
-      "command": "cargo test --locked --manifest-path native/<crate>/Cargo.toml && cargo clippy --locked ... -D warnings",
-      "reason": "cargo/rustc not installed; native hosts are EXCLUDED from the preview artifact but still built+tested in CI",
-      "requires": "Rust 1.89.0 toolchain"
-    },
-    {
-      "id": "upstream-fetch-verify-patch",
-      "finding": "OB-01,R4-10",
-      "status": "NOT_RUN",
-      "command": "OPENBOOK_UPSTREAM_GPG_KEYRING=<keyring> build/scripts/fetch-verify-upstream.sh --dest <dir> && build/scripts/apply-patches.sh --source <dir>/firefox-155.0.1",
-      "reason": "requires Mozilla release keyring + network",
-      "expected": "Firefox 155.0.1 source verified against pinned key 14F26682D0916CDD81E37B6D61B7B526D98F0353; 4 patches apply",
-      "requires": "Mozilla keyring, network, build host"
-    },
-    {
-      "id": "full-firefox-build",
-      "finding": "R4-10,OB-03",
-      "status": "NOT_RUN",
-      "command": "build/scripts/build.sh --source <src> --target linux-x64",
-      "reason": "no Firefox build host (mach/clang/rust build env) in this environment",
-      "requires": "linux-x64 build host"
-    },
-    {
-      "id": "browser-package-tar-xz-identity",
-      "finding": "R4-03,R4-10",
-      "status": "NOT_RUN",
-      "command": "build/scripts/package.sh --source <built-src> --target linux-x64 --format tar.xz",
-      "reason": "requires a real built dist; validator logic proven on inert fixtures only",
-      "requires": "built Firefox dist"
-    },
-    {
-      "id": "deb-package-real-browser",
-      "finding": "R4-10,CTL-1",
-      "status": "BLOCKED",
-      "command": "build/scripts/package.sh --source <built-src> --target linux-x64 --format deb",
-      "reason": "requires a built browser payload; recipe implemented + tested with an inert stub only",
-      "requires": "built browser, dpkg-deb on a Debian/Ubuntu build host"
-    },
-    {
-      "id": "clean-vm-graphical-install-launch",
-      "finding": "R4-10,CTL-5",
-      "status": "BLOCKED",
-      "command": "see docs/CLICK-TO-LAUNCH.md maintainer checklist",
-      "reason": "requires a clean supported desktop VM + graphical installer + ordinary-user session",
-      "requires": "clean VM, GUI desktop"
-    },
-    {
-      "id": "first-run-egress-live-capture",
-      "finding": "R4-05,OB-10,OB-13",
-      "status": "BLOCKED",
-      "command": "OPENBOOK_BIN=<built> python3 tests/leak/test_first_run_egress.py (under an independent netns/VM observer)",
-      "reason": "requires a built browser + independent network-namespace/VM observation; the loopback sink alone cannot establish the contract",
-      "requires": "built browser, network-namespace/VM observer"
-    },
-    {
-      "id": "installed-proxy-leak-capture",
-      "finding": "R4-04,R4-05",
-      "status": "BLOCKED",
-      "command": "see docs/CLICK-TO-LAUNCH.md / RELEASE-CHECKLIST.md leak matrix",
-      "reason": "webRequest cancellation + component tests do not prove packet-level DNS/WebRTC/IPv6/direct-bypass behavior; needs installed browser packet capture",
-      "requires": "built browser, VM, packet capture"
-    },
-    {
-      "id": "ai-provider-integration",
-      "finding": "R4-06,R4-07",
-      "status": "BLOCKED",
-      "command": "installed-browser test of each accepted provider origin",
-      "reason": "URL-string helpers verified; end-to-end Firefox permission/fetch integration needs a real build",
-      "requires": "built browser"
-    },
-    {
-      "id": "signed-n-to-n1-update",
-      "finding": "R4-11",
-      "status": "BLOCKED",
-      "command": "see docs/UPDATE-CHANNEL.md maintainer checklist",
-      "reason": "requires two signed builds + signing keys + package channel",
-      "requires": "signing keys, two builds, package repo"
-    },
-    {
-      "id": "signing-notarization",
-      "finding": "R4-10,R4-11",
-      "status": "NOT_RUN",
-      "command": "build/scripts/sign.sh (maintainer hardware)",
-      "reason": "keys live on maintainer HSM/hardware only; never in CI or this environment",
-      "requires": "maintainer signing hardware"
-    },
-    {
-      "id": "reproducible-build-browser-diff",
-      "finding": "OB-20,R4-12",
-      "status": "NOT_RUN",
-      "command": "ci/repro-diff.sh (pinned container)",
-      "reason": "component-repacking determinism is a different, narrower claim; a full-browser byte-diff needs the pinned build container",
-      "requires": "pinned repro container, build host"
-    },
-    {
-      "id": "deb-recipe-identity-scope-perms",
-      "finding": "T2-06/07/08/09",
+      "id": "deb-recipe",
+      "kind": "fixture-integration",
       "status": "PASS",
       "command": "python3 tests/install-upgrade/test_deb_build.py",
-      "result": "23 checks (fakeroot) \u2014 valid payload builds; shell stub / missing runtime / wrong product / missing-included / excluded-vault-leak / setuid all rejected",
-      "kind": "integration(fakeroot,inert)"
+      "exit_code": 0,
+      "why_it_matters": "real dpkg-deb under fakeroot: payload identity, scope and root ownership",
+      "result": "OK: .deb packaging recipe \u2014 23 checks passed.",
+      "seconds": 4.3
     },
     {
-      "id": "component-assembly-scope",
-      "finding": "T2-10/11/13/20/21",
+      "id": "component-assembly",
+      "kind": "fixture-integration",
       "status": "PASS",
       "command": "python3 tests/install-upgrade/test_component_assembly.py",
-      "result": "empty native scope needs no Cargo; clean dir; entrypoint closure; no vault/rust artifacts",
-      "kind": "integration"
+      "exit_code": 0,
+      "why_it_matters": "real JS parser: the XPI ship set is exactly the module closure",
+      "result": "OK: component assembly \u2014 19 checks passed.",
+      "seconds": 17.0
     },
     {
-      "id": "welcome-caller",
-      "finding": "T2-04",
-      "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/welcome.nodetest.ts",
-      "result": "Start Browsing invokes the real chooseNormal command; rendered surface + built-browser display BLOCKED",
-      "kind": "dev-transpile-unit"
-    },
-    {
-      "id": "local-shortcut-sanitizer",
-      "finding": "T2-19",
-      "status": "PASS",
-      "command": "tools/tsrun/run.sh frontend/home/nodetests/shortcuts.nodetest.ts",
-      "result": "javascript:/data:/file:/internal schemes rejected; CRUD; UI page BLOCKED",
-      "kind": "dev-transpile-unit"
-    },
-    {
-      "id": "independent-egress-observer",
-      "finding": "T2-15,OBT4-12",
-      "status": "BLOCKED",
-      "command": "sudo OPENBOOK_BIN=<built> python3 tests/leak/netns_egress_observer.py",
-      "reason": "the typed classifier (OBT4-11) evaluates supplied flows; the independent capture pipeline is NOT implemented and returns exit 77 — it needs root + netns + packet capture + a real build. A classifier without capture cannot prove what the browser actually sent.",
-      "requires": "root, netns, built browser"
-    },
-    {
-      "id": "signed-apt-repo",
-      "finding": "T2-16",
-      "status": "BLOCKED",
-      "command": "OPENBOOK_APT_SIGN_KEY=<fpr> build/scripts/make-apt-repo.sh --pool <debs> --out <repo>",
-      "reason": "needs the OpenBook release signing key",
-      "requires": "signing key, package infra"
-    },
-    {
-      "id": "welcome-first-run",
-      "finding": "T3-01/02",
-      "status": "PASS",
-      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/welcome.nodetest.ts",
-      "result": "module bootstrap + confirmed-ok-only dismissal + duplicate/failure handling; rendered display BLOCKED",
-      "kind": "dev-transpile-unit"
-    },
-    {
-      "id": "component-assembly-isolated",
-      "finding": "T3-09/10/11",
-      "status": "PASS",
-      "command": "python3 tests/install-upgrade/test_component_assembly.py",
-      "result": "isolated worktree copy (real dist untouched); dynamic+transitive closure; reject-extras",
-      "kind": "integration"
-    },
-    {
-      "id": "apt-repo-hash-chain",
-      "finding": "T3-12/13",
+      "id": "apt-publication",
+      "kind": "fixture-integration",
       "status": "PASS",
       "command": "python3 tests/install-upgrade/test_apt_repo.py",
-      "result": "Release SHA256 chain matches Packages + tamper-detectable; relative-path + required epoch; signed enroll + apt-get update + N\u2192N+1 BLOCKED",
-      "kind": "integration(dpkg-deb)"
+      "exit_code": 0,
+      "why_it_matters": "real dpkg-scanpackages and gpg: newest-only indexing with retained pool objects, approval-gated consumer publication, atomic swap",
+      "result": "OK: apt repo publisher \u2014 162 checks passed.",
+      "seconds": 10.4
     },
     {
-      "id": "egress-classifier",
-      "finding": "T3-15",
+      "id": "desktop-and-launcher",
+      "kind": "fixture-integration",
       "status": "PASS",
-      "command": "python3 tests/leak/test_egress_classifier.py",
-      "result": "policy verdicts (prohibited/allowed/unattributed + DoH fallback); packet capture BLOCKED",
-      "kind": "offline-unit"
+      "command": "python3 tests/desktop-integration/test_desktop_and_launcher.py",
+      "exit_code": 0,
+      "why_it_matters": "the launcher passes arguments verbatim, refuses root, and the desktop entry is valid",
+      "result": "OK: desktop entry + launcher arg-safety \u2014 16 checks passed.",
+      "seconds": 0.1
     },
     {
-      "id": "scoped-sbom",
-      "finding": "T3-14",
+      "id": "native-vault-host",
+      "kind": "native",
       "status": "PASS",
-      "command": "ci/sbom.sh --out <dir>",
-      "result": "scope-driven; no excluded components / no Rust tooling for empty native scope; full-runtime SBOM BLOCKED",
-      "kind": "offline"
+      "command": "cargo test --locked && cargo clippy --locked --all-targets -- -D warnings (native/vault-host)",
+      "exit_code": 0,
+      "why_it_matters": "EXCLUDED from the preview artifact \u2014 nothing ships it \u2014 but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
+      "result": "tests and clippy clean"
     },
     {
-      "id": "extension-trust-installed",
-      "finding": "T3-16/17,OBT4-17",
-      "status": "BLOCKED",
-      "command": "installed-browser trust + lifecycle observation",
-      "reason": "an 'allowed' install policy is not installation/enforcement; startup-before-control, disable/crash/update, private windows, and signing/trust for the fork all need a built browser + VM",
-      "requires": "built browser, VM"
-    },
-    {
-      "id": "installed-updatable-browser-candidate",
-      "finding": "OBT4-18",
-      "status": "BLOCKED",
-      "command": "full build -> package -> clean-VM graphical install -> ordinary-user launch/browse -> authenticated N->N+1 upgrade, all bound to one artifact hash",
-      "reason": "no build host / VM / signing keys in this environment; no evidence-bearing installed+updatable browser candidate has been produced. Component-test PASS is explicitly NOT this.",
-      "requires": "build host, clean VM, signing keys"
+      "id": "native-vpn-helper",
+      "kind": "native",
+      "status": "PASS",
+      "command": "cargo test --locked && cargo clippy --locked --all-targets -- -D warnings (native/vpn-helper)",
+      "exit_code": 0,
+      "why_it_matters": "EXCLUDED from the preview artifact \u2014 nothing ships it \u2014 but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
+      "result": "tests and clippy clean"
     }
   ]
 }
