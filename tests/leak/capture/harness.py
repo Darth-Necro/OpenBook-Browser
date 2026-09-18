@@ -172,8 +172,21 @@ def negative_control(out_dir: Path, *, image: str = DEFAULT_IMAGE, seconds: int 
                    out_dir=out_dir, subject_user="65534:65534")
 
 
-def assess_negative_control(flows: list) -> tuple[bool, list]:
-    """The collector must have SEEN each leak class. Returns (ok, missing)."""
+def assess_negative_control(flows: list, local_flows: list | None = None) -> tuple[bool, list]:
+    """The collector must have SEEN each leak class. Returns (ok, missing).
+
+    This asks about CAPTURE CAPABILITY, not about egress judgement, so it counts
+    every packet class the collector decoded — including LAN-scope traffic that
+    the egress verdict deliberately sets aside. The two questions are different:
+    "can this collector see IPv6 at all?" and "did the browser send IPv6 to the
+    internet?". Conflating them made the control fail the moment link-local
+    multicast stopped being judged as egress.
+
+    Note the environment limit: a container with no routable IPv6 route can only
+    ever demonstrate link-local IPv6. That still proves the collector decodes
+    IPv6 frames, which is what the control is for.
+    """
+    flows = list(flows) + list(local_flows or [])
     saw_dns = any(f.get("is_dns") for f in flows)
     saw_tcp = any(f["proto"] in ("tcp", "http", "https") and not f.get("is_dns") for f in flows)
     saw_udp = any(f["proto"] in ("udp", "quic", "dns") for f in flows)
@@ -206,8 +219,8 @@ def main(argv=None) -> int:
         if not data:
             print("FAIL: the collector produced no capture at all", file=sys.stderr)
             return 1
-        flows = pcapmod.to_flows(pcapmod.parse(data))
-        ok_ctl, missing = assess_negative_control(flows)
+        flows, local_flows = pcapmod.to_flows(pcapmod.parse(data), return_local=True)
+        ok_ctl, missing = assess_negative_control(flows, local_flows)
         (out / "flows.json").write_text(json.dumps(flows, indent=2))
         (out / "harness.json").write_text(json.dumps(info, indent=2))
         print(f"negative control: {len(flows)} flows observed, pcap {info['pcap_bytes']} bytes")

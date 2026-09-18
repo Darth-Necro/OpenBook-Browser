@@ -42,6 +42,11 @@ from pathlib import Path
 
 SKIP_EXIT = 77
 ROOT = Path(__file__).resolve().parents[2]
+# The observation harness's own container network. Traffic to it is the embedded
+# DNS resolver and the bridge peer — infrastructure of the observation itself,
+# not browser egress. Declared explicitly (never "any private address") so a
+# proxy or service on a private address is still judged.
+HARNESS_NETWORKS = ("172.16.0.0/12",)
 POLICY = ROOT / "release" / "egress-policy.json"
 
 
@@ -284,14 +289,18 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
     ctl_dir = out_dir / "negative-control"
     info = harness.negative_control(ctl_dir, seconds=25)
     data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
-    ctl_flows = pcapmod.to_flows(pcapmod.parse(data)) if data else []
-    ok_ctl, missing = harness.assess_negative_control(ctl_flows)
+    ctl_flows, ctl_local = (pcapmod.to_flows(pcapmod.parse(data), return_local=True,
+                                             harness_networks=HARNESS_NETWORKS)
+                            if data else ([], []))
+    ok_ctl, missing = harness.assess_negative_control(ctl_flows, ctl_local)
     results["scenarios"]["negative-control"] = {
-        "observed_flows": len(ctl_flows), "pcap_bytes": info["pcap_bytes"],
+        "observed_flows": len(ctl_flows), "local_flows": len(ctl_local),
+        "pcap_bytes": info["pcap_bytes"],
         "detected": ["DNS", "TCP", "UDP", "IPv6"] if ok_ctl else None,
         "blind_to": missing, "verdict": "PASS" if ok_ctl else "FAIL",
     }
     _evidence(ctl_dir, "flows.json", ctl_flows)
+    _evidence(ctl_dir, "local-flows.json", ctl_local)
     if not ok_ctl:
         results["verdict"] = "FAIL"
         results["reason"] = f"collector is blind to: {', '.join(missing)}"
@@ -317,7 +326,9 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
                                seconds=scen.get("seconds", seconds), out_dir=sdir,
                                mounts=[(browser_root, browser_root, "ro")])
         data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
-        flows = pcapmod.to_flows(pcapmod.parse(data)) if data else []
+        flows, local_flows = (pcapmod.to_flows(pcapmod.parse(data), return_local=True,
+                                               harness_networks=HARNESS_NETWORKS)
+                              if data else ([], []))
         verdicts = []
         for f in flows:
             try:
@@ -327,11 +338,16 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
                 verdicts.append({"flow": f, "verdict": "unattributed", "schema_error": str(exc)})
         bad = [v for v in verdicts if v["verdict"] != "allowed"]
         results["scenarios"][scen["id"]] = {
-            "observed_flows": len(flows), "pcap_bytes": info["pcap_bytes"],
+            "observed_flows": len(flows), "local_flows_excluded": len(local_flows),
+            "pcap_bytes": info["pcap_bytes"],
             "subject_exit": info["subject_exit"],
             "prohibited_or_unattributed": bad, "verdict": "PASS" if not bad else "FAIL",
         }
         _evidence(sdir, "flows.json", flows)
+        # Not judged as internet egress, but never hidden: a reviewer sees what
+        # was set aside (loopback, LAN-scope multicast, the harness's own
+        # container network) and can challenge the exclusion.
+        _evidence(sdir, "local-flows.json", local_flows)
         _evidence(sdir, "verdicts.json", verdicts)
         if bad:
             failed = True

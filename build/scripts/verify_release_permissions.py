@@ -60,6 +60,19 @@ REQUIRED_RELPATHS = (
     "defaults/pref/autoconfig.js",
     "distribution/policies.json",
 )
+# `mach package` packs default pref files INTO the GRE omni.ja rather than
+# shipping them loose, so a genuine Firefox package has no loose
+# defaults/pref/autoconfig.js. Verified on the real 156.0 package on 2026-09-18:
+# the loader is present inside openbook/omni.ja with the correct contents, and
+# requiring it as a loose file failed every honest package.
+#
+# These entries may therefore live inside their container instead; when they do,
+# the CONTAINER must itself be privileged (root-owned, not user-writable), which
+# is the property that actually matters — a writable omni.ja is exactly as
+# dangerous as a writable loose pref file.
+CONTAINERISED_RELPATHS = {
+    "defaults/pref/autoconfig.js": "omni.ja",
+}
 # Every JS file under defaults/pref is privileged: any writable one overrides
 # the AutoConfig loader and subverts hardening. Enumerated generically (R4-02),
 # not by a fixed basename list.
@@ -339,10 +352,21 @@ def _single_install_root(inv: Inventory) -> tuple[Optional[str], list[str]]:
 
 def _privileged_paths(root: str, inv: Inventory) -> set[tuple[str, ...]]:
     """The set of paths that must satisfy the privileged-file invariant:
-    the three required files, every defaults/pref/*.js, and any native host."""
+    the three required files (or, where the packager packs one into a container
+    such as omni.ja, that container), every defaults/pref/*.js, and any native
+    host."""
     priv: set[tuple[str, ...]] = set()
+    present = {e.parts for e in inv.entries}
     for rel in REQUIRED_RELPATHS:
-        priv.add((root, *rel.split("/")))
+        want = (root, *rel.split("/"))
+        container = CONTAINERISED_RELPATHS.get(rel)
+        if want not in present and container and (root, container) in present:
+            # Packed into its container (e.g. the AutoConfig loader inside
+            # omni.ja): the container carries the privilege requirement, since a
+            # writable omni.ja is exactly as dangerous as a writable pref file.
+            priv.add((root, container))
+        else:
+            priv.add(want)
     pref_prefix = (root, *PREF_DIR.split("/"))
     for e in inv.entries:
         base = e.parts[-1] if e.parts else ""
@@ -468,15 +492,24 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
             kinds = ", ".join(sorted(m.kind for m in matches))
             res.add(f"duplicate entry for normalized path (kinds: {kinds}): {'/'.join(parts)}")
 
-    # 3. Required files must exist at EXACT relative positions under the root.
+    # 3. Required files must exist at EXACT relative positions under the root,
+    #    or — for entries the packager legitimately packs into a container — the
+    #    container must be present and privileged in their place.
     for rel in REQUIRED_RELPATHS:
         want = (root, *rel.split("/"))
-        if want not in by_path:
-            if require_all_present:
-                res.ok = False
-                res.violations.append(
-                    f"required privileged file missing at expected position: {'/'.join(want)}"
-                )
+        if want in by_path:
+            continue
+        container = CONTAINERISED_RELPATHS.get(rel)
+        if container and (root, container) in by_path:
+            # The container is added to the privileged set below, so its
+            # ownership and mode are checked exactly like a loose file's.
+            continue
+        if require_all_present:
+            res.ok = False
+            extra = (f" (nor inside {container}, which is also absent)" if container else "")
+            res.violations.append(
+                f"required privileged file missing at expected position: {'/'.join(want)}{extra}"
+            )
 
     # 4. Every privileged entry: correct type, root-owned, not writable; and its
     #    whole ancestor chain is safe.
