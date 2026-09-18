@@ -6,7 +6,12 @@
 // as UNTRUSTED and wrapped by promptguard before being sent. Model output is
 // rendered as text only and never executed.
 
-import { getActiveProvider, type AssistantSettings } from "./registry.js";
+import {
+  getActiveProvider,
+  sameActiveProvider,
+  DEFAULT_SETTINGS,
+  type AssistantSettings
+} from "./registry.js";
 import { guardedMessages } from "./promptguard.js";
 import { loadSettings } from "./storage.js";
 import { type CompletionRequest } from "./providers/provider.js";
@@ -49,7 +54,7 @@ const copyToClipboardAction: Action<string> = {
   }
 };
 
-let settings: AssistantSettings;
+let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
 let inFlight: AbortController | null = null;
 /**
  * The per-action confirmation gate (R4-07). Created lazily from the real DOM
@@ -57,6 +62,29 @@ let inFlight: AbortController | null = null;
  * listener cleanup) lives in confirmgate.ts and is unit-tested there.
  */
 let gate: ConfirmationGate | null = null;
+
+/**
+ * Single place that owns the in-flight controller, so the stop control can
+ * never disagree with whether a request is actually running.
+ */
+function setInFlight(ctrl: AbortController | null): void {
+  inFlight = ctrl;
+  show("stop", ctrl !== null);
+}
+
+/**
+ * Abort the in-flight request and TELL the user why. Clearing `inFlight` first
+ * makes onAsk's ownership guard drop the abort quietly, so this message is the
+ * one that survives — previously the request was aborted in silence and the
+ * sidebar sat on "Asking local model…" forever.
+ */
+function cancelInFlight(message: string): void {
+  const ctrl = inFlight;
+  if (!ctrl) return;
+  setInFlight(null);
+  ctrl.abort();
+  setText("status", message);
+}
 
 function confirmationGate(): ConfirmationGate | null {
   if (gate) return gate;
@@ -134,7 +162,7 @@ async function onAsk(): Promise<void> {
   // after B set inFlight — without the guard A's finally wipes B's controller
   // and makes B un-abortable).
   const ctrl = new AbortController();
-  inFlight = ctrl;
+  setInFlight(ctrl);
   const req: CompletionRequest = {
     messages: guardedMessages(question, context),
     signal: ctrl.signal
@@ -161,7 +189,7 @@ async function onAsk(): Promise<void> {
       setText("status", `Request failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   } finally {
-    if (inFlight === ctrl) inFlight = null;
+    if (inFlight === ctrl) setInFlight(null);
   }
 }
 
@@ -183,8 +211,12 @@ function renderEnabledState(): void {
 async function init(): Promise<void> {
   settings = await loadSettings();
   renderEnabledState();
+  show("stop", false);
   byId<HTMLButtonElement>("ask")?.addEventListener("click", () => {
     void onAsk();
+  });
+  byId<HTMLButtonElement>("stop")?.addEventListener("click", () => {
+    cancelInFlight("Request cancelled.");
   });
   byId<HTMLButtonElement>("open-settings")?.addEventListener("click", () => {
     void browser.runtime.openOptionsPage();
@@ -212,18 +244,22 @@ async function init(): Promise<void> {
   browser.storage.onChanged.addListener((_changes, area) => {
     if (area === "local") {
       void loadSettings().then((s) => {
+        const reconfigured = !sameActiveProvider(settings, s);
         settings = s;
         renderEnabledState();
-        // If AI was just disabled, abort any in-flight request immediately so
-        // the user is not surprised by a completion arriving after disabling.
         if (!getActiveProvider(s)) {
-          inFlight?.abort();
-          inFlight = null;
           // Cancel any confirmation dialog that is still visible: a stale
           // approval after the feature is disabled must not execute the pending
           // action. cancel() runs the deny path AND removes both handlers
           // (symmetric cleanup) — no lingering listener survives teardown.
           gate?.cancel();
+          cancelInFlight("The assistant was turned off; the request was cancelled.");
+        } else if (reconfigured) {
+          // The provider, endpoint, model or key changed. The in-flight request
+          // belongs to the OLD configuration — the user pointed the assistant
+          // somewhere else, so finishing it (and rendering its output) would be
+          // sending/showing data under settings they have already replaced.
+          cancelInFlight("Provider settings changed; the request was cancelled.");
         }
       });
     }

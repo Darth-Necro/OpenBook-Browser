@@ -1,0 +1,49 @@
+# OB6 workstream 'ai' — AFTER evidence for OB6-STREAM
+# worktree: /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ai  branch: t6/ai  base commit: 80a3710 + this workstream's fix
+# date: 2026-09-18T14:09:56Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts
+TAP version 13
+# Subtest: OB6-STREAM: DISABLING mid-stream aborts the request AND says so
+ok 1 - OB6-STREAM: DISABLING mid-stream aborts the request AND says so
+  ---
+  duration_ms: 109.719584
+  type: 'test'
+  ...
+# Subtest: OB6-STREAM: CHANGING the provider mid-stream aborts the old request
+ok 2 - OB6-STREAM: CHANGING the provider mid-stream aborts the old request
+  ---
+  duration_ms: 4.151738
+  type: 'test'
+  ...
+# Subtest: OB6-STREAM: changing the API KEY mid-stream aborts the old request
+ok 3 - OB6-STREAM: changing the API KEY mid-stream aborts the old request
+  ---
+  duration_ms: 5.278279
+  type: 'test'
+  ...
+# Subtest: OB6-STREAM: the user can STOP an in-flight request from the sidebar
+ok 4 - OB6-STREAM: the user can STOP an in-flight request from the sidebar
+  ---
+  duration_ms: 3.752821
+  type: 'test'
+  ...
+# Subtest: OB6-STREAM: the stop control is hidden when nothing is in flight
+ok 5 - OB6-STREAM: the stop control is hidden when nothing is in flight
+  ---
+  duration_ms: 2.089612
+  type: 'test'
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 526.356814
+EXIT=0
+
+$ cd extensions/ai-sidebar && npx tsc -p tsconfig.json --noEmit
+TSC_EXIT=0

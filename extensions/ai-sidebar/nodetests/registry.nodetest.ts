@@ -1,41 +1,53 @@
 // SPDX-License-Identifier: MPL-2.0
 // R4-07 tests: endpoint acceptance <-> permission consistency (incl. IPv6),
 // and off-by-default provider construction.
+//
+// OB6-11: the first three tests used to exercise `isLoopbackBaseUrl` and
+// `isRejectedLoopback`, a pair that encoded the WRONG rule (https://localhost
+// and every 127.0.0.0/8 address were "accepted" although no host permission
+// could cover them) and a dead export. Every behavioural claim they made is
+// preserved below against the ONE canonical classifier. The exhaustive endpoint
+// table lives in endpoint-model.nodetest.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  isLoopbackBaseUrl,
-  isRejectedLoopback,
+  classifyEndpoint,
   originsFor,
   getActiveProvider,
   DEFAULT_SETTINGS,
   type AssistantSettings
 } from "../src/registry.js";
 
-test("isLoopbackBaseUrl accepts localhost + 127.0.0.0/8, REJECTS [::1]", () => {
-  assert.equal(isLoopbackBaseUrl("http://localhost:11434"), true);
-  assert.equal(isLoopbackBaseUrl("http://127.0.0.1:11434"), true);
-  assert.equal(isLoopbackBaseUrl("http://127.5.6.7"), true);
-  assert.equal(isLoopbackBaseUrl("http://[::1]:11434"), false, "IPv6 loopback is not grantable");
-  assert.equal(isLoopbackBaseUrl("http://example.com"), false);
-  assert.equal(isLoopbackBaseUrl("ftp://localhost"), false);
+const accepts = (u: string): boolean => classifyEndpoint("ollama", u).ok;
+
+test("classifyEndpoint accepts ONLY http://localhost + http://127.0.0.1", () => {
+  assert.equal(accepts("http://localhost:11434"), true);
+  assert.equal(accepts("http://127.0.0.1:11434"), true);
+  assert.equal(accepts("http://127.5.6.7"), false, "no match pattern names 127.5.6.7");
+  assert.equal(accepts("https://localhost:11434"), false, "https on loopback is not grantable");
+  assert.equal(accepts("http://[::1]:11434"), false, "IPv6 loopback is not grantable");
+  assert.equal(accepts("http://example.com"), false);
+  assert.equal(accepts("ftp://localhost"), false);
 });
 
-test("isRejectedLoopback flags [::1] for an actionable UI message", () => {
-  assert.equal(isRejectedLoopback("http://[::1]:11434"), true);
-  assert.equal(isRejectedLoopback("http://localhost"), false);
-  assert.equal(isRejectedLoopback("http://127.0.0.1"), false);
+test("a rejected endpoint carries an actionable message for the UI", () => {
+  const r = classifyEndpoint("ollama", "http://[::1]:11434");
+  assert.equal(r.ok, false);
+  assert.ok(!r.ok && /127\.0\.0\.1|localhost/.test(r.message), "names what to use instead");
+  assert.equal(classifyEndpoint("ollama", "http://localhost").ok, true);
+  assert.equal(classifyEndpoint("ollama", "http://127.0.0.1").ok, true);
 });
 
-test("originsFor(ollama) matches exactly what isLoopbackBaseUrl accepts (no [::1])", () => {
-  const origins = originsFor("ollama", "");
-  assert.deepEqual(origins, ["http://localhost/*", "http://127.0.0.1/*"]);
-  assert.ok(!origins.some((o) => o.includes("::1")), "no IPv6 origin is granted");
+test("originsFor(ollama) grants exactly what the configured endpoint needs", () => {
+  assert.deepEqual(originsFor("ollama", ""), ["http://localhost/*"]);
+  assert.deepEqual(originsFor("ollama", "http://127.0.0.1:11434"), ["http://127.0.0.1/*"]);
+  assert.deepEqual(originsFor("ollama", "http://[::1]:11434"), [], "no IPv6 origin is granted");
 });
 
 test("originsFor(byok) requests only the exact host, never a wildcard", () => {
   assert.deepEqual(originsFor("byok", "https://api.example.com/v1"), ["https://api.example.com/*"]);
   assert.deepEqual(originsFor("byok", "not a url"), [], "unparseable -> request nothing");
+  assert.deepEqual(originsFor("byok", "http://api.example.com/v1"), [], "cleartext -> request nothing");
 });
 
 test("getActiveProvider is off by default (no provider, no network)", () => {
