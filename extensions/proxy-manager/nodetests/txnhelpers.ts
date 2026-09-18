@@ -18,6 +18,19 @@ export interface GatedSet {
   reject: (err: Error) => void;
 }
 
+/** A request as the browser hands it to the two registered routing callbacks. */
+export interface ReqDetails {
+  url: string;
+  tabId: number;
+}
+/** The subset of Firefox proxy info the handler emits. */
+export interface ProxyInfoLike {
+  type: string;
+  host?: string;
+  port?: number;
+  proxyDNS?: boolean;
+}
+
 export interface MockCtl {
   store: Record<string, unknown>;
   /** When set, the NEXT storage.local.set rejects with this error (then clears). */
@@ -34,6 +47,36 @@ export interface MockCtl {
    */
   gateSets: boolean;
   gatedSets: GatedSet[];
+
+  // --- The ACTUAL callbacks background.ts registers (OB6-03 / OB6-04) -------
+  // The production entry points. Regressions drive THESE, not helpers: the
+  // whole OB6-03 defect was that the two callbacks disagreed about one request.
+  /** The real webRequest.onBeforeRequest blocking listener. */
+  onBeforeRequest: ((d: ReqDetails) => { cancel: boolean }) | null;
+  /** The real proxy.onRequest handler. */
+  onProxyRequest: ((d: ReqDetails) => ProxyInfoLike) | null;
+  /** The real privacy.network.peerConnectionEnabled.onChange drift listener. */
+  onWebRtcChange: ((d: { value: boolean; levelOfControl: string }) => void) | null;
+
+  // --- Controllable leak-control / probe surfaces ---------------------------
+  /** Effective peerConnectionEnabled value peerConnectionEnabled.get() reports. */
+  webrtcEffective: boolean;
+  /** levelOfControl peerConnectionEnabled.get() reports. */
+  webrtcLevelOfControl: string;
+  /** When set, peerConnectionEnabled.set AND .get throw it (API failure). */
+  webrtcApiError: Error | null;
+  /** Probe fetch result (`ok`), used when fetchError is null. */
+  fetchOk: boolean;
+  /** When set, the probe fetch rejects with it. */
+  fetchError: Error | null;
+  /**
+   * When true, the probe fetch is held pending and pushed onto `gatedFetches`
+   * so a test can land an OBSOLETE probe after the configuration changed.
+   */
+  gateFetch: boolean;
+  gatedFetches: Array<{ url: string; resolve: () => void }>;
+  /** Every URL the probe fetched, in order. */
+  fetched: string[];
 }
 
 export function installMock(): MockCtl {
@@ -44,7 +87,20 @@ export function installMock(): MockCtl {
     releaseInitialGet: null,
     setCount: 0,
     gateSets: false,
-    gatedSets: []
+    gatedSets: [],
+    onBeforeRequest: null,
+    onProxyRequest: null,
+    onWebRtcChange: null,
+    // Defaults reproduce the original fixed mock exactly (set resolves, the
+    // effective value reads back false) so the pre-existing suites are unchanged.
+    webrtcEffective: false,
+    webrtcLevelOfControl: "controlled_by_this_extension",
+    webrtcApiError: null,
+    fetchOk: true,
+    fetchError: null,
+    gateFetch: false,
+    gatedFetches: [],
+    fetched: []
   };
   const noop = (): undefined => undefined;
   let firstGet = true;
@@ -94,17 +150,86 @@ export function installMock(): MockCtl {
     privacy: {
       network: {
         peerConnectionEnabled: {
-          set: async (): Promise<boolean> => true,
-          get: async () => ({ value: false, levelOfControl: "controlled_by_this_extension" }),
-          onChange: { addListener: noop }
+          set: async (): Promise<boolean> => {
+            if (ctl.webrtcApiError) throw ctl.webrtcApiError;
+            return true;
+          },
+          get: async () => {
+            if (ctl.webrtcApiError) throw ctl.webrtcApiError;
+            return { value: ctl.webrtcEffective, levelOfControl: ctl.webrtcLevelOfControl };
+          },
+          // Capture the drift listener so a test can fire the REAL registered
+          // callback instead of poking the controller directly.
+          onChange: {
+            addListener(cb: (d: { value: boolean; levelOfControl: string }) => void) {
+              ctl.onWebRtcChange = cb;
+            }
+          }
         }
       }
     },
-    webRequest: { onBeforeRequest: { addListener: noop } },
-    proxy: { onRequest: { addListener: noop } }
+    webRequest: {
+      onBeforeRequest: {
+        addListener(cb: (d: ReqDetails) => { cancel: boolean }) {
+          ctl.onBeforeRequest = cb;
+        }
+      }
+    },
+    proxy: {
+      onRequest: {
+        addListener(cb: (d: ReqDetails) => ProxyInfoLike) {
+          ctl.onProxyRequest = cb;
+        }
+      }
+    }
   };
-  (globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true });
+  (globalThis as unknown as { fetch: unknown }).fetch = async (url: string) => {
+    ctl.fetched.push(url);
+    if (ctl.gateFetch) {
+      await new Promise<void>((res) => { ctl.gatedFetches.push({ url, resolve: res }); });
+    }
+    if (ctl.fetchError) throw ctl.fetchError;
+    return { ok: ctl.fetchOk };
+  };
   return ctl;
+}
+
+/**
+ * TEST TEARDOWN: release every still-held gated write/fetch and stop gating.
+ *
+ * A gated window is entered by setting `gateSets`/`gateFetch`; if an assertion
+ * inside that window FAILS, the un-gating line never runs and every later test
+ * in the file deadlocks awaiting a write that is never released — which hides
+ * the remaining failures behind a timeout. Tests therefore call this from a
+ * `finally`, so a failing regression reports ALL of its failures.
+ *
+ * Held writes are REJECTED (not resolved): teardown must never hand the code
+ * under test a successful durable write it did not earn.
+ */
+export function drainGates(ctl: MockCtl): void {
+  ctl.gateSets = false;
+  ctl.gateFetch = false;
+  while (ctl.gatedSets.length > 0) {
+    ctl.gatedSets.shift()!.reject(new Error("test-teardown"));
+  }
+  while (ctl.gatedFetches.length > 0) {
+    ctl.gatedFetches.shift()!.resolve();
+  }
+}
+
+/** A page request as the browser would deliver it to both callbacks. */
+export function pageRequest(url = "https://example.test/page"): ReqDetails {
+  return { url, tabId: 7 };
+}
+
+/**
+ * Browser-initiated traffic (OCSP / cert fetches): tabId -1, and — the reason
+ * OB6-03 matters — it reaches proxy.onRequest WITHOUT passing through the
+ * extension's webRequest.onBeforeRequest, so `{type:"direct"}` here egresses on
+ * the user's real IP even while the blocking listener is cancelling page loads.
+ */
+export function browserRequest(url = "http://ocsp.test/"): ReqDetails {
+  return { url, tabId: -1 };
 }
 
 export class FakeButton {

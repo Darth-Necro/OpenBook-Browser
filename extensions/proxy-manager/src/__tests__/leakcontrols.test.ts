@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Unit tests for the pure leak-control helpers (WebRTC, IPv6) and proxy info.
 
-import { resolveProxyInfo, BLACKHOLE_PROXY } from '../proxy';
+import { resolveProxyInfo, BLACKHOLE_PROXY, type RoutingView } from '../proxy';
 import { webrtcPolicyFor, ipv6WarningFor } from '../leakcontrols';
+import { decideRequest } from '../failclosed';
 import { type ProxyManagerState, type ProxyConfig, DEFAULT_STATE } from '../types';
 
 const socks: ProxyConfig = { type: 'socks', host: '127.0.0.1', port: 1080, proxyDNS: true };
@@ -12,10 +13,21 @@ function state(o: Partial<ProxyManagerState>): ProxyManagerState {
   return { ...DEFAULT_STATE, ...o };
 }
 
+/**
+ * OB6-03: resolveProxyInfo is handed the ONE effective decision background.ts
+ * also applies in webRequest.onBeforeRequest, instead of deciding for itself.
+ * These unit tests compose that decision explicitly; the proof that the two
+ * REGISTERED callbacks agree lives in nodetests/routingdecision.nodetest.ts.
+ */
+function view(o: Partial<ProxyManagerState>): RoutingView {
+  const s = state(o);
+  return { cancel: decideRequest(s).cancel, proxy: s.proxy, proxyEnabled: s.proxyEnabled };
+}
+
 describe('resolveProxyInfo (DNS leak control)', () => {
   it('returns proxyDNS:true for an enabled+healthy SOCKS proxy', () => {
     const info = resolveProxyInfo(
-      state({ proxyEnabled: true, proxy: socks, health: 'healthy' })
+      view({ proxyEnabled: true, proxy: socks, health: 'healthy' })
     );
     expect(info.type).toBe('socks');
     expect(info.host).toBe('127.0.0.1');
@@ -25,7 +37,7 @@ describe('resolveProxyInfo (DNS leak control)', () => {
 
   it('does not set proxyDNS for HTTP proxies', () => {
     const info = resolveProxyInfo(
-      state({ proxyEnabled: true, proxy: http, health: 'healthy' })
+      view({ proxyEnabled: true, proxy: http, health: 'healthy' })
     );
     expect(info.type).toBe('http');
     expect(info.proxyDNS).toBeUndefined();
@@ -36,14 +48,14 @@ describe('resolveProxyInfo (DNS leak control)', () => {
     // here would leak browser-initiated traffic that bypasses webRequest, so
     // the answer must be the dead-end proxy instead.
     const info = resolveProxyInfo(
-      state({ proxyEnabled: true, proxy: socks, health: 'failing' })
+      view({ proxyEnabled: true, proxy: socks, health: 'failing' })
     );
     expect(info).toEqual(BLACKHOLE_PROXY);
     expect(info.type).not.toBe('direct');
   });
 
   it('returns direct when proxy disabled and kill-switch off', () => {
-    const info = resolveProxyInfo(state({ proxyEnabled: false, killSwitch: false }));
+    const info = resolveProxyInfo(view({ proxyEnabled: false, killSwitch: false }));
     expect(info.type).toBe('direct');
   });
 
@@ -52,7 +64,7 @@ describe('resolveProxyInfo (DNS leak control)', () => {
   // the direct path and health is meaningless), and it can never go direct.
   it('routes the active probe THROUGH the proxy even when health is failing', () => {
     const info = resolveProxyInfo(
-      state({ proxyEnabled: true, proxy: socks, health: 'failing' }),
+      view({ proxyEnabled: true, proxy: socks, health: 'failing' }),
       { isProbe: true }
     );
     expect(info.type).toBe('socks');
@@ -64,7 +76,7 @@ describe('resolveProxyInfo (DNS leak control)', () => {
     // isProbe only routes through a configured proxy; with none, the kill-switch
     // still blocks, so the answer is the blackhole (not direct).
     const info = resolveProxyInfo(
-      state({ proxyEnabled: false, killSwitch: true, proxy: null }),
+      view({ proxyEnabled: false, killSwitch: true, proxy: null }),
       { isProbe: true }
     );
     expect(info).toEqual(BLACKHOLE_PROXY);
