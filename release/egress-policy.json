@@ -5,15 +5,24 @@
   "verdict_rule": "PASS iff, in the observation window, the browser is continuously alive AND every observed connection matches an 'allowed' rule on ALL typed fields (protocol, port, host/address, category, and any required trigger); any prohibited destination/protocol/category, any protocol/port mismatch on an otherwise-allowed host, any DNS to a resolver other than the pinned one (outside a declared DoH-down fallback to the exact configured fallback resolver), or any connection not attributable to an allowed rule FAILS (default deny). A crashed/non-browser process FAILS.",
   "schema_notes": {
     "rule_fields": "Each allow rule declares: name, category, protocols (list of tcp|udp|dns|https|http|quic), ports (list of ints; empty = any), hosts (list of exact hostnames or leading-'*.' wildcards) and/or addresses (list of exact IPs), optional trigger ('background'|'user-initiated'), and mode/precedence handled by the classifier ordering below.",
-    "precedence": "1) prohibited category (telemetry, etc.) — always denied even on an allowed host; 2) proxy-bypass in a proxy mode — denied; 3) IPv6 route bypass — denied; 4) explicit prohibited example host — denied; 5) DNS handled by dns_policy (exact resolver + protocol, or exact fallback resolver under declared outage); 6) allow rules matched on protocol+port+host+category+trigger; 7) user-initiated navigation attributable; 8) everything else — unattributed (FAIL, never allowed)."
+    "precedence": "1) prohibited category (telemetry, etc.) \u2014 always denied even on an allowed host; 2) proxy-bypass in a proxy mode \u2014 denied; 3) IPv6 route bypass \u2014 denied; 4) explicit prohibited example host \u2014 denied; 5) DNS handled by dns_policy (exact resolver + protocol, or exact fallback resolver under declared outage); 6) allow rules matched on protocol+port+host+category+trigger; 7) user-initiated navigation attributable; 8) everything else \u2014 unattributed (FAIL, never allowed)."
   },
   "resolver_fallback": {
-    "note": "policies.json DNSOverHTTPS.Fallback is currently true: if the encrypted Quad9 resolver is unreachable, Firefox falls back to the OS (plaintext) resolver. This is a documented, EVALUABLE condition — it is NOT unrestricted direct DNS. The independent observer MUST distinguish (a) normal DoH to dns.quad9.net, (b) a fallback event to the EXACT configured fallback resolver when DoH is down, and (c) prohibited direct DNS at other times. A strict-DNS variant sets DNSOverHTTPS.Fallback=false (no plaintext fallback); that trade-off is a deliberate config decision, recorded here rather than left as an implicit contradiction (T2-15).",
+    "note": "policies.json DNSOverHTTPS.Fallback is currently true: if the encrypted Quad9 resolver is unreachable, Firefox falls back to the OS (plaintext) resolver. This is a documented, EVALUABLE condition \u2014 it is NOT unrestricted direct DNS. The independent observer MUST distinguish (a) normal DoH to dns.quad9.net, (b) a fallback event to the EXACT configured fallback resolver when DoH is down, and (c) prohibited direct DNS at other times. A strict-DNS variant sets DNSOverHTTPS.Fallback=false (no plaintext fallback); that trade-off is a deliberate config decision, recorded here rather than left as an implicit contradiction (T2-15).",
     "fallback_resolver": {
-      "addresses": ["9.9.9.9", "149.112.112.112"],
-      "hosts": ["dns.quad9.net"],
-      "protocols": ["dns"],
-      "ports": [53],
+      "addresses": [
+        "9.9.9.9",
+        "149.112.112.112"
+      ],
+      "hosts": [
+        "dns.quad9.net"
+      ],
+      "protocols": [
+        "dns"
+      ],
+      "ports": [
+        53
+      ],
       "why": "Quad9 anycast plaintext addresses reachable when DoH (HTTPS) to dns.quad9.net is down; ONLY these are permitted, and ONLY while doh_down is true."
     }
   },
@@ -21,9 +30,15 @@
     "doh_resolver": {
       "name": "doh-resolver",
       "category": "security-dns",
-      "hosts": ["dns.quad9.net"],
-      "protocols": ["https"],
-      "ports": [443],
+      "hosts": [
+        "dns.quad9.net"
+      ],
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        443
+      ],
       "why": "the pinned encrypted DNS resolver (network.trr.uri); DNS is carried inside HTTPS, so plaintext DNS (proto 'dns'/port 53) to this host is NOT the DoH channel and is denied unless it is a declared fallback event"
     }
   },
@@ -35,7 +50,17 @@
       "IPv6 that bypasses the configured route",
       "proxy-bypass"
     ],
-    "categories": ["telemetry", "crash-reporting", "advertising", "fingerprinting/attribution", "usage-analytics", "Firefox Accounts / Sync", "Pocket", "Normandy/Studies", "GMP background auto-update"],
+    "categories": [
+      "telemetry",
+      "crash-reporting",
+      "advertising",
+      "fingerprinting/attribution",
+      "usage-analytics",
+      "Firefox Accounts / Sync",
+      "Pocket",
+      "Normandy/Studies",
+      "GMP background auto-update"
+    ],
     "example_hosts": [
       "incoming.telemetry.mozilla.org",
       "telemetry.mozilla.org",
@@ -47,12 +72,78 @@
     ]
   },
   "allowed_background_services": [
-    { "name": "remote-settings", "category": "security-settings", "hosts": ["firefox.settings.services.mozilla.com"], "protocols": ["https"], "ports": [443], "trigger": "background", "why": "OneCRL revocations + security blocklists; not telemetry; carries no browsing history", "user_disableable": true },
-    { "name": "safe-browsing-updates", "category": "security-blocklist", "hosts": ["safebrowsing.googleapis.com", "*.safebrowsing.googleapis.com"], "protocols": ["https"], "ports": [443], "trigger": "background", "why": "hash-prefix list updates; no URLs sent", "user_disableable": true },
-    { "name": "ocsp-crl", "category": "security-revocation", "hosts": ["*.ocsp.digicert.com", "*.crl.identrust.com", "*.ocsp.pki.goog"], "protocols": ["http", "https"], "ports": [80, 443], "trigger": "background", "why": "certificate revocation checking against OCSP/CRL responders named in served certificates", "user_disableable": false }
+    {
+      "name": "remote-settings",
+      "category": "security-settings",
+      "hosts": [
+        "firefox.settings.services.mozilla.com"
+      ],
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        443
+      ],
+      "trigger": "background",
+      "why": "OneCRL revocations + security blocklists; not telemetry; carries no browsing history",
+      "user_disableable": true
+    },
+    {
+      "name": "safe-browsing-updates",
+      "category": "security-blocklist",
+      "hosts": [
+        "safebrowsing.googleapis.com",
+        "*.safebrowsing.googleapis.com"
+      ],
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        443
+      ],
+      "trigger": "background",
+      "why": "hash-prefix list updates; no URLs sent. CONDITIONAL: builds without a Google Safe Browsing API key (the default for this repository) disable Safe Browsing entirely, so an observer must see NO traffic to this host. Seeing any is a finding.",
+      "user_disableable": true,
+      "expected_when_unkeyed": "absent"
+    },
+    {
+      "name": "ocsp-crl",
+      "category": "security-revocation",
+      "hosts": [
+        "*.ocsp.digicert.com",
+        "*.crl.identrust.com",
+        "*.ocsp.pki.goog"
+      ],
+      "protocols": [
+        "http",
+        "https"
+      ],
+      "ports": [
+        80,
+        443
+      ],
+      "trigger": "background",
+      "why": "certificate revocation checking against OCSP/CRL responders named in served certificates",
+      "user_disableable": false
+    }
   ],
   "on_demand_user_triggered": [
-    { "name": "gmp-openh264", "category": "gmp-user-initiated", "hosts": ["aus5.mozilla.org"], "protocols": ["https"], "ports": [443], "trigger": "user-initiated", "when": "user starts a WebRTC call needing H.264; background auto-check is OFF by default", "note": "Widevine/EME is compiled out (--disable-eme) so there is NO DRM-video trigger. This is the explicit exception: a user-initiated GMP fetch to aus5.mozilla.org is ALLOWED; a background (non-user-initiated) GMP check to the same host is a prohibited category." }
+    {
+      "name": "gmp-openh264",
+      "category": "gmp-user-initiated",
+      "hosts": [
+        "aus5.mozilla.org"
+      ],
+      "protocols": [
+        "https"
+      ],
+      "ports": [
+        443
+      ],
+      "trigger": "user-initiated",
+      "when": "user starts a WebRTC call needing H.264; background auto-check is OFF by default",
+      "note": "Widevine/EME is compiled out (--disable-eme) so there is NO DRM-video trigger. This is the explicit exception: a user-initiated GMP fetch to aus5.mozilla.org is ALLOWED; a background (non-user-initiated) GMP check to the same host is a prohibited category."
+    }
   ],
   "acceptance_status": "BLOCKED",
   "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash"

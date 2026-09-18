@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICIES = ROOT / "config" / "policies" / "policies.json"
 # The distribution copy is what some packaging/CI paths validate; it MUST stay in
 # lockstep with the canonical config/policies copy (see test_distribution_copy_in_sync).
-DISTRIBUTION_POLICIES = ROOT / "config" / "distribution" / "policies.json"
 
 
 def load() -> dict:
@@ -35,31 +34,19 @@ def test_is_valid_json_with_policies_root() -> None:
     assert isinstance(P, dict)
 
 
-def test_distribution_copy_in_sync() -> None:
-    # Two committed copies exist: config/policies/policies.json (canonical, shipped
-    # by install-config.sh + validated by this suite) and config/distribution/
-    # policies.json (validated by phase1). Nothing else keeps them equal, so a
-    # hardening change to one could silently not ship / not be tested. Assert they
-    # are byte-for-byte identical (parsed-equal is enough; we check both).
-    assert DISTRIBUTION_POLICIES.is_file(), "config/distribution/policies.json is missing"
-    canon = POLICIES.read_text(encoding="utf-8")
-    dist = DISTRIBUTION_POLICIES.read_text(encoding="utf-8")
-    assert json.loads(canon) == json.loads(dist), (
-        "config/policies/policies.json and config/distribution/policies.json have DIVERGED — "
-        "keep them identical (a policy hardened in one must be hardened in the other)"
-    )
-    assert canon == dist, (
-        "policies.json copies differ byte-for-byte (whitespace/ordering) — regenerate one from the other"
-    )
-
-
 def test_telemetry_and_studies_disabled() -> None:
     assert P.get("DisableTelemetry") is True
     assert P.get("DisableFirefoxStudies") is True
 
 
-def test_pocket_disabled() -> None:
-    assert P.get("DisablePocket") is True
+def test_pocket_policy_not_reintroduced() -> None:
+    # Firefox 156 retired the DisablePocket policy; the built candidate's active
+    # policy list does not contain it. Keeping the key would read as protection
+    # while doing nothing. Pocket is disabled by the locked pref instead
+    # (asserted in test_policy_cfg_agreement.py and on the running browser by
+    # tests/acceptance/marionette_probe.py).
+    assert "DisablePocket" not in P, (
+        "DisablePocket is not implemented by the pinned Firefox and must not be listed")
 
 
 def test_default_browser_agent_off() -> None:

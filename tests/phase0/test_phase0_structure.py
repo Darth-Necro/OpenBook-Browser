@@ -14,7 +14,6 @@ REQUIRED_DIRS = [
     "branding",
     "config/autoconfig",
     "config/policies",
-    "config/distribution",
     "extensions/vault-ui",
     "extensions/proxy-manager",
     "extensions/ai-sidebar",

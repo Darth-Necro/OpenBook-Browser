@@ -31,7 +31,7 @@ jobs:
         run: python3 tests/phase1/test_phase1_config.py
 
       - name: "Validate policies.json syntax"
-        run: python3 -c "import json,sys; json.load(open('config/distribution/policies.json'))"
+        run: python3 -c "import json,sys; json.load(open('config/policies/policies.json'))"
 
       - name: "openbook.cfg must start with a comment line"
         run: |

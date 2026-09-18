@@ -2,7 +2,6 @@
   "policies": {
     "DisableTelemetry": true,
     "DisableFirefoxStudies": true,
-    "DisablePocket": true,
     "DisableFirefoxAccounts": true,
     "DisableFormHistory": false,
     "DisableFirefoxScreenshots": false,
@@ -69,7 +68,12 @@
       "*": {
         "installation_mode": "allowed",
         "blocked_install_message": "Install only extensions you trust. OpenBook ships its privacy and AI extensions first-party.",
-        "allowed_types": ["extension", "theme", "dictionary", "locale"]
+        "allowed_types": [
+          "extension",
+          "theme",
+          "dictionary",
+          "locale"
+        ]
       },
       "proxy-manager@openbook.browser": {
         "installation_mode": "allowed"

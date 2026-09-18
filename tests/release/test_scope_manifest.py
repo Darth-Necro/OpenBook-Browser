@@ -57,7 +57,7 @@ def main() -> int:
     inc_native = [c["id"] for c in prev["components"]["included"] if c.get("kind") == "native-host"]
 
     # --- policies agree (both copies) ---------------------------------------
-    for pol_path in ("config/policies/policies.json", "config/distribution/policies.json"):
+    for pol_path in ("config/policies/policies.json",):
         pol = json.loads(read(pol_path))["policies"]["ExtensionSettings"]
         for eid in inc_ext:
             check(eid in pol and pol[eid].get("installation_mode") == "allowed",
