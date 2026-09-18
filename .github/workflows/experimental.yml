@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# OpenBook EXPERIMENTAL components — vault-ui, vault-host, vpn-helper.
+#
+# release/scope-manifest.json marks all three as EXCLUDED from the Linux x64
+# developer preview: profile encryption, hardware-backed lockout, cryptographic
+# erasure and the system VPN kill switch are unimplemented, so none of them
+# ships and none of them may gate a shipping change. They still live in the
+# repository and must keep compiling, so they are tested HERE:
+#
+#   * path-filtered — it runs only when one of these components (or this file)
+#     changes, so a proxy-manager fix no longer waits on a Rust toolchain;
+#   * NOT a dependency of .github/workflows/release.yml's `assemble` job — a
+#     red run here cannot block a release of code that does not include it, and
+#     a green run here is not evidence about anything that ships.
+#
+# If a component graduates, move its job into ci.yml AT THE SAME TIME as the
+# scope manifest changes — tests/release/test_scope_manifest.py and
+# tests/release/test_ci_workflows.py enforce that the two agree.
+
+name: OpenBook Experimental (excluded components)
+
+# NOTE: the two path lists are written out twice on purpose — the GitHub
+# Actions workflow parser does not support YAML anchors/aliases.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "extensions/vault-ui/**"
+      - "native/vault-host/**"
+      - "native/vpn-helper/**"
+      - "build/docker/vault-harness.Dockerfile"
+      - ".github/workflows/experimental.yml"
+  pull_request:
+    paths:
+      - "extensions/vault-ui/**"
+      - "native/vault-host/**"
+      - "native/vpn-helper/**"
+      - "build/docker/vault-harness.Dockerfile"
+      - ".github/workflows/experimental.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experimental-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vault-ui:
+    name: extensions/vault-ui (experimental)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      - name: Install, type-check build, and test
+        working-directory: extensions/vault-ui
+        run: |
+          npm ci
+          npm run build
+          npm test
+
+  native-crates:
+    name: ${{ matrix.crate }} (experimental Rust)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [vault-host, vpn-helper]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # PINNED toolchain 1.90.0 — the same compiler as build/docker/build.linux
+      # and the vault harness. A floating `stable` silently changed the lint set
+      # under the crates and made `-D warnings` a moving target. vault-host also
+      # needs MSRV 1.89 (std::fs::File::lock).
+      - uses: dtolnay/rust-toolchain@49fda20b3f489226feadfba7767be1db54e2cee1 # 1.90.0 branch
+        with:
+          toolchain: 1.90.0
+          components: clippy
+      - name: cargo test + clippy (default features; TPM/Secure-Enclave gated off)
+        run: |
+          cargo test   --locked --manifest-path "native/${{ matrix.crate }}/Cargo.toml"
+          cargo clippy --locked --manifest-path "native/${{ matrix.crate }}/Cargo.toml" --all-targets -- -D warnings

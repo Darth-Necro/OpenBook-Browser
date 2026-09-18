@@ -1,0 +1,18 @@
+# AUDIT-h FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-h
+  FAIL AUDIT-h: release.yml draft notes promise 'rpm' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: release.yml draft notes promise 'flatpak' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: release.yml draft notes promise 'appimage' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: release.yml draft notes promise 'dmg' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: release.yml draft notes promise '/pkg' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: release.yml draft notes promise 'msi' — out of scope (release/scope-manifest.json: Linux x64 tar.xz + .deb/APT)
+  FAIL AUDIT-h: verify-version must FAIL when the CHANGELOG heading for this version is still marked '(unreleased)'
+  FAIL AUDIT-h: the determinism self-check must not compare with a substring grep
+  FAIL AUDIT-h: the determinism self-check's --skip-native was a no-op (empty native scope) and hid that the two runs were not compared exactly
+
+FAILED: 9 of 11 checks
+# exit=1

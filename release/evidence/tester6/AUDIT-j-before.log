@@ -1,0 +1,14 @@
+# AUDIT-j FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-j
+  FAIL AUDIT-j: every npm/cargo root must GROUP its updates (one PR per root, not per dep)
+  FAIL AUDIT-j: extension toolchains must ignore semver-major bumps (a major tsc/jest bump is a deliberate migration, not a CVE fix)
+  FAIL AUDIT-j: vault-ui is EXCLUDED from the shipping scope — its Dependabot limit must be 0 (no PR noise for code that does not ship)
+  FAIL AUDIT-j: vault-host is EXCLUDED from the shipping scope — its Dependabot limit must be 0 (no PR noise for code that does not ship)
+  FAIL AUDIT-j: vpn-helper is EXCLUDED from the shipping scope — its Dependabot limit must be 0 (no PR noise for code that does not ship)
+
+FAILED: 5 of 6 checks
+# exit=1

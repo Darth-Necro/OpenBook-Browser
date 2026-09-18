@@ -1,0 +1,6 @@
+# OB6-07 PASS-AFTER — the fixed tree (branch t6/ci), FINAL state.
+# date: 2026-09-18T14:02:42Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/ci
+# cmd:  python3 tests/release/test_ci_workflows.py OB6-07
+OK: CI/release-pipeline parity [OB6-07] — 18 checks passed.
+# exit=0

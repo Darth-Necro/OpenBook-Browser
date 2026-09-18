@@ -1,0 +1,23 @@
+# AUDIT-g FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-g
+  FAIL AUDIT-g: release-gate.sh must report COMPONENT GATES: PASS/FAIL/INCOMPLETE — it runs the component layer, not a release
+  FAIL AUDIT-g: release-gate.sh must stop calling a component subset a RELEASE GATE
+  FAIL AUDIT-g: release-gate.sh legend must define PASS-UNIT
+  FAIL AUDIT-g: release-gate.sh legend must define PASS-INTEGRATION
+  FAIL AUDIT-g: release-gate.sh legend must define PASS-INSTALLED
+  FAIL AUDIT-g: release-gate.sh must never title a subset 'all gates'
+  FAIL AUDIT-g: docs/BUILD.md must document the SECOND command: real-candidate acceptance
+  FAIL AUDIT-g: docs/BUILD.md must document the component-gate command
+  FAIL AUDIT-g: docs/BUILD.md must say which checks are unit
+  FAIL AUDIT-g: docs/BUILD.md must say which checks are fixture integration
+  FAIL AUDIT-g: docs/BUILD.md must say which checks are installed browser
+  FAIL AUDIT-g: .github/workflows/ci.yml: frontend/ is removed — drop the frontend/home nodetest glob (the shipping home surface is covered by extensions/proxy-manager/nodetests/home.nodetest.ts)
+  FAIL AUDIT-g: .github/workflows/release.yml: frontend/ is removed — drop the frontend/home nodetest glob (the shipping home surface is covered by extensions/proxy-manager/nodetests/home.nodetest.ts)
+  FAIL AUDIT-g: build/scripts/release-gate.sh: frontend/ is removed — drop the frontend/home nodetest glob (the shipping home surface is covered by extensions/proxy-manager/nodetests/home.nodetest.ts)
+
+FAILED: 14 of 18 checks
+# exit=1

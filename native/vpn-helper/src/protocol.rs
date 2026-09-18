@@ -317,22 +317,22 @@ pub fn handle_verify(
             let obs_parsed = observed.trim().parse::<std::net::IpAddr>();
             match (exp_parsed, obs_parsed) {
                 (Err(_), _) => {
-                    return serde_json::json!({
+                    serde_json::json!({
                         "id": id,
                         "ok": false,
                         "type": "verify",
                         "error": "invalid-ip",
                         "message": format!("expectedExitIp '{}' is not a valid IP address", expected)
-                    });
+                    })
                 }
                 (_, Err(_)) => {
-                    return serde_json::json!({
+                    serde_json::json!({
                         "id": id,
                         "ok": false,
                         "type": "verify",
                         "error": "invalid-ip",
                         "message": format!("observedExitIp '{}' is not a valid IP address", observed)
-                    });
+                    })
                 }
                 (Ok(exp_ip), Ok(obs_ip)) => {
                     let outcome = if exp_ip == obs_ip {
@@ -340,7 +340,7 @@ pub fn handle_verify(
                     } else {
                         VerifyOutcome::Mismatch
                     };
-                    return serde_json::json!({
+                    serde_json::json!({
                         "id": id,
                         "ok": true,
                         "type": "verify",
@@ -350,7 +350,7 @@ pub fn handle_verify(
                         "observedExitIp": observed,
                         "performedNetworkProbe": false,
                         "message": "Offline comparison only; the live exit-IP probe is not built in this scaffold."
-                    });
+                    })
                 }
             }
         }
