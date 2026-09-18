@@ -1,0 +1,113 @@
+{
+  "branch": "t6/docs",
+  "worktree": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/docs",
+  "findings": [
+    {
+      "id": "OB6-16-DOC-PIN",
+      "status": "FIXED-UNIT",
+      "root_cause": "The pin moved to Firefox 156.0 but six shipping documents still named 145.0.2, and no gate read documentation, so nothing failed. A maintainer reading ci/release-pipeline.md would have believed the build carried 145.0.2's CVE coverage.",
+      "changed_files": ["ci/release-pipeline.md", "docs/RELEASE-CHECKLIST.md", "README.md", "docs/THREAT-MODEL.md", "branding/README.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-PIN -> exit 1, FAILED: 10 of 15 checks (ci/release-pipeline.md:10,16,38; docs/RELEASE-CHECKLIST.md:10; README.md:129; docs/THREAT-MODEL.md:32; branding/README.md:91)",
+      "passing_after": "same command -> exit 0, OK 17 checks",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-PIN-before.log", "release/evidence/tester6/OB6-16-DOC-PIN-after.log"],
+      "remaining_risk": "The gate derives the expected pin from release/scope-manifest.json, so it tracks a re-pin automatically. The superseded-pin literal list ('145.0.2','155.0.1') must gain an entry on each future re-pin; the regex check covers the common 'Firefox <ver>' form without that maintenance."
+    },
+    {
+      "id": "OB6-16-DOC-DEAD",
+      "status": "FIXED-UNIT",
+      "root_cause": "Docs linked to files deleted in earlier workstreams: frontend/home/{shortcuts.ts,nodetests} (frontend/ was removed), patches/branding/0001-branding-add-openbook-brand-directory.patch (branding is now STAGED by build/scripts/stage-branding.sh, there is no branding patch), config/distribution/ and tests/{native,extensions}/ in the README layout map.",
+      "changed_files": ["docs/CLICK-TO-LAUNCH.md", "branding/README.md", "README.md", "release/README.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-DEAD -> exit 1, FAILED: 6 of 118 checks",
+      "passing_after": "same command -> exit 0, OK 184 checks",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-DEAD-before.log", "release/evidence/tester6/OB6-16-DOC-DEAD-after.log"],
+      "remaining_risk": "The scan only resolves backticked tokens starting with a known repo top-level dir, plus the README layout fence. A path written without backticks and outside that fence is not checked. Upstream-Firefox paths (browser/..., toolkit/...) are deliberately excluded because they name the patched Firefox tree, not this checkout."
+    },
+    {
+      "id": "OB6-16-DOC-SCOPE",
+      "status": "FIXED-UNIT",
+      "root_cause": "ci/release-pipeline.md advertised a 4-target build matrix (linux-x64/linux-arm64/win-x64/macos-universal) and Windows/macOS signing plus winget/Chocolatey/Homebrew/Flatpak/AppImage/rpm channels; RELEASE-CHECKLIST.md required builds and packages for three platforms. The preview is Linux x64 only (release/scope-manifest.json target=linux-x64), so the checklist demanded work that cannot be done and promised artifacts that do not exist.",
+      "changed_files": ["ci/release-pipeline.md", "docs/RELEASE-CHECKLIST.md", "README.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-SCOPE -> exit 1, FAILED: 8 of 9 checks",
+      "passing_after": "same command -> exit 0, OK 4 checks",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-SCOPE-before.log", "release/evidence/tester6/OB6-16-DOC-SCOPE-after.log"],
+      "remaining_risk": "Out-of-scope targets may still be NAMED, but only in a paragraph that also carries an out-of-scope marker ('out of scope', 'deferred', 'not advertised', ...). A paragraph could in principle carry a marker for one target while promising another; the paragraph is the unit a reader actually takes a claim from, which is why it was chosen over the physical line."
+    },
+    {
+      "id": "OB6-16-DOC-OVERCLAIM",
+      "status": "FIXED-UNIT",
+      "root_cause": "Claims that did not match the code, in both directions. Overstated: RELEASE-CHECKLIST promised 'CycloneDX for both Rust hosts and all three extensions' (the SBOM is scope-driven and excludes excluded components), required the pin to agree in 'four places' (it lives in VERSION + fetch-verify-upstream.sh only; mfsa-track reads the script), and ran clippy on the excluded native crates without saying they are experimental; the README quick start told developers to build vault-ui and vault-host, both EXCLUDED from the artifact. UNDERSTATED, which is equally dishonest: README/THREAT-MODEL/SECURITY/ci-pipeline all said the first-run egress test was 'not yet automated in CI' / 'pending CI automation', which now reads as 'never done' - the live capture has been run against the built 156.0 candidate. The honest split is: CI runs static pref/policy gates; the live capture observes a built browser from outside via build/scripts/candidate-acceptance.sh. SECURITY.md also claimed unqualified 'reproducible builds' when only deterministic COMPONENT repacking is demonstrated.",
+      "changed_files": ["README.md", "docs/THREAT-MODEL.md", "docs/SECURITY.md", "docs/RELEASE-CHECKLIST.md", "ci/release-pipeline.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-OVERCLAIM -> exit 1, FAILED: 13 of 18 checks",
+      "passing_after": "same command -> exit 0, OK 18 checks",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-OVERCLAIM-before.log", "release/evidence/tester6/OB6-16-DOC-OVERCLAIM-after.log"],
+      "remaining_risk": "The forbidden/required substring lists are enumerated, not inferred: a NEW overclaim phrased differently is not caught. The Normandy/HealthReport 'compiled out' check and the CTL 'fork patch' check skip negated sentences, so a correction may name what it denies; a sentence that both denies and asserts would slip through."
+    },
+    {
+      "id": "OB6-16-DOC-EXTDIR",
+      "status": "FIXED-UNIT",
+      "root_cause": "docs/INSTALL.md never told a user where the two first-party extensions install, and nothing stopped a doc naming distribution/extensions/ - the PROFILE scope, where MOZ_REQUIRE_SIGNING refuses unsigned add-ons on a release build. The correct location is the APPLICATION scope, defined once as release/scope-manifest.json install_root.extension_dir = 'browser/extensions' (runtime-verified: XRE_ADDON_APP_DIR resolves to <install>/browser).",
+      "changed_files": ["docs/INSTALL.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-EXTDIR -> exit 1, FAILED: 1 of 1 checks",
+      "passing_after": "same command -> exit 0, OK 1 check",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-EXTDIR-before.log", "release/evidence/tester6/OB6-16-DOC-EXTDIR-after.log"],
+      "remaining_risk": "The gate reads the directory from the scope manifest rather than hard-coding it, so a scope change propagates. Injected-regression check confirmed it rejects a doc that reverts to distribution/extensions/."
+    },
+    {
+      "id": "OB6-16-DOC-CTL",
+      "status": "FIXED-UNIT",
+      "root_cause": "docs/CLICK-TO-LAUNCH.md described the new-tab/home page as an unimplemented Firefox front-end FORK PATCH consuming frontend/home/shortcuts.ts, and three acceptance rows carried that as BLOCKED. Both are wrong: the page ships inside the proxy-manager XPI (extensions/proxy-manager/{home.html,home.css,src/home.ts,src/shortcuts.ts,src/shortcutstore.ts}), registered as new-tab and home via chrome_url_overrides, and frontend/ was deleted. Only rendering in a built browser is genuinely BLOCKED.",
+      "changed_files": ["docs/CLICK-TO-LAUNCH.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-CTL -> exit 1, FAILED: 3 of 3 checks",
+      "passing_after": "same command -> exit 0, OK 1 check",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-CTL-before.log", "release/evidence/tester6/OB6-16-DOC-CTL-after.log"],
+      "remaining_risk": "The BLOCKED scope was NARROWED, not removed: the acceptance matrix still marks rendering, on-profile shortcut persistence across restart/upgrade, and graphical recovery as BLOCKED. No graphical clean-machine run is claimed here."
+    },
+    {
+      "id": "OB6-16-DOC-HISTORY",
+      "status": "FIXED-UNIT",
+      "root_cause": "Five per-round remediation documents (R4, T2, T3, T4, T5) carried 96 dispositions buried in ~50KB of round-specific prose that restated the same standing verdict five times, and each round's environment claims ('no build host', 'cargo absent', 'npm ENOTCACHED') had become false without being marked historical.",
+      "changed_files": ["docs/REMEDIATION-HISTORY.md", "docs/R4-REMEDIATION.md", "docs/T2-REMEDIATION.md", "docs/T3-REMEDIATION.md", "docs/T4-REMEDIATION.md", "docs/T5-REMEDIATION.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-HISTORY -> exit 1, FAILED: 6 of 66 checks",
+      "passing_after": "same command -> exit 0, OK 73 checks (all 96 ids R4-01..12, T2-01..24, T3-01..22, OBT4-01..20, T5-01..18 present; the five originals absent)",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-HISTORY-before.log", "release/evidence/tester6/OB6-16-DOC-HISTORY-after.log"],
+      "remaining_risk": "The gate asserts every disposition ID is PRESENT; it cannot assert the one-line summary next to each ID still means what the original round's paragraph meant. Each disposition was transcribed by hand from the source tables. The OB-01..21 intake and the 40-item roadmap were preserved as prose, not as per-id rows. Net -261 lines across the change."
+    },
+    {
+      "id": "OB6-16-DOC-SECTXT",
+      "status": "FIXED-UNIT",
+      "root_cause": "security.txt and .well-known/security.txt carried Contact: mailto:security@openbook.browser with a prose note calling it a placeholder. A reporter scanning the machine-readable fields sees a well-formed contact and believes a report was delivered; nobody reads that address. The placeholder was also not greppable by any fixed token.",
+      "changed_files": ["security.txt", ".well-known/security.txt", "docs/SECURITY.md", "tests/release/test_doc_consistency.py"],
+      "failing_before": "python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-SECTXT -> exit 1, FAILED: 2 of 5 checks",
+      "passing_after": "same command -> exit 0, OK 5 checks",
+      "evidence_kind": "unit",
+      "log_paths": ["release/evidence/tester6/OB6-16-DOC-SECTXT-before.log", "release/evidence/tester6/OB6-16-DOC-SECTXT-after.log"],
+      "remaining_risk": "No real contact was invented - that is a maintainer/operational decision, and the gate asserts the placeholder domain is still openbook.browser so this repo cannot silently substitute an address. The underlying problem (no monitored security channel exists) is UNFIXED by design and is now flagged TODO-maintainer in three places. The gate also pins the two copies byte-identical."
+    }
+  ],
+  "gates_run": [
+    {"command": "build/scripts/release-gate.sh", "exit_code": 0, "summary": "COMPONENT GATES: PASS - 29 python gates (incl. the new tests/release/test_doc_consistency.py, auto-discovered by the existing tests/release/test_*.py glob), 226 node:test, shell syntax, locked npm ci+build+test for proxy-manager and ai-sidebar"},
+    {"command": "python3 tests/release/test_doc_consistency.py", "exit_code": 0, "summary": "NEW gate: OK, 303 checks (pin=156.0, version=156.0-1, extension_dir=browser/extensions)"},
+    {"command": "python3 tests/release/test_release_layer.py", "exit_code": 0, "summary": "OK: release layer verified (version 156.0-1, 26 checks)"},
+    {"command": "python3 tests/phase0/test_phase0_structure.py", "exit_code": 0, "summary": "PASS - it does NOT require the five remediation docs, so no test change was needed for the consolidation"},
+    {"command": "python3 tests/release/test_scope_manifest.py", "exit_code": 0, "summary": "OK: 71 checks; scope consistent across VERSION, policies, packaging, README, evidence"},
+    {"command": "python3 tests/release/test_ci_workflows.py", "exit_code": 0, "summary": "OK: CI/release-pipeline parity, 156 checks"},
+    {"command": "python3 tests/release/test_patch_scope.py", "exit_code": 0, "summary": "OK: 38 checks; packaging patch lists exactly the 2 app-scope XPIs under browser/extensions/"},
+    {"command": "python3 tests/release/test_promotion.py", "exit_code": 0, "summary": "PASS"}
+  ],
+  "blocked_on": [
+    "CHANGELOG.md (orchestrator-owned): 4 links to files this workstream deleted. Replace `docs/R4-REMEDIATION.md` at line 26, `docs/T4-REMEDIATION.md` at line 30, and `docs/T5-REMEDIATION.md` at lines 48 and 63 with `docs/REMEDIATION-HISTORY.md`. Every disposition id those lines cite is preserved in the new file.",
+    "release/evidence-manifest.json (orchestrator-owned) line 11: the note points at docs/T5-REMEDIATION.md for the 40-item roadmap disposition. Change that reference to docs/REMEDIATION-HISTORY.md (the roadmap is preserved there under 'The 40-item release-readiness roadmap').",
+    "release/evidence-manifest.json (orchestrator-owned) lines 167 and 336: two gate commands still read `tools/tsrun/run.sh frontend/home/nodetests/{home,shortcuts}.nodetest.ts`, but frontend/ was deleted. The tests now live at extensions/proxy-manager/nodetests/{home,shortcuts}.nodetest.ts.",
+    "docs/DECISIONS.md (orchestrator-owned) lines 337 and 339: ADR text still references `frontend/home/{home,...}` and `frontend/home/nodetests` as live paths. They are historical now; mark them as such or repoint to extensions/proxy-manager/.",
+    "release/evidence-manifest.json (orchestrator-owned) is broadly stale beyond the dead links: gate 'upstream-fetch-verify-patch' still expects Firefox 155.0.1, and environment records cargo 'not installed', firefox_build_host 'absent', node_tests 111 and python_gates 23. Observed now: pin 156.0, a real build exists, 226 node:test and 29 python gates. This workstream does not own that file.",
+    "tests/release/test_doc_consistency.py is a NEW file outside the literal OWNED list. It is the production entry point the evidence rules require (documentation is the artifact here, and prose drifted every round precisely because no gate read it). It needs no cross-workstream registration: build/scripts/release-gate.sh:163 and .github/workflows/ci.yml:115 both GLOB tests/release/test_*.py, and it was observed running inside release-gate.sh (log line 18). Confirm the addition is wanted."
+  ],
+  "notes": "Regression approach: the product here IS the prose, so the production entry point is a real CI gate that reads the shipped documentation files at their real paths and checks each claim against release/scope-manifest.json, VERSION, and the filesystem. Before-evidence was captured by materialising a pristine `git archive HEAD` tree (ec389e4) into a scratch dir, adding ONLY the finished gate, and running it there - so every before log is the FINAL gate against UNMODIFIED docs, not an early draft. Combined: 49 failures / 235 checks -> 0 failures / 303 checks. The gate was then verified non-vacuous by injecting 4 distinct regressions (stale pin, dead layout path, profile-scope extension dir) and confirming each was caught, then restored. Three checks are deliberately negation-aware (compiled-out, fork-patch, deleted-path) so a sentence may name the claim it corrects. Scope discipline: no new features, no marketing; the change is net -261 lines. IMPORTANT correction to the task text: it said install_root.extension_dir = 'extensions', but release/scope-manifest.json and the ALREADY-LANDED list both say 'browser/extensions' (runtime-verified via XREAddonAppDir on the running 156.0 build, evidence OB6-14). The docs and the gate follow the manifest, and the gate reads the value from the manifest rather than hard-coding it. Honesty boundaries held: CLICK-TO-LAUNCH still marks rendering/persistence/graphical-recovery BLOCKED; SECURITY.md now bounds the reproducibility claim to component repacking; the SBOM is described as scoped, not full-runtime; no security contact was invented; no graphical clean-machine run is claimed."
+}

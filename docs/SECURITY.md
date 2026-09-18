@@ -6,9 +6,14 @@ invariants in `CLAUDE.md`, the threat model in `docs/THREAT-MODEL.md`, and Build
 ## Reporting vulnerabilities
 
 Report privately — **do not** open public issues for security vulnerabilities. See
-`.well-known/security.txt` (RFC 9116) for the current contact. Until a permanent disclosure channel is
-published, the `Contact:` value is a placeholder and must be set to a monitored, ideally PGP-encrypted
-channel before any stable release. Please allow coordinated-disclosure time before publishing details.
+`.well-known/security.txt` (RFC 9116) for the contact.
+
+> **TODO-maintainer: there is no monitored security contact yet.** The `Contact:` value in
+> `security.txt` is a placeholder marked `TODO-maintainer`; nobody is currently reading it. A real,
+> monitored, ideally PGP-encrypted channel owned by the funding entity must replace it before any
+> public release. This repository deliberately does not invent an address.
+
+Please allow coordinated-disclosure time before publishing details.
 
 A vulnerability-disclosure policy and bug-bounty program are planned (Build-Plan §11, Phase 6).
 
@@ -18,10 +23,14 @@ A release is blocked if any of these is not satisfied:
 
 1. **Source integrity.** Upstream Firefox source is hash- and signature-verified before patching or
    building; patch application fails hard on conflict.
-2. **Zero telemetry.** No unsolicited telemetry or first-run network egress — enforced by the
-   AutoConfig locks and the `policies.json` duplicates today, with a first-run egress test specified
-   as a release-blocking gate (`tests/privacy-regression/FIRST_RUN_EGRESS.md`; not yet automated in
-   CI — it requires a full browser build).
+2. **Zero telemetry.** No unsolicited telemetry or first-run network egress. Configured by the
+   AutoConfig locks and the `policies.json` duplicates, and **proven** by the live first-run egress
+   capture, which observes a built browser from outside it
+   (`tests/privacy-regression/FIRST_RUN_EGRESS.md`, run by `build/scripts/candidate-acceptance.sh`).
+   CI runs the static pref/policy gates only; a static gate cannot observe traffic, so it is not a
+   substitute. Effective hardening is confirmed by querying the running browser
+   (`tests/acceptance/marionette_probe.py` checks each value **and** `prefIsLocked()`), never by
+   reading a profile's `prefs.js`.
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
    fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
@@ -41,11 +50,14 @@ A release is blocked if any of these is not satisfied:
 
 ## Supply chain & key management
 
-- **Dependencies pinned**; lockfiles committed; a **CycloneDX SBOM** is generated per release
-  (`ci/sbom.sh`).
-- **Reproducible builds**: containerized, pinned toolchains, `SOURCE_DATE_EPOCH`; published hashes; a
-  rebuild-and-diff gate (`ci/repro-diff.sh`, `tests/repro/`) lets a distrustful user verify the binary
-  matches the source.
+- **Dependencies pinned**; lockfiles committed; a **scoped CycloneDX SBOM** is generated per
+  release (`ci/sbom.sh`). It inventories the components the preview ships, **not** the complete
+  shipped runtime (Gecko); the full-runtime inventory is outstanding.
+- **Reproducible builds — bounded claim.** The build is containerized with pinned toolchains and
+  `SOURCE_DATE_EPOCH`, and hashes are published. What is *demonstrated* today is deterministic
+  **component** repacking (`ci/repro-diff.sh`, `tests/repro/`). An independent full-browser rebuild
+  producing a byte-identical Gecko has **not** been performed; do not read the component gate as
+  that stronger claim.
 - **Signing keys** live only in HSM / hardware tokens / platform signing services — **never** in the
   repository or CI plaintext. `build/scripts/sign.sh` refuses to run without a key handle and never
   embeds or generates keys. Rotation is documented and keys are per-purpose (GPG repo signing,

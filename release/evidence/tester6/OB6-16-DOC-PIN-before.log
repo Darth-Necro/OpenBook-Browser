@@ -1,0 +1,18 @@
+=== OB6-16-DOC-PIN — BEFORE ===
+tree: pristine git HEAD ec389e420014e5ef82553d3691b5ca780f1c76f4, with ONLY
+      tests/release/test_doc_consistency.py added (the new regression gate).
+cwd:  /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/docs-before
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-PIN
+  FAIL [OB6-16-DOC-PIN] README.md:129: names the superseded pin 145.0.2; the pin is 156.0
+  FAIL [OB6-16-DOC-PIN] README.md:129: example release version '145.0.2-1' uses a stale upstream pin (current VERSION is 156.0-1)
+  FAIL [OB6-16-DOC-PIN] docs/THREAT-MODEL.md:32: names the superseded pin 145.0.2; the pin is 156.0
+  FAIL [OB6-16-DOC-PIN] docs/RELEASE-CHECKLIST.md:10: names the superseded pin 145.0.2; the pin is 156.0
+  FAIL [OB6-16-DOC-PIN] docs/RELEASE-CHECKLIST.md:10: example release version '145.0.2-1' uses a stale upstream pin (current VERSION is 156.0-1)
+  FAIL [OB6-16-DOC-PIN] ci/release-pipeline.md:10: names Firefox 145.0.2, but the pin is 156.0 (release/scope-manifest.json upstream.version)
+  FAIL [OB6-16-DOC-PIN] ci/release-pipeline.md:10: names the superseded pin 145.0.2; the pin is 156.0
+  FAIL [OB6-16-DOC-PIN] ci/release-pipeline.md:16: example release version '145.0.2-1' uses a stale upstream pin (current VERSION is 156.0-1)
+  FAIL [OB6-16-DOC-PIN] branding/README.md:91: names Firefox 145.0.2, but the pin is 156.0 (release/scope-manifest.json upstream.version)
+  FAIL [OB6-16-DOC-PIN] branding/README.md:91: names the superseded pin 145.0.2; the pin is 156.0
+
+FAILED: 10 of 15 documentation-consistency checks
+EXIT=1
