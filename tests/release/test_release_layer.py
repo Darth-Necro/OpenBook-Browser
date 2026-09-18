@@ -44,10 +44,18 @@ def main() -> None:
         f"VERSION prefix {upstream_part!r} != fetch-verify-upstream.sh pin {pin.group(1)!r}",
     )
 
+    # ci/mfsa-track.sh must READ the pin, not duplicate it. A second copy of the
+    # version is a drift hazard: the tracker silently reported against a stale
+    # pin after an upstream re-pin. It must also no longer carry a hardcoded
+    # version literal of its own.
     mfsa = read("ci/mfsa-track.sh")
     check(
-        pin.group(1) in mfsa,
-        f"ci/mfsa-track.sh does not reference the pinned version {pin.group(1)!r}",
+        "fetch-verify-upstream.sh" in mfsa,
+        "ci/mfsa-track.sh must derive the pin from build/scripts/fetch-verify-upstream.sh",
+    )
+    check(
+        'FIREFOX_PIN="' not in mfsa,
+        "ci/mfsa-track.sh must not hardcode a duplicate FIREFOX_PIN",
     )
 
     # --- CHANGELOG covers the current version --------------------------------
@@ -66,7 +74,7 @@ def main() -> None:
         ("--draft", "release workflow must create a DRAFT (publish is manual, post-checklist)"),
         ("--verify-tag", "release workflow must refuse to release an unverified tag"),
         ("refs/tags/v${version}", "release workflow must fail hard on tag/VERSION mismatch"),
-        ("tests/release/test_release_layer.py", "release workflow must run this gate"),
+        ("tests/release/test_*.py", "release workflow must run every release gate (globbed, so a new gate is picked up automatically)"),
     ]:
         check(needle in workflow, f"release.yml: {why} (missing {needle!r})")
     check(

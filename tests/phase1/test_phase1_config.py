@@ -14,7 +14,8 @@ REQUIRED_FILES = [
     "patches/SERIES",
     "build/scripts/stage-branding.sh",
     "build/scripts/install-config.sh",
-    ".github/workflows/phase1.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/experimental.yml",
     ".github/dependabot.yml",
     "tests/leak/test_first_run_egress.py",
     # Firefox 156 branding-directory layout (mirrors browser/branding/unofficial):
@@ -148,9 +149,13 @@ def main() -> None:
     assert_contains("build/scripts/fetch-verify-upstream.sh", "EXPECTED_KEY_FPRS")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "VALIDSIG")
 
-    # Workflows must declare read-only default permissions.
-    assert_contains(".github/workflows/phase0.yml", "permissions:")
-    assert_contains(".github/workflows/phase1.yml", "permissions:")
+    # Workflows must declare read-only default permissions. phase0.yml/phase1.yml
+    # were folded into ci.yml; the EXCLUDED components moved to experimental.yml.
+    assert_contains(".github/workflows/ci.yml", "permissions:")
+    assert_contains(".github/workflows/experimental.yml", "permissions:")
+    # The phase-1 config checks that used to live in phase1.yml must still run.
+    assert_contains(".github/workflows/ci.yml", "tests/phase1/test_phase1_config.py")
+    assert_contains(".github/workflows/ci.yml", "test_first_run_egress.py")
 
     # policies.json must be valid JSON with a top-level "policies" key
     policies_path = ROOT / "config/policies/policies.json"

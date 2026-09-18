@@ -1,9 +1,50 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# OpenBook CI — the gates for the code that actually SHIPS.
+#
+# Scope (release/scope-manifest.json): the Linux x64 developer preview ships the
+# hardened Firefox layer, the AutoConfig/policy settings, the branding, and the
+# two INCLUDED extensions (proxy-manager, ai-sidebar). The three EXCLUDED,
+# experimental components (extensions/vault-ui, native/vault-host,
+# native/vpn-helper) do NOT ship, so they do not gate this workflow: they run in
+# experimental.yml behind a path filter. A red experimental run never blocks a
+# shipping change, and a green one never vouches for shipping code.
+#
+# WHAT THIS WORKFLOW IS NOT: it is not acceptance of a built browser. Every job
+# here is an offline unit or fixture-integration gate over the layer sources.
+# Installed-browser acceptance (real binary, real profile, live egress capture)
+# is build/scripts/candidate-acceptance.sh on a build host — see docs/BUILD.md.
+#
+# This file absorbed the former phase0.yml and phase1.yml. Both duplicated the
+# gates below and carried 3-OS (`win-x64` / `macos-universal`) build matrices
+# that can never run on hosted runners and are out of scope anyway (ADR-0020,
+# release/scope-manifest.json target = linux-x64). Their two unique checks — the
+# first-run egress scaffold and the patch-apply smoke — are folded in below.
+#
+# Action pins: every `uses:` is pinned to an immutable SHA and the trailing
+# comment is the REAL tag that SHA carries (verified against the GitHub API).
+# The previous "# v4" on the actions/checkout pin was wrong — that SHA is v7.0.1
+# — which is exactly the kind of drift a pin is supposed to prevent.
+
 name: OpenBook CI
 
 on:
+  # One run per change. Pushing a branch AND opening its PR previously triggered
+  # every job twice; branch coverage comes from `pull_request`, and `main` is
+  # covered by its own push.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_patch_apply_smoke:
+        description: "Fetch+verify the pinned upstream tarball and prove the patch series still applies (linux-x64, no build)"
+        required: false
+        default: "false"
+  schedule:
+    # Weekly: the upstream pin-currency gate must notice a new Firefox stable
+    # even during a quiet week (the CVE-coverage SLA is ~1-2 days).
+    - cron: "17 6 * * 1"
 
 permissions:
   contents: read
@@ -13,29 +54,70 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Shipping scope (release/scope-manifest.json)
+    runs-on: ubuntu-latest
+    outputs:
+      extensions: ${{ steps.read.outputs.extensions }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        name: Derive the extension matrix from the scope manifest
+        run: |
+          # Same source of truth (and the same one-liner shape) as
+          # build/scripts/package-components.sh: the matrix can never drift from
+          # what the release actually assembles.
+          exts="$(python3 -c 'import json;s=json.load(open("release/scope-manifest.json"));print(json.dumps([c["id"] for c in s["preview"]["components"]["included"] if c.get("kind")=="extension"]))')"
+          echo "included extensions: $exts"
+          [ "$exts" != "[]" ] || { echo "::error::scope manifest lists no included extensions"; exit 1; }
+          echo "extensions=$exts" >> "$GITHUB_OUTPUT"
+
   python-gates:
-    name: Privacy / leak / repro gates (Python)
+    name: Privacy / leak / packaging / repro gates (Python)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
-      - name: Repo structure
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+      # OB6-07: tests/install-upgrade/test_component_assembly.py needs a REAL JS
+      # parser (es-module-lexer) to prove the dependency closure. This job never
+      # ran `npm ci`, so the parser was absent and the gate exited 77 — a SKIP
+      # that turned the whole step red. Install the LOCKED parser here, in the
+      # SAME job, BEFORE the gates. It is a tiny dedicated root: no extension
+      # toolchain is installed and no unpinned dependency enters the gate path.
+      - name: Bootstrap the locked gate parser (tools/gate-deps)
+        run: |
+          npm ci --prefix tools/gate-deps
+          node -e 'console.log("es-module-lexer", require("./tools/gate-deps/node_modules/es-module-lexer/package.json").version)'
+      - name: Repo structure (folded from phase0.yml)
         run: python3 tests/phase0/test_phase0_structure.py
+      - name: Phase-1 configuration gate (folded from phase1.yml)
+        run: python3 tests/phase1/test_phase1_config.py
+      - name: Settings-layer syntax gates (folded from phase1.yml)
+        run: |
+          python3 -c "import json;json.load(open('config/policies/policies.json'))"
+          # Firefox ignores the FIRST line of an AutoConfig file: it must be a comment.
+          head -1 config/autoconfig/openbook.cfg | grep -qE '^//'
+          grep -q 'openbook\.cfg' config/autoconfig/autoconfig.js
+          test -x build/scripts/install-config.sh
+          bash -n build/scripts/install-config.sh
       - name: Privacy-regression suite (telemetry-off, RFP, DoH, no enabled telemetry endpoints)
         run: |
           for t in tests/privacy-regression/test_*.py; do
             echo "== $t"; python3 "$t"
           done
-      - name: Phase-1 configuration gate
-        run: python3 tests/phase1/test_phase1_config.py
-      - name: Release gates (layer, scope consistency, permission validator, package identity)
+      - name: Release gates (layer, scope consistency, patch scope, permissions, identity, CI parity)
         run: |
-          python3 tests/release/test_release_layer.py
-          python3 tests/release/test_scope_manifest.py
-          python3 tests/release/test_verify_permissions.py
-          python3 tests/release/test_package_identity.py
+          # Globbed on purpose: a NEW release gate (e.g. tests/release/test_patch_scope.py)
+          # is picked up without editing three files. tests/release/test_ci_workflows.py
+          # asserts this glob exists in both release-gate.sh and this workflow.
+          for t in tests/release/test_*.py; do
+            echo "== $t"; python3 "$t"
+          done
       - name: Desktop-integration + Linux packaging gates
         run: |
           python3 tests/desktop-integration/test_desktop_and_launcher.py
@@ -51,37 +133,30 @@ jobs:
         run: python3 tests/repro/test_repro_diff.py
       - name: Docker base images are digest-pinned
         run: python3 tests/repro/test_docker_base_pinned.py
+      - name: First-run egress scaffold parses and SKIPs cleanly (folded from phase1.yml)
+        run: |
+          # This is a SPECIFICATION scaffold, not a gate: a real first-run egress
+          # capture needs a built, installed browser. Assert it still parses and
+          # reports SKIP (77) so the missing coverage stays visible instead of
+          # quietly reading as a pass.
+          rc=0
+          OPENBOOK_BIN= python3 tests/leak/test_first_run_egress.py || rc=$?
+          [ "$rc" -eq 77 ] || { echo "::error::expected SKIP exit 77 from the first-run egress scaffold, got $rc"; exit 1; }
+          echo "first-run egress: SKIP 77 — BLOCKED on an installed browser (candidate-acceptance.sh)"
       - name: Shell syntax (build, ci, test, branding, packaging, tools — parity with release-gate.sh)
         run: |
           find build/scripts ci tests branding packaging tools -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
 
-  native-tests:
-    name: Native hosts (Rust)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable branch
-        with:
-          toolchain: stable
-          components: clippy
-      - name: vault-host — test + clippy (default features; TPM/Secure-Enclave gated off)
-        run: |
-          cargo test   --locked --manifest-path native/vault-host/Cargo.toml
-          cargo clippy --locked --manifest-path native/vault-host/Cargo.toml --all-targets -- -D warnings
-      - name: vpn-helper — test + clippy
-        run: |
-          cargo test   --locked --manifest-path native/vpn-helper/Cargo.toml
-          cargo clippy --locked --manifest-path native/vpn-helper/Cargo.toml --all-targets -- -D warnings
-
   extension-tests:
     name: Extension (${{ matrix.ext }})
+    needs: scope
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        ext: [vault-ui, proxy-manager, ai-sidebar]
+        ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -100,7 +175,7 @@ jobs:
     # and cannot be satisfied by deleting a test (a failing assertion fails CI).
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -108,5 +183,57 @@ jobs:
         run: |
           tools/tsrun/run.sh \
             extensions/proxy-manager/nodetests/*.nodetest.ts \
-            extensions/ai-sidebar/nodetests/*.nodetest.ts \
-            frontend/home/nodetests/*.nodetest.ts
+            extensions/ai-sidebar/nodetests/*.nodetest.ts
+
+  pin-currency:
+    name: Upstream pin is the CURRENT Firefox stable (network)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: LATEST_FIREFOX_VERSION must equal the pin
+        run: |
+          # HARD gate: if Mozilla has shipped a newer stable, this build is
+          # missing that release's security fixes (§9, ~1-2 day rebase SLA).
+          # It skips ONLY on a genuine network failure (curl 6/7/28) and FAILS
+          # on a mismatch — never the other way round.
+          ci/mfsa-track.sh --check-pin
+      - name: Advisories fixed AFTER the pin (report)
+        # Informational, and it downloads ~200 advisory files, so it runs on the
+        # weekly schedule and on demand rather than on every pull request. The
+        # BLOCKING half of this job is the --check-pin step above, which runs
+        # every time. GITHUB_TOKEN lifts the anonymous api.github.com rate limit.
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ci/mfsa-track.sh
+
+  patch-apply-smoke:
+    name: Patch series applies against the pinned upstream (linux-x64, no build)
+    # Folded from phase1.yml. Catches a stale patch series — the most common fork
+    # breakage — in minutes instead of a build. Manual because it downloads the
+    # ~500 MB upstream tarball and needs the Mozilla keyring secret.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_patch_apply_smoke == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Materialize the Mozilla release signing keyring
+        env:
+          MOZILLA_RELEASE_KEYRING_B64: ${{ secrets.OPENBOOK_UPSTREAM_GPG_KEYRING_B64 }}
+        run: |
+          # fetch-verify-upstream.sh needs OPENBOOK_UPSTREAM_GPG_KEYRING to point at a
+          # readable keyring FILE; a path-valued secret is not a file on a hosted
+          # runner. Decode a base64 keyring secret into $RUNNER_TEMP. Fail closed.
+          if [[ -z "${MOZILLA_RELEASE_KEYRING_B64:-}" ]]; then
+            echo "::error::Set OPENBOOK_UPSTREAM_GPG_KEYRING_B64 (base64 of the Mozilla release signing keyring) first."
+            exit 1
+          fi
+          keyring="$RUNNER_TEMP/mozilla-release-signing.gpg"
+          printf '%s' "$MOZILLA_RELEASE_KEYRING_B64" | base64 -d > "$keyring"
+          echo "OPENBOOK_UPSTREAM_GPG_KEYRING=$keyring" >> "$GITHUB_ENV"
+      - name: Fetch + verify the pinned upstream source (fail hard)
+        run: build/scripts/fetch-verify-upstream.sh --dest "$RUNNER_TEMP/openbook-upstream"
+      - name: Apply the OpenBook patch series (fail hard on the first conflict)
+        run: |
+          pin="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' build/scripts/fetch-verify-upstream.sh | head -1)"
+          build/scripts/apply-patches.sh --source "$RUNNER_TEMP/openbook-upstream/firefox-${pin}"
