@@ -28,7 +28,24 @@ fi
 # Browsers should not run as root: a compromised page then has root. Warn loudly.
 # The installer's maintainer scripts must NEVER invoke this launcher (they run as
 # root); the desktop entry runs it as the ordinary user.
-if [[ "${EUID:-$(id -u)}" -eq 0 && -z "${OPENBOOK_ALLOW_ROOT:-}" ]]; then
+# Decide on the KERNEL's effective uid (`id -u`), never on bash's $EUID: bash
+# imports a pre-set EUID from its environment (`env EUID=1000 bash ...` reports
+# 1000 while geteuid() is 0), which let a root process bypass this refusal
+# without the explicit override and refused an ordinary user carrying a stray
+# EUID=0 (tester6 / OB6-16).
+# If the identity cannot be established at all we fail CLOSED, but say so
+# accurately instead of calling an ordinary user root. The answer must also be
+# VALIDATED as a uid before it is compared: `[[ x -eq 0 ]]` compares
+# ARITHMETICALLY, so a non-numeric value is evaluated as a variable name and,
+# under `set -u`, aborts with bash's own "unbound variable" error instead of a
+# message anyone can act on. Compare as a STRING once the shape is known.
+if ! euid="$(id -u 2>/dev/null)" || [[ ! "${euid:-}" =~ ^[0-9]+$ ]]; then
+  echo "openbook: cannot determine the current user id ('id -u' failed or did not return a" >&2
+  echo "openbook: number: '${euid:-}'); refusing to launch." >&2
+  echo "openbook: this guard fails closed — check that coreutils is installed and on PATH." >&2
+  exit 1
+fi
+if [[ "$euid" == "0" && -z "${OPENBOOK_ALLOW_ROOT:-}" ]]; then
   echo "openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override)." >&2
   echo "openbook: ordinary browsing does not require administrator privileges." >&2
   exit 1

@@ -1,0 +1,77 @@
+{
+  "branch": "t6/desktop",
+  "worktree": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/desktop",
+  "findings": [
+    {
+      "id": "OB6-16-FIXTURE",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "tests/desktop-integration/test_desktop_and_launcher.py had ONE test that conflated 'the launcher passes arguments through' with 'whatever identity the gate happens to run as'. Run as root it (a) scored the launcher's INTENDED root refusal as 'FAIL: launcher should exec the fake binary', then (b) crashed in FileNotFoundError reading argv.txt - the output file the refusal legitimately never created. Its root mode therefore proved nothing about pass-through: there was no separate refusal assertion and no privilege drop. test_launcher_refuses_root_without_override() also only grepped the script text, never executing the refusal.",
+      "changed_files": ["tests/desktop-integration/test_desktop_and_launcher.py"],
+      "failing_before": "python3 <pristine HEAD copy>/tests/desktop-integration/test_desktop_and_launcher.py under REAL root (docker run --rm -v <old>:/src:ro openbook-build-linux, uid=0) -> exit 1: 'FAIL: launcher should exec the fake binary; rc=1 openbook: refusing to launch as root' followed by FileNotFoundError: No such file or directory: '/tmp/tmpy0nbk0hq/argv.txt'. Same under fakeroot locally. As an ordinary user it passed 16 checks, hiding the defect.",
+      "passing_after": "Identity modes are separated. Ordinary user: 43 checks pass (pass-through runs DIRECTLY; refusal driven by EXTERNAL fakeroot). REAL root (docker, uid 0): 34 checks pass - refusal asserted separately (non-zero + clear message + output file asserted ABSENT, never read), pass-through run by dropping to nobody (uid 65534) via setpriv. Verified the drop is real, not decorative: a mutation replacing drop_prefix() with a NO-OP prefix FAILS (2 of 33) and reports 'fake browser never ran (no argv record)' - a clean assertion, not a traceback. runuser and su fallbacks each verified (uid 65534). All three prerequisite paths FAIL LOUDLY, never skip: no unprivileged account -> exit 1; no setpriv/runuser/su -> exit 1; gate run under fakeroot -> exit 1 (its root and privilege-drop evidence would both be simulated).",
+      "evidence_kind": "fixture-integration",
+      "log_paths": [
+        "release/evidence/tester6/OB6-LAUNCHER-before.log",
+        "release/evidence/tester6/OB6-LAUNCHER-after.log",
+        "release/evidence/tester6/OB6-LAUNCHER-GATES-after.log"
+      ],
+      "remaining_risk": "The ordinary-user refusal check uses fakeroot (LD_PRELOAD geteuid()->0), which is a simulated root identity; the authoritative root evidence is the docker uid-0 run. Where fakeroot is absent the refusal degrades to the static assertions in test_launcher_static_guards() and prints a NOTE. No test hook was added to the launcher, so real root stays refused unconditionally apart from the pre-existing documented OPENBOOK_ALLOW_ROOT override."
+    },
+    {
+      "id": "OB6-16-EUID",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "packaging/linux/openbook-launcher.sh decided root on bash's $EUID: 'if [[ \"${EUID:-$(id -u)}\" -eq 0 ...]]'. bash 5.2 IMPORTS a pre-set EUID from its environment, so that variable is caller-controlled and need not agree with the kernel. Verified: 'fakeroot env EUID=1000 bash -c ...' reports bash-EUID=1000 while kernel id -u=0. Two opposite real consequences: (a) BYPASS - a root process carrying a non-zero EUID launched the browser AS ROOT without ever setting OPENBOOK_ALLOW_ROOT; (b) LOCKOUT - an ordinary user carrying a stray EUID=0 was refused their own browser.",
+      "changed_files": ["packaging/linux/openbook-launcher.sh", "tests/desktop-integration/test_desktop_and_launcher.py"],
+      "failing_before": "FINAL regression + UNMODIFIED launcher (byte-identical to HEAD/80a3710, empty diff recorded). Ordinary user: exit 1, FAILED 9 of 38 - including '[fakeroot-env-EUID=1000] root launch must be refused (non-zero); rc=0' and '[user-env-EUID=0] launcher should exec the fake binary; rc=1 ... refusing to launch as root'. REAL root (docker, uid 0): exit 1, FAILED 6 of 30 - '[root-env-EUID=1000] root launch must be refused (non-zero); rc=0', i.e. the BYPASS reproduced under GENUINE root, not a simulation. Raw: 'fakeroot env EUID=1000 ... bash <HEAD launcher> https://x' -> 'browser_started=YES-as-uid-0', exit 0.",
+      "passing_after": "The launcher decides on the kernel's effective uid ('id -u'), never on $EUID. Ordinary user 43 checks pass; REAL root (docker, uid 0) 34 checks pass. Raw matrix: (a) fakeroot env EUID=1000 -> now REFUSED exit 1 (bypass closed); (b) env EUID=0 as uid 1000 -> now 'browser_started=YES-as-uid-1000' exit 0 (lockout closed); (c) OPENBOOK_ALLOW_ROOT=1 under root -> still honoured, exit 0 (behaviour preserved, not widened); (d) plain root, no env tricks -> still refused, exit 1. A static guard now forbids any non-comment use of EUID in the launcher.",
+      "evidence_kind": "fixture-integration",
+      "log_paths": [
+        "release/evidence/tester6/OB6-LAUNCHER-EUID-before.log",
+        "release/evidence/tester6/OB6-LAUNCHER-EUID-after.log"
+      ],
+      "remaining_risk": "This narrows behaviour (it closes a bypass) and widens nothing. The OPENBOOK_ALLOW_ROOT override is pre-existing and deliberately unchanged. No injectable test hook was added: the refusal is driven in tests only by EXTERNAL fakeroot, so there is nothing inside the shipped launcher an attacker could flip to make real root look unprivileged."
+    },
+    {
+      "id": "OB6-16-UIDVAL",
+      "status": "FIXED-UNIT",
+      "root_cause": "A defect this workstream INTRODUCED with the OB6-16-EUID fix and then closed. Moving the decision to 'id -u' makes the value EXTERNAL, so it can be a non-number; the guard compared it with '[[ \"$euid\" -eq 0 ]]', and [[ -eq ]] evaluates operands ARITHMETICALLY, so a non-numeric value is evaluated as a bare word (a variable name) and under 'set -u' aborts with bash's own 'unbound variable' error. It still failed CLOSED, so this is a diagnostic defect rather than a privilege one - but a shell stack trace is exactly the unusable message tester6 objected to.",
+      "changed_files": ["packaging/linux/openbook-launcher.sh", "tests/desktop-integration/test_desktop_and_launcher.py"],
+      "failing_before": "FINAL regression against the intermediate launcher (id -u based, no numeric validation): exit 1, FAILED 2 of 43 - \"a non-numeric uid must produce the launcher's OWN diagnostic, not bash's; stderr='...openbook-launcher.sh: line 47: not: unbound variable'\". Raw: an 'id' shim on PATH emitting 'not-a-number' -> the launcher aborts with bash's internal error, exit 1.",
+      "passing_after": "The uid is validated ('=~ ^[0-9]+$') before use and then compared as a STRING ('== \"0\"'), so no arithmetic evaluation happens on an unvalidated value. 43 checks pass as ordinary user, 34 as real root. All three identity-unreadable shapes now exit 1 with the launcher's own actionable message and do NOT start the browser: id emits a non-number; id exits non-zero; no id on PATH. Crucially none of them says 'refusing to launch as root' - the launcher must not assert a privilege level it could not read.",
+      "evidence_kind": "unit",
+      "log_paths": [
+        "release/evidence/tester6/OB6-LAUNCHER-UIDVALIDATION-before.log",
+        "release/evidence/tester6/OB6-LAUNCHER-UIDVALIDATION-after.log"
+      ],
+      "remaining_risk": "The fail-before is demonstrated locally with a PATH shim rather than a container fixture, hence FIXED-UNIT; the regression itself is mode-independent and did pass in the REAL-root docker run. A validated-but-wrong uid (a hostile 'id' earlier on PATH returning '0') would still be believed, but anyone who can place a binary earlier on the launcher's PATH already controls the session."
+    },
+    {
+      "id": "OB6-15-WMCLASS",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "The gate asserted StartupWMClass against a HARDCODED literal ('openbook'), disconnected from the mozconfig that actually produces the remoting name, and never ran desktop-file-validate (0 references at HEAD). The shipped value was already correct, but the assertion could not catch the drift that actually changes the WM class - a mozconfig change - so the dock/taskbar icon could silently break.",
+      "changed_files": ["tests/desktop-integration/test_desktop_and_launcher.py", "packaging/linux/openbook.desktop.in"],
+      "failing_before": "Mutating build/mozconfig/mozconfig.linux-x64 '--enable-update-channel=release' -> 'beta' (which makes the remoting name 'openbook-beta' per toolkit/moz.configure:3366-3371) leaves the OLD gate PASSING: 'OK: desktop entry + launcher arg-safety - 16 checks passed', exit 0. The entry would still say 'openbook' and nothing caught it. desktop-file-validate was never invoked.",
+      "passing_after": "StartupWMClass is asserted EQUAL to the remoting name DERIVED from the pinned mozconfig, mirroring Firefox 156's own chain, each step read out of the pinned READ-ONLY source: moz_app_basename (build/moz.configure/init.configure:1274-1279), update_channel (:1194-1197), moz_app_name (js/moz.configure:28-34), moz_app_remotingname (toolkit/moz.configure:3366-3371), and g_set_prgname(gAppData->remotingName) at toolkit/xre/nsAppRunner.cpp:5112. Corroborated against the REAL 156.0 build's application.ini (RemotingName=openbook) -> 44 checks pass. desktop-file-validate now runs on the RENDERED entry: rc=0, no output (spec-clean). Four mutations prove the assertions are load-bearing: M1 entry drifts to 'firefox' -> FAIL; M2 channel -> beta -> FAIL (2 checks); M3 --with-app-name dropped -> correctly PASSES, because moz_app_name falls back to moz_app_basename.lower() and --with-app-basename=OpenBook still yields 'openbook' (modelling this is what prevents a FALSE failure); M4 a built browser reporting RemotingName=firefox -> FAIL.",
+      "evidence_kind": "fixture-integration",
+      "log_paths": [
+        "release/evidence/tester6/OB6-LAUNCHER-WMCLASS-before.log",
+        "release/evidence/tester6/OB6-LAUNCHER-WMCLASS-after.log"
+      ],
+      "remaining_risk": "IMPLEMENTATION COMPLETION, NOT RUNTIME ACCEPTANCE: the chain StartupWMClass == application.ini RemotingName == g_set_prgname() argument is verified by source reading plus the real build's application.ini, but the actual X11 WM_CLASS / Wayland app id of a RUNNING OpenBook window was never read off a live window, and the .desktop file has never been installed into a real desktop session and clicked. Proving the dock shows the OpenBook icon needs a session-level check (xprop WM_CLASS on the running browser) that this workstream cannot perform. The application.ini corroboration is optional (OPENBOOK_APPLICATION_INI) and prints a NOTE when unset; the always-on mozconfig derivation is what a source-only checkout relies on. desktop-file-validate is absent from the openbook-build-linux image, so the root run prints a NOTE rather than validating."
+    }
+  ],
+  "gates_run": [
+    {"command": "python3 tests/desktop-integration/test_desktop_and_launcher.py", "exit_code": 0, "summary": "OK - 43 checks passed (ordinary user, uid 1000). Was 16 checks at HEAD."},
+    {"command": "OPENBOOK_APPLICATION_INI=<objdir>/dist/bin/application.ini python3 tests/desktop-integration/test_desktop_and_launcher.py", "exit_code": 0, "summary": "OK - 44 checks passed; StartupWMClass corroborated against the REAL 156.0 build (RemotingName='openbook')."},
+    {"command": "docker run --rm -v <worktree>:/src:ro openbook-build-linux bash -c 'id; python3 /src/tests/desktop-integration/test_desktop_and_launcher.py'", "exit_code": 0, "summary": "REAL root uid=0: OK - 34 checks passed; pass-through run as nobody (uid 65534) via setpriv."},
+    {"command": "python3 tests/install-upgrade/test_deb_build.py", "exit_code": 0, "summary": "OK - .deb packaging recipe, 23 checks (consumes the launcher + .desktop through build/scripts/package.sh)."},
+    {"command": "python3 tests/install-upgrade/test_component_assembly.py", "exit_code": 0, "summary": "OK - component assembly, 19 checks."},
+    {"command": "bash -n packaging/linux/openbook-launcher.sh", "exit_code": 0, "summary": "Launcher syntax clean (shellcheck is not installed on this host)."},
+    {"command": "desktop-file-validate <rendered openbook.desktop>", "exit_code": 0, "summary": "Spec-clean: rc=0 with no output. Run from inside the gate and recorded."},
+    {"command": "bash build/scripts/release-gate.sh", "exit_code": 0, "summary": "COMPONENT GATES: PASS - 28 Python gates, 226/226 node:test, locked npm ci+build+Jest for proxy-manager and ai-sidebar."}
+  ],
+  "blocked_on": [
+    "NOT MY FILE (home or ci workstream) - release-gate.sh ordering vs a partially-populated extensions/proxy-manager/dist. On my first release-gate run the deps-free node:test stage failed 1 of 226: 'home page + compiled module closure are XPI ship-set inputs' (extensions/proxy-manager/nodetests/home.nodetest.ts:484) with ENOENT on dist/shortcutstore.js. Cause: that test gates its closure assertions on existsSync(extDir + '/dist/home.js') but then UNCONDITIONALLY readFileSync's dist/shortcuts.js and dist/shortcutstore.js, so a dist/ that is present but incomplete (stale from an interrupted build; node:test runs BEFORE the gate's own npm build stage) throws instead of skipping. It self-cleared once the gate's later build stage populated dist/, and every subsequent full run is green (226/226). Exact edit: in extensions/proxy-manager/nodetests/home.nodetest.ts change the guard at line 493 from `if (existsSync(extDir + '/dist/home.js')) {` to also require the other two, e.g. `if (['home.js','shortcuts.js','shortcutstore.js'].every(f => existsSync(extDir + '/dist/' + f))) {`. I did not touch it."
+  ],
+  "notes": "Resume: the worktree already held partial edits from the interrupted attempt. I re-derived every claim myself rather than trusting them, kept the work that held up, and found and fixed one defect the partial attempt had introduced (OB6-16-UIDVAL). Only my three owned files are modified; the rest is new evidence under release/evidence/tester6/OB6-LAUNCHER-*. I did not edit OB6-16-*.log or OB6-15-*.log - those belong to the apt workstream. Independently verified before trusting the FIXED labels: (1) the bash $EUID environment-import is real, not folklore - 'fakeroot env EUID=1000 bash' reports EUID=1000 with kernel id -u=0, and the bypass reproduces under GENUINE root in docker, not only under fakeroot; (2) all five Firefox-156 source claims in the remoting-name derivation were read out of the pinned READ-ONLY tree at the cited line numbers; (3) the privilege drop, the loud-prerequisite paths and the new WMCLASS assertions were each mutation-tested to confirm they are load-bearing rather than decorative. Nothing was deleted, skipped or weakened: the old 16 checks are all still present (the hardcoded StartupWMClass literal was replaced by a strictly stronger derived assertion), and the two mandatory root prerequisites fail loudly by design. The pinned Firefox 156.0 source tree and the real build's dist/bin were used READ-ONLY; no mach run, no modification. No real signing keys and no personal profiles were involved."
+}
