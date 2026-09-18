@@ -1,13 +1,15 @@
 # OpenBook release manifests
 
-Two machine-readable manifests define and evidence the shipping scope. They are
-the single source of truth that documentation, policies, packaging, and tests
-must agree with.
+Three machine-readable manifests define, evidence, and gate the shipping scope.
+They are the single source of truth that documentation, policies, packaging, and
+tests must agree with.
 
 ## `scope-manifest.json` — the component/claim scope
 
 Defines the Linux x64 developer preview: the exact upstream pin and version, the
-one install-root layout, which components are **included** (hardened Firefox,
+one install-root layout — including `install_root.extension_dir`, the single
+definition of where the first-party XPIs install (Firefox's *application*
+add-on scope, runtime-verified against the running build) — which components are **included** (hardened Firefox,
 AutoConfig, policies, branding, the fail-closed proxy manager, the off-by-default
 AI assistant) and which are **excluded** (the experimental vault UI + native
 host, and the VPN helper — their source stays in the repo but never ships), and
@@ -20,10 +22,14 @@ Consumed / validated by:
 - `build/scripts/package-components.sh` — builds only the included components.
 - `build/scripts/package.sh` — records the scope identity in each package
   provenance manifest (`package_manifest.py`).
-- `config/policies/policies.json` (+ distribution copy) — allows exactly the
-  included extensions; carries no dead entry for excluded features.
+- `config/policies/policies.json` — the one canonical policy file (the former
+  config/distribution duplicate was deleted as unreferenced); allows exactly the
+  included extensions and carries no dead entry for excluded features.
 - `README.md` — states the unavailable capabilities.
 - `tests/release/test_scope_manifest.py` — fails CI if any of the above drift.
+- `tests/release/test_doc_consistency.py` — fails CI if the shipping
+  documentation drifts from the pin, the scope, or the filesystem (stale pins,
+  links to deleted files, out-of-scope platform promises, overclaims).
 
 **Change scope here first**, then update the consumers until the consistency
 gate passes. That gate is how "all scope representations agree" is enforced.
@@ -42,3 +48,14 @@ npm/Jest suite and from real-browser behavior.
 unit/gate evidence; no validated installed/updatable browser candidate exists in
 this environment (no build host, VM, or signing keys). A real candidate hash is
 intentionally absent — none was produced here.
+
+## `mandatory-gates.json` — what promotion requires
+
+Names the gates that must be PASS, **bound to one candidate artifact hash**,
+before `build/scripts/promote.sh` will approve a candidate for the consumer
+channel, and the `allowed_kinds` of evidence that may satisfy each: a unit test
+can never stand in for an installed-candidate observation. Absence is never
+consent — a gate that is missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` or `PARTIAL`,
+or recorded against a different hash, refuses the promotion exactly like a
+`FAIL`. Consumed by `build/scripts/promote_candidate.py`; enforced by
+`tests/release/test_promotion.py`. See `docs/PROMOTION.md`.

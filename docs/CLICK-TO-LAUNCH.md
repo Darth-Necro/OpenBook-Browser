@@ -1,6 +1,9 @@
 # OpenBook click-to-install / click-to-launch (Linux x64 preview)
 
-Status: **design + implemented verifiable slices + BLOCKED acceptance checklist.**
+Status: **implemented, with runtime acceptance partly BLOCKED.** A real Firefox
+156.0 OpenBook build now exists and has been packaged and observed, so several
+rows below that were once "needs a build" are now narrower: what remains is
+graphical acceptance on a desktop session.
 The user contract is: download → graphical install → click the OpenBook icon →
 browse, with no terminal, no dev tools, and one explicit first-run connection
 choice. This document records what is implemented and unit/gate-tested here, and
@@ -52,12 +55,30 @@ blocked on failure and is never silently moved to direct.
 
 ## Local home / new-tab + user shortcuts (CTL-4 / proposal §6-7)
 
-**IMPLEMENTED (code + tests):** the security-critical shortcut logic —
-`frontend/home/shortcuts.ts` (sanitizer + create/open/edit/reorder/delete),
-tested by `frontend/home/nodetests/shortcuts.nodetest.ts`. **NOT YET
-IMPLEMENTED / BLOCKED:** the local new-tab/home *page* itself (a Firefox
-front-end fork patch that renders the grid and consumes this module) and its
-in-browser behavior. The rules the module enforces:
+**IMPLEMENTED (code + tests).** The home page is a **shipped first-party
+extension page**, not a Firefox front-end fork patch — there is no such patch,
+and the top-level frontend directory that once held a stand-alone copy has been
+deleted.
+The page ships inside the proxy-manager XPI:
+
+| Piece | File |
+|---|---|
+| The page itself | `extensions/proxy-manager/home.html`, `extensions/proxy-manager/home.css` |
+| Renderer (grid, add/open/rename/reorder/remove) | `extensions/proxy-manager/src/home.ts` |
+| Shortcut sanitizer + CRUD | `extensions/proxy-manager/src/shortcuts.ts` |
+| Persistence (conflict-aware compare-and-set) | `extensions/proxy-manager/src/shortcutstore.ts` |
+
+It is registered as **both** the new-tab and the home surface through
+`chrome_url_overrides` in `extensions/proxy-manager/manifest.json`, and the XPI
+installs in Firefox's application add-on scope (see `docs/INSTALL.md`). Tests:
+`extensions/proxy-manager/nodetests/home.nodetest.ts` and
+`extensions/proxy-manager/nodetests/shortcuts.nodetest.ts`.
+
+**STILL BLOCKED:** only *rendering in a built browser* — that the grid paints
+correctly, and that shortcuts survive a restart and an upgrade on a real
+profile. The logic is tested; the pixels are not.
+
+The rules the module enforces:
 
 - User tiles accept a title + an **HTTP(S) URL only**. Reject `javascript:`,
   `data:`, `file:`, `chrome:`, `about:`, `blob:`, and any non-http(s) scheme.
@@ -67,8 +88,9 @@ in-browser behavior. The rules the module enforces:
   generated fallback icons. Search sends a query only on explicit submission
   under the configured engine policy.
 - Shortcuts persist locally and survive restart + update. `policies.json`
-  keeps `SponsoredTopSites/Pocket/SponsoredPocket = false` — do not re-enable
-  sponsored content to populate a grid.
+  keeps `SponsoredTopSites` and `SponsoredPocket` false — do not re-enable
+  sponsored content to populate a grid. (`DisablePocket` was retired upstream in
+  Firefox 156 and has been removed from the policy set.)
 
 ## Default browser + external links (proposal §7/§9)
 
@@ -86,15 +108,16 @@ links must use Gecko remoting/profile-lock (single instance, correct profile).
 | Icon launch opens the browser, no terminal, ordinary user | design tested (Terminal=false, launcher refuses root) | full launch BLOCKED (needs build) |
 | First-run Normal choice works without optional setup | logic tested | UI BLOCKED (needs build) |
 | Reopen skips onboarding, retains mode | logic tested (persist + migrate) | UI BLOCKED |
-| Toolbar/URL/bookmarks/downloads/home/new-tab act on the real browser | native Firefox + fork patch | BLOCKED (needs build) |
-| Shortcuts survive restart/update; no 3rd-party favicon fetch | design (sanitizer + no-fetch rule) | fork patch BLOCKED |
+| Toolbar/URL/bookmarks/downloads act on the real browser | native Firefox | BLOCKED (needs a desktop session) |
+| Home/new-tab surface | shipped extension page (`extensions/proxy-manager/home.html`), registered via `chrome_url_overrides` | rendering BLOCKED |
+| Shortcuts survive restart/update; no 3rd-party favicon fetch | tested (sanitizer, no-fetch trip-wire, conflict-aware persistence) | on-profile persistence BLOCKED |
 | External HTTP(S)/HTML open in OpenBook after user opts in | design (MimeType) | BLOCKED |
 | Repeated activation / concurrent links don't corrupt/mislaunch | Gecko remoting | BLOCKED |
 | Icons correct across scale/reboot | BLOCKED | rasterizer + VM |
 | Second OS user gets an independent profile; shared files protected | §11 perms tested on install root | multi-user BLOCKED |
 | Existing Firefox untouched | design (own MOZ_APP_NAME/ID/profile) | BLOCKED to verify |
 | Protected proxy stays blocked on failure/corrupt; never silent direct | tested (statestore) | packet-level BLOCKED |
-| Local home/settings work offline; graphical recovery | design | BLOCKED |
+| Local home/settings work offline; graphical recovery | home page tested offline (no-network-on-open trip-wire); graphical recovery design | rendering BLOCKED |
 | Signed N→N+1 preserves profile/shortcuts/settings; invalid rejected | design (docs/UPDATE-CHANNEL.md) | BLOCKED |
 | Uninstall removes owned artifacts, keeps personal profile | design (prerm; profile outside install tree) | BLOCKED |
 | No misleading vault/VPN/hardware/agent buttons ship | done (scope excludes them from artifact + policy) | gate-tested |

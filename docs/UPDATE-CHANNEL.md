@@ -304,8 +304,10 @@ nonzero exit the previously published repo is left byte-for-byte intact.
 
 ## Maintainer checklist — BLOCKED here (requires infra)
 
-Each step lists the exact command / input / expected output. None were executed
-in this environment (no signing keys, no build host, no second build).
+Each step lists the exact command / input / expected output. A real Firefox
+156.0 OpenBook build now exists, so the build host is no longer the blocker; the
+upgrade steps below are still unexecuted because they need **signing keys** and a
+**second** build to upgrade from.
 
 1. **Build N and N+1** on the pinned build host:
    `build/scripts/build.sh --source <src> --target linux-x64` for each; package

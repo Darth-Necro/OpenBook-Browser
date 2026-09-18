@@ -7,17 +7,22 @@ The human gate for cutting a release. Pipeline detail lives in
 through. Every box is a blocker — there is no "ship anyway."
 
 Versioning (ADR-0017): `<upstream-firefox-version>-<openbook-build>`, e.g.
-`145.0.2-1`; tag `v145.0.2-1`. The single source of truth is the `VERSION`
+`156.0-1`; tag `v156.0-1`. The single source of truth is the `VERSION`
 file; the release workflow refuses a tag that does not match it.
+
+Scope: the **Linux x64 developer preview** (`release/scope-manifest.json`). No
+other platform is built, signed, packaged or advertised.
 
 ## 1. Decide and pin
 
 - [ ] Upstream pin is current: check `ci/mfsa-track.sh` output; any MFSA at or
       after the pinned version that is fixed upstream means **re-pin first**
       (SLA: ~1–2 days behind upstream stable on security releases).
-- [ ] `FIREFOX_VERSION` in `build/scripts/fetch-verify-upstream.sh`,
-      `ci/mfsa-track.sh`, the `VERSION` file prefix, and
-      `ci/release-pipeline.md` all agree.
+- [ ] The pin agrees in its **two** places: `FIREFOX_VERSION` in
+      `build/scripts/fetch-verify-upstream.sh` and the `VERSION` file prefix.
+      (`ci/mfsa-track.sh` reads the fetch script rather than holding its own
+      copy, and `release/scope-manifest.json` is checked against both by
+      `tests/release/test_scope_manifest.py`.)
 - [ ] `VERSION` bumped (`-<n+1>` for a rebuild over the same upstream; reset to
       `-1` on a new upstream).
 - [ ] `CHANGELOG.md` has a section for this exact version.
@@ -30,22 +35,37 @@ file; the release workflow refuses a tag that does not match it.
 - [ ] `python3 tests/leak/failclosed_sim.py` and `tests/leak/leak_assertions.py` green.
 - [ ] `python3 tests/repro/test_repro_diff.py` green.
 - [ ] `cargo test --locked` + `cargo clippy --locked -- -D warnings` for
-      `native/vault-host` and `native/vpn-helper`.
-- [ ] `npm ci && npm run build && npm test` for all three extensions.
+      `native/vault-host` and `native/vpn-helper`. Both crates are
+      **experimental and excluded from the preview artifact** — this keeps the
+      segregated source compiling; it is not a gate on anything that ships.
+- [ ] `npm ci && npm run build && npm test` for the extensions. The two that
+      ship are `proxy-manager` and `ai-sidebar`; `vault-ui` is experimental and
+      excluded from the artifact.
 - [ ] `bash -n` clean for `build/scripts/*.sh` and `ci/*.sh`.
 
-## 3. Full builds (per-OS build hosts — not laptops, not this repo's CI)
+## 3. Full build (linux-x64 build host — not a laptop, not this repo's CI)
 
 - [ ] Fetch + verify upstream: `build/scripts/fetch-verify-upstream.sh`
       (Mozilla SHA-256 manifest **and** detached signature verified; any
       mismatch aborts the release).
 - [ ] Patch series applies cleanly: `build/scripts/apply-patches.sh` (a
       conflict aborts — never force or partially apply).
-- [ ] `build/scripts/build.sh` for `linux-x64`, `win-x64`, `macos-universal`
-      (full builds, pinned containers, `SOURCE_DATE_EPOCH` set).
-- [ ] Live first-run egress test on each built browser
-      (`tests/privacy-regression/FIRST_RUN_EGRESS.md`): **zero** unexpected
-      outbound connections.
+- [ ] Branding staged into the source tree:
+      `build/scripts/stage-branding.sh --source <dir>` (there is no branding
+      patch; it fails closed if a referenced asset or the rasterizer is missing).
+- [ ] `build/scripts/build.sh --target linux-x64` (full build, pinned
+      container, `SOURCE_DATE_EPOCH` set).
+- [ ] Live first-run egress capture on the built browser, observed from
+      **outside** it (`tests/privacy-regression/FIRST_RUN_EGRESS.md`, run by
+      `build/scripts/candidate-acceptance.sh`): **zero** unexpected outbound
+      connections, with a deliberately leaking negative control proving the
+      collector is not blind. CI does not run this; it runs the static
+      pref/policy gates only.
+- [ ] Effective hardening confirmed by asking the **running** browser, not by
+      reading a profile's `prefs.js`: `tests/acceptance/marionette_probe.py`
+      checks each expected pref value *and* `prefIsLocked()`, the AddonManager
+      state of the first-party extensions, and the active policies against
+      `tests/acceptance/expect-preview.json`.
 - [ ] **Effective default search engine is DuckDuckGo** on the built stable
       browser (ADR-0019). The `SearchEngines` policy is ESR-only and no-ops on
       the pinned rapid-release channel, so this MUST be verified against a real
@@ -61,8 +81,9 @@ file; the release workflow refuses a tag that does not match it.
 
 ## 4. Package
 
-- [ ] `build/scripts/package.sh` per target/format (deb, rpm, flatpak,
-      appimage, tar.xz; dmg, pkg; exe, msi).
+- [ ] `build/scripts/package.sh --target linux-x64 --format tar.xz` and
+      `--format deb`. These two are the whole delivery surface for the preview;
+      no other format or platform is produced.
 - [ ] **Permissions invariant audit** on every package:
       `build/scripts/verify-release-permissions.sh` — `openbook.cfg`,
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
@@ -77,16 +98,28 @@ file; the release workflow refuses a tag that does not match it.
 - [ ] Independent rebuild in a clean container; `ci/repro-diff.sh REBUILD
       PUBLISHED` reports MATCH (a MISMATCH is investigated before anything is
       published).
-- [ ] SBOM generated with **no warnings**: `ci/sbom.sh` (CycloneDX for both
-      Rust hosts and all three extensions).
+- [ ] SBOM generated with **no warnings**: `ci/sbom.sh` — a **scoped**
+      CycloneDX inventory covering only the components the preview ships
+      (excluded components are deliberately absent). It is **not** a full
+      shipped-runtime (Gecko) inventory; that remains outstanding.
 - [ ] Sign on maintainer hardware — keys only in HSM / hardware tokens, never
-      in CI (§11): `build/scripts/sign.sh --target <t> --artifact <path>` per
-      artifact (Linux GPG detached + sha256; Windows Authenticode; macOS
-      codesign → notarize → staple).
+      in CI (§11): `build/scripts/sign.sh --target linux-x64 --artifact <path>`
+      per artifact (GPG detached signature + sha256). Windows Authenticode and
+      macOS codesign/notarization are **out of scope** — those targets are not
+      built, so there is nothing to sign.
 - [ ] `SHA256SUMS` regenerated over the final artifact set and itself
       GPG-signed (`SHA256SUMS.asc`).
 
-## 6. Publish
+## 6. Accept the candidate
+
+- [ ] `build/scripts/candidate-acceptance.sh` run against the packaged
+      candidate; its results are recorded against that artifact's hash.
+- [ ] `build/scripts/promote.sh` approves the candidate. It refuses unless
+      every gate in `release/mandatory-gates.json` is PASS **for that exact
+      hash** — missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refuse
+      exactly like `FAIL`. Absence is never consent (`docs/PROMOTION.md`).
+
+## 7. Publish
 
 - [ ] Tag `v<VERSION>` pushed; the release workflow's draft release is green
       (gates re-ran on the tag; artifacts + SBOM + checksums attached).
@@ -97,10 +130,12 @@ file; the release workflow refuses a tag that does not match it.
       per-artifact signatures against the published release key).
 - [ ] Draft flipped to published only after all of the above.
 
-## 7. Post-release
+## 8. Post-release
 
-- [ ] Package channels updated (deb/rpm repos re-signed, Flatpak remote,
-      winget/Chocolatey manifests, Homebrew cask) per `ci/release-pipeline.md`.
+- [ ] The signed APT repository is re-published
+      (`build/scripts/make-apt-repo.sh`) per `ci/release-pipeline.md` and
+      `docs/UPDATE-CHANNEL.md`. No other package channel exists for this
+      preview; other formats and stores are deferred and not advertised.
 - [ ] `ci/mfsa-track.sh` re-run; next-release tracking issue opened with any
       already-known gap.
 - [ ] `CHANGELOG.md` gets a fresh unreleased heading; `VERSION` stays until

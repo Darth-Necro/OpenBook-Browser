@@ -5,11 +5,16 @@
 # This file is served at /.well-known/security.txt and mirrored at the web root.
 # The canonical, machine-read copy is the one under /.well-known/.
 #
-# PLACEHOLDER CONTACT: security@openbook.browser is a placeholder. Before any
-# public release this MUST be replaced with a real, monitored disclosure channel
-# (a monitored mailbox and/or a coordinated-disclosure platform), and the
-# signature/encryption fields below should be populated (Encryption:, and a
-# detached PGP signature served as security.txt.sig per RFC 9116 §2.3).
+# TODO-maintainer: PLACEHOLDER CONTACT — NOBODY IS READING THIS ADDRESS.
+# security@openbook.browser does not resolve to a monitored mailbox. It is a
+# structural placeholder so this file is well-formed, NOT a disclosure channel.
+# Before any public release a maintainer MUST replace it with a real, monitored
+# channel (a monitored mailbox and/or a coordinated-disclosure platform) and
+# populate the signature/encryption fields (Encryption:, and a detached PGP
+# signature served as security.txt.sig per RFC 9116 §2.3).
+# This repository deliberately does NOT invent an address: an address that looks
+# real but is unread is worse than an obvious placeholder, because a reporter
+# would believe the report had been delivered.
 #
 # Sustainability note (Build Plan §11): "free forever, no data harvesting" is a
 # FUNDING commitment, not code. OpenBook must adopt a credible model early —
