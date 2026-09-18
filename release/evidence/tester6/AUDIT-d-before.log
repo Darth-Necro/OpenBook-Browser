@@ -1,0 +1,10 @@
+# AUDIT-d FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /workspace/openbook/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-d
+  FAIL AUDIT-d: ci.yml `on.push` must be restricted to [main]; push+pull_request on every branch ran every job twice
+
+FAILED: 1 of 3 checks
+# exit=1

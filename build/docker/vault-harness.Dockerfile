@@ -17,10 +17,19 @@
 # Secure Enclave system libraries are installed, matching the offline-of-hardware
 # default build contract.
 
-# Pinned to match the reproducible-build images and the release native-host
-# toolchain (RUST_VERSION=1.83.0); keeps the harness on the same compiler the
-# shipped binaries are built with.
-FROM rust:1.83-slim
+# Pinned to the SAME compiler as .github/workflows/experimental.yml (1.90.0).
+# It was rust:1.83, which cannot build this crate at all. Observed failure on
+# rust:1.83-slim:
+#
+#   error: failed to parse manifest at .../block-buffer-0.12.1/Cargo.toml
+#   Caused by: feature `edition2024` is required ... not stabilized in this
+#   version of Cargo (1.83.0)
+#
+# — i.e. it died resolving dependencies before reaching vault-host's own code,
+# which then needs 1.89+ anyway (std::fs::File::lock). So `docker build` exited
+# 101 on every run and the destructive lockout/erasure tests this container
+# exists to isolate were NEVER executed by anyone who followed this file.
+FROM rust:1.90-slim
 
 # No network access is needed at runtime; the build downloads crates. Keep the
 # image minimal. (pkg-config/libssl are not required by the default feature set.)

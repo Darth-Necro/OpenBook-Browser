@@ -1,0 +1,6 @@
+# AUDIT-i PASS-AFTER — the fixed tree (branch t6/ci), FINAL state.
+# date: 2026-09-18T14:02:42Z
+# cwd:  /workspace/openbook/wt/ci
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-i
+OK: CI/release-pipeline parity [AUDIT-i] — 4 checks passed.
+# exit=0

@@ -1,11 +1,33 @@
 # SPDX-License-Identifier: MPL-2.0
-# Surface CVE-driven dependency bumps for a supply-chain-critical repo. Lockfiles
-# and toolchains are pinned; Dependabot proposes updates for review (it does not
-# auto-merge). Grouped to keep noise low.
+#
+# Dependabot for a supply-chain-critical fork. Lockfiles and toolchains are
+# pinned; Dependabot PROPOSES updates for review and never auto-merges.
+#
+# Three rules shape this file (tester6 audit item j):
+#
+#  1. GROUPED per root. Every root gets one `groups:` entry matching "*", so a
+#     weekly run opens ONE pull request per package root instead of one per
+#     dependency. Ungrouped, a single jest/tsc release fanned out into a dozen
+#     near-identical PRs and the security-relevant bumps drowned in them.
+#
+#  2. SEMVER-MAJOR IGNORED on the extension toolchains. A major TypeScript, jest
+#     or web-ext release is a deliberate migration a human schedules, not a CVE
+#     fix; Dependabot re-proposing it every week is pure noise. Patch and minor
+#     updates — where the security fixes actually land — still come through.
+#     Cargo roots are NOT filtered this way: a Rust crate's security fix is
+#     regularly published as a major bump.
+#
+#  3. LIMIT 0 FOR THE EXCLUDED COMPONENTS. release/scope-manifest.json marks
+#     extensions/vault-ui, native/vault-host and native/vpn-helper as EXCLUDED
+#     from the Linux x64 preview: none of them ships, so a dependency CVE in
+#     them reaches no user and a PR about it costs review time for nothing.
+#     `open-pull-requests-limit: 0` disables version updates for that root.
+#     GitHub *security* advisories for these roots are unaffected — they are a
+#     separate setting — and the entries stay here, rather than being deleted,
+#     so this becomes a one-line change when a component graduates.
 version: 2
 updates:
-  # GitHub Actions used by the workflows (kept SHA-pinned; Dependabot bumps the
-  # pin + version comment together).
+  # --- GitHub Actions (kept SHA-pinned; Dependabot bumps SHA + comment) -------
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -15,31 +37,70 @@ updates:
       actions:
         patterns: ["*"]
 
-  # Extension toolchains (TypeScript/jest/web-ext) — one entry per package root.
-  - package-ecosystem: "npm"
-    directory: "/extensions/vault-ui"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+  # --- SHIPPING extension toolchains -----------------------------------------
   - package-ecosystem: "npm"
     directory: "/extensions/proxy-manager"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      proxy-manager:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: "npm"
     directory: "/extensions/ai-sidebar"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    groups:
+      ai-sidebar:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
-  # Rust native hosts — the crates that handle keys and parse untrusted IPC.
+  # --- The locked parser the offline component gates bootstrap (OB6-07) ------
+  # tools/gate-deps holds es-module-lexer ONLY. It never ships; it is installed
+  # by `npm ci --prefix tools/gate-deps` before the Python gates run.
+  - package-ecosystem: "npm"
+    directory: "/tools/gate-deps"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 1
+    groups:
+      gate-deps:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # --- EXCLUDED experimental components: version updates OFF (limit 0) -------
+  - package-ecosystem: "npm"
+    directory: "/extensions/vault-ui"
+    open-pull-requests-limit: 0
+    schedule:
+      interval: "monthly"
+    groups:
+      vault-ui:
+        patterns: ["*"]
+
   - package-ecosystem: "cargo"
     directory: "/native/vault-host"
+    open-pull-requests-limit: 0
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      vault-host:
+        patterns: ["*"]
+
   - package-ecosystem: "cargo"
     directory: "/native/vpn-helper"
+    open-pull-requests-limit: 0
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    groups:
+      vpn-helper:
+        patterns: ["*"]
