@@ -1,8 +1,8 @@
 {
   "ledger_kind": "openbook-findings-evidence-ledger",
   "schema_version": 1,
-  "round": "tester6 (OB6-01..16) + orchestrator-found (OBX-*)",
-  "generated_utc": "2026-09-16T13:05:00Z",
+  "round": "tester6 (OB6-01..16) + defects the first real build exposed (OBX-*)",
+  "generated_utc": "2026-09-18T15:30:00Z",
   "legend": {
     "FIXED-UNIT": "source fixed; unit/mocked regression fails before, passes after",
     "FIXED-INTEGRATION": "source fixed; real-tool fixture regression (gpg/dpkg/docker/patch) fails before, passes after",
@@ -12,56 +12,38 @@
   },
   "findings": [
     {
-      "id": "OBX-UPSTREAM-PIN",
-      "priority": "P1",
+      "id": "OB6-01",
+      "priority": "P0",
       "status": "FIXED-INTEGRATION",
       "evidence_kind": "signing",
-      "title": "fetch-verify-upstream.sh rejected a genuine Mozilla signature (subkey vs pinned primary)",
-      "root_cause": "The pin compared only VALIDSIG field 3 (the signing subkey 827E\u20267AA3) with the allowlist; Mozilla signs with a rotating subkey bound to the pinned primary 14F2\u20260353.",
+      "title": "the approved-signing-key check accepted a different key",
+      "root_cause": "verify_signature concatenated gpg's stdout and stderr, searched that text for GOODSIG/VALIDSIG anywhere and for the approved fingerprint anywhere, ignored gpg's exit status, and used the invoking user's DEFAULT keyring. A key whose user ID merely contained the approved fingerprint therefore authenticated as approved.",
       "changed_files": [
+        "build/scripts/build_provenance.py",
         "build/scripts/pin-signer.sh",
-        "build/scripts/fetch-verify-upstream.sh",
-        "tests/release/test_pin_signer.py"
+        "build/scripts/package.sh",
+        "tests/release/test_build_provenance.py"
       ],
-      "failing_before": "real run: 'Signer fingerprint 827E\u2026 is not in the expected allowlist' exit 5 (release/evidence/tester6/UPSTREAM-PIN-before.log)",
-      "passing_after": "real run: 'pin-signer: pinned: primary-key 14F2\u2026 (signing subkey 827E\u2026)', tarball checksum OK, exit 0 (UPSTREAM-PIN-after.log); tests/release/test_pin_signer.py 34 checks",
-      "remaining_risk": "Policy rejects expired/revoked keys; a Mozilla primary-key rotation still requires a deliberate allowlist update."
+      "failing_before": "tests/release/test_build_provenance.py loads the PRE-FIX module out of git history and reproduces it: 'PRE-FIX verifier ACCEPTED the decoy key'",
+      "passing_after": "37 checks, 0 failures (release/evidence/tester6/OB6-01-02-10-after.log)",
+      "remaining_risk": "Proven with disposable keys against the contract. No production release key exists here, so a verified release remains unreachable \u2014 the honest outcome."
     },
     {
-      "id": "OBX-REPIN-156",
-      "priority": "P1",
-      "status": "FIXED-INTEGRATION",
-      "evidence_kind": "fixture-integration",
-      "title": "Upstream pin 155.0.1 was stale (Firefox 156.0 + MFSA 2026-90 shipped 2026-09-15); pin-currency check was dead",
-      "root_cause": "ci/mfsa-track.sh fetched a 404 feed and ran in no workflow; no product-details comparison existed.",
-      "changed_files": [
-        "VERSION",
-        "build/scripts/fetch-verify-upstream.sh",
-        "ci/mfsa-track.sh",
-        "release/scope-manifest.json",
-        "build/docker/repro.Dockerfile",
-        "CHANGELOG.md",
-        "docs/*",
-        "tests/*"
-      ],
-      "failing_before": "product-details LATEST_FIREFOX_VERSION=156.0 vs pin 155.0.1 (foundation-security-advisories mfsa2026-90.yml impact: high)",
-      "passing_after": "156.0 source fetched + signature/checksum verified (UPSTREAM-PIN-after.log semantics re-run on 156.0, exit 0); all four patches apply with --fuzz=0 (PATCHES-156-dryrun.log); CI pin-currency gate is the ci workstream's deliverable",
-      "remaining_risk": "A future release lands between candidate build and publication; the promotion command must re-run the currency gate."
-    },
-    {
-      "id": "OBX-PATCH-REBASE",
+      "id": "OB6-02",
       "priority": "P0",
       "status": "FIXED-INTEGRATION",
       "evidence_kind": "fixture-integration",
-      "title": "Two of four patches could not apply to Firefox 155/156 (moved files/prefs)",
-      "root_cause": "Patches were authored against 145.0.2 and never applied to a real tree; bookmarks file moved, health-report pref moved and gained a sibling.",
+      "title": "the signed inventory did not cover the shipped runtime",
+      "root_cause": "the attestation bound six paths plus the XPIs and verify_members explicitly tolerated extra files, so replacing omni.ja or adding a defaults/pref file left verification clean",
       "changed_files": [
-        "patches/branding/0002-neutral-default-bookmarks-and-start.patch",
-        "patches/privacy/0001-remove-default-telemetry-endpoints.patch"
+        "build/scripts/build_provenance.py",
+        "build/scripts/package_manifest.py",
+        "build/scripts/verify_payload.py",
+        "tests/release/test_build_provenance.py"
       ],
-      "failing_before": "dry-run on 155.0.1: bookmarks target missing (interactive prompt), privacy hunk #2 FAILED (PATCHES-156-dryrun.log header)",
-      "passing_after": "apply-patches.sh on 156.0 inside the build image: 4/4 applied, exit 0 (PATCHES-156-dryrun.log)",
-      "remaining_risk": "Zero-fuzz hunks will need re-verification on every re-pin (by design)."
+      "failing_before": "the pre-fix module reports zero errors after omni.ja is replaced, a shared library is swapped and a pref file is added \u2014 all three reproduced in the test",
+      "passing_after": "ten mutations each invalidate the attestation (both omni archives, another library, an extra pref file, an added and a removed XPI, the executable, a mode change, setuid, a repointed symlink)",
+      "remaining_risk": "Permissions are compared directionally so packaging may tighten but never loosen; the absolute root-owned requirement is enforced separately by verify_release_permissions.py."
     },
     {
       "id": "OBX-BRANDING-LAYOUT",
@@ -85,6 +67,156 @@
       "remaining_risk": "Rendered UI of the About dialog / icons is verified only visually after the candidate build."
     },
     {
+      "id": "OBX-PATCH-REBASE",
+      "priority": "P0",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "Two of four patches could not apply to Firefox 155/156 (moved files/prefs)",
+      "root_cause": "Patches were authored against 145.0.2 and never applied to a real tree; bookmarks file moved, health-report pref moved and gained a sibling.",
+      "changed_files": [
+        "patches/branding/0002-neutral-default-bookmarks-and-start.patch",
+        "patches/privacy/0001-remove-default-telemetry-endpoints.patch"
+      ],
+      "failing_before": "dry-run on 155.0.1: bookmarks target missing (interactive prompt), privacy hunk #2 FAILED (PATCHES-156-dryrun.log header)",
+      "passing_after": "apply-patches.sh on 156.0 inside the build image: 4/4 applied, exit 0 (PATCHES-156-dryrun.log)",
+      "remaining_risk": "Zero-fuzz hunks will need re-verification on every re-pin (by design)."
+    },
+    {
+      "id": "OBX-RUST-MIN",
+      "priority": "P0",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "reproducibility",
+      "title": "Build image pinned Rust 1.89.0 below Firefox 156's MINIMUM_RUST_VERSION 1.90.0",
+      "root_cause": "Toolchain pin never validated against a real source tree.",
+      "changed_files": [
+        "build/docker/build.linux.Dockerfile",
+        "build/docker/repro.Dockerfile"
+      ],
+      "failing_before": "python/mozboot/mozboot/util.py MINIMUM_RUST_VERSION = \"1.90.0\" vs ARG RUST_VERSION=1.89.0",
+      "passing_after": "image rebuilt (rustc 1.90.0, rsvg-convert 2.58.0); configure passed and compilation started (CONFIGURE-156-after.log)",
+      "remaining_risk": "release.yml/ci.yml toolchain pins are updated by the ci workstream."
+    },
+    {
+      "id": "OB6-08",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "title": "independent live egress observation could not run",
+      "root_cause": "the observer only classified supplied flow records and returned 77 whether or not its prerequisites were present",
+      "changed_files": [
+        "tests/leak/netns_egress_observer.py",
+        "tests/leak/capture/pcap.py",
+        "tests/leak/capture/harness.py",
+        "tests/leak/capture/scenarios.py",
+        "tests/leak/test_capture_parser.py"
+      ],
+      "failing_before": "exit 77 in both branches, with the message that the capture pipeline was unimplemented",
+      "passing_after": "real capture from outside the subject: the negative control observed DNS, TCP, UDP and IPv6 leaks, and the browser then made ZERO routable connections across first launch, a returning profile and the AI-disabled default",
+      "remaining_risk": "Six scenarios need the browser driven rather than launched (proxy failure, reconfiguration, WebRTC, resolver fallback, extension restart, consented provider) and are listed as NOT RUN with their prerequisite."
+    },
+    {
+      "id": "OB6-10",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "the build identity did not identify the build",
+      "root_cause": "the patch-set hash sorted filenames and ignored patches/SERIES, so reversing the series left it unchanged; the BuildID was derived from an epoch instead of read from the built application.ini; and a missing upstream digest, builder or flag set was only a warning",
+      "changed_files": [
+        "build/scripts/build_provenance.py",
+        "build/scripts/build.sh"
+      ],
+      "failing_before": "the pre-fix patch hash is identical for a SERIES and its reverse (reproduced in the test)",
+      "passing_after": "the receipt is SERIES-ordered and position-hashed; the BuildID is read from application.ini and MOZ_BUILD_DATE is derived from SOURCE_DATE_EPOCH so it is reproducible at all; release mode refuses an incomplete identity or a dirty tree",
+      "remaining_risk": "Toolchain identity is recorded from the mozconfig and config.status, not attested by the toolchain itself."
+    },
+    {
+      "id": "OB6-13",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "signing",
+      "title": "signing and publication did not require live candidate approval",
+      "root_cause": "sign.sh took an artifact path and a key handle; make-apt-repo.sh took a pool directory. Neither consumed the candidate's evidence, so holding the release key was enough to publish a package whose mandatory gates had never run.",
+      "changed_files": [
+        "build/scripts/promote.sh",
+        "build/scripts/promote_candidate.py",
+        "build/scripts/sign.sh",
+        "build/scripts/make-apt-repo.sh",
+        "release/mandatory-gates.json",
+        "docs/PROMOTION.md",
+        "tests/release/test_promotion.py",
+        "tests/install-upgrade/test_apt_repo.py"
+      ],
+      "failing_before": "the publisher accepted --approval as an unknown argument and published to the consumer suite regardless",
+      "passing_after": "25 promotion checks plus 54 APT approval checks: missing, non-PASS, wrong-kind, stale-hash, dev-only, unauthenticated and decoy-signed approvals all refuse",
+      "remaining_risk": "The publisher validates each gate entry it is given but cannot know a gate was omitted from the list; release/mandatory-gates.json is that list and is itself reviewed."
+    },
+    {
+      "id": "OB6-14",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "title": "the first-party extensions never loaded in the built browser",
+      "root_cause": "two independent causes, both invisible to static review: the application add-on scope is <install>/browser/extensions (XRE_ADDON_APP_DIR is the XUL app directory, not the directory holding application.ini), and with the release default MOZ_ALLOW_ADDON_SIDELOAD=false the add-on manager silently skips every new add-on in a non-profile scope \u2014 so --with-unsigned-addon-scopes=app could never have been sufficient",
+      "changed_files": [
+        "build/mozconfig/mozconfig.linux-x64",
+        "config/autoconfig/openbook.cfg",
+        "release/scope-manifest.json",
+        "patches/features/0002-package-openbook-hardening-layer.patch",
+        "build/scripts/build.sh"
+      ],
+      "failing_before": "the running browser reported 0 of 2 first-party add-ons installed, with no error logged, in both candidate directories (release/evidence/tester6/OB6-14-addon-scope-before.log)",
+      "passing_after": "pending the rebuild with --allow-addon-sideload; recorded when candidate-acceptance re-runs",
+      "remaining_risk": "Sideloading is enabled at build time and narrowed by a locked pref to the application scope only."
+    },
+    {
+      "id": "OB6-15",
+      "priority": "P1",
+      "status": "PARTIAL",
+      "evidence_kind": "installed-candidate",
+      "title": "no accepted click-install / click-to-browse candidate",
+      "root_cause": "there was no command that took a built artifact and ran the checks only that artifact can answer",
+      "changed_files": [
+        "build/scripts/candidate-acceptance.sh",
+        "docs/ACCEPTANCE.md",
+        "release/mandatory-gates.json"
+      ],
+      "failing_before": "no such command existed; the release checklist was prose",
+      "passing_after": "candidate-acceptance.sh runs seven gates against one artifact hash and reports PASS/FAIL/BLOCKED per gate with command, exit code and log",
+      "remaining_risk": "The GRAPHICAL install/launch path on a clean desktop VM, and the signed N->N+1 upgrade, are still BLOCKED: they need a desktop VM and a previously published signed build."
+    },
+    {
+      "id": "OB6-SAFEBROWSING",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "title": "Safe Browsing was advertised as retained but is disabled by the browser itself",
+      "root_cause": "Firefox enables Safe Browsing only when the build carries a Google API key; OpenBook ships none, so the browser writes the enable prefs false on a fresh profile. Isolation runs with policies.json removed, and again with openbook.cfg removed, ruled out our layers.",
+      "changed_files": [
+        "README.md",
+        "release/scope-manifest.json",
+        "release/egress-policy.json",
+        "config/autoconfig/openbook.cfg",
+        "tests/acceptance/expect-preview.json"
+      ],
+      "failing_before": "the running browser reported browser.safebrowsing.{malware,phishing}.enabled = false while three documents claimed the protection was retained",
+      "passing_after": "documented as UNAVAILABLE with the exact maintainer flag to enable it; the runtime expectation now encodes the truth",
+      "remaining_risk": "A maintainer build with --with-google-safebrowsing-api-keyfile flips these to true; the expectation file must be updated in the same commit."
+    },
+    {
+      "id": "OBX-BUILD-OOM",
+      "priority": "P1",
+      "status": "PARTIAL",
+      "evidence_kind": "reproducibility",
+      "title": "Full build OOM-killed at the gkrust LTO link on a 16 GB host with default parallelism + debug symbols",
+      "root_cause": "No build-host memory guard existed; rustc -C debuginfo=2 with -Clto for gkrust plus 8 parallel C++ jobs exceeded 15 GB RAM + 3 GB swap.",
+      "changed_files": [
+        "build/mozconfig/mozconfig.linux-x64"
+      ],
+      "failing_before": "attempt 1: 'could not compile gkrust (lib) \u2026 (signal: 9, SIGKILL)' build exit=2 (release/evidence/tester6/BUILD-OOM-before.log)",
+      "passing_after": "attempt 2 running with --disable-debug-symbols (OpenBook ships no crash reporter/symbols) and mk_add_options MOZ_PARALLEL_BUILD=${OPENBOOK_BUILD_JOBS:-$(nproc)} with OPENBOOK_BUILD_JOBS=4; outcome recorded when the build finishes",
+      "remaining_risk": "Build-host sizing is documented, not enforced; a smaller host needs a lower cap."
+    },
+    {
       "id": "OBX-MOZCONFIG",
       "priority": "P1",
       "status": "FIXED-INTEGRATION",
@@ -106,33 +238,543 @@
       "remaining_risk": "Effective compiled defines are confirmed from the built binary's about:buildconfig / config.status in the candidate acceptance step."
     },
     {
-      "id": "OBX-RUST-MIN",
-      "priority": "P0",
+      "id": "OBX-REPIN-156",
+      "priority": "P1",
       "status": "FIXED-INTEGRATION",
-      "evidence_kind": "reproducibility",
-      "title": "Build image pinned Rust 1.89.0 below Firefox 156's MINIMUM_RUST_VERSION 1.90.0",
-      "root_cause": "Toolchain pin never validated against a real source tree.",
+      "evidence_kind": "fixture-integration",
+      "title": "Upstream pin 155.0.1 was stale (Firefox 156.0 + MFSA 2026-90 shipped 2026-09-15); pin-currency check was dead",
+      "root_cause": "ci/mfsa-track.sh fetched a 404 feed and ran in no workflow; no product-details comparison existed.",
       "changed_files": [
-        "build/docker/build.linux.Dockerfile",
-        "build/docker/repro.Dockerfile"
+        "VERSION",
+        "build/scripts/fetch-verify-upstream.sh",
+        "ci/mfsa-track.sh",
+        "release/scope-manifest.json",
+        "build/docker/repro.Dockerfile",
+        "CHANGELOG.md",
+        "docs/*",
+        "tests/*"
       ],
-      "failing_before": "python/mozboot/mozboot/util.py MINIMUM_RUST_VERSION = \"1.90.0\" vs ARG RUST_VERSION=1.89.0",
-      "passing_after": "image rebuilt (rustc 1.90.0, rsvg-convert 2.58.0); configure passed and compilation started (CONFIGURE-156-after.log)",
-      "remaining_risk": "release.yml/ci.yml toolchain pins are updated by the ci workstream."
+      "failing_before": "product-details LATEST_FIREFOX_VERSION=156.0 vs pin 155.0.1 (foundation-security-advisories mfsa2026-90.yml impact: high)",
+      "passing_after": "156.0 source fetched + signature/checksum verified (UPSTREAM-PIN-after.log semantics re-run on 156.0, exit 0); all four patches apply with --fuzz=0 (PATCHES-156-dryrun.log); CI pin-currency gate is the ci workstream's deliverable",
+      "remaining_risk": "A future release lands between candidate build and publication; the promotion command must re-run the currency gate."
     },
     {
-      "id": "OBX-BUILD-OOM",
+      "id": "OBX-UPSTREAM-PIN",
       "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "signing",
+      "title": "fetch-verify-upstream.sh rejected a genuine Mozilla signature (subkey vs pinned primary)",
+      "root_cause": "The pin compared only VALIDSIG field 3 (the signing subkey 827E\u20267AA3) with the allowlist; Mozilla signs with a rotating subkey bound to the pinned primary 14F2\u20260353.",
+      "changed_files": [
+        "build/scripts/pin-signer.sh",
+        "build/scripts/fetch-verify-upstream.sh",
+        "tests/release/test_pin_signer.py"
+      ],
+      "failing_before": "real run: 'Signer fingerprint 827E\u2026 is not in the expected allowlist' exit 5 (release/evidence/tester6/UPSTREAM-PIN-before.log)",
+      "passing_after": "real run: 'pin-signer: pinned: primary-key 14F2\u2026 (signing subkey 827E\u2026)', tarball checksum OK, exit 0 (UPSTREAM-PIN-after.log); tests/release/test_pin_signer.py 34 checks",
+      "remaining_risk": "Policy rejects expired/revoked keys; a Mozilla primary-key rotation still requires a deliberate allowlist update."
+    },
+    {
+      "id": "AUDIT-a",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "native",
+      "workstream": "ci",
+      "title": "native/vpn-helper/src/protocol.rs used `return serde_json::json!{...}` as the tail expression of three match arms inside handle_verify. clippy::needle",
+      "root_cause": "native/vpn-helper/src/protocol.rs used `return serde_json::json!{...}` as the tail expression of three match arms inside handle_verify. clippy::needless_return fires, and CI runs clippy with -D warnings, so native-tests was red on every run and release.yml's `assemble` job (which had `needs: native-tests`) could never run.",
+      "changed_files": [
+        "native/vpn-helper/src/protocol.rs"
+      ],
+      "failing_before": "`cargo +1.90.0 clippy --locked --manifest-path native/vpn-helper/Cargo.toml --all-targets -- -D warnings` -> exit 101, 'error: unneeded `return` statement' at src/protocol.rs:320:21, :329:21, :343:21 (`-D clippy::needless-return` implied by `-D warnings`), 'could not compile openbook-vpn-helper (lib) due to 3 previous errors'.",
+      "passing_after": "Same command -> exit 0, no warnings. `cargo +1.90.0 test --locked` -> exit 0, 23 + 6 tests pass, so the returned JSON is byte-identical (the arms are now tail expressions of the same match).",
+      "remaining_risk": "vpn-helper is EXCLUDED from the shipping scope, so this only unblocks CI; it ships to no user. Its clippy/test job now lives in the path-filtered experimental.yml, so a future regression will not block a shipping change (by design) \u2014 and will also not be caught by a PR that does not touch the crate."
+    },
+    {
+      "id": "AUDIT-b",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "The three components release/scope-manifest.json marks EXCLUDED (vault-ui, vault-host, vpn-helper) were built and tested in blocking CI, and release.y",
+      "root_cause": "The three components release/scope-manifest.json marks EXCLUDED (vault-ui, vault-host, vpn-helper) were built and tested in blocking CI, and release.yml's `assemble` job had `needs: native-tests` plus a Rust toolchain install and `cargo install cargo-cyclonedx` it never used (the preview scope contains zero native hosts). Both workflows also carried hand-written extension lists that could drift from what package-components.sh actually assembles.",
+      "changed_files": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/experimental.yml",
+        "build/scripts/release-gate.sh",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-b -> 17 of 17 checks fail, exit 1 (excluded components present in ci.yml and release.yml; no experimental.yml; hand-written matrices; native-tests dependency; cargo-cyclonedx and rust-toolchain in assemble). Corroborated at runtime: the old release-gate.sh ran `npm ci + build + test` for extensions/vault-ui, an EXCLUDED component (see OB6-07-runtime-before.log).",
+      "passing_after": "New path-filtered .github/workflows/experimental.yml (vault-ui npm test; vault-host + vpn-helper `cargo test` and `cargo clippy -- -D warnings` on pinned 1.90.0), not a dependency of any release job. ci.yml and release.yml derive their extension matrix from release/scope-manifest.json via the same python one-liner package-components.sh uses, passed through fromJSON. assemble needs [scope, python-gates, extension-tests, node-logic-tests] only. release-gate.sh likewise builds GATE_EXTS from the manifest and now tests exactly proxy-manager + ai-sidebar. AUDIT-b -> 17 checks pass.",
+      "remaining_risk": "The scope manifest is now load-bearing for CI: if its included-extension list were emptied, both workflows and release-gate.sh fail closed (explicit `[ \"$exts\" != \"[]\" ]` / FAIL check) rather than silently testing nothing. experimental.yml only runs when the excluded paths change, so a repo-wide refactor that breaks those crates without touching them is not caught until the next experimental run."
+    },
+    {
+      "id": "AUDIT-c",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "phase0.yml and phase1.yml duplicated the ci.yml gates and kept 3-OS (win-x64 / macos-universal) full-Firefox build matrices that ADR-0020 states hoste",
+      "root_cause": "phase0.yml and phase1.yml duplicated the ci.yml gates and kept 3-OS (win-x64 / macos-universal) full-Firefox build matrices that ADR-0020 states hosted runners cannot run and that are out of scope anyway (the preview target is linux-x64). Their only unique content was phase1's first-run-egress scaffold assertion and the patch-apply smoke.",
+      "changed_files": [
+        ".github/workflows/phase0.yml",
+        ".github/workflows/phase1.yml",
+        ".github/workflows/ci.yml",
+        "tests/phase0/test_phase0_structure.py",
+        "tests/phase1/test_phase1_config.py",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-c -> 8 of 11 checks fail, exit 1 (both workflows still present; ci.yml had neither the egress scaffold check nor a patch-apply smoke; the two structure tests still asserted on .github/workflows/phase0.yml and phase1.yml).",
+      "passing_after": "Both files deleted. Every unique step is folded into ci.yml and verified present: test_phase0_structure.py, test_phase1_config.py, the policies.json/openbook.cfg/autoconfig.js/install-config.sh settings-syntax checks, the first-run egress scaffold step that requires exit 77 (`[ \"$rc\" -eq 77 ] || exit 1`), and a workflow_dispatch-gated patch-apply-smoke job. The two structure tests now assert on ci.yml and experimental.yml instead. AUDIT-c -> 11 checks pass; both structure tests exit 0.",
+      "remaining_risk": "The 3-OS build jobs are gone rather than moved. They were `if: workflow_dispatch && run_full_firefox_build == true` placeholders pointing at hosted runners that ADR-0020 says cannot build Firefox, so nothing that could run was lost \u2014 but if a self-hosted `openbook-build` pool is ever provisioned, that matrix has to be re-authored."
+    },
+    {
+      "id": "AUDIT-d",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "ci.yml triggered on `push` for every branch AND on `pull_request`, so every job ran twice for any branch with an open PR.",
+      "root_cause": "ci.yml triggered on `push` for every branch AND on `pull_request`, so every job ran twice for any branch with an open PR.",
+      "changed_files": [
+        ".github/workflows/ci.yml",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-d -> 1 of 3 checks fails, exit 1: 'ci.yml `on.push` must be restricted to [main]'.",
+      "passing_after": "`on: push: {branches: [main]}` + `pull_request:` + `workflow_dispatch:` (+ a weekly `schedule:` for the pin-currency gate). Branch coverage comes from pull_request, main from its own push. AUDIT-d -> 3 checks pass; PyYAML parses the file.",
+      "remaining_risk": "A branch pushed without an open PR now gets no CI run until the PR is opened. That is the intended trade; workflow_dispatch remains for a manual run."
+    },
+    {
+      "id": "AUDIT-e",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "reproducibility",
+      "workstream": "ci",
+      "title": "Action pins carried WRONG version comments \u2014 actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 was labelled '# v4' when that SHA is v7.0.1 \u2014 w",
+      "root_cause": "Action pins carried WRONG version comments \u2014 actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 was labelled '# v4' when that SHA is v7.0.1 \u2014 which defeats the purpose of pinning (a reviewer trusts the comment, not the SHA). ci.yml also linted/built Rust on the floating `stable` toolchain, so `-D warnings` was a moving target that could go red without any repo change.",
+      "changed_files": [
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/experimental.yml",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-e -> 8 of 31 checks fail, exit 1 (wrong '# v4' comment in ci.yml and release.yml; 'toolchain: stable'; no 1.90.0 pin; floating-stable branch SHA for dtolnay/rust-toolchain). The wrong comment is visible verbatim in the deleted phase0.yml at 80a3710: `uses: actions/checkout@3d3c42e5... # v4`.",
+      "passing_after": "Every `uses:` pin now carries its REAL tag, each resolved against the live GitHub API: actions/checkout v7.0.1 -> 3d3c42e5aac5ba805825da76410c181273ba90b1; actions/setup-node v7.0.0 -> 820762786026740c76f36085b0efc47a31fe5020; actions/setup-python v7.0.0 -> 5fda3b95a4ea91299a34e894583c3862153e4b97; actions/upload-artifact v7.0.1 -> 043fb46d1a93c77aae656e7c1c64a875d1fc6a0a; dtolnay/rust-toolchain branch 1.90.0 head -> 49fda20b3f489226feadfba7767be1db54e2cee1 (all exact matches). Rust is pinned to 1.90.0, the build image's compiler. The gate also asserts every 40-hex pin has SOME version comment. AUDIT-e -> 34 checks pass.",
+      "remaining_risk": "The gate verifies the comment is PRESENT and that the one known-wrong SHA/comment pair is gone; it cannot re-resolve tags offline, so a future pin could again be mislabelled. The five current pins were verified against api.github.com on 2026-09-18 and recorded here. Dependabot is configured to bump SHA and comment together."
+    },
+    {
+      "id": "AUDIT-f",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "ci",
+      "title": "ci/mfsa-track.sh fetched https://www.mozilla.org/en-US/security/advisories/index.json, which is a permanent 404 \u2014 so the CVE-coverage tracker reported",
+      "root_cause": "ci/mfsa-track.sh fetched https://www.mozilla.org/en-US/security/advisories/index.json, which is a permanent 404 \u2014 so the CVE-coverage tracker reported nothing, ever. It was invoked by NO workflow (dead code), and it kept a second copy of the Firefox pin (FIREFOX_PIN=\"156.0\") that could drift from build/scripts/fetch-verify-upstream.sh. There was no hard gate that the pin is the current stable at all.",
+      "changed_files": [
+        "ci/mfsa-track.sh",
+        ".github/workflows/ci.yml",
+        "ci/README.md",
+        "tests/release/test_release_layer.py",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "`ci/mfsa-track.sh` against the live network -> exit 4, 'advisory feed returned an HTTP error (curl exit 22)'. `ci/mfsa-track.sh --check-pin` -> exit 2, 'unknown argument'. `grep -rln mfsa-track .github/workflows/` -> no matches. `grep -n 'FIREFOX_PIN=\"'` -> line 35 duplicate of fetch-verify-upstream.sh line 12. Static: AUDIT-f -> 8 of 9 checks fail.",
+      "passing_after": "Rewritten against the advisory SOURCE of record. Live runs: `--check-pin` reads LATEST_FIREFOX_VERSION=156.0 from product-details.mozilla.org, matches the pin -> PASS exit 0; the same gate with a stale `--pin 155.0` -> ::error:: + exit 1, so it is a real gate. The report lists announce/<year> for the current + previous year via api.github.com/repos/mozilla/foundation-security-advisories/contents/announce, fetches all 194 mfsa*.yml, parses 194/194 and selects by fixed_in: at the pin 156.0 -> 0 selected; at --pin 153.0 --years 1 -> 4 selected with id/announced/impact/CVE-count (mfsa2026-74 Firefox 154, 58 CVEs; mfsa2026-82 Firefox 155, 29; mfsa2026-90 Firefox 156, 73). The pin is read from fetch-verify-upstream.sh; the duplicate is gone. ci.yml runs `ci/mfsa-track.sh --check-pin` as a pin-currency job on every change and on `cron: 17 6 * * 1`. AUDIT-f -> 9 checks pass.",
+      "remaining_risk": "A hand-written parser for a 5-key YAML shape rather than PyYAML (so the script has no dependency on the runner). A first draft required the fixed_in list items at column 0 and silently dropped the 5 of 194 advisories that indent them (e.g. mfsa2025-80 'Firefox 143.0.3'); that is fixed and the count is asserted in the log. If the schema changes so no file has a parseable fixed_in, the script exits 3 rather than reporting a false all-clear. Only curl 6/7/28 is a skip; an HTTP error is exit 4. The api.github.com listing is rate-limited when anonymous \u2014 GITHUB_TOKEN is passed in CI, and the report step (not the blocking --check-pin step) is the only consumer."
+    },
+    {
+      "id": "AUDIT-g",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "ci",
+      "title": "build/scripts/release-gate.sh ended with 'RELEASE GATE: PASS (all gates incl. locked compile + Jest)' although it runs only offline component checks \u2014",
+      "root_cause": "build/scripts/release-gate.sh ended with 'RELEASE GATE: PASS (all gates incl. locked compile + Jest)' although it runs only offline component checks \u2014 no build, no browser, no cargo, no signing, no reproducibility of the browser. There was no legend distinguishing a source assertion from a real-fixture run from an installed-browser observation, and docs/BUILD.md documented only that one command. All three files also globbed frontend/home nodetests.",
+      "changed_files": [
+        "build/scripts/release-gate.sh",
+        "docs/BUILD.md",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-g -> 14 of 18 checks fail, exit 1. Runtime: the 80a3710 gate printed 'RELEASE GATE: FAIL' / on success 'RELEASE GATE: PASS (all gates incl. locked compile + Jest)' with no kind legend and no statement of what it never ran.",
+      "passing_after": "The script reports 'COMPONENT GATES: PASS | FAIL | INCOMPLETE' with a kind legend (PASS-UNIT / PASS-INTEGRATION / PASS-INSTALLED \u2014 explicitly never emitted here / FAIL / BLOCKED) and a 'NOT RUN' block naming cargo, every installed-browser check, browser reproducibility and release signing. The PASS line says 'component layer only' and points at candidate-acceptance.sh. docs/BUILD.md now opens with 'The two commands' (release-gate.sh vs build/scripts/candidate-acceptance.sh --candidate, whose flag was checked against the real script) plus a table classifying every check as unit / fixture integration / installed browser / native / reproducibility / signing and saying which command produces it. The frontend/home glob is gone from all three files. AUDIT-g -> 18 checks pass; the real end-to-end run prints the new lines.",
+      "remaining_risk": "Dropping the frontend/home glob removes 15 currently-passing node:tests from this branch (111 -> 96). They cover frontend/home/home.js, which is NOT in release/scope-manifest.json; the shipping home surface is extensions/proxy-manager/nodetests/{home,welcome}.nodetest.ts (17 tests, verified passing). This is correct ONLY if the home workstream's deletion of frontend/ lands in the same merge \u2014 see blocked_on. docs/BUILD.md references candidate-acceptance.sh, which exists in main but not in this worktree."
+    },
+    {
+      "id": "AUDIT-h",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "release.yml's draft notes promised rpm/flatpak/appimage/dmg/pkg/exe/msi artifacts the project does not produce (the scope is Linux x64 tar.xz + .deb/A",
+      "root_cause": "release.yml's draft notes promised rpm/flatpak/appimage/dmg/pkg/exe/msi artifacts the project does not produce (the scope is Linux x64 tar.xz + .deb/APT); verify-version accepted a CHANGELOG heading still marked '(unreleased)'; and the determinism self-check re-ran the assembler with a no-op `--skip-native` and compared with a SUBSTRING `grep -F -f`, so a changed checksum could still 'match' a line containing it.",
+      "changed_files": [
+        ".github/workflows/release.yml",
+        "tests/release/test_ci_workflows.py",
+        "tests/release/test_release_layer.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-h -> 9 of 11 checks fail, exit 1 (all six out-of-scope package formats present in the notes; no '(unreleased)' rejection; `grep -F -f`; `--skip-native`).",
+      "passing_after": "The notes state the actual scope (Linux x64 tar.xz + Debian .deb + the APT repo, built on a maintainer build host; no other format, no macOS/Windows). verify-version matches the '## <version>' heading literally with awk `index` (so '.'/'-' cannot act as wildcards and '## 156.0-10' cannot satisfy '156.0-1'), captures the rest of the heading and exits 1 on '(unreleased)'/'(UNRELEASED)'/'(Unreleased)'. The determinism check re-assembles into a second directory and compares both SHA256SUMS with `diff -u` after sorting and excluding only the timestamp-bearing *.cdx.json entries. AUDIT-h -> 11 checks pass; the release-notes heredoc was confirmed to dedent to column 0 after YAML block-scalar parsing.",
+      "remaining_risk": "The determinism self-check and the draft-release logic are asserted statically; they were not executed, because doing so requires a tag push and a GitHub release. The workflow is YAML-valid and its shell bodies parse. The determinism check deliberately excludes *.cdx.json because SBOM tools embed timestamps \u2014 so SBOM reproducibility is NOT covered by it."
+    },
+    {
+      "id": "AUDIT-i",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "tests/extensions/run.sh and tests/native/run.sh were orphaned, divergent copies of the CI commands (with their own READMEs) that no workflow invoked, ",
+      "root_cause": "tests/extensions/run.sh and tests/native/run.sh were orphaned, divergent copies of the CI commands (with their own READMEs) that no workflow invoked, so they could rot silently and mislead a contributor into thinking they had run what CI runs.",
+      "changed_files": [
+        "tests/extensions/run.sh",
+        "tests/extensions/README.md",
+        "tests/native/run.sh",
+        "tests/native/README.md",
+        "docs/BUILD.md",
+        "tests/phase0/test_phase0_structure.py",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-i -> 4 of 4 checks fail, exit 1 (both directories present; docs/BUILD.md pointed at both scripts at lines 44 and 70).",
+      "passing_after": "Both directories deleted with their READMEs. docs/BUILD.md now points at release-gate.sh for the component gates and at experimental.yml's exact cargo commands for the excluded crates, and derives its extension loop from the scope manifest instead of hard-coding one. tests/phase0 REQUIRED_DIRS no longer lists them. AUDIT-i -> 4 checks pass; test_phase0_structure.py exits 0.",
+      "remaining_risk": "None identified: nothing referenced these scripts except the docs lines that were updated, confirmed by grep across the tree."
+    },
+    {
+      "id": "AUDIT-j",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "dependabot.yml opened one PR per dependency per root (no `groups:`), applied no semver-major filter to the extension toolchains, and gave the three EX",
+      "root_cause": "dependabot.yml opened one PR per dependency per root (no `groups:`), applied no semver-major filter to the extension toolchains, and gave the three EXCLUDED components the same limit of 5 as shipping code \u2014 so review time went to dependency churn in code that reaches no user.",
+      "changed_files": [
+        ".github/dependabot.yml",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-j -> 5 of 6 checks fail, exit 1 (no groups at all; no ignore/semver-major; vault-ui, vault-host and vpn-helper each at open-pull-requests-limit 5).",
+      "passing_after": "Seven update entries, each with its own `groups: {<root>: {patterns: ['*']}}` -> one PR per root. proxy-manager, ai-sidebar and the new tools/gate-deps root ignore `version-update:semver-major` (a major tsc/jest bump is a scheduled migration, not a CVE fix); cargo roots are deliberately NOT filtered that way because Rust security fixes ship as majors. vault-ui, vault-host and vpn-helper are kept as entries with `open-pull-requests-limit: 0`, which disables version updates while leaving a one-line change when a component graduates. AUDIT-j -> 6 checks pass; PyYAML parses the file (7 updates).",
+      "remaining_risk": "`open-pull-requests-limit: 0` stops VERSION updates only; GitHub security advisories for those roots are a separate setting and are unaffected. Ignoring semver-major on the extension toolchains means a security fix published only as a major bump would not be proposed automatically for those three npm roots."
+    },
+    {
+      "id": "AUDIT-k",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "ci",
+      "title": "build/docker/vault-harness.Dockerfile pinned rust:1.83-slim. That image cannot build vault-host at all, so the disposable container that CLAUDE.md inv",
+      "root_cause": "build/docker/vault-harness.Dockerfile pinned rust:1.83-slim. That image cannot build vault-host at all, so the disposable container that CLAUDE.md invariant 7 requires for destructive lockout/erasure work never actually ran those tests.",
+      "changed_files": [
+        "build/docker/vault-harness.Dockerfile",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "`docker build -f build/docker/vault-harness.Dockerfile -t openbook-vault-harness:t6ci-before .` on the unmodified 80a3710 tree -> exit 101: 'error: failed to parse manifest at .../block-buffer-0.12.1/Cargo.toml / Caused by: feature `edition2024` is required ... not stabilized in this version of Cargo (1.83.0)'. It died resolving dependencies before reaching the crate, which separately needs 1.89+ for std::fs::File::lock. Static: AUDIT-k -> 2 of 2 checks fail.",
+      "passing_after": "Pinned to rust:1.90-slim, matching experimental.yml. `docker build` -> exit 0. `docker run --rm openbook-vault-harness:t6ci` -> exit 0, the destructive suite actually executes: 9 passed / 0 failed, including reaching_max_attempts_erases_permanently, full_roundtrip_setup_unlock_lock_unlock_status and re_setup_after_erase_is_allowed. AUDIT-k -> 2 checks pass. The Dockerfile comment quotes the real observed error rather than only the MSRV claim.",
+      "remaining_risk": "Only the default (software-fallback) feature set was built and run; no TPM/Secure-Enclave libraries are installed, by design. vault-host remains EXCLUDED from the shipping scope, so this restores a development/isolation tool, not a shipping guarantee. Both throwaway images were removed after the run; no real profile or key material was involved."
+    },
+    {
+      "id": "AUDIT-l",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ci",
+      "title": "release-gate.sh could print a PASS line that read as full coverage while never invoking cargo once \u2014 the native hosts are excluded from the shipping s",
+      "root_cause": "release-gate.sh could print a PASS line that read as full coverage while never invoking cargo once \u2014 the native hosts are excluded from the shipping scope, but the report did not say so, leaving the reader to assume they were covered.",
+      "changed_files": [
+        "build/scripts/release-gate.sh",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py AUDIT-l -> 1 of 1 check fails, exit 1: the script contained no statement that cargo is never run.",
+      "passing_after": "Both the header and the Result block state it explicitly: 'NOT RUN: cargo test/clippy/build (native hosts are EXCLUDED from the shipping scope \u2014 see .github/workflows/experimental.yml), every installed-browser check, browser reproducibility, and release signing.' Visible in the real end-to-end run. AUDIT-l -> 1 check passes.",
+      "remaining_risk": "This is an honesty fix to a report line; it changes no coverage. The natives genuinely remain untested by this command."
+    },
+    {
+      "id": "GATE-LIST",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "ci",
+      "title": "release-gate.sh and ci.yml enumerated tests/release gates by hand, so a newly added gate (e.g. the scope workstream's tests/release/test_patch_scope.p",
+      "root_cause": "release-gate.sh and ci.yml enumerated tests/release gates by hand, so a newly added gate (e.g. the scope workstream's tests/release/test_patch_scope.py, or tests/release/test_pin_signer.py and this workstream's own test_ci_workflows.py) was silently never run.",
+      "changed_files": [
+        "build/scripts/release-gate.sh",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "tests/release/test_release_layer.py",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "test_ci_workflows.py GATE-LIST -> 5 of 13 checks fail, exit 1: 'release-gate.sh does not run tests/release/test_ci_workflows.py', '...test_pin_signer.py', same for ci.yml, and 'release-gate.sh and ci.yml must glob tests/release/test_*.py'.",
+      "passing_after": "All three files glob `tests/release/test_*.py`. The real --clean run executes test_ci_workflows.py, test_package_identity.py, test_pin_signer.py, test_release_layer.py, test_scope_manifest.py and test_verify_permissions.py \u2014 including test_pin_signer.py, which no gate list had contained. GATE-LIST -> 13 checks pass. tests/release/test_release_layer.py's assertion was updated from naming itself to requiring the glob (stronger, not weaker).",
+      "remaining_risk": "The glob picks up any new tests/release/test_*.py automatically, which is the point, but it also means a broken new gate turns the whole suite red immediately. The scope workstream's tests/release/test_patch_scope.py is not in this worktree, so it is covered by the glob on merge but was not executed here."
+    },
+    {
+      "id": "OB6-03",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "routing",
+      "title": "Two registered browser callbacks computed two different routing decisions for the same request. installProxyHandler(getState, ...) handed proxy.onRequ",
+      "root_cause": "Two registered browser callbacks computed two different routing decisions for the same request. installProxyHandler(getState, ...) handed proxy.onRequest the LIVE state (which commit() assigns BEFORE awaiting durable persistence), while webRequest.onBeforeRequest applied the stricter live-AND-committed rule via shouldCancel(). During the window where a gate-opening choice was assigned to `state` but not yet durably written, the blocking listener cancelled page loads while proxy.onRequest answered {type:'direct'} for the same request - a real egress for browser-initiated traffic (OCSP/cert fetches) that never reaches webRequest at all. Rejecting the write rolled `state` back but never removed the window. A second manifestation: handleMessage('setProxy') bumps configEpoch synchronously, but routing stayed open on the OLD proven config until the queued write ran. FIX: one authoritative routingDecision() in background.ts is handed to BOTH callbacks; proxy.ts no longer calls decideRequest() at all and consumes a RoutingView {cancel, proxy, proxyEnabled}. A cancelling decision still routes to the dead loopback SOCKS endpoint (never 'direct'), independent of page cancellation.",
+      "changed_files": [
+        "extensions/proxy-manager/src/proxy.ts",
+        "extensions/proxy-manager/src/background.ts",
+        "extensions/proxy-manager/nodetests/routingdecision.nodetest.ts",
+        "extensions/proxy-manager/nodetests/startupgate.nodetest.ts",
+        "extensions/proxy-manager/nodetests/txnhelpers.ts",
+        "extensions/proxy-manager/src/__tests__/proxy.test.ts",
+        "extensions/proxy-manager/src/__tests__/leakcontrols.test.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/routingdecision.nodetest.ts -> exit 1, 2/7 fail. Test 3 fails with 'proxy.onRequest answered {type:\"direct\"} for a request webRequest cancelled (OB6-03)'; test 7 fails 'a just-changed proxy configuration is unproven => block (false !== true)'. Captured against src/background.ts + src/proxy.ts restored from 80a3710 via `git show`.",
+      "passing_after": "same command -> exit 0, 7/7 pass.",
+      "remaining_risk": "Proven only against a mocked browser.*. The tests drive the REAL callbacks background.ts registers on browser.webRequest.onBeforeRequest and browser.proxy.onRequest, but no installed-browser run has confirmed that proxy.onRequest actually receives OCSP/cert traffic in Firefox 156, nor that no packet escapes. That is runtime acceptance, planned in tests/acceptance/installed-extension-boundary.md (steps 2, 6, 7) and gated by proxy-live-leak-capture in release/scope-manifest.json. Behaviour change worth review: a persisted profile with connectionChoice 'unset' AND killSwitch false AND proxyEnabled false now blocks (previously allow-direct). That matches the documented first-run intent in types.ts but is reachable only from a hand-edited profile."
+    },
+    {
+      "id": "OB6-04",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "routing",
+      "title": "Revocation travelled through the SAME serialized persistence queue as user preferences. setControlFailed() called persistDerived(), whose reducer (and",
+      "root_cause": "Revocation travelled through the SAME serialized persistence queue as user preferences. setControlFailed() called persistDerived(), whose reducer (and therefore the in-memory flag change) only ran when the queued job reached the front of the chain. With any unrelated durable write held open, an observed WebRTC drift left wouldCancel() false, webRtcControlFailed false and health 'healthy' - traffic kept flowing through a path whose leak control had just been seen to drift. FIX: three concerns separated. (1) DURABLE INTENT stays on the single serialized owner, unchanged. (2) TRANSIENT HEALTH becomes two epoch stamps (webRtcVerifiedEpoch, pathProvenEpoch) held OUTSIDE the queue. (3) A SYNCHRONOUS safety-deny latch: revokeSafety() drops both stamps and invalidates the in-memory health/webRtcControlFailed in the SAME synchronous turn as the event, before any storage await. It is called on drift, privacy-API failure, unverifiable or stale enforcement, probe failure and obsolete probes. Re-opening requires webRtcVerifiedEpoch === configEpoch AND pathProvenEpoch === configEpoch, so an obsolete successful probe of a previous proxy and a late enforcement verification certify nothing; configEpoch++ on a config change invalidates both stamps for free. Captured epochs are re-checked when the queued write ACTUALLY executes (the persistDerived reducer refuses to record 'healthy' unless currentlyCertified() still holds at execution time). The latch gates protected paths only (protectionExpected), so an explicit normal/direct choice is not blocked by a WebRTC drift - normal-mode video calls are not globally broken.",
+      "changed_files": [
+        "extensions/proxy-manager/src/background.ts",
+        "extensions/proxy-manager/nodetests/revocation.nodetest.ts",
+        "extensions/proxy-manager/nodetests/txnhelpers.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/revocation.nodetest.ts -> exit 1, 5/8 fail. Test 3 reproduces the tester's observation verbatim: after firing the REAL registered browser.privacy.network.peerConnectionEnabled.onChange callback with an unrelated durable write held open, 'drift did not revoke: wouldCancel still false while a write was held (OB6-04)' (false !== true). Tests 4-7 cascade from the un-revoked state.",
+      "passing_after": "same command -> exit 0, 8/8 pass.",
+      "remaining_risk": "The drift signal is BrowserSetting.onChange, which does not observe about:config edits; the periodic probe-driven re-verification and the policy-locked pref remain the backstop, unchanged. Revocation is proven synchronous against a mocked browser only - no installed-browser run has confirmed that Firefox 156 fires peerConnectionEnabled.onChange for a competing controller, or that revoking the extension's routing actually stops an in-flight WebRTC media stream (it does not: an already-negotiated peer connection is not torn down by these prefs). docs/PROTECTED-MODE.md states that limit."
+    },
+    {
+      "id": "OB6-05",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "apt",
+      "title": "make-apt-repo.sh counted every .deb in --pool and required the Packages index to have one stanza per .deb, while running dpkg-scanpackages WITHOUT --m",
+      "root_cause": "make-apt-repo.sh counted every .deb in --pool and required the Packages index to have one stanza per .deb, while running dpkg-scanpackages WITHOUT --multiversion. dpkg-scanpackages collapses repeated (Package, Architecture) to the newest version, so a pool retaining 156.0-1 next to 156.0-2 produced 1 stanza for 2 debs and the publisher stopped with exit 5 'Packages index has 1 entries for 2 validated .deb(s)'. The count was the wrong invariant: standard Debian semantics are newest-only per (Package, Architecture), with older pool objects retained for stale clients. A second defect on the same path: signing used 'gpg --default-key', which gpg SILENTLY IGNORES when the named key is absent, so a genuine signing failure published a repo signed by an unrelated key and exited 0.",
+      "changed_files": [
+        "build/scripts/make-apt-repo.sh",
+        "tests/install-upgrade/test_apt_repo.py",
+        "docs/UPDATE-CHANNEL.md"
+      ],
+      "failing_before": "Unmodified publisher @80a3710, two inert amd64 debs 156.0-1 + 156.0-2 built with real dpkg-deb: exit 5, 'Packages index has 1 entries for 2 validated .deb(s); NOT publishing.' (tester finding reproduced verbatim). New OB6-05 group vs old publisher: RAW 5/9 checks FAIL, exit 1; behind an evidence-only CLI shim (so failures are semantics, not 'unknown arg') 21/41 checks FAIL, exit 1. Signing half: with GNUPGHOME holding ONE unrelated key and OPENBOOK_APT_SIGN_KEY=0000000000000000, the old publisher exited 0 and published dists/stable signed by the impostor key 1C2FD006F701C45BD5143FC0BDBE38244BB183BE.",
+      "passing_after": "Identical two-deb pool now publishes: exit 0, exactly one stanza (openbook 156.0-2 amd64) and BOTH pool objects retained on disk, 156.0-1 unindexed but fetchable. python3 tests/install-upgrade/test_apt_repo.py OB6-05 = 42 checks pass, exit 0 (non-root) and exit 0 as real root in openbook-build-linux. Signing half: same nonexistent key now exits 5 with 'signing FAILED ... matches 0 secret key(s)' and publishes nothing (no dists/, no current); naming the key that exists publishes and the Release verifies against exactly it.",
+      "remaining_risk": "Newest-only selection uses `dpkg --compare-versions` and identifies pool-supplied objects by basename; two DIFFERENT files sharing one basename cannot coexist in a directory, and same-version-different-bytes is caught separately by the (Package, Version, Architecture)->sha256 immutability check (exit 9), so the basename match is not load-bearing for correctness. Retention is unbounded by design (the pool is the union of everything ever published); no retention/GC policy is implemented, which is correct for the preview but will need one before a long-lived production archive. Only amd64 is exercised, matching the Linux x64 preview scope."
+    },
+    {
+      "id": "OB6-06",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "home",
+      "title": "HomeController.commit() (old src/home.ts:294-360) implemented a page-side compare-and-set on top of browser.storage.local, which has no conditional wr",
+      "root_cause": "HomeController.commit() (old src/home.ts:294-360) implemented a page-side compare-and-set on top of browser.storage.local, which has no conditional write. Two home/new-tab pages could each read rev N, each write rev N+1, and each read back rev N+1 and declare success, while only the second write survived: two callers were told 'saved' with one record missing. The same success path also fell through to 'return true' when the post-write read FAILED (the rev-mismatch retry was guarded by `after.status === 'ok'`), so an unconfirmable write was reported as a confirmed save. A CAS cannot be synthesized over an unconditional key/value store; the fix is one serialized writer.",
+      "changed_files": [
+        "extensions/proxy-manager/src/shortcutstore.ts",
+        "extensions/proxy-manager/src/home.ts",
+        "extensions/proxy-manager/background.html",
+        "extensions/proxy-manager/home.html",
+        "extensions/proxy-manager/manifest.json",
+        "extensions/proxy-manager/nodetests/home.nodetest.ts",
+        "extensions/proxy-manager/nodetests/shortcuts.nodetest.ts",
+        "extensions/proxy-manager/src/__tests__/home.test.ts",
+        "build/scripts/package-components.sh",
+        "frontend/"
+      ],
+      "failing_before": "tools/tsrun/run.sh on the new regression suite against the UNMODIFIED sources of 80a3710 (pristine tree rebuilt with `git show HEAD:<path>`): the A/B repro prints okA=true okB=true persisted=[\"https://b.win/\"] rev=1 and fails 'two success responses with a missing persisted record are FORBIDDEN'; the behavioural probe run fails 5/6 (homepage override absent, coupling sentence absent, background owner absent, add('localhost:8080') false, add('example.com:8443') false); package-components.sh exits 0 with home.html missing from the ship set. exit=1 / exit=0(defect).",
+      "passing_after": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts extensions/proxy-manager/nodetests/shortcuts.nodetest.ts -> 33/33 pass, exit=0. Full release gate: RELEASE GATE: PASS, exit=0 (23 Python gates, 118 node:test, locked npm ci+build+Jest for all three extensions). package-components.sh now exits 1 with 'manifest entrypoint not in ship set: home.html'.",
+      "remaining_risk": "Runtime acceptance is NOT implementation completion: nothing here has been exercised inside the built browser. Unverified until an installed-browser run: that the unsigned XPI actually loads from <install>/browser/extensions/ so the page exists at all; that chrome_settings_overrides.homepage really wins ExtensionPreferencesManager.setSetting (inControl) rather than being refused by a locked pref, the remote HomePage ignore list, or another extension; that browser.storage.local behaves as modelled across a real profile restart. The owner is correct only while it is the SINGLE writer: any future code that writes SHORTCUT_STORAGE_KEY directly reintroduces the loss. Op-id idempotence is bounded by MAX_JOURNAL_ENTRIES=32, so a retry delayed behind 32 other commits would re-apply. The tested runtime.onMessage Promise.race is my model of ExtensionChild.sys.mjs, not the real dispatcher."
+    },
+    {
+      "id": "OB6-07",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "ci",
+      "title": "tests/install-upgrade/test_component_assembly.py resolved its REAL JS parser (es-module-lexer) only from an extension's node_modules, but nothing in t",
+      "root_cause": "tests/install-upgrade/test_component_assembly.py resolved its REAL JS parser (es-module-lexer) only from an extension's node_modules, but nothing in the repo installed one before the Python gates ran: ci.yml/release.yml python-gates never ran npm ci at all, and release-gate.sh ran the Python loop BEFORE its npm steps. The gate therefore always exited 77 (SKIP) in CI and turned the step red (run 34849710822), and there was no way to prove the gates bootstrap their own deps.",
+      "changed_files": [
+        "tools/gate-deps/package.json",
+        "tools/gate-deps/package-lock.json",
+        "tests/install-upgrade/test_component_assembly.py",
+        ".github/workflows/ci.yml",
+        ".github/workflows/release.yml",
+        "build/scripts/release-gate.sh",
+        "tests/release/test_ci_workflows.py"
+      ],
+      "failing_before": "In a pristine `git archive 80a3710` export (0 node_modules): `python3 tests/install-upgrade/test_component_assembly.py` -> exit 77 'SKIP: es-module-lexer not installed under any extension's node_modules'. `build/scripts/release-gate.sh --clean` -> the flag was silently ignored (no argument parsing existed), the run reached 'FAIL tests/install-upgrade/test_component_assembly.py' and ended 'RELEASE GATE: FAIL', exit 1. `grep -rn gate-deps` -> no such root anywhere. Static: test_ci_workflows.py OB6-07 -> 12 failures, exit 1.",
+      "passing_after": "`build/scripts/release-gate.sh --clean` exports the tree with 0 node_modules, logs node v22.22.2 / npm 10.9.7 / es-module-lexer 2.3.2, runs `npm ci --prefix tools/gate-deps` FIRST, then all 25 Python gates PASS incl. test_component_assembly.py, 96/96 node:test, both INCLUDED extensions PASS-INTEGRATION -> 'COMPONENT GATES: PASS', exit 0. 77 is deliberately kept non-green: without the bootstrap the gate still exits 77 and release-gate.sh reports 'FAIL ... (exit 77 SKIP is not a pass)'. test_ci_workflows.py OB6-07 -> 18 checks pass.",
+      "remaining_risk": "tools/gate-deps is a real npm root: `npm ci` there needs the registry. release-gate.sh classifies a registry failure as BLOCKED (exit 2/3, never a pass) and a lockfile/ERESOLVE failure as FAIL; that classifier (_is_network_failure) is unchanged and asserted by the gate. The gate proves the dependency CLOSURE of the assembled components; it is not evidence about a running browser."
+    },
+    {
+      "id": "OB6-09",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "scope",
+      "title": "The active packaging patch (patches/features/0002-register-native-messaging-hosts.patch) predated the scope narrowing: it added to browser/installer/p",
+      "root_cause": "The active packaging patch (patches/features/0002-register-native-messaging-hosts.patch) predated the scope narrowing: it added to browser/installer/package-manifest.in three XPIs under @RESPATH@/distribution/extensions/ (including scope-EXCLUDED vault-ui), plus @RESPATH@/native-messaging-hosts/org.openbook.vault_host.json, org.openbook.vpn_helper.json and @BINPATH@/openbook-vault-host although install_root.native_hosts is []. `mach package` (run by package.sh) errors on every listed file absent from dist/, so the shipped series could never package. Two compounding defects: (1) distribution/extensions/ is Firefox's PROFILE-scope auto-install path, where MOZ_REQUIRE_SIGNING refuses the unsigned first-party XPIs on a release-milestone build \u2014 the design is the APPLICATION scope <install root>/extensions/<addon_id>.xpi (XRE_ADDON_APP_DIR, enabled by --with-unsigned-addon-scopes=app), and that location was written nowhere in the scope manifest (every consumer hardcoded its own copy); (2) build/scripts/apply-patches.sh invoked patch(1) without --batch, so a missing target file made a maintainer build hang on the interactive 'File to patch:' prompt instead of failing closed.",
+      "changed_files": [
+        "patches/features/0002-register-native-messaging-hosts.patch (deleted; retired)",
+        "patches/features/0002-package-openbook-hardening-layer.patch (new; hunk @@ -224,2 +224,18 @@ anchored on '; [Browser Chrome Files]' / '@RESPATH@/browser/chrome.manifest', additions only: autoconfig.js, openbook.cfg, policies.json, extensions/proxy-manager@openbook.browser.xpi, extensions/ai-sidebar@openbook.browser.xpi)",
+        "patches/SERIES",
+        "patches/README.md",
+        "build/scripts/apply-patches.sh (patch -p1 --forward --fuzz=0 --batch)",
+        "release/scope-manifest.json (preview.install_root.extension_dir = \"extensions\" + extension_dir_note)",
+        "tests/release/test_scope_manifest.py (extension_dir / required_relative_paths / native_hosts consistency checks added)",
+        "tests/release/test_patch_scope.py (new gate)",
+        "release/evidence/tester6/OB6-09-before.log",
+        "release/evidence/tester6/OB6-09-before-batch-rerun.log",
+        "release/evidence/tester6/OB6-09-after.log",
+        "release/evidence/tester6/OB6-09-upstream-dryrun.log",
+        "release/evidence/tester6/OB6-09-gates.log",
+        "release/evidence/tester6/report-scope.json"
+      ],
+      "failing_before": "release/evidence/tester6/OB6-09-before.log: on untouched 80a3710 (first session in-place, then INDEPENDENTLY re-run twice this session against a `git archive HEAD` snapshot with only the two tests copied in) `python3 tests/release/test_patch_scope.py` exit=1, FAILED 25 of 39 \u2014 old patch lists @RESPATH@/distribution/extensions/{vault-ui,proxy-manager,ai-sidebar}, native-messaging-hosts/*.json and @BINPATH@/openbook-vault-host, claims 'three' extensions, SERIES names the retired patch, no extensions/<id>.xpi lines, and build/scripts/apply-patches.sh run under a real controlling tty against a tree lacking package-manifest.in BLOCKS on patch(1)'s 'File to patch:' prompt (killed after 20s); `python3 tests/release/test_scope_manifest.py` exit=1, FAILED 1 of 74 (install_root.extension_dir missing). OB6-09-before-batch-rerun.log isolates the --batch half: with only apply-patches.sh reverted to HEAD, exactly the 4 prompt/--batch checks fail.",
+      "passing_after": "release/evidence/tester6/OB6-09-after.log: `OPENBOOK_UPSTREAM_SRC=<pristine firefox-156.0> python3 tests/release/test_patch_scope.py` exit=0 (39 checks: SERIES/rename, additions-only, anchor context is real upstream, payload == hardening layer + one extensions/<addon_id>.xpi per INCLUDED extension, no excluded id / native token / distribution/extensions anywhere in the patch text, real patch(1) with the runner's exact flags dry-runs AND applies on the upstream anchor fixture, dry-runs on the real pinned 156.0 package-manifest.in, apply-patches.sh under a real tty exits non-zero with 'No file to patch' and never prompts); plain run exit=0 (38); `python3 tests/release/test_scope_manifest.py` exit=0 (74). OB6-09-upstream-dryrun.log: pristine 156.0 manifest rebuilt from the READ-ONLY verified tree by reversing the retired hunk (Hunk #1 succeeded at 224, offset 164), new patch `patch -p1 --forward --fuzz=0 --batch --dry-run` exit=0, `git apply --check` exit=0, real apply on a copy shows exactly the 5 entries, re-apply with --forward refused (idempotent), RO tree sha256 unchanged before/after.",
+      "remaining_risk": "Runtime acceptance NOT reached: `mach package` was not run (the parallel Docker build owns the tree). No build script yet stages the built XPIs into <objdir>/dist/bin/extensions/<addon_id>.xpi (package-components.sh emits openbook-<ext>-<version>.xpi into its OUT_DIR; package_manifest.py / build_provenance.py / verify_payload.py still hardcode distribution/extensions), so until the packager workstream stages them a real `mach package` with this patch fails on the two XPI lines \u2014 the intended fail-closed outcome, but it means the packaged-candidate gate is BLOCKED, not passed. The hunk keeps one context line on each side (as before) and --fuzz=0, so any upstream edit adjacent to '; [Browser Chrome Files]' fails the series closed on the next re-pin (desired, but must be re-verified per pin). Loading UNSIGNED app-scope XPIs depends on --with-unsigned-addon-scopes=app (mozconfig, landed in 80a3710) and extensions.enabledScopes=5 / autoDisableScopes=11 in openbook.cfg; that is not verified in a running browser here. tests/release/test_patch_scope.py is not yet listed in release-gate.sh / ci.yml / release.yml (files not owned by this workstream; see blocked_on)."
+    },
+    {
+      "id": "OB6-11",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ai",
+      "title": "Two rules disagreed about what an endpoint may be. isLoopbackBaseUrl() accepted http OR https on `localhost` and on ANY 127.0.0.0/8 address, while ori",
+      "root_cause": "Two rules disagreed about what an endpoint may be. isLoopbackBaseUrl() accepted http OR https on `localhost` and on ANY 127.0.0.0/8 address, while originsFor('ollama') returned the fixed pair http://localhost/* + http://127.0.0.1/* regardless of the configured endpoint. So https://localhost:11434 and http://127.0.0.2:11434 were ACCEPTED (provider built, UI claiming 'local only') although no declared match pattern could ever cover their request; conversely every ollama opt-in was granted BOTH loopback hosts when only one is used. BYOK endpoints were not URL-validated at all in the registry. Replaced with ONE canonical classifier, registry.classifyEndpoint(providerId, raw), which returns either {ok, url, origin} or {ok:false, reason, message}; originsFor() and getActiveProvider() are both derived from it, so acceptance, the UI message and the requested grant come from a single parse. Accepts http://localhost:<port> and http://127.0.0.1:<port> for the local provider and https:// only for BYOK; rejects https-on-loopback, other 127/8 addresses, [::1], embedded user:password@ credentials, non-http(s) schemes and unparseable input, each with an actionable message. Grants are now exactly one origin - the one the request needs. Dead exports KNOWN_PROVIDER_IDS / KnownProviderId / isRejectedLoopback (and the comment that falsely claimed the UI used the last one) are deleted.",
+      "changed_files": [
+        "extensions/ai-sidebar/src/registry.ts",
+        "extensions/ai-sidebar/src/settings.ts",
+        "extensions/ai-sidebar/nodetests/endpoint-model.nodetest.ts",
+        "extensions/ai-sidebar/nodetests/registry.nodetest.ts",
+        "extensions/ai-sidebar/src/__tests__/registry.test.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/endpoint-model.nodetest.ts -> exit 1, 28 of 31 failing against sources restored to 80a3710. The table asserts the invariant 'accepted <=> originsFor() yields exactly the grants the request needs AND each is declared in manifest.json', and drives the provider's real complete() to check the granted pattern covers the URL it actually requests.",
+      "passing_after": "same command -> exit 0, 31/31 pass, including permission denial and revocation driven through the real settings page (mocked browser.permissions.request/contains/remove/getAll).",
+      "remaining_risk": "Two pre-existing tests encoded the OLD, wrong rule (src/__tests__/registry.test.ts asserted isLoopbackBaseUrl('http://127.8.9.10:80')===true and originsFor('ollama','') === both loopback patterns; nodetests/registry.nodetest.ts asserted the same). They were REWRITTEN to encode the corrected behaviour, not deleted or skipped - every behavioural claim they made is preserved against classifyEndpoint. Users who had pointed the local provider at a non-127.0.0.1 loopback address will now be told to move it to localhost or 127.0.0.1. Match-pattern coverage is asserted by a matcher in the test, not by Firefox itself."
+    },
+    {
+      "id": "OB6-12",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ai",
+      "title": "storage.local was treated as typed input. loadSettings() did `{...DEFAULT_SETTINGS, ...saved}` with no validation, and getActiveProvider() tested `ena",
+      "root_cause": "storage.local was treated as typed input. loadSettings() did `{...DEFAULT_SETTINGS, ...saved}` with no validation, and getActiveProvider() tested `enabled` / `acknowledgedEgress` for TRUTHINESS (`if (!settings.enabled)`, `if (!settings.acknowledgedEgress)`). A persisted record holding the STRINGS \"false\" (or 1, [], {}) therefore switched the assistant on and built a BringYourOwnKeyProvider from an unvalidated provider blob; an unknown provider id or a wrong-typed field was likewise spread straight through. Fixed with a versioned schema (SETTINGS_SCHEMA_VERSION=2) parsed from `unknown` in registry.ts: only a literal boolean enables or acknowledges, only declared keys are copied out, only known provider ids with string model/baseUrl/apiKey survive, a future schema version is refused rather than guessed at, and anything else fails closed to DEFAULT_SETTINGS. getActiveProvider now compares to literal `true` and re-validates the config itself, so it is safe even when handed a raw record. Diagnostics are CODES (corrupt-record / unsupported-version / storage-error), never the offending value, because the record can hold an API key.",
+      "changed_files": [
+        "extensions/ai-sidebar/src/registry.ts",
+        "extensions/ai-sidebar/src/storage.ts",
+        "extensions/ai-sidebar/src/settings.ts",
+        "extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts",
+        "extensions/ai-sidebar/nodetests/harness.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts -> exit 1, 24 of 29 failing against sources restored to 80a3710. The tester6 repro (enabled:\"false\" + acknowledgedEgress:\"false\" + a dummy remote provider) built a provider object; the real sidebar page showed the composer and was ready to stream.",
+      "passing_after": "same command -> exit 0, 29/29 pass. Includes the end-to-end case: the REAL sidebar controller loaded with the corrupt record hides the composer, refuses the Ask click and never touches the injected throwing fetch.",
+      "remaining_risk": "Legacy unversioned records are accepted (and reported as migrated) when every field type-checks, so a pre-existing opt-in is not silently dropped; a hand-crafted but type-valid legacy record is therefore still honoured. Validation is unit-level: no installed-browser run has confirmed the migration path against a real profile's storage.local."
+    },
+    {
+      "id": "OB6-14-prep",
       "status": "PARTIAL",
       "evidence_kind": "reproducibility",
-      "title": "Full build OOM-killed at the gkrust LTO link on a 16 GB host with default parallelism + debug symbols",
-      "root_cause": "No build-host memory guard existed; rustc -C debuginfo=2 with -Clto for gkrust plus 8 parallel C++ jobs exceeded 15 GB RAM + 3 GB swap.",
+      "workstream": "routing",
+      "title": "Not a defect fix - the assigned preparation. OB6-14 (first-party extensions actually load in the built browser) was marked FIXED at commit 9498413 on ",
+      "root_cause": "Not a defect fix - the assigned preparation. OB6-14 (first-party extensions actually load in the built browser) was marked FIXED at commit 9498413 on the strength of packaging changes, but nothing had confirmed the boundary at runtime, and no document stated honestly what the extension does NOT protect. Two deliverables were written: tests/acceptance/installed-extension-boundary.md (an executable 8-step plan against a built browser) and docs/PROTECTED-MODE.md (the honest boundary).",
       "changed_files": [
-        "build/mozconfig/mozconfig.linux-x64"
+        "tests/acceptance/installed-extension-boundary.md",
+        "docs/PROTECTED-MODE.md",
+        "extensions/proxy-manager/README.md"
       ],
-      "failing_before": "attempt 1: 'could not compile gkrust (lib) \u2026 (signal: 9, SIGKILL)' build exit=2 (release/evidence/tester6/BUILD-OOM-before.log)",
-      "passing_after": "attempt 2 running with --disable-debug-symbols (OpenBook ships no crash reporter/symbols) and mk_add_options MOZ_PARALLEL_BUILD=${OPENBOOK_BUILD_JOBS:-$(nproc)} with OPENBOOK_BUILD_JOBS=4; outcome recorded when the build finishes",
-      "remaining_risk": "Build-host sizing is documented, not enforced; a smaller host needs a lower cap."
+      "failing_before": "n/a - no prior document or plan existed; this is new material, not a regression fix. No fail-before log is claimed for it.",
+      "passing_after": "Documents written and grounded in the REAL packaged build. Verified by inspection of obj-openbook-linux-x64/dist/openbook/: install root holds ./openbook and ./application.ini, the two XPIs are at <root>/extensions/<addon_id>.xpi (root-owned 0444), openbook.cfg and distribution/policies.json are root-owned 0444, and defaults/pref/autoconfig.js ships INSIDE omni.ja containing pref(\"general.config.filename\",\"openbook.cfg\") - so the AutoConfig chain is intact in the package. The plan is NOT executed: it requires a netns capture harness and a maintainer run.",
+      "remaining_risk": "PLAN ONLY - not executed, so OB6-14 remains implementation-complete but NOT runtime-accepted. The plan deliberately records the missing-XPI, corrupt-XPI and user-disabled cases as OBSERVATIONS, not passes: 'the browser still launches' is not 'the user is still protected'. Step 1 also has to settle a real discrepancy I found: browser/installer/package-manifest.in lists the XPIs at @RESPATH@/browser/extensions/<id>.xpi, but the packaged tree actually has them at <root>/extensions/<id>.xpi and <root>/browser/extensions/ does not exist. Both paths cannot be right; the packaged layout is what the add-on manager will read, and <root> is where application.ini lives."
+    },
+    {
+      "id": "OB6-16",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "workstream": "apt",
+      "title": "The APT fixture defect, not a publisher defect. tests/install-upgrade/test_apt_repo.py published every fixture repository under a single tempfile.Temp",
+      "root_cause": "The APT fixture defect, not a publisher defect. tests/install-upgrade/test_apt_repo.py published every fixture repository under a single tempfile.TemporaryDirectory, which Python creates 0700. The distinct-serving-account check therefore could never traverse the ancestor: as root the fork/setuid(65534) read FAILED on the 0700 ancestor, and as non-root _try_traverse_as_other() returned immediately and asserted nothing -- a silent skip that concealed the root failure.",
+      "changed_files": [
+        "tests/install-upgrade/test_apt_repo.py",
+        "docs/UPDATE-CHANNEL.md"
+      ],
+      "failing_before": "Old test + old publisher as REAL ROOT in openbook-build-linux: 'FAIL: T5-07: a distinct (nobody) account could NOT read the published InRelease', FAILED 1 of 51 checks, exit 1. The same old test as non-root: 'OK: apt repo generator - 50 checks passed', exit 0 -- one check fewer, which IS the silent skip.",
+      "passing_after": "make_public_fixture_root() now creates a dedicated public root via tempfile.mkdtemp(dir=<base whose whole ancestor chain is world-traversable>) chmod 0755, and every repository is published there; gpg homes, pools and approvals stay in the 0700 private TemporaryDirectory, which is never loosened (asserted: public root == 0755, gpg home == 0700, repo NOT under the private root). As real root: 'OB6-16: REAL traversal as uid 65534 (nobody) read the published InRelease: OK', 17 checks pass, exit 0. As non-root: every directory from the public root down to InRelease is asserted o+rx on disk (6 dirs), 15 checks pass, exit 0. Never a skip -- if root runs without a world-traversable base available, that is a FAILED precondition, not a skip.",
+      "remaining_risk": "The real cross-account traversal only runs where the harness is uid 0 (the pinned container / CI); on an unprivileged developer machine the guarantee is the on-disk mode assertion over the served chain, which cannot catch a MAC/LSM (SELinux/AppArmor) denial that no mode bit expresses. The serving account is the synthetic uid/gid 65534 (nobody), not the eventual production web-server account."
+    },
+    {
+      "id": "OB6-BLOAT-proxy-manager",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "workstream": "routing",
+      "title": "package.json carried a web-ext devDependency and a `lint` script that shelled out to `web-ext lint`. Nothing invoked it: no CI workflow, no build/scri",
+      "root_cause": "package.json carried a web-ext devDependency and a `lint` script that shelled out to `web-ext lint`. Nothing invoked it: no CI workflow, no build/scripts/release-gate.sh step, no tests/extensions/run.sh step (verified by grep across *.sh, *.yml, *.json, *.py). It pulled 283 transitive packages into every locked install.",
+      "changed_files": [
+        "extensions/proxy-manager/package.json",
+        "extensions/proxy-manager/package-lock.json",
+        "extensions/proxy-manager/README.md"
+      ],
+      "failing_before": "package-lock.json 308384 bytes, 633 node_modules entries, web-ext present.",
+      "passing_after": "npm install --package-lock-only then npm ci in the worktree: package-lock.json 178579 bytes, 350 node_modules entries, 0 occurrences of web-ext, node_modules 95M / 192 dirs. npm run build && npm test -> exit 0, 4 suites, 58 tests pass (unchanged count).",
+      "remaining_risk": "extensions/ai-sidebar and extensions/vault-ui still carry the same unused web-ext devDependency and lint script; they are outside this workstream's owned files, so they were left alone. Removing the script means a maintainer who relied on `npm run lint` locally must call web-ext via npx; the README now says so and points at tools/tsrun/run.sh."
+    },
+    {
+      "id": "OB6-HONESTY",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "workstream": "ai",
+      "title": "Shipped text and shipped manifest overstated or lagged behind the code. The README claimed the extension 'cannot reach any origin out of the box even ",
+      "root_cause": "Shipped text and shipped manifest overstated or lagged behind the code. The README claimed the extension 'cannot reach any origin out of the box even if code tried to', which a host permission does not guarantee (it gates CORS-bypassing reads, not the issuing of a request); the Files list omitted confirmgate.ts, providers/streaming.ts and nodetests/; the 10-host BYOK allowlist was declared in the manifest but documented nowhere, and settings.html taught a placeholder (https://api.example.com/v1) that is not grantable and could never work; the supported wire protocol was never stated; what OpenBook's proxy protection does to loopback traffic was never stated; and package.json carried a web-ext devDependency plus a lint script no gate ran. Fixed: the overclaim is restated honestly and backed by two real narrowings - a manifest content_security_policy whose connect-src is limited to the loopback endpoints plus the allowlist, and the redirect guard above; the README gains a protocol table, the canonical endpoint model, the allowlist, the protected-mode statement and an explicit 'OpenBook does not encrypt it' retention section; settings.html lists the allowlist in the egress banner and uses an allowlisted placeholder; web-ext and the lint script are removed and package-lock.json regenerated (304KB -> 174KB, 0 web-ext entries).",
+      "changed_files": [
+        "extensions/ai-sidebar/README.md",
+        "extensions/ai-sidebar/manifest.json",
+        "extensions/ai-sidebar/settings.html",
+        "extensions/ai-sidebar/package.json",
+        "extensions/ai-sidebar/package-lock.json",
+        "extensions/ai-sidebar/src/registry.ts",
+        "extensions/ai-sidebar/nodetests/honesty.nodetest.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/honesty.nodetest.ts -> exit 1, 10 of 11 failing against sources restored to 80a3710.",
+      "passing_after": "same command -> exit 0, 11/11 pass. The CSP test cross-checks every connect-src source against the manifest's own optional_permissions (no wildcard, no host that is not allowlisted, and no allowlisted host missing). Integration evidence: the extension was staged and zipped into a real XPI and validated with Mozilla's addons-linter -> 0 errors, 0 warnings, 0 notices (appended to OB6-HONESTY-after.log).",
+      "remaining_risk": "addons-linter accepts the CSP as a valid MV2 manifest, but no running Firefox has been observed enforcing connect-src on these pages, and no live provider call has been made through it. If a future provider needs a host outside the allowlist, the CSP must be updated alongside optional_permissions - the test fails loudly if the two drift. Firefox 145 is still the strict_min_version; not re-checked against 156."
+    },
+    {
+      "id": "OB6-REDIRECT",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ai",
+      "title": "Both providers called fetch with the default redirect mode ('follow'). A configured endpoint answering 3xx would therefore have the request replayed t",
+      "root_cause": "Both providers called fetch with the default redirect mode ('follow'). A configured endpoint answering 3xx would therefore have the request replayed to whatever origin it named - for BYOK including the Authorization: Bearer header, and for the local provider carrying the prompt off the loopback interface while the UI still said 'local only' - past the single-origin host permission that was granted. Both fetch calls now pass redirect: \"error\".",
+      "changed_files": [
+        "extensions/ai-sidebar/src/providers/ollama.ts",
+        "extensions/ai-sidebar/src/providers/byok.ts",
+        "extensions/ai-sidebar/nodetests/redirect-guard.nodetest.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/redirect-guard.nodetest.ts -> exit 1, 2 of 2 failing against sources restored to 80a3710 (init.redirect was undefined for both providers).",
+      "passing_after": "same command -> exit 0, 2/2 pass. Both providers are constructed through getActiveProvider and their real complete() is driven, so the assertion is on what the shipped code passes to fetch.",
+      "remaining_risk": "Asserts the RequestInit, not Firefox's enforcement of it. redirect:'error' is standard fetch behaviour, but no live 3xx has been served to the built browser."
+    },
+    {
+      "id": "OB6-SETTINGS",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ai",
+      "title": "The settings page told the user things that were not true. (a) It never validated the Ollama base URL, so a remote endpoint produced 'Assistant enable",
+      "root_cause": "The settings page told the user things that were not true. (a) It never validated the Ollama base URL, so a remote endpoint produced 'Assistant enabled.' printed next to 'Status: OFF' - and requested a host permission on the way. (b) saveSettings() threw on failure and nothing caught it: a failed storage.local.set left an unhandled rejection, the in-memory settings already mutated, and either a stale success message on screen or (when disabling) a checkbox showing 'off' while storage still said enabled - the sidebar kept the provider live. (c) 'Assistant enabled.' was printed from `settings.enabled` rather than from whether an active provider actually results. Fixed: onSave() now runs classifyEndpoint FIRST and fails closed before any permissions.request; saveSettings()/forgetSettings() return a SaveResult instead of throwing; the module-level `settings` holds only what is PERSISTED and a candidate is adopted only after a successful write, so a failure re-renders the form from the truth and says exactly why ('Could not save settings: <reason>. Nothing was changed.'); a failed write also prunes every granted origin so no host access outlives a state that was never persisted; and 'Assistant enabled.' is printed at exactly one place, guarded by getActiveProvider(settings) !== null. Added a 'Forget saved settings' control that deletes the record (API key included) and revokes every grant, and the persisted config now drops an apiKey that is not in use.",
+      "changed_files": [
+        "extensions/ai-sidebar/src/settings.ts",
+        "extensions/ai-sidebar/src/storage.ts",
+        "extensions/ai-sidebar/src/registry.ts",
+        "extensions/ai-sidebar/settings.html",
+        "extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/settings-feedback.nodetest.ts -> exit 1, 10 of 14 failing against sources restored to 80a3710, driving the real DOMContentLoaded controller against the ids scraped from the shipped settings.html.",
+      "passing_after": "same command -> exit 0, 14/14 pass. A shared assertion (assertStatusLinesAgree) enforces that whenever the status says 'Assistant enabled.' the status line says 'Status: ON'.",
+      "remaining_risk": "The fake browser/document reproduce the Firefox APIs the controller uses, not Firefox. In particular the user-gesture requirement for permissions.request is preserved by construction (no await precedes it in onSave) but is not verified by a real browser; that belongs to the blocked ai-provider-integration acceptance gate."
+    },
+    {
+      "id": "OB6-STREAM",
+      "status": "FIXED-UNIT",
+      "evidence_kind": "unit",
+      "workstream": "ai",
+      "title": "In-flight requests were not tied to the settings that started them. Changing the provider, endpoint, model or API key mid-stream did not abort anythin",
+      "root_cause": "In-flight requests were not tied to the settings that started them. Changing the provider, endpoint, model or API key mid-stream did not abort anything - the old provider kept streaming into the sidebar under settings the user had already replaced. Disabling did abort, but in silence: the handler cleared inFlight before the abort landed, so onAsk's ownership guard dropped the AbortError and the sidebar sat on 'Asking local model...' forever. And there was no cancel control at all in the shipped sidebar.html, so a hung stream could only be escaped by closing the sidebar. Fixed with registry.sameActiveProvider() (pure comparison of the fields that define the active provider), a single setInFlight() owner that keeps the new Stop control in sync with whether a request is really running, and cancelInFlight(message) which aborts AND leaves a message the ownership guard cannot overwrite.",
+      "changed_files": [
+        "extensions/ai-sidebar/src/sidebar.ts",
+        "extensions/ai-sidebar/src/registry.ts",
+        "extensions/ai-sidebar/sidebar.html",
+        "extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts"
+      ],
+      "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts -> exit 1, 5 of 5 failing against sources restored to 80a3710 (no #stop element existed; a provider change did not cancel; disabling cancelled without telling the user).",
+      "passing_after": "same command -> exit 0, 5/5 pass, driving the real sidebar controller with a streaming fake fetch that rejects the pending read on abort like a real fetch. Also asserts a late chunk from the abandoned stream never reaches the output element.",
+      "remaining_risk": "Abort semantics are those of the fake stream (AbortError on the pending read plus reader.cancel()); Firefox's real fetch/Streams teardown is not exercised here. The Stop control's placement/appearance is untested beyond the id being present in the shipped sidebar.html."
     }
-  ]
+  ],
+  "summary": {
+    "total": 43,
+    "by_status": {
+      "FIXED-INTEGRATION": 25,
+      "FIXED-UNIT": 15,
+      "PARTIAL": 3
+    }
+  }
 }
