@@ -1,0 +1,13 @@
+# OB6-09 — fail-before re-run for the apply-patches.sh --batch part with the race-fixed pty runner (2026-09-16T13:04:41Z)
+# build/scripts/apply-patches.sh temporarily = git HEAD (80a3710) content (no --batch); all other OB6-09 changes in place; restored afterwards
+# expected: ONLY the --batch/prompt checks fail (static --batch flag, 20s hang, 'File to patch:' prompt emitted, no 'No file to patch')
+
+## command: python3 tests/release/test_patch_scope.py
+  FAIL: apply-patches.sh must pass --batch to patch(1): a missing target must FAIL, not prompt 'File to patch:' interactively
+  FAIL: apply-patches.sh BLOCKED on an interactive patch(1) prompt with a missing target (killed after 20s) — must fail closed instead
+  FAIL: apply-patches.sh must not reach patch(1)'s interactive 'File to patch:' prompt
+  FAIL: patch(1) --batch must report 'No file to patch' and skip
+
+FAILED: 4 of 38 OB6-09 patch-scope checks
+  (set OPENBOOK_UPSTREAM_SRC=<pristine firefox source> to also dry-run on the real tree)
+exit=1

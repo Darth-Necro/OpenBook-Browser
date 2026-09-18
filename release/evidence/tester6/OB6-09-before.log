@@ -1,0 +1,83 @@
+# OB6-09 — fail-before evidence (real run, 2026-09-16T13:00:39Z, worktree t6/scope at 80a3710, production files UNMODIFIED)
+# regression tests written first; production inputs still: patches/features/0002-register-native-messaging-hosts.patch, patches/SERIES, build/scripts/apply-patches.sh (no --batch), release/scope-manifest.json (no extension_dir)
+
+## command: python3 tests/release/test_patch_scope.py
+  FAIL: scope preview.install_root.extension_dir must be 'extensions' (Firefox's application add-on scope, XRE_ADDON_APP_DIR = <dir of application.ini>/extensions)
+  FAIL: patches/SERIES must list features/0002-package-openbook-hardening-layer.patch
+  FAIL: patches/SERIES still lists retired features/0002-register-native-messaging-hosts.patch
+  FAIL: patches/features/0002-package-openbook-hardening-layer.patch is missing
+  FAIL: retired patches/features/0002-register-native-messaging-hosts.patch must be removed (SERIES is authoritative, but a stray copy invites re-adding it)
+  FAIL: exactly features/0002-package-openbook-hardening-layer.patch may patch browser/installer/package-manifest.in; SERIES patches touching it: ['features/0002-register-native-messaging-hosts.patch']
+  FAIL: packaging patch must only ADD lines; it removes: ['-']
+  FAIL: packaging patch entries must equal the scope exactly; extra=['@BINPATH@/openbook-vault-host', '@RESPATH@/distribution/extensions/ai-sidebar@openbook.browser.xpi', '@RESPATH@/distribution/extensions/proxy-manager@openbook.browser.xpi', '@RESPATH@/distribution/extensions/vault-ui@openbook.browser.xpi', '@RESPATH@/native-messaging-hosts/org.openbook.vault_host.json', '@RESPATH@/native-messaging-hosts/org.openbook.vpn_helper.json'] missing=['@RESPATH@/extensions/ai-sidebar@openbook.browser.xpi', '@RESPATH@/extensions/proxy-manager@openbook.browser.xpi']
+  FAIL: included extension proxy-manager@openbook.browser must be listed exactly once under extensions/ (got 0)
+  FAIL: included extension ai-sidebar@openbook.browser must be listed exactly once under extensions/ (got 0)
+  FAIL: XPI line '@RESPATH@/distribution/extensions/vault-ui@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: XPI line '@RESPATH@/distribution/extensions/proxy-manager@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: XPI line '@RESPATH@/distribution/extensions/ai-sidebar@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: excluded extension vault-ui@openbook.browser must not appear in the packaging patch
+  FAIL: 'native-messaging-hosts' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'openbook-vault-host' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'org.openbook.vault_host' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'org.openbook.vpn_helper' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'distribution/extensions' (profile add-on scope) must not appear; XPIs ship in the application scope extensions/
+  FAIL: patch prose must not claim three extensions ship (scope ships two)
+  FAIL: apply-patches.sh must pass --batch to patch(1): a missing target must FAIL, not prompt 'File to patch:' interactively
+  FAIL: applied manifest must carry @RESPATH@/extensions/ai-sidebar@openbook.browser.xpi exactly once
+  FAIL: applied manifest must carry @RESPATH@/extensions/proxy-manager@openbook.browser.xpi exactly once
+  FAIL: apply-patches.sh BLOCKED on an interactive patch(1) prompt with a missing target (killed after 20s) — must fail closed instead
+  FAIL: apply-patches.sh must not reach patch(1)'s interactive 'File to patch:' prompt
+  FAIL: patch(1) --batch must report 'No file to patch' and skip
+
+FAILED: 26 of 39 OB6-09 patch-scope checks
+  (set OPENBOOK_UPSTREAM_SRC=<pristine firefox source> to also dry-run on the real tree)
+exit=1
+
+## command: python3 tests/release/test_scope_manifest.py
+  FAIL: install_root.extension_dir must be 'extensions' (Firefox app add-on scope), got None
+
+FAILED: 1 of 74 scope-consistency checks
+exit=1
+
+############################################################################
+# INDEPENDENT RE-VERIFICATION (second session, same worktree) — production files from 'git archive HEAD' (80a3710), FINAL tests copied in
+############################################################################
+# OB6-09 — FINAL fail-before run (2026-09-16T17:26:11Z): FINAL regression tests against an untouched 'git archive HEAD' (80a3710) snapshot at /workspace/openbook/scope-work/before-indep
+# snapshot: patches/features has 0002-register-native-messaging-hosts.patch ; SERIES last entry: features/0002-register-native-messaging-hosts.patch ; apply-patches.sh --batch occurrences: 0 ; scope extension_dir: None
+
+## command: cd /workspace/openbook/scope-work/before-indep && python3 tests/release/test_patch_scope.py
+  FAIL: scope preview.install_root.extension_dir must be 'extensions' (Firefox's application add-on scope, XRE_ADDON_APP_DIR = <dir of application.ini>/extensions)
+  FAIL: patches/SERIES must list features/0002-package-openbook-hardening-layer.patch
+  FAIL: patches/SERIES still lists retired features/0002-register-native-messaging-hosts.patch
+  FAIL: patches/features/0002-package-openbook-hardening-layer.patch is missing
+  FAIL: retired patches/features/0002-register-native-messaging-hosts.patch must be removed (SERIES is authoritative, but a stray copy invites re-adding it)
+  FAIL: exactly features/0002-package-openbook-hardening-layer.patch may patch browser/installer/package-manifest.in; SERIES patches touching it: ['features/0002-register-native-messaging-hosts.patch']
+  FAIL: packaging patch entries must equal the scope exactly; extra=['@BINPATH@/openbook-vault-host', '@RESPATH@/distribution/extensions/ai-sidebar@openbook.browser.xpi', '@RESPATH@/distribution/extensions/proxy-manager@openbook.browser.xpi', '@RESPATH@/distribution/extensions/vault-ui@openbook.browser.xpi', '@RESPATH@/native-messaging-hosts/org.openbook.vault_host.json', '@RESPATH@/native-messaging-hosts/org.openbook.vpn_helper.json'] missing=['@RESPATH@/extensions/ai-sidebar@openbook.browser.xpi', '@RESPATH@/extensions/proxy-manager@openbook.browser.xpi']
+  FAIL: included extension proxy-manager@openbook.browser must be listed exactly once under extensions/ (got 0)
+  FAIL: included extension ai-sidebar@openbook.browser must be listed exactly once under extensions/ (got 0)
+  FAIL: XPI line '@RESPATH@/distribution/extensions/vault-ui@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: XPI line '@RESPATH@/distribution/extensions/proxy-manager@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: XPI line '@RESPATH@/distribution/extensions/ai-sidebar@openbook.browser.xpi' must be @RESPATH@/extensions/<included addon_id>.xpi
+  FAIL: excluded extension vault-ui@openbook.browser must not appear in the packaging patch
+  FAIL: 'native-messaging-hosts' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'openbook-vault-host' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'org.openbook.vault_host' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'org.openbook.vpn_helper' must not appear while scope install_root.native_hosts is empty
+  FAIL: 'distribution/extensions' (profile add-on scope) must not appear; XPIs ship in the application scope extensions/
+  FAIL: patch prose must not claim three extensions ship (scope ships two)
+  FAIL: apply-patches.sh must pass --batch to patch(1): a missing target must FAIL, not prompt 'File to patch:' interactively
+  FAIL: applied manifest must carry @RESPATH@/extensions/ai-sidebar@openbook.browser.xpi exactly once
+  FAIL: applied manifest must carry @RESPATH@/extensions/proxy-manager@openbook.browser.xpi exactly once
+  FAIL: apply-patches.sh BLOCKED on an interactive patch(1) prompt with a missing target (killed after 20s) — must fail closed instead
+  FAIL: apply-patches.sh must not reach patch(1)'s interactive 'File to patch:' prompt
+  FAIL: patch(1) --batch must report 'No file to patch' and skip
+
+FAILED: 25 of 39 OB6-09 patch-scope checks
+  (set OPENBOOK_UPSTREAM_SRC=<pristine firefox source> to also dry-run on the real tree)
+exit=1
+
+## command: cd /workspace/openbook/scope-work/before-indep && python3 tests/release/test_scope_manifest.py
+  FAIL: install_root.extension_dir must be 'extensions' (Firefox app add-on scope), got None
+
+FAILED: 1 of 74 scope-consistency checks
+exit=1
