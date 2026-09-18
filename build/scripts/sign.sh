@@ -47,6 +47,10 @@ Usage:
 Options:
   --target     linux-x64 | win-x64 | macos-universal
   --artifact   path to the artifact to sign (from build/scripts/package.sh)
+  --purpose    release (default) | dev. A dev signature is written to
+               <artifact>.dev.asc and is NOT accepted by build/scripts/promote.sh:
+               promoting to the consumer channel requires a release signature over
+               a candidate whose mandatory gates all passed against its exact hash.
 
 Key handles (supplied by the environment; NEVER stored in repo/CI plaintext):
   Linux:   OPENBOOK_GPG_KEY_ID            GPG key id / fingerprint (in an agent/HSM).
@@ -85,6 +89,11 @@ require_env() {
 
 TARGET=""
 ARTIFACT=""
+# OB6-13: development signing and RELEASE signing are different acts. A dev
+# signature is written to <artifact>.dev.asc, which build/scripts/promote.sh does
+# not accept, so a convenience signature can never be mistaken for — or promoted
+# as — a consumer-channel release signature.
+PURPOSE="release"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -96,6 +105,12 @@ while [[ $# -gt 0 ]]; do
     --artifact)
       [[ $# -ge 2 ]] || die 2 "--artifact requires a path argument"
       ARTIFACT="$2"
+      shift 2
+      ;;
+    --purpose)
+      [[ $# -ge 2 ]] || die 2 "--purpose requires an argument (release|dev)"
+      PURPOSE="$2"
+      case "$PURPOSE" in release|dev) ;; *) die 2 "--purpose must be 'release' or 'dev'" ;; esac
       shift 2
       ;;
     -h|--help)
@@ -143,11 +158,18 @@ case "$TARGET" in
     else
       die 4 "no SHA-256 tool found (need 'sha256sum' or 'shasum')."
     fi
-    echo "$PROG: creating detached GPG signature -> ${ARTIFACT}.asc (key: $OPENBOOK_GPG_KEY_ID)"
+    if [[ "$PURPOSE" == "dev" ]]; then
+      _sig_out="${ARTIFACT}.dev.asc"
+      echo "$PROG: creating DEVELOPMENT detached GPG signature -> ${_sig_out} (key: $OPENBOOK_GPG_KEY_ID)"
+      echo "$PROG: NOTE: a .dev.asc signature is UNPROMOTABLE — promote.sh refuses it." >&2
+    else
+      _sig_out="${ARTIFACT}.asc"
+      echo "$PROG: creating RELEASE detached GPG signature -> ${_sig_out} (key: $OPENBOOK_GPG_KEY_ID)"
+    fi
     gpg --batch --yes --local-user "$OPENBOOK_GPG_KEY_ID" \
-        --armor --detach-sign --output "${ARTIFACT}.asc" "$ARTIFACT" \
+        --armor --detach-sign --output "${_sig_out}" "$ARTIFACT" \
       || die 6 "gpg detached-sign failed"
-    echo "$PROG: Linux signing complete (.sha256 + .asc)."
+    echo "$PROG: Linux ${PURPOSE} signing complete (.sha256 + $(basename "${_sig_out}"))."
     echo "$PROG: NOTE: deb/rpm repo signing (Release.gpg / rpm --addsign) is a separate repo-publish step."
     ;;
 
