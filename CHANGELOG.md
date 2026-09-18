@@ -34,13 +34,31 @@ were false in practice:
   protection while doing nothing. Pocket is disabled by a locked pref, verified
   on the running browser.
 
-**Zero telemetry, verified by observation.** Packets are now captured from
-outside the browser, in a namespace it does not control, with a deliberately
-leaking negative control proving the collector is not blind. Across first launch,
-a returning profile and the AI-disabled default, the browser made **zero routable
-network connections**. Twenty-four hardened preferences were confirmed in force
-with both their effective value and their locked state, and the enterprise policy
-engine was confirmed active.
+**What the browser actually sends, observed from outside it.** Packets are now
+captured in a namespace the browser does not control. On first launch it makes
+five connections, and every one is a security service: encrypted DNS to the
+pinned resolver, the Remote Settings blocklist delivery, and the content-signature
+chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts,
+Sync or crash-reporting traffic appears at all. Twenty-four hardened preferences
+were confirmed in force with both their effective value and their locked state,
+and the policy engine was confirmed active.
+
+Getting there took two corrections worth recording. The first run of the capture
+reported *zero* connections and that was written up as proof — but it was an
+artifact: the subject image had no GTK, so the browser died on startup while the
+wrapper still exited 0. Re-running the same observation with the hardening layer
+removed produced the same silence, which no real browser would, and that is what
+exposed it. The harness now fails any scenario whose subject did not stay alive
+and write a profile.
+
+The corrected capture then found two real defects. Before DoH could start, the
+browser resolved the resolver's own name through the system resolver **in
+cleartext** — the first thing an encrypted-DNS browser did was leak a lookup;
+`network.trr.bootstrapAddr` now removes that query entirely. And the egress
+policy had been written from documentation rather than observation: it allowed
+one Remote Settings host over HTTPS, while the browser really uses an attachment
+CDN, a content-signature host, and HTTP/3. The policy now describes what the
+browser does.
 
 **The release trust boundary.** The approved-signing-key check accepted any key
 whose user ID merely contained the approved fingerprint; it now parses GPG status

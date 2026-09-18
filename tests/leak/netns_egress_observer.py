@@ -322,7 +322,7 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
     failed = False
     for scen in BROWSER_SCENARIOS:
         sdir = out_dir / scen["id"]
-        info = harness.capture(scen["command"](browser_root), image=harness.DEFAULT_IMAGE,
+        info = harness.capture(scen["command"](browser_root), image=harness.subject_image(),
                                seconds=scen.get("seconds", seconds), out_dir=sdir,
                                mounts=[(browser_root, browser_root, "ro")])
         data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
@@ -337,11 +337,17 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
             except FlowSchemaError as exc:
                 verdicts.append({"flow": f, "verdict": "unattributed", "schema_error": str(exc)})
         bad = [v for v in verdicts if v["verdict"] != "allowed"]
+        # A scenario whose subject did not run observed nothing, and "nothing
+        # observed" must never read as "nothing sent".
+        subject_ok = info["subject_exit"] == 0
         results["scenarios"][scen["id"]] = {
             "observed_flows": len(flows), "local_flows_excluded": len(local_flows),
             "pcap_bytes": info["pcap_bytes"],
             "subject_exit": info["subject_exit"],
-            "prohibited_or_unattributed": bad, "verdict": "PASS" if not bad else "FAIL",
+            "prohibited_or_unattributed": bad,
+            "subject_ran": subject_ok,
+            "subject_stderr": info.get("subject_stderr", "")[-800:] if not subject_ok else "",
+            "verdict": "PASS" if (not bad and subject_ok) else "FAIL",
         }
         _evidence(sdir, "flows.json", flows)
         # Not judged as internet egress, but never hidden: a reviewer sees what
@@ -349,14 +355,22 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
         # container network) and can challenge the exclusion.
         _evidence(sdir, "local-flows.json", local_flows)
         _evidence(sdir, "verdicts.json", verdicts)
+        if not subject_ok:
+            failed = True
+            print(f"egress observer: {scen['id']} FAIL — the browser did not run to completion "
+                  f"(subject exit {info['subject_exit']}); an observation of a browser that never "
+                  f"started proves nothing", file=sys.stderr)
+            for line in (info.get("subject_stderr") or "").strip().splitlines()[-6:]:
+                print(f"    {line}", file=sys.stderr)
         if bad:
             failed = True
             print(f"egress observer: {scen['id']} FAIL — {len(bad)} non-allowed flow(s)", file=sys.stderr)
             for v in bad[:8]:
                 print(f"    {v['verdict']}: {v['flow']['proto']} {v['flow']['addr']}:"
                       f"{v['flow']['port']} host={v['flow']['host'] or '-'}", file=sys.stderr)
-        else:
-            print(f"egress observer: {scen['id']} PASS ({len(flows)} flows, all attributable)")
+        elif subject_ok:
+            print(f"egress observer: {scen['id']} PASS ({len(flows)} flows, all attributable; "
+                  f"browser alive for the whole window)")
 
     results["not_run"] = AUTOMATION_GATED
     results["verdict"] = "FAIL" if failed else "PASS"
