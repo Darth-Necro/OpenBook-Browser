@@ -1,0 +1,74 @@
+# OB6-04 — AFTER (fix applied)
+# worktree: /tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/routing (branch t6/routing, branched at 80a3710)
+# command:   tools/tsrun/run.sh extensions/proxy-manager/nodetests/revocation.nodetest.ts
+# exit code: 0
+# 8/8 PASS.
+# ---- raw output (last 120 lines) ----
+
+TAP version 13
+# Subtest: restart round-trip: a persisted 'healthy' never re-opens routing on its own
+ok 1 - restart round-trip: a persisted 'healthy' never re-opens routing on its own
+  ---
+  duration_ms: 118.752388
+  type: 'test'
+  ...
+# Subtest: a fresh successful probe of the CURRENT path opens routing
+ok 2 - a fresh successful probe of the CURRENT path opens routing
+  ---
+  duration_ms: 14.820702
+  type: 'test'
+  ...
+# Subtest: OB6-04: a WebRTC drift revokes SYNCHRONOUSLY even with an unrelated write held open
+ok 3 - OB6-04: a WebRTC drift revokes SYNCHRONOUSLY even with an unrelated write held open
+  ---
+  duration_ms: 15.441059
+  type: 'test'
+  ...
+# Subtest: re-opening requires a SUCCESSFUL verification of the CURRENT configuration
+ok 4 - re-opening requires a SUCCESSFUL verification of the CURRENT configuration
+  ---
+  duration_ms: 32.265817
+  type: 'test'
+  ...
+# [openbook-proxy] could not persist webRtcControlFailed: Error: QuotaExceededError
+#     at TestContext.<anonymous> (/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/routing/extensions/proxy-manager/nodetests/revocation.nodetest.ts:200:22)
+#     at Test.runInAsyncScope (node:async_hooks:214:14)
+#     at Test.run (node:internal/test_runner/test:1047:25)
+#     at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+#     at Test.postRun (node:internal/test_runner/test:1173:19)
+#     at Test.run (node:internal/test_runner/test:1101:12)
+#     at async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+# Subtest: OB6-04: a WebRTC API failure revokes SYNCHRONOUSLY with a write held open
+ok 5 - OB6-04: a WebRTC API failure revokes SYNCHRONOUSLY with a write held open
+  ---
+  duration_ms: 47.767455
+  type: 'test'
+  ...
+# Subtest: a storage failure while persisting the revocation still closes routing
+ok 6 - a storage failure while persisting the revocation still closes routing
+  ---
+  duration_ms: 36.934466
+  type: 'test'
+  ...
+# Subtest: health degradation from consecutive probe failures closes both callbacks
+ok 7 - health degradation from consecutive probe failures closes both callbacks
+  ---
+  duration_ms: 62.867272
+  type: 'test'
+  ...
+# Subtest: an OBSOLETE successful probe can never certify a NEW configuration
+ok 8 - an OBSOLETE successful probe can never certify a NEW configuration
+  ---
+  duration_ms: 29.045191
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 833.142008
+
