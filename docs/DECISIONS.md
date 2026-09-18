@@ -358,3 +358,79 @@
   five controls, read-error-no-overwrite, missing-API explicit failure, two-window
   no-loss, write-failure-keeps-form, and a no-network-on-open trip-wire. All green;
   the XPI closure gate passes with the home page included.
+
+## ADR-0025 — Application identity, first-party add-on scope, and staged branding for a real Firefox 156 build (2026-09-16)
+
+- **Date:** 2026-09-16
+- **Context:** the first real build attempt (Docker, verified 156.0 source)
+  exposed that every identity/branding mechanism in the repo had been written
+  against Firefox 145 folklore rather than the configure sources: the branding
+  patch produced a directory with no packaged brand strings (Firefox 155+
+  requires `content/jar.mn`, `locales/jar.mn` and `default{16..128}.png`);
+  `mk_add_options MOZ_TELEMETRY_REPORTING=` never reached configure (make
+  variable, not the `option(env=…)` configure reads); `MOZ_APP_VENDOR` and
+  `MOZ_APP_ID` are *implied* project flags that a branding `configure.sh`
+  cannot override (confvars-origin conflict); and unsigned first-party XPIs in
+  `distribution/extensions/` install into the **profile** scope, which
+  `MOZ_REQUIRE_SIGNING` (default on for a release-milestone tarball) refuses.
+- **Decisions:**
+  1. **Application ID stays Firefox's** (`{ec8030f7-c20a-464f-9b0e-13a3a9e97384}`).
+     Remote Settings blocklists (OneCRL, add-on blocklist), GMP and search
+     metadata are filtered by application ID; a private ID would silently
+     switch those security services off. Product identity is asserted through
+     `Vendor=OpenBook` / `Name=OpenBook` and the sealed inventory instead.
+  2. **Vendor/name/basename** are set where configure actually reads them:
+     `--with-app-name=openbook`, `--with-app-basename=OpenBook`,
+     `--enable-update-channel=release` (remoting name = `openbook`, matching
+     the `.desktop` `StartupWMClass`), and `patches/branding/0003` flips the
+     implied `MOZ_APP_VENDOR` to OpenBook. `branding/openbook/configure.sh`
+     carries only the two confvars keys upstream sets.
+  3. **First-party XPIs ship in the application add-on scope**
+     (`<install>/extensions/<addon_id>.xpi`, root-owned, sealed by the
+     attestation) with `--with-unsigned-addon-scopes=app`; user-installed
+     add-ons still require Mozilla signatures. `openbook.cfg` locks
+     `extensions.autoDisableScopes=11` (application scope auto-enables; every
+     other sideload scope stays disabled) and `extensions.enabledScopes=5`.
+  4. **The brand directory is staged, not patched**:
+     `build/scripts/stage-branding.sh` copies `branding/openbook/`, renders
+     every raster from `content/icon.svg` with librsvg (deterministic), verifies
+     completeness against the jar/moz.build references and scans assets for
+     Mozilla/Firefox marks; it fails closed. The old patch 0001 is deleted.
+  5. **Compile-time claims are limited to what configure honours**: crash
+     reporter, updater and EME are compiled out; telemetry reporting via
+     `export MOZ_TELEMETRY_REPORTING=`; Normandy and Health Report are
+     *implied on* by `browser/moz.configure` and are neutralized by locked
+     prefs plus the privacy patch that blanks their compiled-in endpoints —
+     ADR-0021's "compiled out" wording is corrected accordingly.
+  6. `--enable-bootstrap` makes configure fetch Mozilla's pinned toolchain for
+     the exact source revision (recorded in the build attestation).
+- **Consequences:** `package_manifest.py` expects Firefox's ID; the packaging
+  patch lists exactly the scope-included XPIs at `extensions/`; tests and docs
+  updated. The installed-boundary check (extension `location == app-global`,
+  active on a fresh profile) is verified against the real candidate, not
+  assumed.
+
+## ADR-0026 — Upstream pin currency and signer pinning on the primary key (2026-09-16)
+
+- **Date:** 2026-09-16
+- **Context:** Firefox 156.0 shipped on 2026-09-15 with MFSA 2026-90 (impact
+  high). The repo's pin-currency check (`ci/mfsa-track.sh`) was dead (404
+  feed, run by no workflow), so the 155.0.1 pin went stale unnoticed. Separately,
+  the first real run of `fetch-verify-upstream.sh` **rejected a genuine
+  Mozilla signature**: Mozilla signs `SHA256SUMS` with a rotating signing
+  subkey (`827E…7AA3`) bound to the pinned primary (`14F2…0353`), and the script
+  compared only the subkey field of `VALIDSIG` with the allowlist.
+- **Decisions:** (1) Re-pin to 156.0 before any candidate is built; the
+  release checklist's "re-pin first" rule is now machine-checked — the pin must
+  equal product-details `LATEST_FIREFOX_VERSION` (CI network job + weekly
+  schedule) and the advisory tracker reads Mozilla's `foundation-security-
+  advisories` repository. (2) Signer pinning is evaluated from gpgv **status
+  records only** by `build/scripts/pin-signer.sh`: exactly one `VALIDSIG`,
+  `GOODSIG` present, no BADSIG/ERRSIG/EXPSIG/EXPKEYSIG/REVKEYSIG/NO_PUBKEY,
+  full 40-hex pins only, and a match on the signing-key **or the bound
+  primary-key** fingerprint. Expired/revoked keys and signatures are rejected by
+  policy. The same rules govern every other signature the pipeline verifies
+  (build attestation, candidate approval).
+- **Evidence:** `release/evidence/tester6/UPSTREAM-PIN-{before,after}.log`
+  (real run), `tests/release/test_pin_signer.py` (ephemeral keys incl. a decoy
+  UID containing the pinned fingerprint).

@@ -5,6 +5,7 @@ SOURCE_DIR=""
 TARGET="linux-x64"
 ARTIFACT=0
 SKIP_CONFIG=0
+SKIP_XPI_STAGING=0
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
@@ -18,6 +19,9 @@ dist. Fails closed if branding, the dist, or the config cannot be installed.
   --skip-config-install   Build only; do NOT install the OpenBook security config.
                           Local development ONLY — such a build MUST NOT be released
                           (it has no telemetry-off / hardening layer).
+  --skip-xpi-staging      Do NOT build/stage the first-party extension XPIs.
+                          Local development ONLY — `mach package` will then fail
+                          on the add-ons the packaging manifest lists.
 USAGE
 }
 
@@ -48,6 +52,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-config-install)
       SKIP_CONFIG=1
+      shift
+      ;;
+    --skip-xpi-staging)
+      SKIP_XPI_STAGING=1
       shift
       ;;
     -h|--help)
@@ -144,6 +152,50 @@ if [[ -z "$dist_dir" ]]; then
 fi
 
 "$REPO_ROOT/build/scripts/install-config.sh" --dist "$dist_dir"
+
+# --- stage the scope-included first-party XPIs (application add-on scope) ----
+# The packaging manifest lists <install>/browser/extensions/<addon_id>.xpi for
+# every INCLUDED extension, so `mach package` fails closed if they are absent.
+# They must also exist BEFORE the attestation below, so the signed inventory
+# covers the exact add-on bytes that ship. The directory comes from the scope
+# manifest (install_root.extension_dir) — one source of truth, checked by
+# tests/release/test_patch_scope.py.
+if [[ "$SKIP_XPI_STAGING" -eq 0 ]]; then
+  _scope="$REPO_ROOT/release/scope-manifest.json"
+  _extdir="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["preview"]["install_root"].get("extension_dir","browser/extensions"))' "$_scope")"
+  _xpidir="$(mktemp -d)"
+  if ! "$REPO_ROOT/build/scripts/package-components.sh" --out "$_xpidir" --skip-native >/dev/null; then
+    rm -rf "$_xpidir"
+    echo "Error: could not build the first-party extension XPIs (run 'npm ci && npm run build' in each extension)." >&2
+    echo "Refusing to produce a build whose packaging manifest lists add-ons that are missing." >&2
+    exit 4
+  fi
+  mkdir -p "$dist_dir/$_extdir"
+  while IFS= read -r _id; do
+    [[ -z "$_id" ]] && continue
+    _src="$(find "$_xpidir" -maxdepth 1 -name "openbook-${_id}-*.xpi" | head -1)"
+    if [[ -z "$_src" ]]; then
+      rm -rf "$_xpidir"
+      echo "Error: scope includes extension '$_id' but package-components.sh produced no XPI for it." >&2
+      exit 4
+    fi
+    _addon_id="$(python3 -c 'import json,sys
+scope=json.load(open(sys.argv[1]))
+for c in scope["preview"]["components"]["included"]:
+    if c.get("id")==sys.argv[2] and c.get("kind")=="extension":
+        print(c["addon_id"]); break' "$_scope" "$_id")"
+    [[ -n "$_addon_id" ]] || { rm -rf "$_xpidir"; echo "Error: no addon_id for '$_id' in the scope manifest." >&2; exit 4; }
+    install -m 0444 "$_src" "$dist_dir/$_extdir/${_addon_id}.xpi"
+    echo "staged first-party extension: $_extdir/${_addon_id}.xpi"
+  done < <(python3 -c 'import json,sys
+scope=json.load(open(sys.argv[1]))
+for c in scope["preview"]["components"]["included"]:
+    if c.get("kind")=="extension": print(c["id"])' "$_scope")
+  rm -rf "$_xpidir"
+else
+  echo "WARNING: --skip-xpi-staging set; the first-party extensions were NOT staged." >&2
+  echo "This is a development-only build and MUST NOT be released." >&2
+fi
 
 # --- build-provenance attestation (T5-01) -----------------------------------
 # THIS is the trusted-build boundary that produces the attestation the packager

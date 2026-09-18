@@ -1,0 +1,138 @@
+{
+  "ledger_kind": "openbook-findings-evidence-ledger",
+  "schema_version": 1,
+  "round": "tester6 (OB6-01..16) + orchestrator-found (OBX-*)",
+  "generated_utc": "2026-09-16T13:05:00Z",
+  "legend": {
+    "FIXED-UNIT": "source fixed; unit/mocked regression fails before, passes after",
+    "FIXED-INTEGRATION": "source fixed; real-tool fixture regression (gpg/dpkg/docker/patch) fails before, passes after",
+    "PARTIAL": "source fixed + tested; the installed/runtime boundary is not yet accepted",
+    "BLOCKED": "cannot be completed here; exact prerequisite + next command recorded",
+    "NOT-DONE": "not attempted in this round"
+  },
+  "findings": [
+    {
+      "id": "OBX-UPSTREAM-PIN",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "signing",
+      "title": "fetch-verify-upstream.sh rejected a genuine Mozilla signature (subkey vs pinned primary)",
+      "root_cause": "The pin compared only VALIDSIG field 3 (the signing subkey 827E\u20267AA3) with the allowlist; Mozilla signs with a rotating subkey bound to the pinned primary 14F2\u20260353.",
+      "changed_files": [
+        "build/scripts/pin-signer.sh",
+        "build/scripts/fetch-verify-upstream.sh",
+        "tests/release/test_pin_signer.py"
+      ],
+      "failing_before": "real run: 'Signer fingerprint 827E\u2026 is not in the expected allowlist' exit 5 (release/evidence/tester6/UPSTREAM-PIN-before.log)",
+      "passing_after": "real run: 'pin-signer: pinned: primary-key 14F2\u2026 (signing subkey 827E\u2026)', tarball checksum OK, exit 0 (UPSTREAM-PIN-after.log); tests/release/test_pin_signer.py 34 checks",
+      "remaining_risk": "Policy rejects expired/revoked keys; a Mozilla primary-key rotation still requires a deliberate allowlist update."
+    },
+    {
+      "id": "OBX-REPIN-156",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "Upstream pin 155.0.1 was stale (Firefox 156.0 + MFSA 2026-90 shipped 2026-09-15); pin-currency check was dead",
+      "root_cause": "ci/mfsa-track.sh fetched a 404 feed and ran in no workflow; no product-details comparison existed.",
+      "changed_files": [
+        "VERSION",
+        "build/scripts/fetch-verify-upstream.sh",
+        "ci/mfsa-track.sh",
+        "release/scope-manifest.json",
+        "build/docker/repro.Dockerfile",
+        "CHANGELOG.md",
+        "docs/*",
+        "tests/*"
+      ],
+      "failing_before": "product-details LATEST_FIREFOX_VERSION=156.0 vs pin 155.0.1 (foundation-security-advisories mfsa2026-90.yml impact: high)",
+      "passing_after": "156.0 source fetched + signature/checksum verified (UPSTREAM-PIN-after.log semantics re-run on 156.0, exit 0); all four patches apply with --fuzz=0 (PATCHES-156-dryrun.log); CI pin-currency gate is the ci workstream's deliverable",
+      "remaining_risk": "A future release lands between candidate build and publication; the promotion command must re-run the currency gate."
+    },
+    {
+      "id": "OBX-PATCH-REBASE",
+      "priority": "P0",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "Two of four patches could not apply to Firefox 155/156 (moved files/prefs)",
+      "root_cause": "Patches were authored against 145.0.2 and never applied to a real tree; bookmarks file moved, health-report pref moved and gained a sibling.",
+      "changed_files": [
+        "patches/branding/0002-neutral-default-bookmarks-and-start.patch",
+        "patches/privacy/0001-remove-default-telemetry-endpoints.patch"
+      ],
+      "failing_before": "dry-run on 155.0.1: bookmarks target missing (interactive prompt), privacy hunk #2 FAILED (PATCHES-156-dryrun.log header)",
+      "passing_after": "apply-patches.sh on 156.0 inside the build image: 4/4 applied, exit 0 (PATCHES-156-dryrun.log)",
+      "remaining_risk": "Zero-fuzz hunks will need re-verification on every re-pin (by design)."
+    },
+    {
+      "id": "OBX-BRANDING-LAYOUT",
+      "priority": "P0",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "Branding patch produced a directory without packaged brand strings/icons on Firefox 155+",
+      "root_cause": "Firefox restructured browser/branding/<x>/ (root moz.build with DIRS content+locales, content/jar.mn, locales/jar.mn, FirefoxBranding() needing default*.png); the patch had a root jar.mn only and no locales build glue; committed rasters were the wrong sizes.",
+      "changed_files": [
+        "branding/openbook/**",
+        "build/scripts/stage-branding.sh",
+        "build/scripts/generate-icons.sh",
+        "build/scripts/build.sh",
+        "build/scripts/apply-patches.sh",
+        "patches/SERIES",
+        "tests/phase1/test_phase1_config.py",
+        "tests/privacy-regression/test_branding_assets.py"
+      ],
+      "failing_before": "upstream browser/branding/unofficial layout vs patch 0001 contents (no content/moz.build, no locales/jar.mn, no default{16..128}.png)",
+      "passing_after": "stage-branding.sh inside the build image: 'staged and verified 28 branding files', rasters 16..256 + about*.png at upstream sizes; configure accepted the directory (CONFIGURE-156-after.log)",
+      "remaining_risk": "Rendered UI of the About dialog / icons is verified only visually after the candidate build."
+    },
+    {
+      "id": "OBX-MOZCONFIG",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "fixture-integration",
+      "title": "Compile-time telemetry 'disables' were inert make variables; identity/signing/bootstrap options were missing",
+      "root_cause": "mk_add_options never reaches configure; MOZ_TELEMETRY_REPORTING is an option(env=\u2026); MOZ_NORMANDY/MOZ_SERVICES_HEALTHREPORT are implied on by browser/moz.configure; no --with-app-name/--with-app-basename; unsigned XPIs would be refused.",
+      "changed_files": [
+        "build/mozconfig/mozconfig.linux-x64",
+        "build/mozconfig/mozconfig.win-x64",
+        "build/mozconfig/mozconfig.macos-universal",
+        "patches/branding/0003-app-vendor-openbook.patch",
+        "branding/openbook/configure.sh",
+        "config/autoconfig/openbook.cfg",
+        "build/scripts/package_manifest.py",
+        "tests/phase1/test_phase1_config.py"
+      ],
+      "failing_before": "toolkit/moz.configure: option(env=\"MOZ_TELEMETRY_REPORTING\", default=mozilla_official) \u2014 a mk_add_options line is not an env; tests/phase1 accepted the inert form",
+      "passing_after": "real configure on 156.0 accepted every option (CONFIGURE-156-after.log); tests/phase1 now rejects inert mk_add_options MOZ_* lines",
+      "remaining_risk": "Effective compiled defines are confirmed from the built binary's about:buildconfig / config.status in the candidate acceptance step."
+    },
+    {
+      "id": "OBX-RUST-MIN",
+      "priority": "P0",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "reproducibility",
+      "title": "Build image pinned Rust 1.89.0 below Firefox 156's MINIMUM_RUST_VERSION 1.90.0",
+      "root_cause": "Toolchain pin never validated against a real source tree.",
+      "changed_files": [
+        "build/docker/build.linux.Dockerfile",
+        "build/docker/repro.Dockerfile"
+      ],
+      "failing_before": "python/mozboot/mozboot/util.py MINIMUM_RUST_VERSION = \"1.90.0\" vs ARG RUST_VERSION=1.89.0",
+      "passing_after": "image rebuilt (rustc 1.90.0, rsvg-convert 2.58.0); configure passed and compilation started (CONFIGURE-156-after.log)",
+      "remaining_risk": "release.yml/ci.yml toolchain pins are updated by the ci workstream."
+    },
+    {
+      "id": "OBX-BUILD-OOM",
+      "priority": "P1",
+      "status": "PARTIAL",
+      "evidence_kind": "reproducibility",
+      "title": "Full build OOM-killed at the gkrust LTO link on a 16 GB host with default parallelism + debug symbols",
+      "root_cause": "No build-host memory guard existed; rustc -C debuginfo=2 with -Clto for gkrust plus 8 parallel C++ jobs exceeded 15 GB RAM + 3 GB swap.",
+      "changed_files": [
+        "build/mozconfig/mozconfig.linux-x64"
+      ],
+      "failing_before": "attempt 1: 'could not compile gkrust (lib) \u2026 (signal: 9, SIGKILL)' build exit=2 (release/evidence/tester6/BUILD-OOM-before.log)",
+      "passing_after": "attempt 2 running with --disable-debug-symbols (OpenBook ships no crash reporter/symbols) and mk_add_options MOZ_PARALLEL_BUILD=${OPENBOOK_BUILD_JOBS:-$(nproc)} with OPENBOOK_BUILD_JOBS=4; outcome recorded when the build finishes",
+      "remaining_risk": "Build-host sizing is documented, not enforced; a smaller host needs a lower cap."
+    }
+  ]
+}

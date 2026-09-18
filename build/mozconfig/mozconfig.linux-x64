@@ -46,8 +46,28 @@ export MOZ_TELEMETRY_REPORTING=
 # add-ons (profile scope) still require Mozilla signatures (MOZ_REQUIRE_SIGNING
 # keeps its release-milestone default).
 ac_add_options --with-unsigned-addon-scopes=app
+# ...and the add-on manager must be willing to pick up a NEW add-on from a
+# non-profile directory at all. Verified against the real 156.0 runtime on
+# 2026-09-18: with the release default (MOZ_ALLOW_ADDON_SIDELOAD=false)
+# AddonSettings.SCOPES_SIDELOAD is a CONSTANT SCOPE_PROFILE, so
+# XPIProvider.sys.mjs skips every new add-on found in the application scope and
+# both first-party XPIs silently never appear (0 installed, no error). Turning
+# this on makes SCOPES_SIDELOAD pref-backed, which openbook.cfg then LOCKS down
+# to the application scope alone (extensions.sideloadScopes=4) — narrower than
+# Firefox's own default of SCOPE_ALL, and paired with
+# extensions.enabledScopes=5 so the user and system sideload locations stay off.
+ac_add_options --allow-addon-sideload
 
 # No test-only code in a release binary; shorter build.
 ac_add_options --disable-tests
+# No debug symbols: OpenBook compiles the crash reporter out and never ships or
+# hosts symbols (mach package strips them anyway), and symbol generation roughly
+# doubles the memory the gkrust LTO link needs (it was OOM-killed on a 16 GB
+# build host on 2026-09-16 with symbols on).
+ac_add_options --disable-debug-symbols
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-openbook-linux-x64
+# Build-host memory guard: the gkrust LTO link needs several GB on top of the
+# parallel C++ jobs. OPENBOOK_BUILD_JOBS caps make/cargo parallelism (default:
+# every CPU); a 16 GB host should pass 4.
+mk_add_options MOZ_PARALLEL_BUILD=${OPENBOOK_BUILD_JOBS:-$(nproc)}
