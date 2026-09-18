@@ -27,7 +27,10 @@ PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" EVIDENCE="" MANDATORY="" KEYRING="" SIGNING_KEY=""
+CANDIDATE="" DESCRIPTOR="" MANDATORY="" KEYRING="" SIGNING_KEY=""
+# Repeatable: the component gates and the candidate-acceptance results are
+# separate documents and a release needs both.
+EVIDENCE_ARGS=()
 PUBLISH_APT="" APT_ARGS="" DRY_RUN=0
 
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
@@ -37,7 +40,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --candidate) CANDIDATE="${2:?}"; shift 2 ;;
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
-    --evidence) EVIDENCE="${2:?}"; shift 2 ;;
+    --evidence) EVIDENCE_ARGS+=(--evidence "${2:?}"); shift 2 ;;
     --mandatory) MANDATORY="${2:?}"; shift 2 ;;
     --approved-keyring) KEYRING="${2:?}"; shift 2 ;;
     --signing-key) SIGNING_KEY="${2:?}"; shift 2 ;;
@@ -52,7 +55,7 @@ done
 [[ -n "$CANDIDATE" && -n "$DESCRIPTOR" && -n "$SIGNING_KEY" ]] \
   || die 2 "--candidate, --descriptor and --signing-key are required"
 [[ -f "$CANDIDATE" ]] || die 2 "candidate not found: $CANDIDATE"
-EVIDENCE="${EVIDENCE:-$REPO_ROOT/release/evidence-manifest.json}"
+[[ ${#EVIDENCE_ARGS[@]} -gt 0 ]] || EVIDENCE_ARGS=(--evidence "$REPO_ROOT/release/evidence-manifest.json")
 MANDATORY="${MANDATORY:-$REPO_ROOT/release/mandatory-gates.json}"
 KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
 [[ -n "$KEYRING" && -f "$KEYRING" ]] \
@@ -65,7 +68,7 @@ APPROVAL="${CANDIDATE}.approval.json"
 APPROVED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
-  --evidence "$EVIDENCE" --mandatory "$MANDATORY" \
+  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
   --out "$APPROVAL" || exit 1
 

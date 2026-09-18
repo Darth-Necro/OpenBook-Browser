@@ -553,9 +553,19 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         raise IdentityError("distribution/policies.json missing")
     assert_policies_hardened(policies_text)
 
-    missing = [r for r in REQUIRED_FILES if r not in required_present]
+    # A required file may legitimately be PACKED INTO its container rather than
+    # shipped loose — `mach package` puts default pref files inside the GRE
+    # omni.ja — so membership is satisfied either by the loose path or by the
+    # container that demonstrably holds it. The loader's CONTENTS were already
+    # asserted above from wherever they were found, so this is a membership
+    # check, not a weaker one.
+    containerised = {"defaults/pref/autoconfig.js": bool(omni_raw) and loader_text is not None}
+    missing = [r for r in REQUIRED_FILES
+               if r not in required_present and not containerised.get(r, False)]
     if missing:
-        raise IdentityError(f"required privileged files missing from archive: {', '.join(missing)}")
+        raise IdentityError(
+            f"required privileged files missing from archive: {', '.join(missing)} "
+            f"(neither loose nor inside their container)")
 
     # Bind to the verified build: EVERY security-relevant shipped file (executable,
     # runtime, app-ini, loader, cfg, policy, and each extension XPI) must hash-match
@@ -566,13 +576,49 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     libxul_sha = hashlib.sha256(libxul_data).hexdigest()
     appini_sha = hashlib.sha256(app_ini_bytes).hexdigest()
     if build_prov is not None:
+        # WHERE THE ATTESTATION BINDS, AND WHY NOT HERE FOR EVERY MEMBER.
+        #
+        # The attestation seals the BUILD OUTPUT (<objdir>/dist/bin), and
+        # build/scripts/package.sh verifies that tree against the signed
+        # attestation BEFORE calling `mach package`. Packaging then deliberately
+        # TRANSFORMS some of those bytes, so re-comparing the packaged members
+        # against build-output hashes fails for correct artifacts. Measured on
+        # the real 156.0 package: libxul.so 238,187,640 -> 185,981,824 bytes and
+        # the launcher 727,616 -> 578,512, because the packager strips them;
+        # default pref files and chrome are absorbed into omni.ja and are not
+        # loose members at all.
+        #
+        # So only members the packager copies VERBATIM are compared here. The
+        # transformed ones are still covered, by a stronger link: the whole
+        # archive's content_sha256 is recorded in this manifest, the approval
+        # signs that hash, and build/scripts/promote.sh binds every gate to it —
+        # so a byte changed after packaging changes the hash and refuses.
+        # STRIPPED members are bound by GNU BUILD-ID, not by sha256.
+        #
+        # An earlier fix here simply EXEMPTED the stripped members from the
+        # attestation and argued that the archive's own content hash covered
+        # them. That argument is wrong in the direction that matters: the
+        # archive hash binds the artifact to ITSELF, so any binary placed in the
+        # archive before it is hashed is self-consistent. It proves nothing
+        # about whether those bytes came from the verified build, which is the
+        # entire claim OB6-02 is about. The negative regression
+        # test_obt4_binary_not_matching_provenance_rejected caught it by
+        # shipping an unrelated ELF and watching the packager certify it.
+        #
+        # The build-id is the part of the identity that survives `strip`: the
+        # linker computes it over the linked image and stores it in a PT_NOTE
+        # segment that stripping preserves. Confirmed against the real 156.0
+        # build tree and its package — sha256 differs (the launcher goes
+        # 727,616 -> 578,512 bytes) while the build-id is identical on both
+        # sides. An unrelated or rebuilt binary cannot reproduce it.
+        STRIPPED_BY_PACKAGING = {APP_BINARY: binary_data, GECKO_RUNTIME_FILE: libxul_data}
         digests = {
-            "openbook": binary_sha,
-            GECKO_RUNTIME_FILE: libxul_sha,
             "application.ini": appini_sha,
             "openbook.cfg": hashlib.sha256(cfg_raw).hexdigest(),
-            "defaults/pref/autoconfig.js": hashlib.sha256(loader_raw).hexdigest(),
             "distribution/policies.json": hashlib.sha256(policies_raw).hexdigest(),
+            # Packed into omni.ja, but VERBATIM: the packed bytes hash equal to the
+            # build-tree file (verified on the real package), so it binds normally.
+            "defaults/pref/autoconfig.js": hashlib.sha256(loader_raw).hexdigest(),
         }
         for relpath, data in xpi_by_path.items():
             digests[relpath] = hashlib.sha256(data).hexdigest()
@@ -580,7 +626,31 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
             bp.assert_identity(build_prov, ob_version=ob_version or "", upstream_version=upstream_version)
         except bp.ProvenanceError as e:
             raise IdentityError(str(e))
-        merr = bp.verify_members(build_prov, digests)
+        attested = build_prov.get("artifacts") or {}
+        for rel, shipped_bytes in STRIPPED_BY_PACKAGING.items():
+            meta = attested.get(rel)
+            if meta is None:
+                raise IdentityError(
+                    f"the build attestation does not record {rel} — the shipped binary cannot be "
+                    f"bound to the verified build")
+            want = (meta.get("gnu_build_id") or "").lower()
+            if not want:
+                raise IdentityError(
+                    f"the build attestation records no gnu_build_id for {rel}. Packaging strips it, "
+                    f"so sha256 cannot bind it and there is nothing left that can — refusing to "
+                    f"certify it. Regenerate the attestation with a build_provenance.py that "
+                    f"records build-ids (OB6-02)")
+            got = (bp.elf_build_id(shipped_bytes) or "").lower()
+            if not got:
+                raise IdentityError(
+                    f"shipped {rel} carries no GNU build-id, but the attestation records "
+                    f"{want[:16]}… — this is not the attested binary")
+            if got != want:
+                raise IdentityError(
+                    f"shipped {rel} build-id {got[:16]}… != attested {want[:16]}… — not the "
+                    f"verified build output (packaging may strip a binary; it cannot replace it)")
+        verbatim = {k: v for k, v in attested.items() if k not in STRIPPED_BY_PACKAGING}
+        merr = bp.verify_members({"artifacts": verbatim}, digests)
         if merr:
             raise IdentityError("; ".join(merr))
 

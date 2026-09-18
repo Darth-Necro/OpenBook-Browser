@@ -64,7 +64,21 @@ browser does.
 whose user ID merely contained the approved fingerprint; it now parses GPG status
 records against an isolated keyring. The signed inventory covered six paths and
 tolerated extra files; it now seals every member of the application tree and
-rejects both unexpected and missing ones. The build identity ignored
+rejects both unexpected and missing ones.
+
+That inventory fix then had to be fixed. `mach package` **strips** the launcher
+and `libxul.so`, so their shipped bytes legitimately differ from the build tree
+and a hash comparison rejected a correct package. Exempting those two members
+was the obvious workaround and the wrong one: it left the two largest and most
+security-relevant files in the package bound to nothing, and the packager went on
+to certify an unrelated executable as the launcher and a foreign library as the
+Gecko runtime. A negative regression caught it, not review. The attestation now
+records each ELF member's **GNU build-id** — computed by the linker over the
+linked image and preserved byte-for-byte by `strip` — and the packager binds the
+stripped members by that instead. Measured on the real build: the launcher's
+hash changes as it goes from 727,616 to 578,512 bytes while its build-id does
+not move. A correctly stripped binary is accepted; a swapped one, one with no
+build-id, and an attestation that records no build-id are all refused. The build identity ignored
 `patches/SERIES` order and invented a BuildID; it now records an ordered patch
 receipt and reads the real one. Signing and publication took a key handle and a
 path; promotion to the consumer channel now goes through one command that refuses

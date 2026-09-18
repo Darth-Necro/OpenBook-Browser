@@ -43,11 +43,32 @@ APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=156.0\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
 
 
-def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
+DEFAULT_BUILD_ID = "a6369699b8d954c054a622d548ad7382c7be2c05"
+
+
+def _valid_elf(e_type: int = 3, e_entry: int = 0x1000, *,
+               build_id: str | None = DEFAULT_BUILD_ID, debug_padding: int = 0) -> bytes:
     """A STRUCTURALLY-valid ELF64 x86-64 image: complete header + one in-bounds
     program header. This is a real loadable ELF (passes elf_reason) but still not
     a functioning browser — that is exactly the point: structural validity alone
-    must NOT promote it; the build-provenance hash match is the identity anchor."""
+    must NOT promote it; the build-provenance match is the identity anchor.
+
+    Carries a real PT_NOTE GNU build-id, because a build attestation now binds
+    the STRIPPED members of the package by build-id rather than by sha256 (the
+    packager strips them, so their hashes legitimately change). `debug_padding`
+    models the bytes `strip` removes: same build-id, different sha256 and size —
+    the case the binding has to keep ACCEPTING.
+
+    build_id=None models a binary with no note at all (a foreign ELF).
+    """
+    note = b""
+    if build_id is not None:
+        desc = bytes.fromhex(build_id)
+        note = (struct.pack("<III", 4, len(desc), 3) + b"GNU\x00" + desc
+                + b"\x00" * ((-len(desc)) % 4))
+    note_off = 64 + 56
+    phdr = struct.pack("<IIQQQQQQ", 4 if note else 0, 4, note_off, 0, 0,
+                       len(note), len(note), 4)
     e_ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
     hdr = e_ident + struct.pack(
         "<HHIQQQIHHHHHH",
@@ -65,7 +86,7 @@ def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
         0,        # e_shnum
         0,        # e_shstrndx
     )
-    return hdr + b"\x00" * 56  # one (zeroed) program header, in bounds
+    return hdr + phdr + note + b"\xcc" * debug_padding
 
 
 # The canonical, structurally-valid runtime artifacts a positive-control fixture
@@ -148,8 +169,13 @@ def write_provenance(path: str, arc: str, *, version="156.0-1", upstream="156.0"
                     rel_bytes[rel] = f.read() if f else b""
     except (tarfile.TarError, OSError, EOFError):
         pass
-    artifacts = {rel: {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b), "role": "x"}
-                 for rel, b in rel_bytes.items()}
+    artifacts = {}
+    for rel, b in rel_bytes.items():
+        entry = {"sha256": hashlib.sha256(b).hexdigest(), "size": len(b), "role": "x"}
+        bid = bp.elf_build_id(b)
+        if bid:
+            entry["gnu_build_id"] = bid
+        artifacts[rel] = entry
     # OB6-02: an attestation without a sealed whole-tree inventory is refused by
     # load(). Seal every regular member of the archive this fixture describes, so
     # the fixture models an honest build rather than the old six-path record.
@@ -830,11 +856,101 @@ def test_obt4_binary_not_matching_provenance_rejected() -> None:
         pj = json.loads(Path(prov).read_text())
         pj["artifacts"]["openbook"]["sha256"] = hashlib.sha256(b"a-different-approved-build").hexdigest()
         Path(prov).write_text(json.dumps(pj))
+        # The attestation describes the APPROVED build: a different sha256 AND a
+        # different build-id. Tampering the hash alone no longer models this,
+        # because the packager strips the launcher and therefore binds it by
+        # build-id — see the OB6-02 cases below.
+        pj["artifacts"]["openbook"]["gnu_build_id"] = "bb" * 20
+        Path(prov).write_text(json.dumps(pj))
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "156.0-1", "--upstream-version", "156.0",
                       "--out", os.path.join(d, "m.json"), "--release",
                       "--source-revision", "testrev0000", "--build-provenance", prov, "--provenance-verified"])
         _expect(rc == pm.EXIT_VIOLATION, f"binary not matching build-provenance must be REJECTED (OBT4-01), got rc={rc}")
+
+
+def _prov_for_unstripped(d: str, arc: str, unstripped: dict) -> str:
+    """Attestation describing the UNSTRIPPED build outputs for `arc`.
+
+    Models the real pipeline: build_provenance.py seals <objdir>/dist/bin BEFORE
+    `mach package` strips the launcher and libxul.so, so the attestation records
+    larger files with different hashes but the SAME build-ids.
+    """
+    prov = write_provenance(os.path.join(d, "prov.json"), arc)
+    pj = json.loads(Path(prov).read_text())
+    for rel, data in unstripped.items():
+        pj["artifacts"][rel] = {"sha256": hashlib.sha256(data).hexdigest(),
+                                "size": len(data), "role": "x",
+                                "gnu_build_id": bp.elf_build_id(data)}
+    Path(prov).write_text(json.dumps(pj))
+    return prov
+
+
+def _run_with_prov(d: str, arc: str, prov: str) -> int:
+    return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                    "--version", "156.0-1", "--upstream-version", "156.0",
+                    "--out", os.path.join(d, "m.json"), "--release",
+                    "--source-revision", "testrev0000",
+                    "--build-provenance", prov, "--provenance-verified"])
+
+
+def test_ob602_stripped_binary_is_accepted_by_build_id() -> None:
+    # OB6-02: THE case the build-id binding exists to allow. The shipped launcher
+    # and libxul.so are the attested ones with their debug bytes removed: sha256
+    # and size both differ, the build-id does not. This must PASS — if it does
+    # not, the packager cannot certify a correctly packaged browser at all.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-156.0.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc)  # ships the stripped (no-padding) fixture
+        unstripped = {"openbook": _valid_elf(debug_padding=4096),
+                      pm.GECKO_RUNTIME_FILE: _valid_elf(debug_padding=8192)}
+        shipped_sha = hashlib.sha256(ELF_X86_64).hexdigest()
+        _expect(hashlib.sha256(unstripped["openbook"]).hexdigest() != shipped_sha,
+                "fixture sanity: the unstripped attested binary must differ from the shipped one")
+        _expect(bp.elf_build_id(unstripped["openbook"]) == bp.elf_build_id(ELF_X86_64),
+                "fixture sanity: stripping must preserve the build-id")
+        rc = _run_with_prov(d, arc, _prov_for_unstripped(d, arc, unstripped))
+        _expect(rc == 0, f"a stripped-but-attested binary must be ACCEPTED (OB6-02), got rc={rc}")
+
+
+def test_ob602_shipped_binary_without_build_id_rejected() -> None:
+    # A foreign ELF carrying no note at all must not pass by having nothing to
+    # compare. Absence is never consent.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-156.0.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444, build_id=None))
+        unstripped = {"openbook": _valid_elf(debug_padding=4096)}
+        rc = _run_with_prov(d, arc, _prov_for_unstripped(d, arc, unstripped))
+        _expect(rc == pm.EXIT_VIOLATION,
+                f"a shipped binary with NO build-id must be REJECTED (OB6-02), got rc={rc}")
+
+
+def test_ob602_attestation_without_build_id_rejected() -> None:
+    # An attestation from a build_provenance.py that does not record build-ids
+    # cannot bind a stripped member to anything. Refuse rather than exempt it —
+    # exempting it was the original defect.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-156.0.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc)
+        prov = write_provenance(os.path.join(d, "prov.json"), arc)
+        pj = json.loads(Path(prov).read_text())
+        for rel in ("openbook", pm.GECKO_RUNTIME_FILE):
+            pj["artifacts"][rel].pop("gnu_build_id", None)
+        Path(prov).write_text(json.dumps(pj))
+        rc = _run_with_prov(d, arc, prov)
+        _expect(rc == pm.EXIT_VIOLATION,
+                f"an attestation with no gnu_build_id for a stripped member must be REJECTED, got rc={rc}")
+
+
+def test_ob602_libxul_swapped_rejected() -> None:
+    # The Gecko runtime is where a swap would actually matter: it is the browser.
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-156.0.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, libxul_data=_valid_elf(build_id="cd" * 20))
+        unstripped = {pm.GECKO_RUNTIME_FILE: _valid_elf(debug_padding=8192)}
+        rc = _run_with_prov(d, arc, _prov_for_unstripped(d, arc, unstripped))
+        _expect(rc == pm.EXIT_VIOLATION,
+                f"a libxul.so with a foreign build-id must be REJECTED (OB6-02), got rc={rc}")
 
 
 def test_t5_release_requires_authenticated_attestation() -> None:

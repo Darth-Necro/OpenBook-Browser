@@ -25,12 +25,37 @@ build.
 | Gate | Kind | Why it cannot be answered statically |
 |---|---|---|
 | `release-permissions-invariant` | fixture-integration | The shipped archive's recorded ownership and modes, not the build tree's. |
-| `package-identity-and-seal` | fixture-integration | The bytes match the signed whole-tree attestation. |
+| `package-identity-and-seal` | fixture-integration | The bytes match the signed whole-tree attestation (see below for the stripped members). |
 | `installed-candidate-launch` | installed-candidate | The browser starts as an ordinary user and writes a profile. |
 | `runtime-hardening-effective` | installed-candidate | The locked prefs are **in force**, asked of the running process. |
 | `installed-extension-activation` | installed-candidate | The first-party add-ons are **active**, not merely present on disk. |
 | `independent-egress-capture` | installed-candidate | What the browser actually sends, observed from outside it. |
 | `signed-update-n-to-n1` | installed-candidate | An older installed version really upgrades over the signed channel. |
+
+## Why the stripped binaries are bound by build-id, not by hash
+
+`mach package` strips the launcher and `libxul.so`, so the bytes in the package
+are not the bytes the build attestation sealed. On the real 156.0 build the
+launcher goes from 727,616 to 578,512 bytes. A hash comparison therefore rejects
+a correct package, and **exempting those members instead leaves the two largest
+and most security-relevant files bound to nothing** — which is how an unrelated
+executable once passed as the browser.
+
+The binding that survives the transformation is the GNU build-id: the linker
+computes it over the linked image and `strip` preserves it byte-for-byte. The
+attestation records it for every ELF member and the packager compares it.
+
+Three consequences a maintainer needs to know:
+
+- An attestation produced before build-ids were recorded **cannot** bind a
+  stripped member, so the packager refuses it rather than exempting it. Rebuild
+  the attestation; do not work around the refusal.
+- A build-id binds the linked image, not the source. Tying the image back to the
+  source is the reproducibility check's job (`ci/repro-diff.sh`), which is a
+  separate gate and is not satisfied by this one.
+- The AutoConfig loader is **not** exempt. `mach package` packs it into
+  `omni.ja` verbatim, so it is extracted from the container and bound by hash
+  like any other member.
 
 ## Two things a run must never conclude
 
