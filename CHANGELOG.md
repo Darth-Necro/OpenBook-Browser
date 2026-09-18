@@ -9,61 +9,72 @@ carry their own semantic versions, listed per release.
 
 ## 156.0-1 (unreleased)
 
-Upstream pin bumped to Firefox 156.0 on 2026-09-16 (MFSA 2026-90, impact high,
-fixed in 156; the previous 155.0.1 pin was one day behind upstream stable when
-the re-pin landed). Earlier: 145.0.2 -> 155.0.1 (OB-01). Security audit
-remediation: 16 security-gap fixes across proxy leak controls, AI sidebar,
-build pipeline, CI, and configuration layers (ADR-0023).
+Upstream pin: **Firefox 156.0** (re-pinned 2026-09-16; MFSA 2026-90, impact high).
+The previous 155.0.1 pin was one day stale, and the check that should have caught
+that was fetching a URL which had been returning 404.
 
-**Scope (developer preview, Linux x64):** defined in `release/scope-manifest.json`
-and enforced by `tests/release/test_scope_manifest.py`. Ships hardened Firefox +
-the fail-closed proxy manager + the opt-in, off-by-default AI assistant, plus one
-package/update path. **Excluded** (source retained but segregated, absent from the
-artifact/policy/permissions): the vault UI + native host and the VPN helper.
-**Unavailable in this preview:** Firefox profile encryption, TPM/Secure-Enclave
-lockout, destructive erasure, and VPN / system kill switch — the proxy is *not* a
-VPN. Fourth-audit (R4) remediation, red-team validator hardening, and the
-click-to-launch packaging work are detailed in `docs/R4-REMEDIATION.md`; per-gate
-PASS/FAIL/NOT-RUN/BLOCKED status is in `release/evidence-manifest.json` (no blanket
-"production ready" flag). Not production-ready; see `docs/RELEASE-CHECKLIST.md`.
+**The browser was built, packaged and observed for the first time.** Every prior
+round reasoned about a browser from its configuration files. This one compiled
+Firefox 156.0 with the OpenBook layer, packaged it, launched it, and then asked
+the running process what it believed. Three things that looked correct on paper
+were false in practice:
 
-Tester4 (T4/OBT4-01..20) remediation (`docs/T4-REMEDIATION.md`): packaging now
-binds to a **verified build** — the build records artifact hashes
-(`build/scripts/build_provenance.py`) and release packaging rejects any bytes
-that do not match, so a 64-byte ELF stub or a renamed system binary can no longer
-be certified as the browser. Hardening/loader/XPI validation defeats commented-out
-and manifest-only fixtures; tar and installed-tree share one scope/permission
-contract incl. ordinary-user executability; the `.deb` path refuses null
-provenance. First-run persistence is transactional with a real options page; the
-local home/new-tab renderer landed. APT publication is atomic + fail-preserving
-with bounded `Valid-Until` freshness. The egress classifier enforces a typed
-protocol/resolver/trigger policy; the module-closure gate uses a comment-aware
-scanner and the exact-asset set rejects symlinks; a malformed SBOM scope fails
-closed. The locked `npm ci && npm run build && npm test` suite that prior rounds
-reported BLOCKED now **runs and passes** (proxy 52 + AI 43 + vault 32 Jest).
-Still NO-GO: independent egress capture (OBT4-12), installed extension trust
-(OBT4-17), and a built/installed/updatable candidate (OBT4-18) remain BLOCKED for
-lack of a build host / VM / signing keys — no candidate hash exists.
+- **The first-party extensions never loaded.** The application add-on scope is
+  `<install>/browser/extensions/`, not the directory holding `application.ini`,
+  and with the release-channel default the add-on manager silently skips any new
+  add-on outside the profile scope — so the signature exemption alone could never
+  have worked. Both are fixed; the browser is now asked whether the add-ons are
+  active rather than whether the files are present.
+- **Safe Browsing was never on.** Firefox enables it only when the build carries
+  a Google API key, which OpenBook does not ship, so the browser disables it
+  itself. The README, scope manifest and AutoConfig commentary all claimed the
+  protection was retained. They now say UNAVAILABLE, with the flag a maintainer
+  build needs to change that.
+- **The `DisablePocket` policy no longer exists** in Firefox 156, so it read as
+  protection while doing nothing. Pocket is disabled by a locked pref, verified
+  on the running browser.
 
-Tester5 (T5-01..18) remediation (`docs/T5-REMEDIATION.md`): the provenance chain
-was **circular** — the packager generated the attestation it then trusted. Fixed:
-`build.sh` now emits a signed attestation over the build it produced (git commit,
-upstream + patch-set SHAs, toolchain, flags, and the SHA-256 of every
-security-relevant file), and `package.sh` **consumes + signature-verifies** it
-against an approved key — a build is `verified` only with an authenticated
-signature, so a **verified release is unreachable without the signing key**
-(BLOCKED, not faked). Also: hardening/loader/policy/XPIs bound to the attestation
-with dead-code (`if(false)`) + comment-only-background rejection; serialized
-transactional proxy state (no direct-fallback after both writes fail); the home
-page registered as the new-tab surface + conflict-aware shortcut persistence; APT
-filename indexing, serving-account permissions, `flock` publication concurrency,
-and legacy-layout migration; a real `es-module-lexer` dependency closure;
-component-scoped draft reconciliation preserving maintainer-attached
-browser/signature/evidence assets; and a strict egress flow-record schema. The
-40-item release-readiness roadmap is dispositioned in `docs/T5-REMEDIATION.md`
-(mostly BLOCKED on a build host / VM / GPU / keys / testers). Independent capture
-(T5-13), installed extension trust (T5-14), and an installed/updatable candidate
-(T5-15) remain BLOCKED.
+**Zero telemetry, verified by observation.** Packets are now captured from
+outside the browser, in a namespace it does not control, with a deliberately
+leaking negative control proving the collector is not blind. Across first launch,
+a returning profile and the AI-disabled default, the browser made **zero routable
+network connections**. Twenty-four hardened preferences were confirmed in force
+with both their effective value and their locked state, and the enterprise policy
+engine was confirmed active.
+
+**The release trust boundary.** The approved-signing-key check accepted any key
+whose user ID merely contained the approved fingerprint; it now parses GPG status
+records against an isolated keyring. The signed inventory covered six paths and
+tolerated extra files; it now seals every member of the application tree and
+rejects both unexpected and missing ones. The build identity ignored
+`patches/SERIES` order and invented a BuildID; it now records an ordered patch
+receipt and reads the real one. Signing and publication took a key handle and a
+path; promotion to the consumer channel now goes through one command that refuses
+unless every mandatory gate passed **against that exact artifact hash**, with
+missing, skipped, blocked and stale evidence all refusing exactly like a failure.
+
+**Also fixed:** the APT publisher could not index two versions at once and
+silently published a repository signed by an unrelated key when the named key was
+absent; CI ran a parser-dependent gate before installing the parser and had been
+red since 2026-09-11 on a lint failure in an excluded crate; the proxy's two
+routing paths could disagree, letting one cancel a request while the other
+allowed it direct; WebRTC safety revocation waited behind unrelated storage
+writes; shortcut edits from two windows could silently lose one; and malformed
+stored settings could activate the AI assistant without consent.
+
+**Removed:** a byte-identical duplicate policy file, a dead branding patch, the
+`frontend/` re-export shims, an unused packaging dependency and two orphaned test
+runners.
+
+**Scope unchanged** (`release/scope-manifest.json`): a Linux x64 developer
+preview of hardened Firefox plus the fail-closed proxy manager and the opt-in,
+off-by-default AI assistant. Profile encryption, hardware lockout, destructive
+erasure and the VPN/system kill switch remain UNAVAILABLE. Still BLOCKED and
+stated as such: the graphical install on a clean desktop VM, the signed N→N+1
+upgrade, six egress scenarios that need the browser driven rather than launched,
+and any verified release — no approved signing key exists outside maintainer
+hardware. Per-gate status is in `release/evidence-manifest.json`; the per-finding
+register is `release/tester6-ledger.json`.
 
 ## 145.0.2-1 (superseded)
 
