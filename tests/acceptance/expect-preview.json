@@ -34,11 +34,10 @@
   },
   "default_bools": {
     "privacy.resistFingerprinting": true,
-    "privacy.trackingprotection.enabled": true,
-    "browser.safebrowsing.malware.enabled": true,
-    "browser.safebrowsing.phishing.enabled": true,
     "geo.enabled": false,
-    "dom.push.enabled": false
+    "dom.push.enabled": false,
+    "browser.safebrowsing.malware.enabled": false,
+    "browser.safebrowsing.phishing.enabled": false
   },
   "default_ints": {
     "network.trr.mode": 2,
@@ -64,7 +63,8 @@
   ],
   "policies_active": [
     "DisableTelemetry",
-    "DisablePocket",
     "DisableAppUpdate"
-  ]
+  ],
+  "_safebrowsing_note": "These are expected FALSE: no Google Safe Browsing API key is compiled in, so the browser disables Safe Browsing itself. If a maintainer build supplies a key these flip to true and this file must be updated in the same commit as the mozconfig change.",
+  "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs."
 }

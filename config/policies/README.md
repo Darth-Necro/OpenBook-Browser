@@ -17,7 +17,7 @@ invariant (and vice-versa). Belt and suspenders is intentional here because
 - Windows: `<install>\distribution\policies.json`
 - macOS: `<App>.app/Contents/Resources/distribution/policies.json`
 
-(See `config/distribution/` and the packaging scripts.) On enterprise-managed
+(See the packaging scripts.) On enterprise-managed
 systems the OS policy store can also supply it; OpenBook ships its own so the
 defaults hold on every install.
 
@@ -34,7 +34,9 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
 
 - `DisableTelemetry: true`, `DisableFirefoxStudies: true` — telemetry/Shield off
   at the policy layer (mirrors the locked `.cfg` telemetry block).
-- `DisablePocket: true` — Pocket off (mirrors locked `extensions.pocket.enabled`).
+- Pocket: disabled through the locked pref `extensions.pocket.enabled` only. Firefox 156
+  dropped the `DisablePocket` policy, so carrying it would be a dead key that reads as
+  protection (verified against the built candidate's active-policy list).
 - `DisableDefaultBrowserAgent: true`, `DontCheckDefaultBrowser: true` — no
   default-browser nag/agent.
 - `OverrideFirstRunPage: ""`, `OverridePostUpdatePage: ""`, `NoDefaultBookmarks:

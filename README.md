@@ -33,16 +33,22 @@ artifact, its UI, permissions, native-host registration, and policy entries):
 - **VPN / system-wide kill switch — UNAVAILABLE.** The browser-local proxy is **not a VPN and does
   not hide your IP address**; there is no OS tunnel or system firewall.
 
-Background security services (Safe Browsing, revocation, Remote Settings, the pinned DoH resolver)
-are retained because they protect users and are **not** telemetry; they are documented in
-`config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract.
+Background security services (certificate revocation, Remote Settings security collections, the
+pinned DoH resolver) are retained because they protect users and are **not** telemetry; they are
+documented in `config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract.
+
+> **Safe Browsing is UNAVAILABLE in this preview.** Firefox only enables malware/phishing
+> protection when the build carries a Google Safe Browsing API key; OpenBook ships none, so the
+> browser disables it at runtime (verified against the built candidate). The prefs stay on and
+> unlocked so a maintainer build configured with a key works unchanged, but this preview does
+> **not** provide Safe Browsing protection.
 
 ## What OpenBook is for
 
 - **Zero telemetry and no tracking.** No usage analytics, crash reporters, advertising signals, or
-  fingerprinting endpoints. Background security services (Safe Browsing list updates, certificate
-  revocation, Remote Settings, resolver confirmation) are retained because they protect users and are
-  not telemetry; they are documented and auditable in `config/autoconfig/openbook.cfg`. A first-run
+  fingerprinting endpoints. Background security services (certificate revocation, Remote Settings
+  security collections, resolver confirmation) are retained because they protect users and are
+  not telemetry; Safe Browsing is unavailable in this preview (see Preview scope); they are documented and auditable in `config/autoconfig/openbook.cfg`. A first-run
   egress test is a release-blocking gate that verifies no prohibited connections occur
   (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`; requires a full browser build and
   is not yet automated in CI — the offline static gates that DO run do not substitute for this).

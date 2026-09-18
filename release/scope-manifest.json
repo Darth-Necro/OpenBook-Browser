@@ -127,12 +127,17 @@
       },
       "vpn_system_killswitch": {
         "status": "UNAVAILABLE"
+      },
+      "safe_browsing": {
+        "status": "UNAVAILABLE",
+        "note": "No Google Safe Browsing API key is configured, so the browser disables malware/phishing protection at runtime. Do not advertise Safe Browsing protection for this preview."
       }
     },
     "allowed_background_services": [
       {
         "name": "safe-browsing-updates",
-        "why": "security block-list updates, not telemetry"
+        "why": "security block-list updates, not telemetry \u2014 but NON-FUNCTIONAL in any build produced by this repository: Firefox disables Safe Browsing when the build has no Google Safe Browsing API key, which OpenBook does not ship. Runtime-verified 2026-09-18. A maintainer build with --with-google-safebrowsing-api-keyfile=<file> re-enables it with no config change.",
+        "status": "UNAVAILABLE-in-this-build"
       },
       {
         "name": "certificate-revocation",

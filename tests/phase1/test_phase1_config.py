@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_FILES = [
     "config/autoconfig/autoconfig.js",
     "config/autoconfig/openbook.cfg",
-    "config/distribution/policies.json",
     "patches/branding/0002-neutral-default-bookmarks-and-start.patch",
     "patches/branding/0003-app-vendor-openbook.patch",
     "patches/SERIES",
@@ -36,7 +35,6 @@ REQUIRED_FILES = [
 
 REQUIRED_DIRS = [
     "config/autoconfig",
-    "config/distribution",
     "patches/branding",
     "branding/openbook/content",
     "tests/phase1",
@@ -155,7 +153,7 @@ def main() -> None:
     assert_contains(".github/workflows/phase1.yml", "permissions:")
 
     # policies.json must be valid JSON with a top-level "policies" key
-    policies_path = ROOT / "config/distribution/policies.json"
+    policies_path = ROOT / "config/policies/policies.json"
     policies = json.loads(policies_path.read_text(encoding="utf-8"))
     assert "policies" in policies, "policies.json must have a top-level 'policies' key"
     assert policies["policies"].get("DisableTelemetry") is True, (
