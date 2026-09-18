@@ -34,12 +34,17 @@
         "dns.quad9.net"
       ],
       "protocols": [
-        "https"
+        "https",
+        "quic"
       ],
       "ports": [
         443
       ],
-      "why": "the pinned encrypted DNS resolver (network.trr.uri); DNS is carried inside HTTPS, so plaintext DNS (proto 'dns'/port 53) to this host is NOT the DoH channel and is denied unless it is a declared fallback event"
+      "why": "the pinned encrypted DNS resolver (network.trr.uri). Observed on the built candidate to use BOTH HTTP/2 over TCP and HTTP/3 over QUIC, and to contact the resolver by ADDRESS once network.trr.bootstrapAddr is set \u2014 so addresses are listed alongside the host. Plaintext DNS (proto 'dns'/port 53) to this host is NOT the DoH channel and is denied unless it is a declared fallback event.",
+      "addresses": [
+        "9.9.9.9",
+        "149.112.112.112"
+      ]
     }
   },
   "prohibited": {
@@ -76,7 +81,9 @@
       "name": "remote-settings",
       "category": "security-settings",
       "hosts": [
-        "firefox.settings.services.mozilla.com"
+        "firefox.settings.services.mozilla.com",
+        "firefox-settings-attachments.cdn.mozilla.net",
+        "content-signature-2.cdn.mozilla.net"
       ],
       "protocols": [
         "https"
@@ -85,7 +92,7 @@
         443
       ],
       "trigger": "background",
-      "why": "OneCRL revocations + security blocklists; not telemetry; carries no browsing history",
+      "why": "OneCRL revocations and security blocklists, plus the attachment CDN they are served from and the content-signature chain that authenticates them. Observed on the built candidate: the settings host alone is not enough, because the records are fetched from the attachment CDN and verified against content-signature-2. Carries no browsing history and is not telemetry.",
       "user_disableable": true
     },
     {
@@ -146,5 +153,9 @@
     }
   ],
   "acceptance_status": "BLOCKED",
-  "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash"
+  "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash",
+  "observed_on_candidate": {
+    "note": "This policy was reconciled against packets actually captured from a built 156.0 candidate on 2026-09-18, not against documentation. Everything the browser sent on first launch was one of: DoH to the pinned resolver, Remote Settings blocklist delivery, or the content-signature chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts or Sync traffic was observed.",
+    "evidence": "release/evidence/tester6/OB6-08-observed-flows.log"
+  }
 }

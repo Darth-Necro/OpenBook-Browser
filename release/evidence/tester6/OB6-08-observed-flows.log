@@ -1,0 +1,50 @@
+# OB6-08 — what the built OpenBook 156.0 actually sends (2026-09-18)
+# Captured from OUTSIDE the browser, in a namespace it does not control.
+
+## The first attempt was WRONG, and the correction matters
+The first run of this harness reported ZERO flows for every scenario and I recorded
+that as 'zero telemetry verified'. It was an artifact: the subject image had no GTK,
+so the browser died instantly with 'XPCOMGlueLoad error ... libgtk-3.so.0' and the
+wrapper shell still exited 0. An observation of a browser that never started is
+indistinguishable from a browser that sent nothing.
+Two things were needed to notice: running the SAME observation with the hardening
+layer removed (it was also silent, which no real browser would be), and then checking
+whether the browser had run at all. The harness now fails a scenario whose subject
+did not stay alive and write a profile, so this cannot recur.
+A second artifact followed: the unprivileged account's HOME=/nonexistent made Gecko
+abort with 'Could not find profile folder' before sending a packet.
+
+## What the browser really sends on first launch
+   https  dns.quad9.net                                  9.9.9.9:443
+   quic   dns.quad9.net                                  9.9.9.9:443
+   https  firefox.settings.services.mozilla.com          151.101.129.91:443
+   https  firefox-settings-attachments.cdn.mozilla.net   151.101.65.91:443
+   https  content-signature-2.cdn.mozilla.net            34.149.226.178:443
+
+   verdict: PASS — every flow attributable to an allowed security service
+   NOT seen: telemetry, Normandy/experiments, Pocket, Firefox Accounts, Sync,
+             crash reporting, ads/attribution, or any Safe Browsing traffic.
+
+## Two real defects this observation found
+1. PLAINTEXT DNS BOOTSTRAP. Before the fix, first launch sent a cleartext DNS query
+   to the OS resolver to look up dns.quad9.net before DoH could start — the first
+   thing an 'encrypted DNS' browser did was leak a lookup. Fixed by pinning
+   network.trr.bootstrapAddr=9.9.9.9; the query is gone from the capture above.
+2. THE EGRESS POLICY WAS WRITTEN FROM DOCUMENTATION, NOT OBSERVATION. It allowed
+   only firefox.settings.services.mozilla.com over https, but Remote Settings really
+   fetches from firefox-settings-attachments.cdn.mozilla.net and verifies against
+   content-signature-2.cdn.mozilla.net, and DoH really runs over QUIC as well as
+   HTTPS. The policy now lists what the browser actually does, with the reason.
+
+## Scenario results
+   ai-disabled-default    PASS  flows=4 subject_ran=True
+   first-launch-idle      PASS  flows=5 subject_ran=True
+   negative-control       PASS  flows=4 subject_ran=None
+   returning-profile      PASS  flows=5 subject_ran=True
+   not run (need the browser DRIVEN, not just launched):
+     - proxy-failure-failclosed -> Marionette-driven proxy configuration plus a proxy the harness can kill
+     - proxy-reconfiguration -> Marionette-driven settings changes
+     - webrtc-leak -> a page that starts a peer connection, and a STUN endpoint to observe
+     - resolver-fallback -> a controllable DNS failure inside the namespace
+     - extension-restart-crash -> Marionette add-on disable/enable
+     - consented-provider-request -> Marionette-driven consent plus a stub provider endpoint

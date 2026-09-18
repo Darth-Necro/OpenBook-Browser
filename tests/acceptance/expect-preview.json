@@ -44,18 +44,19 @@
     "network.cookie.cookieBehavior": 5
   },
   "probe_prefs": [
-    "general.config.filename",
+    "browser.contentblocking.category",
+    "browser.safebrowsing.provider.google4.updateURL",
+    "browser.startup.homepage",
     "extensions.autoDisableScopes",
     "extensions.enabledScopes",
-    "network.trr.uri",
-    "browser.startup.homepage",
+    "extensions.install.requireBuiltInCerts",
+    "extensions.langpacks.signatures.required",
     "extensions.manifestV2.enabled",
     "extensions.manifestV3.enabled",
-    "xpinstall.signatures.required",
-    "extensions.langpacks.signatures.required",
-    "extensions.install.requireBuiltInCerts",
-    "browser.contentblocking.category",
-    "browser.safebrowsing.provider.google4.updateURL"
+    "general.config.filename",
+    "network.trr.bootstrapAddr",
+    "network.trr.uri",
+    "xpinstall.signatures.required"
   ],
   "addons_enabled": [
     "proxy-manager@openbook.browser",

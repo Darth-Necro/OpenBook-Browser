@@ -36,6 +36,22 @@ DOCKER = shutil.which("docker") or ""
 # an unpinned image into the evidence chain.
 DEFAULT_IMAGE = "ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90"
 COLLECTOR_IMAGE_TAG = "openbook-egress-collector"
+SUBJECT_IMAGE_TAG = "openbook-egress-subject"
+
+# The subject must be able to RUN Gecko. The plain base image cannot: the browser
+# dies instantly with "XPCOMGlueLoad error ... libgtk-3.so.0", which the first
+# version of this harness recorded as a clean run with zero flows. These are the
+# runtime libraries a headless Gecko needs — deliberately runtime-only, so the
+# subject stays a minimal unprivileged environment and not a build host.
+SUBJECT_DOCKERFILE = """FROM {base}
+RUN set -eux; apt-get update; \\
+    apt-get install -y --no-install-recommends \\
+      libgtk-3-0t64 libdbus-glib-1-2 libx11-xcb1 libxcb1 libxext6 libxt6 \\
+      libasound2t64 libpango-1.0-0 libcairo2 libfreetype6 libfontconfig1 \\
+      libglib2.0-0t64 libnspr4 libnss3 libxcomposite1 libxdamage1 libxfixes3 \\
+      libxrandr2 libgbm1 libdrm2 ca-certificates; \\
+    rm -rf /var/lib/apt/lists/*
+"""
 
 COLLECTOR_DOCKERFILE = """FROM {base}
 RUN set -eux; apt-get update; \\
@@ -74,6 +90,18 @@ def ensure_collector_image(base: str = DEFAULT_IMAGE) -> str:
         if r.returncode != 0:
             raise HarnessError(f"could not build the collector image: {r.stderr[-400:]}")
     return COLLECTOR_IMAGE_TAG
+
+
+def subject_image(base: str = DEFAULT_IMAGE) -> str:
+    """Build (once) an image the browser can actually start in."""
+    if _run([DOCKER, "image", "inspect", SUBJECT_IMAGE_TAG]).returncode == 0:
+        return SUBJECT_IMAGE_TAG
+    with tempfile.TemporaryDirectory(prefix="openbook-subject-") as td:
+        Path(td, "Dockerfile").write_text(SUBJECT_DOCKERFILE.format(base=base))
+        r = _run([DOCKER, "build", "-q", "-t", SUBJECT_IMAGE_TAG, td], timeout=1800)
+        if r.returncode != 0:
+            raise HarnessError(f"could not build the subject image: {r.stderr[-400:]}")
+    return SUBJECT_IMAGE_TAG
 
 
 def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
@@ -129,8 +157,11 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
         time.sleep(settle)  # let tcpdump open the capture before any workload runs
 
         # 3. The workload itself, inside the already-watched namespace.
-        work = _run([DOCKER, "exec", "--user", subject_user, subject_name, *subject_cmd],
-                    timeout=seconds + 120)
+        #    HOME must be writable: the unprivileged account in a Debian base
+        #    image has HOME=/nonexistent, and Gecko then aborts with "Could not
+        #    find profile folder" before sending a single packet.
+        work = _run([DOCKER, "exec", "--user", subject_user, "-e", "HOME=/tmp",
+                     subject_name, *subject_cmd], timeout=seconds + 120)
 
         time.sleep(settle)  # let in-flight packets land in the capture
         _run([DOCKER, "stop", "-t", "5", collector_name], timeout=120)

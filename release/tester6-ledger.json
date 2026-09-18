@@ -111,8 +111,12 @@
         "tests/leak/test_capture_parser.py"
       ],
       "failing_before": "exit 77 in both branches, with the message that the capture pipeline was unimplemented",
-      "passing_after": "real capture from outside the subject: the negative control observed DNS, TCP, UDP and IPv6 leaks, and the browser then made ZERO routable connections across first launch, a returning profile and the AI-disabled default",
-      "remaining_risk": "Six scenarios need the browser driven rather than launched (proxy failure, reconfiguration, WebRTC, resolver fallback, extension restart, consented provider) and are listed as NOT RUN with their prerequisite."
+      "passing_after": "real capture from outside the subject. First launch makes five connections, all attributable to allowed security services (DoH to the pinned resolver over HTTPS and QUIC, Remote Settings delivery, the content-signature chain); no telemetry, Normandy, Pocket, Firefox Accounts, Sync or crash-reporting traffic. release/evidence/tester6/OB6-08-observed-flows.log",
+      "remaining_risk": "The first version of this harness reported zero flows because the browser never started (no GTK in the subject image) and the wrapper still exited 0 \u2014 an observation of a browser that never ran is indistinguishable from one that sent nothing. That is fixed (a dead subject now fails the scenario), but it is the reason the harness now asserts liveness rather than trusting silence. Six scenarios that need the browser DRIVEN (proxy failure, reconfiguration, WebRTC, resolver fallback, extension restart, consented provider) are listed NOT RUN with their prerequisite. The observation is headless and idle; a real user session exercises far more.",
+      "found_by_this_work": [
+        "plaintext DNS bootstrap to the OS resolver before DoH starts (fixed: network.trr.bootstrapAddr)",
+        "the egress policy allowed only one Remote Settings host over HTTPS, while the browser uses an attachment CDN, a content-signature host and HTTP/3 (policy reconciled with observation)"
+      ]
     },
     {
       "id": "OB6-10",
@@ -767,12 +771,28 @@
       "failing_before": "tools/tsrun/run.sh extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts -> exit 1, 5 of 5 failing against sources restored to 80a3710 (no #stop element existed; a provider change did not cancel; disabling cancelled without telling the user).",
       "passing_after": "same command -> exit 0, 5/5 pass, driving the real sidebar controller with a streaming fake fetch that rejects the pending read on abort like a real fetch. Also asserts a late chunk from the abandoned stream never reaches the output element.",
       "remaining_risk": "Abort semantics are those of the fake stream (AbortError on the pending read plus reader.cancel()); Firefox's real fetch/Streams teardown is not exercised here. The Stop control's placement/appearance is untested beyond the id being present in the shipped sidebar.html."
+    },
+    {
+      "id": "OBX-CAPTURE-BLIND-SUBJECT",
+      "priority": "P1",
+      "status": "FIXED-INTEGRATION",
+      "evidence_kind": "installed-candidate",
+      "title": "the egress harness reported PASS for scenarios in which the browser never started",
+      "root_cause": "the subject container image lacked the browser's runtime libraries, so Gecko exited immediately with an XPCOMGlueLoad error; the scenario wrapper backgrounded the browser, slept, and exited 0 regardless, so every scenario recorded zero flows and PASSED. A second instance of the same class: the unprivileged account's HOME=/nonexistent made Gecko abort with 'Could not find profile folder'.",
+      "changed_files": [
+        "tests/leak/capture/harness.py",
+        "tests/leak/capture/scenarios.py",
+        "tests/leak/netns_egress_observer.py"
+      ],
+      "failing_before": "three scenarios reported PASS with 0 flows; running the identical observation with the hardening layer REMOVED produced the same silence, which no real browser would",
+      "passing_after": "the subject image carries the runtime libraries and a writable HOME; the wrapper polls the process for the whole window and fails if it exits or writes no profile; the observer marks a scenario FAIL when its subject did not run. The same scenarios now observe five real flows.",
+      "remaining_risk": "A negative control proves the COLLECTOR can see traffic; it cannot prove the SUBJECT ran. Both are now checked, because either one alone lets silence be misread as safety."
     }
   ],
   "summary": {
-    "total": 43,
+    "total": 44,
     "by_status": {
-      "FIXED-INTEGRATION": 25,
+      "FIXED-INTEGRATION": 26,
       "FIXED-UNIT": 15,
       "PARTIAL": 3
     }

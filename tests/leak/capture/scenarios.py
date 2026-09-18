@@ -12,13 +12,31 @@ from __future__ import annotations
 
 
 def _launch(profile_suffix: str, seconds: int, extra: list | None = None):
+    """Run the browser for `seconds` and FAIL if it was not alive throughout.
+
+    An observation of a browser that never started is indistinguishable from a
+    browser that sent nothing — and the first version of this harness made
+    exactly that mistake: the subject image had no GTK, the browser exited
+    immediately with "XPCOMGlueLoad error ... libgtk-3.so.0", and every scenario
+    reported PASS with zero flows because the wrapper shell exited 0. The
+    wrapper now polls the process for the whole window and exits non-zero the
+    moment it is gone, so a dead subject can never look like a clean run.
+    """
     def build(browser_root: str) -> list:
         return ["bash", "-lc",
-                f"P=$(mktemp -d); "
+                f"set -u; P=$(mktemp -d); chmod 777 \"$P\"; "
                 f"{browser_root}/openbook -headless -no-remote -profile \"$P\" "
-                f"{' '.join(extra or [])} about:blank & "
-                f"BP=$!; sleep {seconds}; kill $BP 2>/dev/null; sleep 2; "
-                f"echo scenario-{profile_suffix}-done"]
+                f"{' '.join(extra or [])} about:blank > /tmp/browser.log 2>&1 & "
+                f"BP=$!; "
+                f"for i in $(seq 1 {seconds}); do sleep 1; "
+                f"  if ! kill -0 $BP 2>/dev/null; then "
+                f"    echo \"SCENARIO FAILED: the browser exited after ${{i}}s\" >&2; "
+                f"    tail -20 /tmp/browser.log >&2; exit 20; fi; done; "
+                f"if [ ! -s \"$P/prefs.js\" ] && [ ! -d \"$P/cache2\" ]; then "
+                f"  echo 'SCENARIO FAILED: the browser wrote no profile — it did not really start' >&2; "
+                f"  tail -20 /tmp/browser.log >&2; exit 21; fi; "
+                f"kill $BP 2>/dev/null; sleep 2; "
+                f"echo scenario-{profile_suffix}-ok"]
     return build
 
 
