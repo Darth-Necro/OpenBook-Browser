@@ -1,14 +1,34 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
-<!-- Persistent background page. Loads the background script as an ES module so
-     its imports resolve in the browser. The blocking webRequest listener (the
-     fail-closed kill-switch) is registered from here at startup. -->
+<!-- Persistent background page. Loads its scripts as ES modules so their imports
+     resolve in the browser. The blocking webRequest listener (the fail-closed
+     kill-switch) is registered from dist/background.js at startup.
+
+     dist/shortcutstore.js is the SINGLE serialized owner of every home/new-tab
+     shortcut mutation (OB6-06). It is loaded here, in the one persistent
+     document, because a mutation owner must exist exactly once; the home page
+     imports the same module only for the shared document schema and read path,
+     and its owner half stays inactive there (it activates only when the marker
+     element #shortcut-store-owner below is present).
+
+     It is listed FIRST so its runtime.onMessage listener is registered before
+     background.js's. Firefox resolves runtime.sendMessage with Promise.race over
+     every listener that answers (ExtensionChild.sys.mjs, MessageEvent.emit), and
+     background.js answers every message from this extension, so ordering only
+     improves the odds — correctness does not depend on winning that race: the
+     owner records each committed op id in the persisted document and home.ts
+     confirms against that journal whenever the reply it got is not the owner's.
+     The owner in turn returns undefined for anything that is not a shortcut
+     operation, so it never steals background.js's reply to the popup. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>OpenBook Proxy background</title>
   </head>
   <body>
+    <!-- Marker: this document, and only this document, hosts the mutation owner. -->
+    <div id="shortcut-store-owner" hidden></div>
+    <script type="module" src="dist/shortcutstore.js"></script>
     <script type="module" src="dist/background.js"></script>
   </body>
 </html>

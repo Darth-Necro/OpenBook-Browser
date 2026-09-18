@@ -1,0 +1,120 @@
+{
+  "branch": "t6/home",
+  "worktree": "/tmp/claude-1000/-home-greyhatcartel-Documents-DEV-openbook/749025d0-0895-4492-bf2b-613198dfb323/scratchpad/wt/home",
+  "findings": [
+    {
+      "id": "OB6-06",
+      "status": "FIXED-UNIT",
+      "root_cause": "HomeController.commit() (old src/home.ts:294-360) implemented a page-side compare-and-set on top of browser.storage.local, which has no conditional write. Two home/new-tab pages could each read rev N, each write rev N+1, and each read back rev N+1 and declare success, while only the second write survived: two callers were told 'saved' with one record missing. The same success path also fell through to 'return true' when the post-write read FAILED (the rev-mismatch retry was guarded by `after.status === 'ok'`), so an unconfirmable write was reported as a confirmed save. A CAS cannot be synthesized over an unconditional key/value store; the fix is one serialized writer.",
+      "changed_files": [
+        "extensions/proxy-manager/src/shortcutstore.ts",
+        "extensions/proxy-manager/src/home.ts",
+        "extensions/proxy-manager/background.html",
+        "extensions/proxy-manager/home.html",
+        "extensions/proxy-manager/manifest.json",
+        "extensions/proxy-manager/nodetests/home.nodetest.ts",
+        "extensions/proxy-manager/nodetests/shortcuts.nodetest.ts",
+        "extensions/proxy-manager/src/__tests__/home.test.ts",
+        "build/scripts/package-components.sh",
+        "frontend/"
+      ],
+      "failing_before": "tools/tsrun/run.sh on the new regression suite against the UNMODIFIED sources of 80a3710 (pristine tree rebuilt with `git show HEAD:<path>`): the A/B repro prints okA=true okB=true persisted=[\"https://b.win/\"] rev=1 and fails 'two success responses with a missing persisted record are FORBIDDEN'; the behavioural probe run fails 5/6 (homepage override absent, coupling sentence absent, background owner absent, add('localhost:8080') false, add('example.com:8443') false); package-components.sh exits 0 with home.html missing from the ship set. exit=1 / exit=0(defect).",
+      "passing_after": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts extensions/proxy-manager/nodetests/shortcuts.nodetest.ts -> 33/33 pass, exit=0. Full release gate: RELEASE GATE: PASS, exit=0 (23 Python gates, 118 node:test, locked npm ci+build+Jest for all three extensions). package-components.sh now exits 1 with 'manifest entrypoint not in ship set: home.html'.",
+      "evidence_kind": "unit",
+      "log_paths": [
+        "release/evidence/tester6/OB6-06-before.log",
+        "release/evidence/tester6/OB6-06-after.log",
+        "release/evidence/tester6/OB6-06-before.repro.ts",
+        "release/evidence/tester6/OB6-06-before.surface-probe.ts"
+      ],
+      "remaining_risk": "Runtime acceptance is NOT implementation completion: nothing here has been exercised inside the built browser. Unverified until an installed-browser run: that the unsigned XPI actually loads from <install>/browser/extensions/ so the page exists at all; that chrome_settings_overrides.homepage really wins ExtensionPreferencesManager.setSetting (inControl) rather than being refused by a locked pref, the remote HomePage ignore list, or another extension; that browser.storage.local behaves as modelled across a real profile restart. The owner is correct only while it is the SINGLE writer: any future code that writes SHORTCUT_STORAGE_KEY directly reintroduces the loss. Op-id idempotence is bounded by MAX_JOURNAL_ENTRIES=32, so a retry delayed behind 32 other commits would re-apply. The tested runtime.onMessage Promise.race is my model of ExtensionChild.sys.mjs, not the real dispatcher."
+    }
+  ],
+  "gates_run": [
+    {
+      "command": "bash build/scripts/release-gate.sh",
+      "exit_code": 0,
+      "summary": "RELEASE GATE: PASS - 23 Python gates PASS, 118/118 node:test, locked npm ci+build+Jest PASS for proxy-manager, ai-sidebar, vault-ui."
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/home.nodetest.ts extensions/proxy-manager/nodetests/shortcuts.nodetest.ts",
+      "exit_code": 0,
+      "summary": "33/33 pass (27 home + 6 shortcuts)."
+    },
+    {
+      "command": "tools/tsrun/run.sh extensions/proxy-manager/nodetests/*.nodetest.ts",
+      "exit_code": 0,
+      "summary": "90/90 pass."
+    },
+    {
+      "command": "cd extensions/proxy-manager && npm run build",
+      "exit_code": 0,
+      "summary": "tsc -p tsconfig.json strict: clean; emits dist/shortcutstore.js."
+    },
+    {
+      "command": "cd extensions/proxy-manager && npm test",
+      "exit_code": 0,
+      "summary": "jest: 3 suites, 52 tests pass (was 4 suites/58 - the duplicate home.test.ts was removed)."
+    },
+    {
+      "command": "cd extensions/proxy-manager && npm run lint",
+      "exit_code": 0,
+      "summary": "web-ext lint: 0 errors, 0 warnings, 0 notices - chrome_settings_overrides.homepage validates."
+    },
+    {
+      "command": "python3 tests/install-upgrade/test_component_assembly.py",
+      "exit_code": 0,
+      "summary": "19 checks pass; XPI closure ships dist/shortcutstore.js."
+    },
+    {
+      "command": "python3 tests/release/test_scope_manifest.py",
+      "exit_code": 0,
+      "summary": "70 checks pass."
+    },
+    {
+      "command": "python3 tests/release/test_release_layer.py",
+      "exit_code": 0,
+      "summary": "25 checks pass."
+    },
+    {
+      "command": "python3 tests/release/test_verify_permissions.py",
+      "exit_code": 0,
+      "summary": "50 checks across 28 tests pass."
+    },
+    {
+      "command": "python3 tests/release/test_package_identity.py",
+      "exit_code": 0,
+      "summary": "69 checks across 53 tests pass."
+    },
+    {
+      "command": "python3 tests/install-upgrade/test_deb_build.py",
+      "exit_code": 0,
+      "summary": "23 checks pass."
+    },
+    {
+      "command": "python3 tests/desktop-integration/test_desktop_and_launcher.py",
+      "exit_code": 0,
+      "summary": "16 checks pass."
+    },
+    {
+      "command": "bash build/scripts/package-components.sh --skip-native --out OUT (full worktree)",
+      "exit_code": 0,
+      "summary": "proxy-manager XPI = 21 files incl. home.html, home.css, dist/home.js, dist/shortcuts.js, dist/shortcutstore.js."
+    },
+    {
+      "command": "bash build/scripts/package-components.sh --skip-native --out OUT (home.html removed from ship set)",
+      "exit_code": 1,
+      "summary": "FAIL-CLOSED: 'manifest entrypoint not in ship set: home.html'. The same scenario exits 0 at 80a3710."
+    }
+  ],
+  "blocked_on": [
+    "docs/CLICK-TO-LAUNCH.md (NOT owned) lines 56-57: replace `frontend/home/shortcuts.ts` with `extensions/proxy-manager/src/shortcuts.ts` and `frontend/home/nodetests/shortcuts.nodetest.ts` with `extensions/proxy-manager/nodetests/shortcuts.nodetest.ts`. Both paths no longer exist (frontend/ deleted).",
+    "docs/T2-REMEDIATION.md (NOT owned) line 59: replace `frontend/home/shortcuts.ts` with `extensions/proxy-manager/src/shortcuts.ts`.",
+    "docs/T3-REMEDIATION.md (NOT owned) line 28: replace `frontend/home/shortcuts.ts` with `extensions/proxy-manager/src/shortcuts.ts`.",
+    "docs/DECISIONS.md (NOT owned) lines 337-340: delete the sentence '`frontend/home/{home, shortcuts}.ts` are now thin re-export shims so the front-end fork patch and the release-gate `frontend/home/nodetests` keep resolving to the identical, packaged code.' and replace it with: 'frontend/ was deleted in OB6: it held only re-export shims, a stale duplicate page and a third DOM-shim copy of the same tests. The shipping sources are extensions/proxy-manager/src/{home,shortcuts,shortcutstore}.ts and the single suite is extensions/proxy-manager/nodetests/{home,shortcuts}.nodetest.ts.' A new ADR should also record OB6-06 (single serialized background mutation owner) and the src/__tests__/home.test.ts de-duplication.",
+    "build/scripts/release-gate.sh line 50, .github/workflows/ci.yml line 112, .github/workflows/release.yml line 152 (ci workstream owns these): drop the now-dead `frontend/home/nodetests/*.nodetest.ts` glob. VERIFIED NON-BLOCKING: the gate still exits 0 because `node --test` silently ignores the unexpanded literal path - but that silence is a fail-open and the glob should go.",
+    "config/policies/policies.json (prefs workstream owns): the Homepage block is {\"URL\":\"about:home\",\"Locked\":false,\"StartPage\":\"homepage\"}. Verified in the pinned Firefox 156.0 source (Policies.sys.mjs Homepage.onBeforeUIStartup) that with Locked:false it only calls setDefaultPref on the DEFAULT branch, so it does NOT defeat the extension homepage override - but it does make about:home the advertised default, which contradicts shipping home.html as the home page. Deleting the block (as planned) is correct. openbook.cfg must continue NOT to lockPref(\"browser.startup.homepage\") - a lock would silently disable the override (ExtensionPreferencesManager.setSetting returns inControl=false).",
+    "tests/acceptance/marionette_probe.py (orchestrator owns): the homepage claim needs a RUNTIME check on the built browser - browser.startup.homepage_override.extensionControlled == true and the effective browser.startup.homepage resolving to the moz-extension: home.html URL. Do not read this from a profile's prefs.js."
+  ],
+  "notes": "OB6-06 fixed by replacing the unsound page-side CAS with ONE serialized background mutation owner (src/shortcutstore.ts, registered by a second <script> tag in background.html; src/background.ts untouched). Net -184 lines: frontend/ (6 files) and the duplicate jest suite were deleted, which paid for the new module and a much larger suite. DEDUP DECISION (task item 5): kept extensions/proxy-manager/nodetests/home.nodetest.ts, deleted extensions/proxy-manager/src/__tests__/home.test.ts."
+}
