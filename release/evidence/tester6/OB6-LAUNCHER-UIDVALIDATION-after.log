@@ -1,0 +1,51 @@
+# OB6-16-UIDVAL AFTER — the uid is VALIDATED before it is compared, and compared as a STRING.
+# Generated 2026-09-18T14:34:10Z.
+
+## the fix (second hunk of the launcher diff):
++# If the identity cannot be established at all we fail CLOSED, but say so
++# accurately instead of calling an ordinary user root. The answer must also be
++# VALIDATED as a uid before it is compared: `[[ x -eq 0 ]]` compares
++# ARITHMETICALLY, so a non-numeric value is evaluated as a variable name and,
++# under `set -u`, aborts with bash's own "unbound variable" error instead of a
++# message anyone can act on. Compare as a STRING once the shape is known.
++if ! euid="$(id -u 2>/dev/null)" || [[ ! "${euid:-}" =~ ^[0-9]+$ ]]; then
++  echo "openbook: cannot determine the current user id ('id -u' failed or did not return a" >&2
++  echo "openbook: number: '${euid:-}'); refusing to launch." >&2
++  echo "openbook: this guard fails closed — check that coreutils is installed and on PATH." >&2
++  exit 1
++fi
++if [[ "$euid" == "0" && -z "${OPENBOOK_ALLOW_ROOT:-}" ]]; then
+   echo "openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override)." >&2
+   echo "openbook: ordinary browsing does not require administrator privileges." >&2
+   exit 1
+
+## (1) the regression now passes
+$ python3 tests/desktop-integration/test_desktop_and_launcher.py
+OK: desktop entry + launcher arg-safety — 43 checks passed.
+# exit=0
+
+## (2) raw behaviour of the FIXED launcher on the three identity-unreadable shapes
+### (a) `id` answers with a non-number
+$ PATH=<shim>:$PATH OPENBOOK_BIN_OVERRIDE=<fake> bash packaging/linux/openbook-launcher.sh https://x
+openbook: cannot determine the current user id ('id -u' failed or did not return a
+openbook: number: 'not-a-number'); refusing to launch.
+openbook: this guard fails closed — check that coreutils is installed and on PATH.
+exit=1
+### (b) `id` exits non-zero
+$ PATH=<shim>:$PATH OPENBOOK_BIN_OVERRIDE=<fake> bash packaging/linux/openbook-launcher.sh https://x
+openbook: cannot determine the current user id ('id -u' failed or did not return a
+openbook: number: ''); refusing to launch.
+openbook: this guard fails closed — check that coreutils is installed and on PATH.
+exit=1
+### (c) no `id` on PATH at all
+$ env PATH=/nonexistent OPENBOOK_BIN_OVERRIDE=<fake> /usr/bin/bash packaging/linux/openbook-launcher.sh https://x
+openbook: cannot determine the current user id ('id -u' failed or did not return a
+openbook: number: ''); refusing to launch.
+openbook: this guard fails closed — check that coreutils is installed and on PATH.
+exit=1
+#   All three: exit 1, browser NOT started, and the launcher's own actionable message.
+#   Note it does NOT say 'refusing to launch as root' — it must not assert a privilege level
+#   it could not read (that would send an ordinary user chasing a problem they do not have).
+
+$ bash -n packaging/linux/openbook-launcher.sh
+syntax OK

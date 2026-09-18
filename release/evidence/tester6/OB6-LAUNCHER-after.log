@@ -1,0 +1,86 @@
+# OB6-16 (desktop/launcher fixture) AFTER — the identity modes are SEPARATED.
+# Generated 2026-09-18T14:32:38Z. Design, as required by the task:
+#   * pass-through checks ALWAYS run as an unprivileged identity;
+#   * root refusal is a SEPARATE assertion (non-zero + clear message + browser NOT started);
+#   * a refusal is asserted by the ABSENCE of the output file — it is never read;
+#   * as root, pass-through runs by DROPPING to an unprivileged account, and the fake browser
+#     records the uid it actually ran as, so a drop that silently did not take effect FAILS;
+#   * a missing unprivileged account / missing drop tool is a LOUD FAILURE naming the
+#     prerequisite, never a silent skip.
+# NO test hook was added to the launcher: real root is still refused UNCONDITIONALLY apart from
+# the pre-existing, documented OPENBOOK_ALLOW_ROOT override that already existed at 80a3710.
+# The ordinary-user run drives the refusal with EXTERNAL fakeroot (LD_PRELOAD), so there is
+# nothing inside the shipped launcher an attacker could flip to make real root look unprivileged.
+
+## (1) ordinary user (uid 1000) — pass-through runs DIRECTLY, refusal via external fakeroot
+$ python3 tests/desktop-integration/test_desktop_and_launcher.py
+  NOTE: OPENBOOK_APPLICATION_INI not set to a built application.ini — StartupWMClass verified against the mozconfig derivation only (set it to <objdir>/dist/bin/application.ini to corroborate against a real build)
+  NOTE: desktop-file-validate ran on the rendered entry: rc=0
+  mode: ordinary user (uid 1000)
+  NOTE: root refusal exercised dynamically under fakeroot (geteuid()->0 for the launcher)
+OK: desktop entry + launcher arg-safety — 43 checks passed.
+# exit=0
+
+## (2) ordinary user + the REAL 156.0 build's application.ini (StartupWMClass corroboration)
+$ OPENBOOK_APPLICATION_INI=<objdir>/dist/bin/application.ini python3 tests/.../test_desktop_and_launcher.py
+  NOTE: StartupWMClass corroborated against a real build: RemotingName='openbook' (/workspace/openbook/build/upstream156/firefox-156.0/obj-openbook-linux-x64/dist/bin/application.ini)
+  NOTE: desktop-file-validate ran on the rendered entry: rc=0
+  mode: ordinary user (uid 1000)
+  NOTE: root refusal exercised dynamically under fakeroot (geteuid()->0 for the launcher)
+OK: desktop entry + launcher arg-safety — 44 checks passed.
+# exit=0
+#   (that application.ini is the real build's: Vendor=OpenBook Name=OpenBook RemotingName=openbook
+#    Version=156.0 BuildID=20260916172247 — read-only, never modified by this workstream)
+
+## (3) REAL root, uid 0, pinned Ubuntu 24.04 build image — refusal asserted, pass-through DROPPED
+$ docker run --rm -v <worktree>:/src:ro openbook-build-linux bash -c 'id; python3 /src/tests/.../test_desktop_and_launcher.py'
+uid=0(root) gid=0(root) groups=0(root)
+  NOTE: OPENBOOK_APPLICATION_INI not set to a built application.ini — StartupWMClass verified against the mozconfig derivation only (set it to <objdir>/dist/bin/application.ini to corroborate against a real build)
+  NOTE: desktop-file-validate not installed — spec validation of the rendered entry NOT RUN (install desktop-file-utils to run it)
+  mode: root — pass-through checks run as nobody (uid 65534) via setpriv
+OK: desktop entry + launcher arg-safety — 34 checks passed.
+# exit=0
+
+## (4) the privilege drop is REAL, not decorative — mutation test.
+##     drop_prefix() is patched to return a NO-OP prefix (pretend to drop, stay root).
+##     The gate must NOT pass, and must NOT crash reading an absent file.
+$ docker run ... python3 /mutate.py <copy>; python3 <copy>/tests/.../test_desktop_and_launcher.py
+mutant injected: drop_prefix() now returns a NO-OP prefix
+  FAIL: [dropped-NOOP-MUTANT] launcher should exec the fake binary; rc=1 openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).
+openbook: ordinary browsing does not require administrator privileges.
+  FAIL: [dropped-NOOP-MUTANT] fake browser never ran (no argv record); stderr: openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).
+openbook: ordinary browsing does not require administrator privileges.
+
+FAILED: 2 of 33 checks
+  NOTE: OPENBOOK_APPLICATION_INI not set to a built application.ini — StartupWMClass verified against the mozconfig derivation only (set it to <objdir>/dist/bin/application.ini to corroborate against a real build)
+  NOTE: desktop-file-validate not installed — spec validation of the rendered entry NOT RUN (install desktop-file-utils to run it)
+  mode: root — pass-through checks run as nobody (uid 65534) via NOOP-MUTANT
+# exit=1
+#   -> caught. Note the failure text: 'fake browser never ran (no argv record)' — a clean
+#      assertion, NOT the FileNotFoundError traceback the old fixture produced. Defect (b) fixed.
+
+## (5) the two privilege-drop FALLBACKS both work and both confirm uid 65534
+$ docker run ... (setpriv hidden)   -> runuser
+  mode: root — pass-through checks run as nobody (uid 65534) via runuser
+OK: desktop entry + launcher arg-safety — 34 checks passed.
+# exit=0
+$ docker run ... (setpriv+runuser hidden) -> su
+  mode: root — pass-through checks run as nobody (uid 65534) via su
+OK: desktop entry + launcher arg-safety — 34 checks passed.
+# exit=0
+
+## (6) the PREREQUISITE paths FAIL LOUDLY — they must never degrade into a silent skip
+$ docker run ... (nobody deleted from /etc/passwd, SUDO_USER/OPENBOOK_TEST_UNPRIV_USER unset)
+  FAIL: PREREQUISITE: running as root but no unprivileged account exists (tried OPENBOOK_TEST_UNPRIV_USER, SUDO_USER, nobody). Create one, set OPENBOOK_TEST_UNPRIV_USER=<user>, or run this gate as an ordinary user.
+FAILED: 1 of 30 checks
+# exit=1
+$ docker run ... (setpriv+runuser+su all hidden)
+  FAIL: PREREQUISITE: running as root but none of setpriv / runuser / su is available to drop to an unprivileged user; install util-linux or run this gate as an ordinary user.
+FAILED: 1 of 30 checks
+# exit=1
+$ fakeroot python3 tests/.../test_desktop_and_launcher.py   # running the GATE ITSELF under fakeroot
+  FAIL: this gate is running under fakeroot (FAKEROOTKEY set): its root/privilege-drop evidence would be simulated. Run it as an ordinary user (it uses fakeroot internally) or as real root.
+FAILED: 1 of 25 checks
+# exit=1
+#   -> refused: under fakeroot BOTH the root identity and the privilege drop would be simulated,
+#      so the evidence would be fabricated. Loud FAIL rather than a reported pass.
