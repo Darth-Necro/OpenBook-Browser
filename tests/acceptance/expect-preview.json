@@ -7,24 +7,23 @@
     "datareporting.policy.dataSubmissionEnabled": false,
     "app.normandy.enabled": false,
     "app.shield.optoutstudies.enabled": false,
-    "extensions.pocket.enabled": false,
-    "browser.ping-centre.telemetry": false,
     "network.captive-portal-service.enabled": false,
     "network.connectivity-service.enabled": false,
     "network.proxy.failover_direct": false,
     "network.proxy.socks_remote_dns": true,
     "browser.search.suggest.enabled": false,
     "browser.urlbar.quicksuggest.enabled": false,
-    "identity.fxa.enabled": false,
-    "services.sync.enabled": false,
     "browser.ml.enable": false,
     "media.eme.enabled": false,
     "browser.send_pings": false,
     "beacon.enabled": false,
-    "dom.private-attribution.submission.enabled": false,
     "extensions.systemAddon.update.enabled": false,
     "app.update.auto": false,
-    "browser.uitour.enabled": false
+    "browser.uitour.enabled": false,
+    "identity.fxaccounts.enabled": false,
+    "services.sync.engine.passwords": false,
+    "services.sync.engine.history": false,
+    "browser.ml.chat.enabled": false
   },
   "locked_ints": {},
   "locked_strings": {
@@ -67,5 +66,6 @@
     "DisableAppUpdate"
   ],
   "_safebrowsing_note": "These are expected FALSE: no Google Safe Browsing API key is compiled in, so the browser disables Safe Browsing itself. If a maintainer build supplies a key these flip to true and this file must be updated in the same commit as the mozconfig change.",
-  "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs."
+  "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs.",
+  "_dead_pref_note": "Names here are cross-checked against tests/privacy-regression/known_prefs_156.txt by tests/acceptance/test_expectations_are_real_prefs.py. This matters because a lockPref on a preference the browser does not implement CREATES that preference with our value, so the runtime probe reports it as present and locked and the check passes while protecting nothing. identity.fxa.enabled was exactly that: the Firefox Accounts kill switch, asserted and 'verified', under a name Firefox 156 does not have (the real one is identity.fxaccounts.enabled)."
 }
