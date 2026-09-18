@@ -167,6 +167,11 @@ network.prefetch-next
 network.proxy.allow_bypass
 network.proxy.failover_direct
 network.proxy.socks_remote_dns
+# Runtime-created: declared in no pref file, but read by shipped product code —
+# netwerk/dns/TRRService.cpp:400-402 Preferences::GetCString(TRR_PREF("bootstrapAddr")).
+# Set so the DoH host is resolved without a cleartext bootstrap query to the OS
+# resolver (observed leaking on the built candidate before it was pinned).
+network.trr.bootstrapAddr
 network.trr.default_provider_uri
 network.trr.mode
 network.trr.uri

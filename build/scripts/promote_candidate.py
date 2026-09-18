@@ -149,7 +149,10 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Approve ONE exact candidate for the consumer channel")
     ap.add_argument("--candidate", required=True)
     ap.add_argument("--descriptor", required=True, help="the *.manifest.json package.sh emitted")
-    ap.add_argument("--evidence", required=True, help="per-gate evidence manifest")
+    ap.add_argument("--evidence", required=True, action="append",
+                    help="per-gate evidence. Repeatable: the component gates and the "
+                         "candidate-acceptance results live in different documents, and a "
+                         "release needs both. A gate appearing in more than one must agree.")
     ap.add_argument("--mandatory", required=True, help="release/mandatory-gates.json")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
     ap.add_argument("--version", default="")
@@ -168,7 +171,25 @@ def main(argv=None) -> int:
         return EXIT_USAGE
 
     descriptor = load_json(Path(args.descriptor), "descriptor")
-    evidence = load_json(Path(args.evidence), "evidence manifest")
+    evidence = {"gates": []}
+    seen: dict[str, dict] = {}
+    for src in args.evidence:
+        doc = load_json(Path(src), "evidence manifest")
+        for g in doc.get("gates", []):
+            if not isinstance(g, dict) or not g.get("id"):
+                continue
+            gid = g["id"]
+            prev = seen.get(gid)
+            if prev is not None and (prev.get("status"), prev.get("candidate_sha256")) != \
+                    (g.get("status"), g.get("candidate_sha256")):
+                # Two documents disagree about the same gate. Refusing is the only
+                # safe reading: taking either one would be choosing the answer.
+                print(f"promote: REFUSED — evidence documents disagree about gate {gid!r}: "
+                      f"{prev.get('status')}@{(prev.get('candidate_sha256') or '')[:12]} vs "
+                      f"{g.get('status')}@{(g.get('candidate_sha256') or '')[:12]}", file=sys.stderr)
+                return EXIT_REFUSED
+            seen[gid] = g
+    evidence["gates"] = list(seen.values())
     mandatory = load_json(Path(args.mandatory), "mandatory-gate policy")
 
     refusals, approval = evaluate(candidate, descriptor, evidence, mandatory,

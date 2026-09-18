@@ -331,7 +331,13 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
                 raise ProvenanceError(f"cannot record provenance: missing artifact {rel} under {dist_root}")
             return
         digest, size = _sha256_path(p)
-        artifacts[rel] = {"sha256": digest, "size": size, "role": role}
+        entry = {"sha256": digest, "size": size, "role": role}
+        # Record the build-id for ELF members so the packager can still bind them
+        # after `mach package` strips them (sha256 alone cannot survive that).
+        bid = build_id_of_file(p)
+        if bid:
+            entry["gnu_build_id"] = bid
+        artifacts[rel] = entry
 
     for _role, rel in CORE_ARTIFACTS.items():
         _record(rel, _role, required=True)
@@ -415,6 +421,110 @@ def assert_identity(prov: dict, *, ob_version: str, upstream_version: str) -> No
     if up != upstream_version:
         raise ProvenanceError(
             f"build-provenance upstream version {up!r} != {upstream_version!r}")
+
+
+# --- GNU build-id -------------------------------------------------------------
+# OB6-02 follow-up: `mach package` STRIPS the launcher and libxul.so, so the
+# shipped bytes legitimately differ from the build-tree bytes and a sha256
+# comparison must fail. Exempting those two members from the attestation — the
+# first fix attempted here — left the two largest and most security-relevant
+# files in the package bound to NOTHING, which is precisely the hole OB6-02
+# described. tests/release/test_package_identity.py caught it: an unrelated ELF
+# sailed through.
+#
+# The GNU build-id is the binding that survives the transformation. It is
+# computed by the linker over the linked image and carried in a PT_NOTE segment,
+# which `strip` preserves byte-for-byte. Verified on the real candidate: the
+# launcher's sha256 changes (727,616 -> 578,512 bytes) while its build-id
+# a6369699b8d954c054a622d548ad7382c7be2c05 is identical on both sides.
+#
+# Parsed from PROGRAM headers, not section headers: a stripped binary may have
+# its section table removed entirely, and an attacker controls section names.
+PT_NOTE = 4
+NT_GNU_BUILD_ID = 3
+
+
+def elf_build_id(data: bytes) -> str | None:
+    """Return the lowercase hex GNU build-id of an ELF64 image, or None.
+
+    Returns None rather than raising for anything malformed: the caller decides
+    what an absent build-id means, and for a member that must be bound the
+    absence is itself a refusal.
+    """
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return None
+    e_phoff = int.from_bytes(data[32:40], "little")
+    e_phentsize = int.from_bytes(data[54:56], "little")
+    e_phnum = int.from_bytes(data[56:58], "little")
+    if e_phentsize != 56 or e_phnum == 0 or e_phoff == 0:
+        return None
+    if e_phoff + e_phnum * e_phentsize > len(data):
+        return None
+    for i in range(e_phnum):
+        ph = e_phoff + i * e_phentsize
+        if int.from_bytes(data[ph:ph + 4], "little") != PT_NOTE:
+            continue
+        off = int.from_bytes(data[ph + 8:ph + 16], "little")
+        size = int.from_bytes(data[ph + 32:ph + 40], "little")
+        if off + size > len(data):
+            continue
+        note, pos = data[off:off + size], 0
+        while pos + 12 <= len(note):
+            namesz = int.from_bytes(note[pos:pos + 4], "little")
+            descsz = int.from_bytes(note[pos + 4:pos + 8], "little")
+            ntype = int.from_bytes(note[pos + 8:pos + 12], "little")
+            name_off = pos + 12
+            desc_off = name_off + ((namesz + 3) // 4) * 4
+            desc_end = desc_off + descsz
+            if desc_end > len(note):
+                break
+            if ntype == NT_GNU_BUILD_ID and note[name_off:name_off + namesz] == b"GNU\x00":
+                if descsz:
+                    return note[desc_off:desc_end].hex()
+            pos = desc_off + ((descsz + 3) // 4) * 4
+    return None
+
+
+def build_id_of_file(path: str) -> str | None:
+    """Read just enough of a file to extract its build-id (avoids slurping libxul)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(64)
+            if len(head) < 64 or head[:4] != b"\x7fELF":
+                return None
+            e_phoff = int.from_bytes(head[32:40], "little")
+            e_phnum = int.from_bytes(head[56:58], "little")
+            e_phentsize = int.from_bytes(head[54:56], "little")
+            if e_phentsize != 56 or e_phnum == 0:
+                return None
+            fh.seek(e_phoff)
+            phdrs = fh.read(e_phnum * e_phentsize)
+            for i in range(e_phnum):
+                ph = phdrs[i * 56:(i + 1) * 56]
+                if len(ph) < 56 or int.from_bytes(ph[0:4], "little") != PT_NOTE:
+                    continue
+                off = int.from_bytes(ph[8:16], "little")
+                size = int.from_bytes(ph[32:40], "little")
+                if size > (1 << 20):
+                    continue
+                fh.seek(off)
+                # reuse the in-memory parser on a synthetic minimal image
+                note, pos = fh.read(size), 0
+                while pos + 12 <= len(note):
+                    namesz = int.from_bytes(note[pos:pos + 4], "little")
+                    descsz = int.from_bytes(note[pos + 4:pos + 8], "little")
+                    ntype = int.from_bytes(note[pos + 8:pos + 12], "little")
+                    name_off = pos + 12
+                    desc_off = name_off + ((namesz + 3) // 4) * 4
+                    desc_end = desc_off + descsz
+                    if desc_end > len(note):
+                        break
+                    if ntype == NT_GNU_BUILD_ID and note[name_off:name_off + namesz] == b"GNU\x00" and descsz:
+                        return note[desc_off:desc_end].hex()
+                    pos = desc_off + ((descsz + 3) // 4) * 4
+    except OSError:
+        return None
+    return None
 
 
 def verify_members(prov: dict, digests: dict) -> list[str]:
