@@ -5,30 +5,76 @@ Firefox source tarball. Most of this guide runs anywhere; **building actual Fire
 host with ≥30 GB free disk (≥40 GB on Windows), 8 GB+ RAM, Python 3.9+, and the `mach` toolchain, and
 is orchestrated by scripts/CI — not run inline. For frontend-only iteration use **artifact builds**.
 
-## Offline gates (run anywhere, no Firefox checkout)
+## The two commands
+
+Checking OpenBook is **two** commands, and they answer different questions. Running only the
+first and calling the result "green" is the mistake this section exists to prevent.
 
 ```bash
-# Repo structure + shell syntax
-python3 tests/phase0/test_phase0_structure.py
-python3 tests/phase1/test_phase1_config.py
-find build/scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
+# 1. COMPONENT GATES — the layer's sources, settings and packaging logic.
+#    Runs anywhere. No Firefox checkout, no build, no browser.
+build/scripts/release-gate.sh
 
-# Phase 1 — privacy hardening assertions
-python3 tests/privacy-regression/test_autoconfig_hardening.py
-python3 tests/privacy-regression/test_autoconfig_js.py
-python3 tests/privacy-regression/test_policies_json.py
-python3 tests/privacy-regression/test_no_telemetry_endpoints.py
+#    ...and the way CI runs it: in a pristine export of the tree with NO
+#    node_modules anywhere, which proves the gates install their own
+#    dependencies instead of borrowing a developer's leftovers.
+build/scripts/release-gate.sh --clean
 
-# Phase 3 — fail-closed / leak logic
-python3 tests/leak/failclosed_sim.py
-python3 tests/leak/leak_assertions.py
-
-# Phase 5 — reproducible-build diff harness self-test
-python3 tests/repro/test_repro_diff.py
-
-# Release layer — VERSION/changelog/workflow consistency
-python3 tests/release/test_release_layer.py
+# 2. REAL-CANDIDATE ACCEPTANCE — a built, packaged, INSTALLED browser.
+#    Needs a build host and the artifacts from `package.sh`. This is the only
+#    command that can say anything about a running browser.
+build/scripts/candidate-acceptance.sh --candidate <path-to-installed-root>
 ```
+
+Command 1 exits `COMPONENT GATES: PASS | FAIL | INCOMPLETE`. `INCOMPLETE` and every `BLOCKED`
+line are **non-green**: the script exits nonzero, because a gate that could not run has told you
+nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, never a pass.
+
+### What kind of evidence each check is
+
+| Kind | Meaning | Where it runs |
+|---|---|---|
+| **unit** | An offline assertion over repository sources. No artifact is produced or inspected. | Command 1 — `tests/phase0`, `tests/phase1`, `tests/privacy-regression`, `tests/release`, `tests/leak/leak_assertions.py`, `tests/leak/failclosed_sim.py` |
+| **fixture integration** | A REAL tool is run over a REAL fixture — `dpkg-deb`, `xz`, `zip`/`unzip`, a real `es-module-lexer` parse, an assembled XPI, a locked `tsc` + `jest` run. | Command 1 — `tests/install-upgrade/*`, `tests/desktop-integration/*`, `tests/repro/test_repro_diff.py`, the extension build/test step |
+| **installed browser** | Observed on a browser that was built, packaged, installed and launched: effective/locked pref values read out of the running process, add-on state, active policies, first-run egress capture, proxy leak capture, launcher and desktop entry. | Command 2 ONLY. Command 1 **never** produces this and must not be read as if it had. |
+| **native** | `cargo test` / `cargo clippy` over the Rust hosts. | **Neither command.** `native/vault-host` and `native/vpn-helper` are EXCLUDED from the preview scope (`release/scope-manifest.json`), so nothing ships them; their CI is `.github/workflows/experimental.yml`. Command 1 says `NOT RUN` rather than implying coverage. |
+| **reproducibility** | Two independent builds of the same input compared byte-for-byte. Command 1 only self-tests the *diff harness*; reproducibility of the **browser** needs the pinned container. | Component artifacts: the release workflow's determinism self-check. Browser: `ci/repro-diff.sh` in `build/docker/`. |
+| **signing** | Detached OpenPGP signatures over the published artifacts. | **Neither command, and never CI.** Keys live in HSM / hardware tokens only; `build/scripts/sign.sh` runs on maintainer hardware (`docs/SECURITY.md`, §11). |
+
+Command 1 is a subset — it covers the component layer, and that is all it claims. The CI workflow
+that runs it (`.github/workflows/ci.yml`) carries the same caveat.
+
+### Running one gate at a time
+
+Every gate is a plain script, so a single one can be run directly while iterating:
+
+```bash
+python3 tests/phase0/test_phase0_structure.py            # repo structure
+python3 tests/phase1/test_phase1_config.py               # settings layer
+python3 tests/privacy-regression/test_no_telemetry_endpoints.py
+python3 tests/leak/failclosed_sim.py                     # fail-closed logic
+python3 tests/repro/test_repro_diff.py                   # repro-diff harness self-test
+for t in tests/release/test_*.py; do python3 "$t"; done  # release-layer consistency
+```
+
+One gate needs a dependency first — `tests/install-upgrade/test_component_assembly.py` parses
+JavaScript with a real parser and exits `77` without it. `release-gate.sh` and CI install it before
+the Python gates; to run that gate by hand, do the same:
+
+```bash
+npm ci --prefix tools/gate-deps
+python3 tests/install-upgrade/test_component_assembly.py
+```
+
+### Upstream security tracking
+
+```bash
+ci/mfsa-track.sh --check-pin   # HARD gate: the pin must BE the current Firefox stable
+ci/mfsa-track.sh               # report: advisories fixed in a Firefox newer than the pin
+```
+
+`--check-pin` also runs in `ci.yml` on every change and on a weekly schedule, so a new upstream
+stable cannot sit unnoticed (§9, ~1–2 day rebase SLA).
 
 ## Native hosts (Rust)
 
@@ -36,12 +82,16 @@ The vault host's default feature set compiles **without** system TPM libraries (
 `secure-enclave` providers are feature-gated and off by default; the default build uses the software
 fallback).
 
+Both crates are **EXCLUDED** from the Linux x64 preview (`release/scope-manifest.json`): neither
+ships, neither is built by `release-gate.sh` or the release workflow, and their CI is
+`.github/workflows/experimental.yml` (pinned toolchain 1.90.0, `cargo test` + `cargo clippy -D
+warnings`). Run them locally with the same commands that workflow uses:
+
 ```bash
 # Vault host (Phase 2)
 cargo build --manifest-path native/vault-host/Cargo.toml
 cargo test  --manifest-path native/vault-host/Cargo.toml
-# or:
-tests/native/run.sh
+cargo clippy --locked --manifest-path native/vault-host/Cargo.toml --all-targets -- -D warnings
 
 # With hardware TPM 2.0 (needs tpm2-tss / libtss2 on the host):
 cargo test --manifest-path native/vault-host/Cargo.toml --features tpm
@@ -60,14 +110,17 @@ docker run --rm openbook-vault-harness   # runs cargo test against throwaway dat
 
 ## Extensions (TypeScript)
 
+The SHIPPING extensions are whichever ones `release/scope-manifest.json` marks as INCLUDED — CI,
+the release workflow and `release-gate.sh` all derive the list from it rather than keeping their own
+copy, so this loop does too. `extensions/vault-ui` is EXCLUDED and is covered by
+`.github/workflows/experimental.yml`.
+
 ```bash
-for ext in vault-ui proxy-manager ai-sidebar; do
+for ext in $(python3 -c 'import json;s=json.load(open("release/scope-manifest.json"));print(" ".join(c["id"] for c in s["preview"]["components"]["included"] if c.get("kind")=="extension"))'); do
   npm --prefix "extensions/$ext" ci
   npm --prefix "extensions/$ext" run build   # tsc, strict
   npm --prefix "extensions/$ext" test        # jest
 done
-# or:
-tests/extensions/run.sh
 ```
 
 ## Settings layer (Phase 1)
@@ -81,12 +134,12 @@ is the enterprise-policy layer (validate against `github.com/mozilla/policy-temp
 The privacy-regression suite (above) statically asserts these are hardened. The **first-run egress
 test** that fails on any unexpected outbound connection is *specified* in
 `tests/privacy-regression/FIRST_RUN_EGRESS.md` as a release-blocking gate; it requires a real browser
-build and is **not yet automated in CI** — until it is, first-run egress is covered only by the static
-config gates plus a manual release-checklist step.
+build. `ci.yml` asserts the scaffold still exits `77` (SKIP) so the missing coverage stays visible
+instead of quietly reading as a pass; the capture itself is part of command 2 above.
 
 ## Fetch and verify upstream Firefox source
 
-The pinned version (145.0.2) lives in `build/scripts/fetch-verify-upstream.sh`.
+The pinned version (156.0) lives in `build/scripts/fetch-verify-upstream.sh` — the single source of truth every script and gate reads.
 
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release-signing.gpg \
@@ -99,20 +152,20 @@ It downloads the source tarball, the Mozilla `SHA256SUMS` manifest, and its deta
 ## Apply patches
 
 ```bash
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-145.0.2
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-156.0
 ```
 
 Ordered series under `patches/{branding,privacy,features}` applied sorted by path; **fails on the
-first conflict**. The patches target firefox-145.0.2 and are rebased in CI on each upstream stable.
+first conflict**. The patches target firefox-156.0 and are rebased in CI on each upstream stable.
 
 ## Build Firefox (on a suitable build host)
 
 ```bash
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-145.0.2 --target linux-x64
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-145.0.2 --target win-x64
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-145.0.2 --target macos-universal
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-156.0 --target win-x64
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-156.0 --target macos-universal
 # Frontend-only iteration (downloads prebuilt internals, skips the C++ compile):
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-145.0.2 --target linux-x64 --artifact
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64 --artifact
 ```
 
 `build.sh` stages `branding/openbook/` into `browser/branding/openbook/` before the build and, after
@@ -129,7 +182,7 @@ build/scripts/install-config.sh --dist <objdir>/dist/*.app/Contents/Resources   
 ## Package, sign, SBOM, reproducibility (Phase 5)
 
 ```bash
-build/scripts/package.sh --source /tmp/openbook-upstream/firefox-145.0.2 --target linux-x64 --format deb
+build/scripts/package.sh --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64 --format deb
 build/scripts/verify-release-permissions.sh --root <staged-package-root>     # §11 root-owned check
 build/scripts/sign.sh    --target linux-x64 --artifact dist/openbook_*.deb   # keys from HSM/env only
 ci/sbom.sh                                                                   # CycloneDX SBOM
@@ -148,8 +201,9 @@ ownership, `SOURCE_DATE_EPOCH` timestamps — byte-identical per commit), the ar
 workflow attaches to a draft release:
 
 ```bash
-# Prereqs: extensions built (npm run build), Rust toolchain for the native hosts.
-build/scripts/package-components.sh --out dist/release              # XPIs, hosts, overlay, SHA256SUMS
+# Prereq: the INCLUDED extensions built (npm run build). No Rust toolchain: the
+# preview scope contains zero native hosts, so no crate is built or inventoried.
+build/scripts/package-components.sh --out dist/release              # XPIs, settings overlay, SHA256SUMS
 build/scripts/package-components.sh --out dist/release --with-sbom  # + strict CycloneDX SBOM (release mode)
 ```
 

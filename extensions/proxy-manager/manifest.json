@@ -3,7 +3,7 @@
   "name": "OpenBook Proxy",
   "short_name": "Proxy",
   "version": "0.1.0",
-  "description": "Per-profile proxy with fail-closed kill-switch and WebRTC/DNS/IPv6 leak controls for OpenBook.",
+  "description": "Per-profile proxy with fail-closed kill-switch and WebRTC/DNS/IPv6 leak controls for OpenBook. This add-on also provides OpenBook's local home and new-tab page, so disabling or removing it removes both the proxy protections and that page (Firefox then falls back to its built-in new tab and home page).",
   "browser_specific_settings": {
     "gecko": {
       "id": "proxy-manager@openbook.browser",
@@ -28,5 +28,15 @@
   "browser_action": {
     "default_title": "OpenBook Proxy",
     "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "chrome_url_overrides": {
+    "newtab": "home.html"
+  },
+  "chrome_settings_overrides": {
+    "homepage": "home.html"
   }
 }

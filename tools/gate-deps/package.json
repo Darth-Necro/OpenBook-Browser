@@ -1,0 +1,10 @@
+{
+  "name": "openbook-gate-deps",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Locked parser dependency for the offline component gates (OB6-07). tests/install-upgrade/test_component_assembly.py resolves es-module-lexer from HERE first, so the Python gates run without any extension's node_modules. Install with: npm ci --prefix tools/gate-deps",
+  "license": "MPL-2.0",
+  "devDependencies": {
+    "es-module-lexer": "2.3.2"
+  }
+}

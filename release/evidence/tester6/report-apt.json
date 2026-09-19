@@ -1,0 +1,69 @@
+{
+  "branch": "t6/apt",
+  "worktree": "/workspace/openbook/wt/apt",
+  "findings": [
+    {
+      "id": "OB6-05",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "make-apt-repo.sh counted every .deb in --pool and required the Packages index to have one stanza per .deb, while running dpkg-scanpackages WITHOUT --multiversion. dpkg-scanpackages collapses repeated (Package, Architecture) to the newest version, so a pool retaining 156.0-1 next to 156.0-2 produced 1 stanza for 2 debs and the publisher stopped with exit 5 'Packages index has 1 entries for 2 validated .deb(s)'. The count was the wrong invariant: standard Debian semantics are newest-only per (Package, Architecture), with older pool objects retained for stale clients. A second defect on the same path: signing used 'gpg --default-key', which gpg SILENTLY IGNORES when the named key is absent, so a genuine signing failure published a repo signed by an unrelated key and exited 0.",
+      "changed_files": [
+        "build/scripts/make-apt-repo.sh",
+        "tests/install-upgrade/test_apt_repo.py",
+        "docs/UPDATE-CHANNEL.md"
+      ],
+      "failing_before": "Unmodified publisher @80a3710, two inert amd64 debs 156.0-1 + 156.0-2 built with real dpkg-deb: exit 5, 'Packages index has 1 entries for 2 validated .deb(s); NOT publishing.' (tester finding reproduced verbatim). New OB6-05 group vs old publisher: RAW 5/9 checks FAIL, exit 1; behind an evidence-only CLI shim (so failures are semantics, not 'unknown arg') 21/41 checks FAIL, exit 1. Signing half: with GNUPGHOME holding ONE unrelated key and OPENBOOK_APT_SIGN_KEY=0000000000000000, the old publisher exited 0 and published dists/stable signed by the impostor key 1C2FD006F701C45BD5143FC0BDBE38244BB183BE.",
+      "passing_after": "Identical two-deb pool now publishes: exit 0, exactly one stanza (openbook 156.0-2 amd64) and BOTH pool objects retained on disk, 156.0-1 unindexed but fetchable. python3 tests/install-upgrade/test_apt_repo.py OB6-05 = 42 checks pass, exit 0 (non-root) and exit 0 as real root in openbook-build-linux. Signing half: same nonexistent key now exits 5 with 'signing FAILED ... matches 0 secret key(s)' and publishes nothing (no dists/, no current); naming the key that exists publishes and the Release verifies against exactly it.",
+      "evidence_kind": "fixture-integration",
+      "log_paths": [
+        "release/evidence/tester6/OB6-05-before.log",
+        "release/evidence/tester6/OB6-05-after.log"
+      ],
+      "remaining_risk": "Newest-only selection uses `dpkg --compare-versions` and identifies pool-supplied objects by basename; two DIFFERENT files sharing one basename cannot coexist in a directory, and same-version-different-bytes is caught separately by the (Package, Version, Architecture)->sha256 immutability check (exit 9), so the basename match is not load-bearing for correctness. Retention is unbounded by design (the pool is the union of everything ever published); no retention/GC policy is implemented, which is correct for the preview but will need one before a long-lived production archive. Only amd64 is exercised, matching the Linux x64 preview scope."
+    },
+    {
+      "id": "OB6-13",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "The APT publisher had no notion of a release approval or of a separate developer channel: any caller with a signing key could publish arbitrary bytes straight to the consumer suite 'stable'. There was no --approval, no --dev-channel, and therefore no way to distinguish promotable release bytes from unapproved developer bytes.",
+      "changed_files": [
+        "build/scripts/make-apt-repo.sh",
+        "tests/install-upgrade/test_apt_repo.py",
+        "docs/UPDATE-CHANNEL.md"
+      ],
+      "failing_before": "Old publisher with no --approval at all published suite 'stable', exit 0. 'bash make-apt-repo.sh --approval <file>' -> 'unknown arg --approval', exit 2; '--dev-channel' -> 'unknown arg --dev-channel', exit 2. New OB6-13 group vs old publisher: 22/48 checks FAIL, exit 1.",
+      "passing_after": "python3 tests/install-upgrade/test_apt_repo.py OB6-13 = 54 checks pass, exit 0 (non-root and as real root in openbook-build-linux). The consumer channel now REQUIRES --approval FILE: FILE.asc is verified with gpgv --status-fd against an isolated keyring and pinned via build/scripts/pin-signer.sh; signing_identity must be in the allowlist AND be the key that signed; every pool .deb must hash to candidate.sha256 (or already be live), control Version must equal candidate.version, classification must be 'release', every mandatory_gates entry must be PASS against this candidate's hash, and every published stanza must BE the approved candidate. Refused (exit 8, nothing published) for: no channel flag, decoy signer whose UID contains the approved fingerprint as text, signer absent from the keyring, keyring swapped to decoy-only, BADSIG after tampering, missing .asc, wrong sha256, wrong version, non-PASS gate, gate run against another candidate, non-release classification, unpinned signing_identity, --approval --suite dev, --dev-channel over a consumer repo, and --approval over a DEV-UNPROMOTABLE repo. --dev-channel publishes only to suite 'dev' with a DEV-UNPROMOTABLE marker; --approval and --dev-channel are mutually exclusive (exit 2).",
+      "evidence_kind": "signing",
+      "log_paths": [
+        "release/evidence/tester6/OB6-13-before.log",
+        "release/evidence/tester6/OB6-13-after.log"
+      ],
+      "remaining_risk": "Only disposable, ephemeral GPG keys were used; no real release key was touched, so the gate is proven against the contract rather than against the production keyring. The approval contract is consumed exactly as specified in the shared schema, but the producing workstream is a separate deliverable -- an end-to-end producer/consumer run has not been executed here. The publisher trusts that the mandatory_gates list it is given is the complete required set; it validates each entry's status/kind/candidate hash but cannot know that a gate was omitted from the list."
+    },
+    {
+      "id": "OB6-16",
+      "status": "FIXED-INTEGRATION",
+      "root_cause": "The APT fixture defect, not a publisher defect. tests/install-upgrade/test_apt_repo.py published every fixture repository under a single tempfile.TemporaryDirectory, which Python creates 0700. The distinct-serving-account check therefore could never traverse the ancestor: as root the fork/setuid(65534) read FAILED on the 0700 ancestor, and as non-root _try_traverse_as_other() returned immediately and asserted nothing -- a silent skip that concealed the root failure.",
+      "changed_files": [
+        "tests/install-upgrade/test_apt_repo.py",
+        "docs/UPDATE-CHANNEL.md"
+      ],
+      "failing_before": "Old test + old publisher as REAL ROOT in openbook-build-linux: 'FAIL: T5-07: a distinct (nobody) account could NOT read the published InRelease', FAILED 1 of 51 checks, exit 1. The same old test as non-root: 'OK: apt repo generator - 50 checks passed', exit 0 -- one check fewer, which IS the silent skip.",
+      "passing_after": "make_public_fixture_root() now creates a dedicated public root via tempfile.mkdtemp(dir=<base whose whole ancestor chain is world-traversable>) chmod 0755, and every repository is published there; gpg homes, pools and approvals stay in the 0700 private TemporaryDirectory, which is never loosened (asserted: public root == 0755, gpg home == 0700, repo NOT under the private root). As real root: 'OB6-16: REAL traversal as uid 65534 (nobody) read the published InRelease: OK', 17 checks pass, exit 0. As non-root: every directory from the public root down to InRelease is asserted o+rx on disk (6 dirs), 15 checks pass, exit 0. Never a skip -- if root runs without a world-traversable base available, that is a FAILED precondition, not a skip.",
+      "evidence_kind": "fixture-integration",
+      "log_paths": [
+        "release/evidence/tester6/OB6-16-before.log",
+        "release/evidence/tester6/OB6-16-after.log"
+      ],
+      "remaining_risk": "The real cross-account traversal only runs where the harness is uid 0 (the pinned container / CI); on an unprivileged developer machine the guarantee is the on-disk mode assertion over the served chain, which cannot catch a MAC/LSM (SELinux/AppArmor) denial that no mode bit expresses. The serving account is the synthetic uid/gid 65534 (nobody), not the eventual production web-server account."
+    }
+  ],
+  "gates_run": [
+    { "command": "python3 tests/install-upgrade/test_apt_repo.py", "exit_code": 0, "summary": "full apt publisher suite, non-root: 162 checks pass (was 50 at 80a3710)" },
+    { "command": "docker run --rm -v <scratch>:<scratch> -w <worktree> openbook-build-linux bash -lc 'python3 tests/install-upgrade/test_apt_repo.py'", "exit_code": 0, "summary": "same suite as REAL ROOT (uid 0): 164 checks pass, including the real setuid(65534) traversal" },
+    { "command": "bash -n build/scripts/make-apt-repo.sh", "exit_code": 0, "summary": "shell syntax" },
+    { "command": "bash -n build/scripts/pin-signer.sh", "exit_code": 0, "summary": "shell syntax (read-only dependency, unmodified)" },
+    { "command": "python3 -m py_compile tests/install-upgrade/test_apt_repo.py", "exit_code": 0, "summary": "python syntax" },
+    { "command": "bash build/scripts/release-gate.sh", "exit_code": 0, "summary": "RELEASE GATE: PASS - 23 Python gates, 111/111 node:test, shell syntax, locked npm ci+build+Jest for proxy-manager/ai-sidebar/vault-ui" }
+  ],
+  "blocked_on": [],
+  "notes": "Resumed an interrupted attempt. The partial worktree edits to make-apt-repo.sh were correct and were kept; the partial test file had been edited AFTER every *-after.log was written (sha mismatch), so all logs were stale and I regenerated every before/after log against the final code. Two test defects found and fixed during verification: the OB6-13 group crashed with FileNotFoundError instead of reporting a failed invariant when a publish produced no InRelease, and the same group crashed when a wrongly-accepted dev publish swapped the consumer suite away; both now read defensively and report a FAILED assertion. The prior attempt's OB6-16 before-log was also invalid: it recorded the NEW test against the OLD publisher, which PASSES under the CLI shim because OB6-16 is a fixture defect, not a publisher defect -- the correct before-run is the OLD test @80a3710 as root, which I ran and which fails exactly as the finding describes. No test was deleted, skipped or weakened; the suite grew 50 -> 162 (164 as root). No file outside the owned list was modified."
+}

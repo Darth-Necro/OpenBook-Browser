@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""What the egress observer drives the browser through, and what it cannot yet.
+
+Scenarios that need only a launch are executed. Scenarios that need the browser
+to be DRIVEN (click a control, fail a proxy mid-session, consent to a provider)
+need automation the harness does not have, and are listed as explicitly NOT RUN
+with the prerequisite rather than quietly omitted — an unlisted scenario reads as
+a scenario that passed.
+"""
+from __future__ import annotations
+
+
+def _launch(profile_suffix: str, seconds: int, extra: list | None = None):
+    """Run the browser for `seconds` and FAIL if it was not alive throughout.
+
+    An observation of a browser that never started is indistinguishable from a
+    browser that sent nothing — and the first version of this harness made
+    exactly that mistake: the subject image had no GTK, the browser exited
+    immediately with "XPCOMGlueLoad error ... libgtk-3.so.0", and every scenario
+    reported PASS with zero flows because the wrapper shell exited 0. The
+    wrapper now polls the process for the whole window and exits non-zero the
+    moment it is gone, so a dead subject can never look like a clean run.
+    """
+    def build(browser_root: str) -> list:
+        return ["bash", "-lc",
+                f"set -u; P=$(mktemp -d); chmod 777 \"$P\"; "
+                f"{browser_root}/openbook -headless -no-remote -profile \"$P\" "
+                f"{' '.join(extra or [])} about:blank > /tmp/browser.log 2>&1 & "
+                f"BP=$!; "
+                f"for i in $(seq 1 {seconds}); do sleep 1; "
+                f"  if ! kill -0 $BP 2>/dev/null; then "
+                f"    echo \"SCENARIO FAILED: the browser exited after ${{i}}s\" >&2; "
+                f"    tail -20 /tmp/browser.log >&2; exit 20; fi; done; "
+                f"if [ ! -s \"$P/prefs.js\" ] && [ ! -d \"$P/cache2\" ]; then "
+                f"  echo 'SCENARIO FAILED: the browser wrote no profile — it did not really start' >&2; "
+                f"  tail -20 /tmp/browser.log >&2; exit 21; fi; "
+                f"kill $BP 2>/dev/null; sleep 2; "
+                f"echo scenario-{profile_suffix}-ok"]
+    return build
+
+
+BROWSER_SCENARIOS = [
+    {
+        "id": "first-launch-idle",
+        "why": ("a brand-new profile, left idle: this is the run the zero-telemetry claim is "
+                "about, and the one where onboarding/experiment/telemetry traffic would appear"),
+        "seconds": 60,
+        "command": _launch("first-launch", 60),
+    },
+    {
+        "id": "returning-profile",
+        "why": ("a second launch of the same profile — background services that only start after "
+                "first run (blocklist/remote-settings refresh) appear here, not on first launch"),
+        "seconds": 45,
+        "command": _launch("returning", 45),
+    },
+    {
+        "id": "ai-disabled-default",
+        "why": ("the assistant is off by default; observing a default launch proves no provider "
+                "endpoint is contacted before opt-in"),
+        "seconds": 45,
+        "command": _launch("ai-off", 45),
+    },
+]
+
+# Each needs the browser driven, not just launched. Marionette gives chrome-level
+# control (tests/acceptance/marionette_probe.py already speaks it), so these are
+# implementable — they are simply not implemented yet, and must not be reported
+# as passing.
+AUTOMATION_GATED = [
+    {"id": "proxy-failure-failclosed",
+     "why": "traffic must stop when the configured proxy dies mid-session",
+     "needs": "Marionette-driven proxy configuration plus a proxy the harness can kill"},
+    {"id": "proxy-reconfiguration",
+     "why": "switching proxy/direct must not leak during the transition",
+     "needs": "Marionette-driven settings changes"},
+    {"id": "webrtc-leak",
+     "why": "WebRTC must not reveal a non-proxied address",
+     "needs": "a page that starts a peer connection, and a STUN endpoint to observe"},
+    {"id": "resolver-fallback",
+     "why": "a DoH outage must fall back only to the exact configured resolver",
+     "needs": "a controllable DNS failure inside the namespace"},
+    {"id": "extension-restart-crash",
+     "why": "routing must stay closed while the proxy extension is restarting",
+     "needs": "Marionette add-on disable/enable"},
+    {"id": "consented-provider-request",
+     "why": "after explicit opt-in, exactly one provider origin may be contacted",
+     "needs": "Marionette-driven consent plus a stub provider endpoint"},
+]

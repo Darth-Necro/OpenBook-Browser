@@ -283,3 +283,192 @@
   - **OB-31:** `handle_verify()` now parses both IP addresses with `std::net::IpAddr` before comparing; raw string comparison produced false Mismatch for semantically equal addresses. Unparseable strings return `invalid-ip` error.
   - **OB-32:** `background.ts` `persist()` failure now logs `console.warn` (was a silent empty catch); storage failures are now diagnosable.
 - **Rationale:** A zero-disclosure release requires no known security-invariant violations. Each finding was verified against the invariants in `CLAUDE.md` before applying the fix.
+
+## ADR-0024 — Fourth-audit (R4) remediation + Linux x64 preview scope + click-to-launch (2026-09-12)
+
+- **Date:** 2026-09-12
+- **Decision:** Scope the shipping product to a **Linux x64 developer preview** =
+  hardened Firefox + branding + one package/update path + the fail-closed proxy +
+  the opt-in (off-by-default) AI assistant. **Exclude** the vault UI/native host
+  and the VPN helper from the artifact, its UI, permissions, native-host
+  registration, and policy entries (source retained but segregated). Firefox
+  profile encryption, TPM/Secure-Enclave lockout, destructive erasure, and VPN /
+  system kill switch are **UNAVAILABLE** in the preview and stated as such.
+  `release/scope-manifest.json` is the single source of truth; documentation,
+  policies, and packaging consume it and `tests/release/test_scope_manifest.py`
+  enforces agreement.
+- **R4 fixes (implemented + unit/gate-tested):**
+  - **R4-01/02:** structured-metadata inventory validator (`verify_release_permissions.py`)
+    replaces `tar -tvf`+awk parsing; the `.sh` delegates. Enumerates all
+    `defaults/pref/*.js`; rejects unsafe types, duplicates, symlink/hardlink
+    substitution, unsafe ancestors, **setuid/setgid**, and **multi-stream xz**.
+  - **R4-03:** `package_manifest.py` — real-compression + exact name contract +
+    canonical `application.ini` + serializer manifest bound to `content_sha256`.
+  - **R4-04:** serialized epoch-versioned WebRTC enforcement + drift `onChange` +
+    schema-validated/migrated state (`enforcement.ts`, `statestore.ts`).
+  - **R4-06/07:** unified stream parser + byte-accurate output cap (`streaming.ts`);
+    symmetric-cleanup confirmation gate (`confirmgate.ts`); `[::1]` rejected to
+    match grantable permissions.
+  - **R4-12:** adversarial fixtures committed as CI-enforced tests incl. a
+    dependency-free `node:test` job (`tools/tsrun/`).
+- **Adversarial red-team:** a workflow attacking the rewritten validators found
+  **9 real bypasses** in the first implementation (setuid/setgid blindness,
+  symlink required-file confusion, a `startswith` version allowance, a `macos`
+  false-reject, a decoy `application.ini`, multi-stream xz); all fixed + locked.
+- **BLOCKED (require build host / clean VM / signing keys):** full Firefox build,
+  real package identity, clean-VM graphical install/launch, live egress + proxy
+  leak capture, AI provider integration, signed N→N+1 update, signing/notarization.
+  Tracked in `release/evidence-manifest.json`, `docs/UPDATE-CHANNEL.md`,
+  `docs/CLICK-TO-LAUNCH.md`. No candidate hash — none was produced.
+- **Rationale:** ship the smallest defensible artifact with honest, machine-checked
+  scope; never advertise or leave dead permissions for unimplemented capabilities;
+  prove enforcement with runnable tests rather than inferring readiness from green
+  offline checks.
+
+## T5 audit remediation (tester5) — home/new-tab surface + persistence
+
+- **T5-04 (home never shipped/registered):** the local home renderer existed but
+  nothing packaged or registered it, and rename/reorder had no visible controls.
+  Registered it as the browser new-tab surface via the **proxy-manager** extension
+  (the simplest shipping path): `manifest.json` now sets
+  `chrome_url_overrides.newtab = "home.html"`; the page ships as
+  `extensions/proxy-manager/home.html` (+ `home.css`) loading `dist/home.js`, and
+  the controller lives at `src/home.ts` (tsc emits `dist/home.js`). The sanitizer
+  core moved to `src/shortcuts.ts` (single source of truth); `frontend/home/{home,
+  shortcuts}.ts` are now thin re-export shims so the front-end fork patch and the
+  release-gate `frontend/home/nodetests` keep resolving to the identical, packaged
+  code. Rendered tiles expose visible, keyboard-focusable `<button>` controls for
+  add/open/rename/reorder/remove; icons are LOCAL first-letter tiles (no favicon/
+  remote fetch); titles render via `textContent`. The XPI closure gate ships
+  `home.html`, `home.css`, `dist/home.js`, `dist/shortcuts.js` and verifies every
+  HTML/JS reference resolves. **BLOCKED:** rendering inside a BUILT Firefox new-tab
+  surface (no build host) — the shipping registration + packaging are real/tested.
+- **T5-05 (shortcut persistence lost data):** the loader now distinguishes
+  **ok / unreadable / unsupported** (`loadDoc`). A read error is NOT treated as an
+  empty list — it disables mutations so an `add()` can never overwrite the unknown
+  saved record. A missing `browser.storage.local` API surfaces an explicit error
+  (no silent no-op). Writes are conflict-aware: every mutation re-reads the current
+  doc, applies its single op onto that fresh base, and compare-and-sets on a
+  monotonic `rev` (retrying a losing race), and `storage.onChanged` refreshes the
+  grid — two windows MERGE instead of clobbering. Add/edit resolve success ONLY
+  after the write persists; on failure the form is retained. **BLOCKED:** restart/
+  upgrade persistence in a real profile (no build host).
+- **Tests:** `extensions/proxy-manager/nodetests/home.nodetest.ts` (tsrun) +
+  `src/__tests__/home.test.ts` (jest) cover the manifest override + ship set, the
+  five controls, read-error-no-overwrite, missing-API explicit failure, two-window
+  no-loss, write-failure-keeps-form, and a no-network-on-open trip-wire. All green;
+  the XPI closure gate passes with the home page included.
+
+## ADR-0025 — Application identity, first-party add-on scope, and staged branding for a real Firefox 156 build (2026-09-16)
+
+- **Date:** 2026-09-16
+- **Context:** the first real build attempt (Docker, verified 156.0 source)
+  exposed that every identity/branding mechanism in the repo had been written
+  against Firefox 145 folklore rather than the configure sources: the branding
+  patch produced a directory with no packaged brand strings (Firefox 155+
+  requires `content/jar.mn`, `locales/jar.mn` and `default{16..128}.png`);
+  `mk_add_options MOZ_TELEMETRY_REPORTING=` never reached configure (make
+  variable, not the `option(env=…)` configure reads); `MOZ_APP_VENDOR` and
+  `MOZ_APP_ID` are *implied* project flags that a branding `configure.sh`
+  cannot override (confvars-origin conflict); and unsigned first-party XPIs in
+  `distribution/extensions/` install into the **profile** scope, which
+  `MOZ_REQUIRE_SIGNING` (default on for a release-milestone tarball) refuses.
+- **Decisions:**
+  1. **Application ID stays Firefox's** (`{ec8030f7-c20a-464f-9b0e-13a3a9e97384}`).
+     Remote Settings blocklists (OneCRL, add-on blocklist), GMP and search
+     metadata are filtered by application ID; a private ID would silently
+     switch those security services off. Product identity is asserted through
+     `Vendor=OpenBook` / `Name=OpenBook` and the sealed inventory instead.
+  2. **Vendor/name/basename** are set where configure actually reads them:
+     `--with-app-name=openbook`, `--with-app-basename=OpenBook`,
+     `--enable-update-channel=release` (remoting name = `openbook`, matching
+     the `.desktop` `StartupWMClass`), and `patches/branding/0003` flips the
+     implied `MOZ_APP_VENDOR` to OpenBook. `branding/openbook/configure.sh`
+     carries only the two confvars keys upstream sets.
+  3. **First-party XPIs ship in the application add-on scope**
+     (`<install>/extensions/<addon_id>.xpi`, root-owned, sealed by the
+     attestation) with `--with-unsigned-addon-scopes=app`; user-installed
+     add-ons still require Mozilla signatures. `openbook.cfg` locks
+     `extensions.autoDisableScopes=11` (application scope auto-enables; every
+     other sideload scope stays disabled) and `extensions.enabledScopes=5`.
+  4. **The brand directory is staged, not patched**:
+     `build/scripts/stage-branding.sh` copies `branding/openbook/`, renders
+     every raster from `content/icon.svg` with librsvg (deterministic), verifies
+     completeness against the jar/moz.build references and scans assets for
+     Mozilla/Firefox marks; it fails closed. The old patch 0001 is deleted.
+  5. **Compile-time claims are limited to what configure honours**: crash
+     reporter, updater and EME are compiled out; telemetry reporting via
+     `export MOZ_TELEMETRY_REPORTING=`; Normandy and Health Report are
+     *implied on* by `browser/moz.configure` and are neutralized by locked
+     prefs plus the privacy patch that blanks their compiled-in endpoints —
+     ADR-0021's "compiled out" wording is corrected accordingly.
+  6. `--enable-bootstrap` makes configure fetch Mozilla's pinned toolchain for
+     the exact source revision (recorded in the build attestation).
+- **Consequences:** `package_manifest.py` expects Firefox's ID; the packaging
+  patch lists exactly the scope-included XPIs at `extensions/`; tests and docs
+  updated. The installed-boundary check (extension `location == app-global`,
+  active on a fresh profile) is verified against the real candidate, not
+  assumed.
+
+## ADR-0026 — Upstream pin currency and signer pinning on the primary key (2026-09-16)
+
+- **Date:** 2026-09-16
+- **Context:** Firefox 156.0 shipped on 2026-09-15 with MFSA 2026-90 (impact
+  high). The repo's pin-currency check (`ci/mfsa-track.sh`) was dead (404
+  feed, run by no workflow), so the 155.0.1 pin went stale unnoticed. Separately,
+  the first real run of `fetch-verify-upstream.sh` **rejected a genuine
+  Mozilla signature**: Mozilla signs `SHA256SUMS` with a rotating signing
+  subkey (`827E…7AA3`) bound to the pinned primary (`14F2…0353`), and the script
+  compared only the subkey field of `VALIDSIG` with the allowlist.
+- **Decisions:** (1) Re-pin to 156.0 before any candidate is built; the
+  release checklist's "re-pin first" rule is now machine-checked — the pin must
+  equal product-details `LATEST_FIREFOX_VERSION` (CI network job + weekly
+  schedule) and the advisory tracker reads Mozilla's `foundation-security-
+  advisories` repository. (2) Signer pinning is evaluated from gpgv **status
+  records only** by `build/scripts/pin-signer.sh`: exactly one `VALIDSIG`,
+  `GOODSIG` present, no BADSIG/ERRSIG/EXPSIG/EXPKEYSIG/REVKEYSIG/NO_PUBKEY,
+  full 40-hex pins only, and a match on the signing-key **or the bound
+  primary-key** fingerprint. Expired/revoked keys and signatures are rejected by
+  policy. The same rules govern every other signature the pipeline verifies
+  (build attestation, candidate approval).
+- **Evidence:** `release/evidence/tester6/UPSTREAM-PIN-{before,after}.log`
+  (real run), `tests/release/test_pin_signer.py` (ephemeral keys incl. a decoy
+  UID containing the pinned fingerprint).
+
+## ADR-0027 — Stripped release binaries are bound to the build attestation by GNU build-id (2026-09-18)
+
+- **Date:** 2026-09-18
+- **Context:** ADR-0023's whole-tree seal (OB6-02) binds every member of the
+  build output. `mach package` then **strips** the launcher and `libxul.so`, so
+  their packaged bytes cannot equal the sealed bytes — measured on the real
+  156.0 build, the launcher goes 727,616 → 578,512 and `libxul.so`
+  238,187,640 → 185,981,824. Comparing sha256 therefore rejected a *correct*
+  package (`rc=6`). The first response was to **exempt** the two members from
+  the attestation and rely on the archive's own `content_sha256`. That
+  reasoning is circular: the archive hash binds the artifact to itself, so any
+  bytes present before hashing are self-consistent. It establishes nothing
+  about whether they came from the verified build. Under the exemption
+  `package_manifest.py` certified an unrelated ELF as the launcher and a
+  foreign shared object as the Gecko runtime, both `rc=0`. The component gate's
+  negative regression caught it; code review did not.
+- **Decision:** the build attestation records the **GNU build-id** of every ELF
+  artifact, and the packager binds the stripped members by build-id rather than
+  by sha256. The build-id is computed by the linker over the linked image and
+  carried in a `PT_NOTE` segment that `strip` preserves byte-for-byte. It is
+  parsed from **program headers**, never section headers: a stripped binary may
+  carry no section table at all, and section names are attacker-controlled.
+  Corollaries: (a) an attestation that records no build-id for a stripped
+  member is **refused**, not exempted — there is nothing left that could bind
+  it; (b) the AutoConfig loader is not exempt either, because `mach package`
+  packs it into `omni.ja` verbatim, so it is extracted from the container and
+  bound by hash; (c) a build-id binds the linked *image*, not the source —
+  tying the image back to source remains `ci/repro-diff.sh`'s job and is a
+  separate gate.
+- **Evidence:** `tests/release/test_package_identity.py` — four negative cases
+  (foreign build-id on the launcher, foreign build-id on `libxul.so`, a shipped
+  binary carrying no build-id, an attestation recording none) and one positive
+  (a correctly stripped binary is ACCEPTED). All five fail against the
+  exemption and pass after. Demonstrated end to end: the attestation was
+  regenerated with build-ids, re-signed, and the browser repackaged in release
+  mode — `content_sha256 b8f7f128c3cb…`, §11 permissions verified, attestation
+  authenticated, acceptance 6 PASS / 0 FAIL / 1 BLOCKED.

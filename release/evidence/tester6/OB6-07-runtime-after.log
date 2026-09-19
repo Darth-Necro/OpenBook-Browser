@@ -1,0 +1,16 @@
+# OB6-07 RUNTIME PASS-AFTER — the actual production entry points, branch t6/ci.
+# date: 2026-09-18T13:57:01Z
+# cwd:  /workspace/openbook/wt/ci
+
+# 1. The gate still exits 77 when the parser is genuinely absent (77 kept, NOT weakened).
+# cmd: (clean export, no bootstrap) python3 tests/install-upgrade/test_component_assembly.py
+# node_modules dirs in the probe copy: 0
+SKIP (exit 77, NOT a pass): es-module-lexer is not installed. Bootstrap the locked gate dependency first: npm ci --prefix tools/gate-deps  (release-gate.sh and CI do this before the Python gates).
+# exit=77   <-- still 77, and the message now names the bootstrap
+
+# 2. With the bootstrap CI now runs, the gate ACTUALLY RUNS and passes.
+# cmd: npm ci --prefix tools/gate-deps && python3 tests/install-upgrade/test_component_assembly.py
+es-module-lexer 2.3.2
+component-assembly: es-module-lexer = tools/gate-deps/node_modules/es-module-lexer/dist/lexer.cjs
+OK: component assembly — 19 checks passed.
+# exit=0

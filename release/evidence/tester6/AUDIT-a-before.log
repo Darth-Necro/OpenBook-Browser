@@ -1,0 +1,109 @@
+# AUDIT-a FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /workspace/openbook/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-a
+  FAIL AUDIT-a: native/vpn-helper/src/protocol.rs must not use needless `return` as the tail expression of a match arm (clippy::needless_return, -D warnings)
+
+FAILED: 1 of 1 checks
+# exit=1
+
+# ---- AUDIT-a RUNTIME FAIL-BEFORE: the real lint CI runs, UNMODIFIED 80a3710 ----
+# date: 2026-09-18T13:55:18Z
+# cwd:  /workspace/openbook/t6ci-before2
+# cmd:  cargo +1.90.0 clippy --locked --manifest-path native/vpn-helper/Cargo.toml --all-targets -- -D warnings
+   Compiling proc-macro2 v1.0.106
+   Compiling quote v1.0.45
+   Compiling unicode-ident v1.0.24
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.21
+   Compiling serde v1.0.229
+   Compiling serde_json v1.0.151
+    Checking itoa v1.0.18
+    Checking memchr v2.8.1
+   Compiling syn v3.0.3
+   Compiling serde_derive v1.0.229
+    Checking openbook-vpn-helper v0.1.0 (/workspace/openbook/t6ci-before2/native/vpn-helper)
+error: unneeded `return` statement
+   --> src/protocol.rs:320:21
+    |
+320 | /                     return serde_json::json!({
+321 | |                         "id": id,
+322 | |                         "ok": false,
+323 | |                         "type": "verify",
+324 | |                         "error": "invalid-ip",
+325 | |                         "message": format!("expectedExitIp '{}' is not a valid IP address", expected)
+326 | |                     });
+    | |______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_return
+    = note: `-D clippy::needless-return` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_return)]`
+help: remove `return`
+    |
+320 ~                     serde_json::json!({
+321 +                         "id": id,
+322 +                         "ok": false,
+323 +                         "type": "verify",
+324 +                         "error": "invalid-ip",
+325 +                         "message": format!("expectedExitIp '{}' is not a valid IP address", expected)
+326 ~                     })
+    |
+
+error: unneeded `return` statement
+   --> src/protocol.rs:329:21
+    |
+329 | /                     return serde_json::json!({
+330 | |                         "id": id,
+331 | |                         "ok": false,
+332 | |                         "type": "verify",
+333 | |                         "error": "invalid-ip",
+334 | |                         "message": format!("observedExitIp '{}' is not a valid IP address", observed)
+335 | |                     });
+    | |______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_return
+help: remove `return`
+    |
+329 ~                     serde_json::json!({
+330 +                         "id": id,
+331 +                         "ok": false,
+332 +                         "type": "verify",
+333 +                         "error": "invalid-ip",
+334 +                         "message": format!("observedExitIp '{}' is not a valid IP address", observed)
+335 ~                     })
+    |
+
+error: unneeded `return` statement
+   --> src/protocol.rs:343:21
+    |
+343 | /                     return serde_json::json!({
+344 | |                         "id": id,
+345 | |                         "ok": true,
+346 | |                         "type": "verify",
+...   |
+352 | |                         "message": "Offline comparison only; the live exit-IP probe is not built in this scaffold."
+353 | |                     });
+    | |______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/master/index.html#needless_return
+help: remove `return`
+    |
+343 ~                     serde_json::json!({
+344 +                         "id": id,
+345 +                         "ok": true,
+346 +                         "type": "verify",
+347 +                         "outcome": outcome.as_str(),
+348 +                         "matches": outcome == VerifyOutcome::Match,
+349 +                         "expectedExitIp": expected,
+350 +                         "observedExitIp": observed,
+351 +                         "performedNetworkProbe": false,
+352 +                         "message": "Offline comparison only; the live exit-IP probe is not built in this scaffold."
+353 ~                     })
+    |
+
+error: could not compile `openbook-vpn-helper` (lib) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `openbook-vpn-helper` (lib test) due to 3 previous errors
+# exit=101

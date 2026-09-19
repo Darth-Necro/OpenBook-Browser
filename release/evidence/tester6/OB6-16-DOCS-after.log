@@ -1,0 +1,4 @@
+=== OB6-16 docs — combined AFTER (all findings) ===
+$ python3 tests/release/test_doc_consistency.py
+OK: documentation consistent with code, scope manifest and filesystem (303 checks; pin=156.0, version=156.0-1, extension_dir=browser/extensions).
+EXIT=0

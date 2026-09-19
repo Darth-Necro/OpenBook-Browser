@@ -1,0 +1,21 @@
+=== OB6-16-DOC-OVERCLAIM — BEFORE ===
+tree: pristine git HEAD ec389e420014e5ef82553d3691b5ca780f1c76f4, with ONLY
+      tests/release/test_doc_consistency.py added (the new regression gate).
+cwd:  /workspace/openbook/docs-before
+$ python3 tests/release/test_doc_consistency.py --only OB6-16-DOC-OVERCLAIM
+  FAIL [OB6-16-DOC-OVERCLAIM] README.md: contains the stale/overstated claim 'not yet automated in CI' — stale: the live capture runs via build/scripts/candidate-acceptance.sh against a built candidate and has been executed
+  FAIL [OB6-16-DOC-OVERCLAIM] README.md: contains the stale/overstated claim 'pending CI automation' — same stale framing — name the candidate-acceptance command instead
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/THREAT-MODEL.md: contains the stale/overstated claim 'not yet automated in CI' — stale: state the split — static gates in CI, live capture at candidate acceptance
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/SECURITY.md: contains the stale/overstated claim 'not yet automated in' — stale: state the split — static gates in CI, live capture at candidate acceptance
+  FAIL [OB6-16-DOC-OVERCLAIM] ci/release-pipeline.md: contains the stale/overstated claim 'not yet automated here' — stale: the capture is a candidate-acceptance stage, not an unimplemented plan
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/RELEASE-CHECKLIST.md: must mention 'candidate-acceptance.sh' — the checklist must name the command that performs runtime acceptance
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/RELEASE-CHECKLIST.md: must mention 'promote.sh' — the checklist must name the promotion control
+  FAIL [OB6-16-DOC-OVERCLAIM] README.md: must mention 'candidate-acceptance.sh' — README must point at the command that runs the live egress capture
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/THREAT-MODEL.md: must mention 'candidate-acceptance.sh' — the threat model must name the command that performs the live egress capture
+  FAIL [OB6-16-DOC-OVERCLAIM] docs/SECURITY.md: must mention 'candidate-acceptance.sh' — the security policy must name the command that performs the live egress capture
+  FAIL [OB6-16-DOC-OVERCLAIM] ci/release-pipeline.md: must mention 'candidate-acceptance.sh' — the pipeline must name its runtime-acceptance stage
+  FAIL [OB6-16-DOC-OVERCLAIM] README quick start runs excluded component 'vault-host'; use an INCLUDED one
+  FAIL [OB6-16-DOC-OVERCLAIM] README quick start runs excluded component 'vault-ui'; use an INCLUDED one
+
+FAILED: 13 of 18 documentation-consistency checks
+EXIT=1

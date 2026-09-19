@@ -13,8 +13,8 @@ ac_add_options --disable-eme
 ac_add_options --disable-default-browser-agent
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-openbook-win-x64
-mk_add_options MOZ_TELEMETRY_REPORTING=
-mk_add_options MOZ_DATA_REPORTING=
-mk_add_options MOZ_SERVICES_HEALTHREPORT=
-mk_add_options MOZ_NORMANDY=
-mk_add_options MOZ_CRASHREPORTER=0
+# Telemetry reporting is an environment option in toolkit/moz.configure; an
+# empty exported value disables the compile-time define (mk_add_options lines
+# never reached configure and were removed on 2026-09-16). This target is NOT
+# part of the Linux x64 preview and has never been built.
+export MOZ_TELEMETRY_REPORTING=

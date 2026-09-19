@@ -1,0 +1,17 @@
+# AUDIT-c FAIL-BEFORE — UNMODIFIED tree at 80a3710 (git archive export).
+# The regression test tests/release/test_ci_workflows.py is dropped in BYTE-IDENTICAL
+# to the final version; nothing else in the export is changed.
+# date: 2026-09-18T13:53:34Z
+# cwd:  /workspace/openbook/t6ci-before2
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-c
+  FAIL AUDIT-c: phase0.yml is redundant with ci.yml and kept a dead 3-OS build matrix — delete it
+  FAIL AUDIT-c: phase1.yml is redundant with ci.yml and kept a dead 3-OS build matrix — delete it
+  FAIL AUDIT-c: ci.yml must fold phase1.yml's first-run egress scaffold check (must exit 77)
+  FAIL AUDIT-c: ci.yml must fold phase1.yml's workflow_dispatch patch-apply smoke
+  FAIL AUDIT-c: tests/phase0/test_phase0_structure.py must not assert on the deleted workflows
+  FAIL AUDIT-c: tests/phase0/test_phase0_structure.py must assert on ci.yml instead
+  FAIL AUDIT-c: tests/phase1/test_phase1_config.py must not assert on the deleted workflows
+  FAIL AUDIT-c: tests/phase1/test_phase1_config.py must assert on ci.yml instead
+
+FAILED: 8 of 11 checks
+# exit=1

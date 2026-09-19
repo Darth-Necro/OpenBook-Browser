@@ -1,0 +1,34 @@
+# OB6-15 — real-candidate acceptance, run against a BUILT OpenBook 156.0 package
+# candidate: openbook-156.0.en-US.linux-x86_64.tar.xz
+# sha256:    95406b891249bbe089422ff6c551041367b29a7f882b6214cbeebf629e4cb519
+# NOTE: this candidate was built BEFORE the --allow-addon-sideload fix, so the two
+#       extension gates fail here. That is the point: the runner reports what is true.
+
+  release-permissions-invariant      PASS   (fixture-integration)
+  package-identity-and-seal          BLOCKED (the attestation is not inside the package)
+  installed-candidate-launch         PASS   (installed-candidate)
+  runtime-hardening-effective        FAIL   (36 of 38 expectations met; the 2 failures are the add-ons)
+  installed-extension-activation     FAIL   (0 of 2 first-party add-ons active — fixed by the rebuild)
+  independent-egress-capture         PASS   (installed-candidate)
+  signed-update-n-to-n1              BLOCKED (needs a previously published signed build)
+
+## the egress result, in full
+  negative control OK — 4 routable + link-local flows; DNS, TCP, UDP and IPv6 all seen,
+    so the collector is demonstrably NOT blind in this namespace.
+  first-launch-idle    PASS — 0 routable flows in 60s on a brand-new profile
+  returning-profile    PASS — 0 routable flows in 45s
+  ai-disabled-default  PASS — 0 routable flows in 45s
+  not run (need browser automation, listed with prerequisites, never omitted):
+    proxy-failure-failclosed, proxy-reconfiguration, webrtc-leak, resolver-fallback,
+    extension-restart-crash, consented-provider-request
+
+This is the first time the zero-telemetry claim has been checked by observing the
+browser from outside rather than by reading its configuration files. The same
+namespace reached 8.8.8.8, 9.9.9.9 and 1.1.1.1 for the control, so the silence is
+the browser's choice and not a missing network path.
+
+## hardening verified IN FORCE on the running browser (36 checks)
+  24 locked prefs confirmed with BOTH their effective value AND prefIsLocked()
+  3 locked empty endpoint strings (telemetry server, Normandy api_url, geo provider)
+  defaults: network.trr.mode=2, cookieBehavior=5, resistFingerprinting=true
+  enterprise policy engine active with 34 policies

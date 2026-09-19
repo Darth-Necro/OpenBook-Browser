@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- OpenBook local home / new-tab page (OBT4-08, T5-04, OB6-06).
+
+     WHERE THIS PAGE IS REGISTERED. This file is BOTH surfaces:
+       * the new tab page  — manifest chrome_url_overrides.newtab
+       * the browser home page — manifest chrome_settings_overrides.homepage
+
+     THE HOMEPAGE MECHANISM, STATED EXACTLY (verified against the pinned Firefox
+     156.0 source, browser/components/extensions/parent/ext-chrome-settings-
+     overrides.js and browser/modules/HomePage.sys.mjs):
+       * the schema declares homepage with "format": "homepageUrl", so the
+         relative "home.html" is resolved against this extension's moz-extension:
+         base URL;
+       * onManifestEntry() first asks HomePage.shouldIgnore(url) — a REMOTE
+         ignore list — and silently skips the override if it matches;
+       * otherwise handleHomepageUrl() calls ExtensionPreferencesManager
+         .setSetting(id, "homepage_override", url), which returns inControl. Only
+         when inControl is true does Firefox set browser.startup.homepage, set
+         browser.startup.homepage_override.extensionControlled = true, and arm the
+         built-in "an extension is controlling your home page" doorhanger, which
+         the user may accept or use to restore the default.
+
+     SO IT IS A REQUEST, NOT A LOCK. It does NOT take effect when
+     browser.startup.homepage is LOCKED (an enterprise Homepage policy with
+     Locked: true, or a lockPref in openbook.cfg — we deliberately lock neither),
+     when the URL is on the remote ignore list, or when another extension already
+     holds the setting. An UNLOCKED Homepage policy does not beat it: that path
+     only calls setDefaultPref() on the default branch (Policies.sys.mjs,
+     Homepage.onBeforeUIStartup), which the extension setting overrides. Whether
+     the override is really in control in a BUILT browser is an acceptance item —
+     read it from the RUNNING browser (tests/acceptance/marionette_probe.py),
+     never from a profile's prefs.js.
+
+     COUPLING, STATED PLAINLY. This page is shipped BY the proxy add-on. Disabling
+     or removing "OpenBook Proxy" therefore removes the OpenBook home/new-tab page
+     along with the proxy protections, and Firefox falls back to its own new tab
+     and home page. The same sentence is in the add-on's manifest description so
+     it is visible in about:addons, where the user actually makes that choice.
+
+     NO REMOTE CONTENT: a strict CSP forbids all network origins (default-src
+     'none'; only self scripts/styles), so the page cannot contact a favicon
+     service, ad/analytics/wallpaper endpoint, or any third party on open. Tiles
+     use LOCAL first-letter icons.
+
+     WRITES GO TO THE BACKGROUND OWNER. dist/home.js never writes storage: every
+     shortcut mutation is sent to the single serialized owner in the background
+     page (dist/shortcutstore.js) and confirmed against its persisted op journal
+     (OB6-06).
+
+     BLOCKED: exercising this page inside a BUILT Firefox new-tab/home surface is
+     an acceptance item behind an installed browser. The controller
+     (src/home.ts -> dist/home.js), the owner, and the protocol between them are
+     unit-tested against a DOM shim, a fake storage adapter and a mocked
+     browser.runtime; the XPI packaging closure gate verifies this page +
+     dist/home.js + its dist/shortcuts.js and dist/shortcutstore.js imports all
+     ship. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+    <title>OpenBook</title>
+    <link rel="stylesheet" href="home.css" />
+  </head>
+  <body>
+    <main>
+      <h1>OpenBook</h1>
+      <p id="home-error" class="error" role="alert" hidden></p>
+
+      <form id="add-form" autocomplete="off">
+        <input id="new-title" type="text" placeholder="Name (optional)" aria-label="Shortcut name" />
+        <input id="new-url" type="text" inputmode="url" placeholder="example.com or https://example.com" aria-label="Website address" />
+        <button id="add-shortcut" type="button">Add shortcut</button>
+      </form>
+
+      <section id="shortcut-grid" class="grid" aria-label="Website shortcuts"></section>
+    </main>
+    <!-- Loaded as an ES module. tsc compiles src/home.ts -> dist/home.js, which
+         imports dist/shortcuts.js; the XPI closure gate verifies both ship. -->
+    <script type="module" src="dist/home.js"></script>
+  </body>
+</html>

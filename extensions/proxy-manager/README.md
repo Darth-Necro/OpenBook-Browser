@@ -75,18 +75,49 @@ enabled and configured.
 ## Build / test
 
 ```sh
-npm install
+npm ci          # locked install
 npm run build   # tsc -p tsconfig.json (strict, zero errors)
 npm test        # jest
-npm run lint    # web-ext lint -s dist (best-effort; needs a built dist)
 ```
+
+There is no `lint` script. It used to shell out to `web-ext lint`, which no gate
+ever ran; the dependency pulled in 283 transitive packages for a command nobody
+invoked, so both were removed. The corroborating, dependency-free runner is:
+
+```sh
+../../tools/tsrun/run.sh nodetests/*.nodetest.ts   # node:test, no npm install
+```
+
+## Scope and limits
+
+The fail-closed gate in this extension is **not** a browser-level boundary: it
+is inactive before the background module runs, and it disappears entirely if the
+extension is disabled or removed. Read `docs/PROTECTED-MODE.md` before making
+any claim about what "protected" means, and
+`tests/acceptance/installed-extension-boundary.md` for the runtime acceptance
+plan that has to pass before OB6-14 can be called accepted.
+
+Two properties this extension guarantees internally, both regression-tested
+against the ACTUAL registered callbacks:
+
+- **One routing decision** (OB6-03) — `webRequest.onBeforeRequest` and
+  `proxy.onRequest` are answered from the same `routingDecision()` value, so
+  they cannot disagree about a request. A blocked request routes to a dead
+  loopback SOCKS endpoint, never `direct`, because browser-initiated traffic
+  (OCSP/cert fetches) reaches `proxy.onRequest` without passing through
+  `webRequest`. See `nodetests/routingdecision.nodetest.ts`.
+- **Synchronous revocation** (OB6-04) — a safety event closes every protected
+  path in the same synchronous turn, outside the durable-write queue, so an
+  unrelated pending write cannot delay it. Re-opening needs a successful
+  verification of the CURRENT configuration epoch. See
+  `nodetests/revocation.nodetest.ts`.
 
 ## TODO (needs a real Firefox build)
 
 - `tests/leak/` harness: run the browser against a controlled proxy and assert
   no traffic escapes on WebRTC/DNS/IPv6, **including on tunnel failure** (the
-  fail-closed assertion). That requires web-ext/Marionette and is out of scope
-  for jest.
+  fail-closed assertion). That requires Marionette and a built browser, and is
+  out of scope for jest.
 - Wire the OS-WireGuard exit-IP verification path (Option 1) — a separate
   surface from this per-profile proxy.
 - The health-check URL is **user-supplied per profile** — OpenBook ships no

@@ -1,0 +1,218 @@
+# OpenBook — preference-name allowlist for the pinned Firefox 156.0 upstream.
+# SPDX-License-Identifier: MPL-2.0
+#
+# WHAT THIS IS
+#   Every preference name config/autoconfig/openbook.cfg is allowed to set.
+#   tests/privacy-regression/test_autoconfig_hardening.py asserts the cfg's set
+#   of pref names equals this list EXACTLY (no unknown names, no stale entries).
+#
+# WHY IT EXISTS
+#   A lockPref() on a preference the browser does not implement is silently a
+#   no-op: it reads as protection in review and in the .cfg, but Firefox never
+#   consults it. The 156 re-pin found 24 such dead prefs in openbook.cfg,
+#   including `identity.fxa.enabled` (the Firefox Accounts kill switch — the
+#   real 156 name is `identity.fxaccounts.enabled`). Nothing caught them because
+#   no test compared the names against upstream.
+#
+# HOW IT WAS DERIVED (sweep of 2026-09-18, Firefox 156.0)
+#   Oracle files in the pinned source tree:
+#     modules/libpref/init/all.js
+#     modules/libpref/init/StaticPrefList.yaml
+#     browser/app/profile/firefox.js
+#     toolkit/components/pdfjs/PdfJsDefaultPrefs.js   (pdfjs.* only)
+#   A name not declared in a pref file is accepted ONLY if shipped product code
+#   reads or writes it (a runtime-created pref); a name with no product-code
+#   reference anywhere is DEAD and must not appear in openbook.cfg.
+#
+#   The sweep was ALSO run against the real built browser
+#   (obj-openbook-linux-x64/dist/bin, BuildID 20260916172247) rather than only
+#   the source tree: 25 dead prefs before, 0 after. Evidence:
+#   release/evidence/tester6/P-d-realbuild-before.log and P-d-realbuild.log.
+#   One documented exception, app.update.background.scheduling.enabled: it is a
+#   real 156 pref but its consumer (BackgroundUpdate.sys.mjs) is compiled out by
+#   --disable-updater, so it appears in no shipped file.
+#
+# RE-PIN PROCEDURE (do this deliberately on every upstream bump)
+#   1. Re-run the sweep against the new source tree.
+#   2. For every name that disappeared, find the replacement and fix the .cfg.
+#   3. Update this file in the SAME commit as the .cfg change.
+#   A bump that does not touch this file has not had the sweep run.
+#
+app.normandy.api_url
+app.normandy.enabled
+app.shield.optoutstudies.enabled
+app.update.auto
+app.update.background.scheduling.enabled
+beacon.enabled
+breakpad.reportURL
+browser.aboutwelcome.enabled
+browser.ai.control.default
+browser.ai.control.linkPreviewKeyPoints
+browser.ai.control.pdfjsAltText
+browser.ai.control.sidebarChatbot
+browser.ai.control.smartTabGroups
+browser.ai.control.smartWindow
+browser.ai.control.translations
+browser.crashReports.unsubmittedCheck.autoSubmit2
+browser.crashReports.unsubmittedCheck.enabled
+browser.discovery.enabled
+browser.ml.chat.enabled
+browser.ml.chat.menu
+browser.ml.chat.page
+browser.ml.chat.provider
+browser.ml.chat.shortcuts
+browser.ml.enable
+browser.ml.linkPreview.enabled
+browser.ml.modelHubRootUrl
+browser.newtabpage.activity-stream.asrouter.providers.cfr
+browser.newtabpage.activity-stream.asrouter.providers.message-groups
+browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments
+browser.newtabpage.activity-stream.asrouter.useRemoteL10n
+browser.newtabpage.activity-stream.asrouter.userprefs.cfr.addons
+browser.newtabpage.activity-stream.asrouter.userprefs.cfr.features
+browser.newtabpage.activity-stream.feeds.section.topstories
+browser.newtabpage.activity-stream.feeds.system.topstories
+browser.newtabpage.activity-stream.feeds.topsites
+browser.newtabpage.activity-stream.improvesearch.handoffToAwesomebar
+browser.newtabpage.activity-stream.showSponsored
+browser.newtabpage.activity-stream.showSponsoredTopSites
+browser.newtabpage.activity-stream.showWeather
+browser.newtabpage.activity-stream.telemetry
+browser.partnerlink.attributionURL
+browser.preferences.moreFromMozilla
+browser.region.network.url
+browser.region.update.enabled
+browser.safebrowsing.downloads.remote.enabled
+browser.safebrowsing.downloads.remote.url
+browser.safebrowsing.malware.enabled
+browser.safebrowsing.phishing.enabled
+browser.safebrowsing.reportPhishURL
+browser.search.suggest.enabled
+browser.search.suggest.enabled.private
+browser.send_pings
+browser.sessionstore.privacy_level
+browser.shell.checkDefaultBrowser
+browser.smartwindow.enabled
+browser.smartwindow.endpoint
+browser.smartwindow.memories.generateFromConversation
+browser.smartwindow.memories.generateFromHistory
+browser.startup.homepage_override.mstone
+browser.startup.upgradeDialog.enabled
+browser.tabs.crashReporting.sendReport
+browser.tabs.groups.smart.enabled
+browser.tabs.groups.smart.userEnabled
+browser.topsites.contile.enabled
+browser.topsites.contile.endpoint
+browser.translations.automaticallyPopup
+browser.translations.enable
+browser.uitour.enabled
+browser.urlbar.merino.endpointURL
+browser.urlbar.merino.weather.hourlyEndpointURL
+browser.urlbar.merino.weather.reportEndpointURL
+browser.urlbar.quicksuggest.dataCollection.enabled
+browser.urlbar.quicksuggest.enabled
+browser.urlbar.quicksuggest.online.enabled
+browser.urlbar.speculativeConnect.enabled
+browser.urlbar.sponsoredTopSites
+browser.urlbar.suggest.quicksuggest.all
+browser.urlbar.suggest.quicksuggest.nonsponsored
+browser.urlbar.suggest.quicksuggest.sponsored
+browser.urlbar.suggest.searches
+browser.urlbar.suggest.trending
+browser.urlbar.trending.featureGate
+browser.vpn_promo.enabled
+captivedetect.canonicalURL
+datareporting.healthreport.service.enabled
+datareporting.healthreport.uploadEnabled
+datareporting.policy.dataSubmissionEnabled
+default-browser-agent.enabled
+dom.battery.enabled
+dom.push.enabled
+dom.security.https_only_mode
+dom.security.https_only_mode_pbm
+dom.security.https_only_mode_send_http_background_request
+extensions.autoDisableScopes
+extensions.enabledScopes
+extensions.formautofill.creditCards.enabled
+extensions.getAddons.cache.enabled
+extensions.getAddons.showPane
+extensions.htmlaboutaddons.recommendations.enabled
+extensions.ml.enabled
+extensions.sideloadScopes
+extensions.systemAddon.update.enabled
+extensions.systemAddon.update.url
+extensions.webcompat-reporter.enabled
+extensions.webcompat-reporter.newIssueEndpoint
+extensions.webextensions.restrictedDomains
+geo.enabled
+geo.provider.network.url
+identity.fxaccounts.enabled
+identity.fxaccounts.toolbar.enabled
+keyword.enabled
+media.eme.enabled
+media.gmp-manager.updateEnabled
+media.gmp-widevinecdm.enabled
+media.peerconnection.ice.default_address_only
+network.IDN_show_punycode
+network.captive-portal-service.enabled
+network.connectivity-service.enabled
+network.cookie.cookieBehavior
+network.dns.disableIPv6
+network.dns.disablePrefetch
+network.dns.disablePrefetchFromHTTPS
+network.http.referer.XOriginPolicy
+network.http.referer.XOriginTrimmingPolicy
+network.http.speculative-parallel-limit
+network.prefetch-next
+network.proxy.allow_bypass
+network.proxy.failover_direct
+network.proxy.socks_remote_dns
+# Runtime-created: declared in no pref file, but read by shipped product code —
+# netwerk/dns/TRRService.cpp:400-402 Preferences::GetCString(TRR_PREF("bootstrapAddr")).
+# Set so the DoH host is resolved without a cleartext bootstrap query to the OS
+# resolver (observed leaking on the built candidate before it was pinned).
+network.trr.bootstrapAddr
+network.trr.default_provider_uri
+network.trr.mode
+network.trr.uri
+nimbus.rollouts.enabled
+pdfjs.enableAltText
+pdfjs.enableAltTextModelDownload
+pdfjs.enableScripting
+privacy.fingerprintingProtection
+privacy.query_stripping.enabled
+privacy.query_stripping.enabled.pbmode
+privacy.resistFingerprinting
+privacy.resistFingerprinting.block_mozAddonManager
+privacy.resistFingerprinting.letterboxing
+privacy.trackingprotection.cryptomining.enabled
+privacy.trackingprotection.enabled
+privacy.trackingprotection.fingerprinting.enabled
+privacy.trackingprotection.pbmode.enabled
+privacy.trackingprotection.socialtracking.enabled
+security.pki.crlite_mode
+services.sync.engine.addons
+services.sync.engine.bookmarks
+services.sync.engine.history
+services.sync.engine.passwords
+services.sync.engine.prefs
+services.sync.engine.tabs
+services.sync.tokenServerURI
+signon.firefoxRelay.feature
+signon.formlessCapture.enabled
+startup.homepage_override_url
+startup.homepage_welcome_url
+startup.homepage_welcome_url.additional
+toolkit.coverage.endpoint.base
+toolkit.coverage.opt-out
+toolkit.telemetry.archive.enabled
+toolkit.telemetry.bhrPing.enabled
+toolkit.telemetry.enabled
+toolkit.telemetry.firstShutdownPing.enabled
+toolkit.telemetry.newProfilePing.enabled
+toolkit.telemetry.server
+toolkit.telemetry.shutdownPingSender.enabled
+toolkit.telemetry.unified
+toolkit.telemetry.updatePing.enabled
+ui.new-webcompat-reporter.enabled
+webgl.disabled

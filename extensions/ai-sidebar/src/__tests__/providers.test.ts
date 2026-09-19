@@ -20,6 +20,14 @@ function fakeFetch(chunks: string[], ok = true, status = 200): typeof fetch {
               return Promise.resolve({ value, done: false });
             }
             return Promise.resolve({ value: undefined, done: true });
+          },
+          // The providers correctly cancel + release the reader in their finally
+          // block (stream cleanup); a spec-faithful fake must expose both.
+          cancel(): Promise<void> {
+            return Promise.resolve();
+          },
+          releaseLock(): void {
+            /* no-op for the fake */
           }
         };
       }

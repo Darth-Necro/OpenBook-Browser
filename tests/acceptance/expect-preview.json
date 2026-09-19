@@ -1,0 +1,71 @@
+{
+  "_comment": "Runtime expectations for the Linux x64 developer preview, checked against a BUILT candidate by tests/acceptance/marionette_probe.py. locked_* require the effective value AND prefIsLocked(); default_* are documented user-changeable defaults.",
+  "locked_bools": {
+    "toolkit.telemetry.enabled": false,
+    "toolkit.telemetry.unified": false,
+    "datareporting.healthreport.uploadEnabled": false,
+    "datareporting.policy.dataSubmissionEnabled": false,
+    "app.normandy.enabled": false,
+    "app.shield.optoutstudies.enabled": false,
+    "network.captive-portal-service.enabled": false,
+    "network.connectivity-service.enabled": false,
+    "network.proxy.failover_direct": false,
+    "network.proxy.socks_remote_dns": true,
+    "browser.search.suggest.enabled": false,
+    "browser.urlbar.quicksuggest.enabled": false,
+    "browser.ml.enable": false,
+    "media.eme.enabled": false,
+    "browser.send_pings": false,
+    "beacon.enabled": false,
+    "extensions.systemAddon.update.enabled": false,
+    "app.update.auto": false,
+    "browser.uitour.enabled": false,
+    "identity.fxaccounts.enabled": false,
+    "services.sync.engine.passwords": false,
+    "services.sync.engine.history": false,
+    "browser.ml.chat.enabled": false
+  },
+  "locked_ints": {},
+  "locked_strings": {
+    "toolkit.telemetry.server": "",
+    "app.normandy.api_url": "",
+    "geo.provider.network.url": ""
+  },
+  "default_bools": {
+    "privacy.resistFingerprinting": true,
+    "geo.enabled": false,
+    "dom.push.enabled": false,
+    "browser.safebrowsing.malware.enabled": false,
+    "browser.safebrowsing.phishing.enabled": false
+  },
+  "default_ints": {
+    "network.trr.mode": 2,
+    "network.cookie.cookieBehavior": 5
+  },
+  "probe_prefs": [
+    "browser.contentblocking.category",
+    "browser.safebrowsing.provider.google4.updateURL",
+    "browser.startup.homepage",
+    "extensions.autoDisableScopes",
+    "extensions.enabledScopes",
+    "extensions.install.requireBuiltInCerts",
+    "extensions.langpacks.signatures.required",
+    "extensions.manifestV2.enabled",
+    "extensions.manifestV3.enabled",
+    "general.config.filename",
+    "network.trr.bootstrapAddr",
+    "network.trr.uri",
+    "xpinstall.signatures.required"
+  ],
+  "addons_enabled": [
+    "proxy-manager@openbook.browser",
+    "ai-sidebar@openbook.browser"
+  ],
+  "policies_active": [
+    "DisableTelemetry",
+    "DisableAppUpdate"
+  ],
+  "_safebrowsing_note": "These are expected FALSE: no Google Safe Browsing API key is compiled in, so the browser disables Safe Browsing itself. If a maintainer build supplies a key these flip to true and this file must be updated in the same commit as the mozconfig change.",
+  "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs.",
+  "_dead_pref_note": "Names here are cross-checked against tests/privacy-regression/known_prefs_156.txt by tests/acceptance/test_expectations_are_real_prefs.py. This matters because a lockPref on a preference the browser does not implement CREATES that preference with our value, so the runtime probe reports it as present and locked and the check passes while protecting nothing. identity.fxa.enabled was exactly that: the Firefox Accounts kill switch, asserted and 'verified', under a name Firefox 156 does not have (the real one is identity.fxaccounts.enabled)."
+}

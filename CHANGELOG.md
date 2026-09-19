@@ -7,11 +7,106 @@ OpenBook releases are versioned `<upstream-firefox-version>-<openbook-build>`
 Release tags are `v<version>`. Bundled components (extensions, native hosts)
 carry their own semantic versions, listed per release.
 
-## 155.0.1-1 (unreleased)
+## 156.0-1 (unreleased)
 
-Upstream pin bumped from Firefox 145.0.2 to 155.0.1 (OB-01). Security audit
-remediation: 16 security-gap fixes across proxy leak controls, AI sidebar,
-build pipeline, CI, and configuration layers (ADR-0023).
+Upstream pin: **Firefox 156.0** (re-pinned 2026-09-16; MFSA 2026-90, impact high).
+The previous 155.0.1 pin was one day stale, and the check that should have caught
+that was fetching a URL which had been returning 404.
+
+**The browser was built, packaged and observed for the first time.** Every prior
+round reasoned about a browser from its configuration files. This one compiled
+Firefox 156.0 with the OpenBook layer, packaged it, launched it, and then asked
+the running process what it believed. Three things that looked correct on paper
+were false in practice:
+
+- **The first-party extensions never loaded.** The application add-on scope is
+  `<install>/browser/extensions/`, not the directory holding `application.ini`,
+  and with the release-channel default the add-on manager silently skips any new
+  add-on outside the profile scope — so the signature exemption alone could never
+  have worked. Both are fixed; the browser is now asked whether the add-ons are
+  active rather than whether the files are present.
+- **Safe Browsing was never on.** Firefox enables it only when the build carries
+  a Google API key, which OpenBook does not ship, so the browser disables it
+  itself. The README, scope manifest and AutoConfig commentary all claimed the
+  protection was retained. They now say UNAVAILABLE, with the flag a maintainer
+  build needs to change that.
+- **The `DisablePocket` policy no longer exists** in Firefox 156, so it read as
+  protection while doing nothing. Pocket is disabled by a locked pref, verified
+  on the running browser.
+
+**What the browser actually sends, observed from outside it.** Packets are now
+captured in a namespace the browser does not control. On first launch it makes
+five connections, and every one is a security service: encrypted DNS to the
+pinned resolver, the Remote Settings blocklist delivery, and the content-signature
+chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts,
+Sync or crash-reporting traffic appears at all. Twenty-four hardened preferences
+were confirmed in force with both their effective value and their locked state,
+and the policy engine was confirmed active.
+
+Getting there took two corrections worth recording. The first run of the capture
+reported *zero* connections and that was written up as proof — but it was an
+artifact: the subject image had no GTK, so the browser died on startup while the
+wrapper still exited 0. Re-running the same observation with the hardening layer
+removed produced the same silence, which no real browser would, and that is what
+exposed it. The harness now fails any scenario whose subject did not stay alive
+and write a profile.
+
+The corrected capture then found two real defects. Before DoH could start, the
+browser resolved the resolver's own name through the system resolver **in
+cleartext** — the first thing an encrypted-DNS browser did was leak a lookup;
+`network.trr.bootstrapAddr` now removes that query entirely. And the egress
+policy had been written from documentation rather than observation: it allowed
+one Remote Settings host over HTTPS, while the browser really uses an attachment
+CDN, a content-signature host, and HTTP/3. The policy now describes what the
+browser does.
+
+**The release trust boundary.** The approved-signing-key check accepted any key
+whose user ID merely contained the approved fingerprint; it now parses GPG status
+records against an isolated keyring. The signed inventory covered six paths and
+tolerated extra files; it now seals every member of the application tree and
+rejects both unexpected and missing ones.
+
+That inventory fix then had to be fixed. `mach package` **strips** the launcher
+and `libxul.so`, so their shipped bytes legitimately differ from the build tree
+and a hash comparison rejected a correct package. Exempting those two members
+was the obvious workaround and the wrong one: it left the two largest and most
+security-relevant files in the package bound to nothing, and the packager went on
+to certify an unrelated executable as the launcher and a foreign library as the
+Gecko runtime. A negative regression caught it, not review. The attestation now
+records each ELF member's **GNU build-id** — computed by the linker over the
+linked image and preserved byte-for-byte by `strip` — and the packager binds the
+stripped members by that instead. Measured on the real build: the launcher's
+hash changes as it goes from 727,616 to 578,512 bytes while its build-id does
+not move. A correctly stripped binary is accepted; a swapped one, one with no
+build-id, and an attestation that records no build-id are all refused. The build identity ignored
+`patches/SERIES` order and invented a BuildID; it now records an ordered patch
+receipt and reads the real one. Signing and publication took a key handle and a
+path; promotion to the consumer channel now goes through one command that refuses
+unless every mandatory gate passed **against that exact artifact hash**, with
+missing, skipped, blocked and stale evidence all refusing exactly like a failure.
+
+**Also fixed:** the APT publisher could not index two versions at once and
+silently published a repository signed by an unrelated key when the named key was
+absent; CI ran a parser-dependent gate before installing the parser and had been
+red since 2026-09-11 on a lint failure in an excluded crate; the proxy's two
+routing paths could disagree, letting one cancel a request while the other
+allowed it direct; WebRTC safety revocation waited behind unrelated storage
+writes; shortcut edits from two windows could silently lose one; and malformed
+stored settings could activate the AI assistant without consent.
+
+**Removed:** a byte-identical duplicate policy file, a dead branding patch, the
+`frontend/` re-export shims, an unused packaging dependency and two orphaned test
+runners.
+
+**Scope unchanged** (`release/scope-manifest.json`): a Linux x64 developer
+preview of hardened Firefox plus the fail-closed proxy manager and the opt-in,
+off-by-default AI assistant. Profile encryption, hardware lockout, destructive
+erasure and the VPN/system kill switch remain UNAVAILABLE. Still BLOCKED and
+stated as such: the graphical install on a clean desktop VM, the signed N→N+1
+upgrade, six egress scenarios that need the browser driven rather than launched,
+and any verified release — no approved signing key exists outside maintainer
+hardware. Per-gate status is in `release/evidence-manifest.json`; the per-finding
+register is `release/tester6-ledger.json`.
 
 ## 145.0.2-1 (superseded)
 

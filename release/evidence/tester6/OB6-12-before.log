@@ -1,0 +1,626 @@
+# OB6 workstream 'ai' — BEFORE evidence for OB6-12
+# worktree: /workspace/openbook/wt/ai  branch: t6/ai  base commit: 80a3710
+# extension sources restored to 80a3710 (git show 80a3710:<path>); ONLY the
+# regression test + nodetests/harness.ts are the new code under test.
+# date: 2026-09-18T14:03:58Z
+
+$ tools/tsrun/run.sh extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts
+TAP version 13
+# Subtest: OB6-12: enabled:"false" + acknowledgedEgress:"false" + remote provider -> OFF, no provider object, no fetch
+not ok 1 - OB6-12: enabled:"false" + acknowledgedEgress:"false" + remote provider -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 5.380086
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: enabled:"true" (string, not boolean) -> OFF, no provider object, no fetch
+not ok 2 - OB6-12: enabled:"true" (string, not boolean) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 1.154802
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: enabled:1 / ack:1 (numbers) -> OFF, no provider object, no fetch
+not ok 3 - OB6-12: enabled:1 / ack:1 (numbers) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.678044
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: enabled:0 / ack:0 -> OFF, no provider object, no fetch
+not ok 4 - OB6-12: enabled:0 / ack:0 -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.852314
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    0 !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: 0
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: enabled:null -> OFF, no provider object, no fetch
+not ok 5 - OB6-12: enabled:null -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.441609
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    null !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: ~
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: enabled:[] (array is truthy) -> OFF, no provider object, no fetch
+not ok 6 - OB6-12: enabled:[] (array is truthy) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.609798
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: enabled:{} (object is truthy) -> OFF, no provider object, no fetch
+not ok 7 - OB6-12: enabled:{} (object is truthy) -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.666172
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: ack:"false" with enabled:true -> OFF, no provider object, no fetch
+not ok 8 - OB6-12: ack:"false" with enabled:true -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.812454
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: provider is an array -> OFF, no provider object, no fetch
+not ok 9 - OB6-12: provider is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 1.059381
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider is a string -> OFF, no provider object, no fetch
+not ok 10 - OB6-12: provider is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 1.01782
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider is a number -> OFF, no provider object, no fetch
+not ok 11 - OB6-12: provider is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.447645
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider.id unknown -> OFF, no provider object, no fetch
+not ok 12 - OB6-12: provider.id unknown -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.474617
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider.id is not a string -> OFF, no provider object, no fetch
+not ok 13 - OB6-12: provider.id is not a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.364013
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider.model missing -> OFF, no provider object, no fetch
+not ok 14 - OB6-12: provider.model missing -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.340016
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    enabled must fall back to the off baseline
+    
+    true !== false
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: false
+  actual: true
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:125:12)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: provider.model is a number -> OFF, no provider object, no fetch
+not ok 15 - OB6-12: provider.model is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.559988
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 3,
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: provider.apiKey is an object -> OFF, no provider object, no fetch
+not ok 16 - OB6-12: provider.apiKey is an object -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.465984
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: {
+    +     toString: 'x'
+    +   },
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: provider.baseUrl is an array -> OFF, no provider object, no fetch
+not ok 17 - OB6-12: provider.baseUrl is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.650777
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: [
+    +     'https://api.openai.com/v1'
+    +   ],
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: top-level record is an array -> OFF, no provider object, no fetch
+ok 18 - OB6-12: top-level record is an array -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.345066
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is a string -> OFF, no provider object, no fetch
+ok 19 - OB6-12: top-level record is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.330112
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is a number -> OFF, no provider object, no fetch
+ok 20 - OB6-12: top-level record is a number -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.202816
+  type: 'test'
+  ...
+# Subtest: OB6-12: top-level record is true -> OFF, no provider object, no fetch
+ok 21 - OB6-12: top-level record is true -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.190527
+  type: 'test'
+  ...
+# Subtest: OB6-12: unsupported FUTURE schema version -> OFF, no provider object, no fetch
+not ok 22 - OB6-12: unsupported FUTURE schema version -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.517987
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: schema version is a string -> OFF, no provider object, no fetch
+not ok 23 - OB6-12: schema version is a string -> OFF, no provider object, no fetch
+  ---
+  duration_ms: 0.495927
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:117:3'
+  failureType: 'testCodeFailure'
+  error: |-
+    a corrupt/hostile persisted record must never activate a provider
+    + actual - expected
+    
+    + BringYourOwnKeyProvider {
+    +   apiKey: 'sk-secret-value',
+    +   baseUrl: 'https://api.openai.com/v1',
+    +   fetchImpl: [Function: f],
+    +   id: 'byok',
+    +   label: 'Bring your own API key (OpenAI-compatible)',
+    +   model: 'gpt-4o-mini',
+    +   sendsDataOffDevice: true
+    + }
+    - null
+    
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: OB6-12: unknown persisted keys are dropped, not spread into the settings
+not ok 24 - OB6-12: unknown persisted keys are dropped, not spread into the settings
+  ---
+  duration_ms: 1.60375
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:132:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    only the declared schema keys survive
+    + actual - expected
+    
+      [
+        'acknowledgedEgress',
+        'enabled',
+    +   'extraTopLevel',
+        'provider',
+    +   'v'
+      ]
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    0: 'acknowledgedEgress'
+    1: 'enabled'
+    2: 'provider'
+  actual:
+    0: 'acknowledgedEgress'
+    1: 'enabled'
+    2: 'extraTopLevel'
+    3: 'provider'
+    4: 'v'
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:140:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: a VALID versioned record still activates normally
+ok 25 - OB6-12: a VALID versioned record still activates normally
+  ---
+  duration_ms: 0.655627
+  type: 'test'
+  ...
+# Subtest: OB6-12: a legacy UNVERSIONED but type-valid record migrates without losing the opt-in
+not ok 26 - OB6-12: a legacy UNVERSIONED but type-valid record migrates without losing the opt-in
+  ---
+  duration_ms: 34.589096
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:164:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    storage.ts must expose loadSettingsResult() for safe error reporting
+    + actual - expected
+    
+    + 'undefined'
+    - 'function'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'function'
+  actual: 'undefined'
+  operator: 'strictEqual'
+  stack: |-
+    schemaApi (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:33:10)
+    async TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:174:34)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: a corrupt record is reported as a CODE, never by echoing the stored value
+not ok 27 - OB6-12: a corrupt record is reported as a CODE, never by echoing the stored value
+  ---
+  duration_ms: 13.293007
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:182:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    storage.ts must expose loadSettingsResult() for safe error reporting
+    + actual - expected
+    
+    + 'undefined'
+    - 'function'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'function'
+  actual: 'undefined'
+  operator: 'strictEqual'
+  stack: |-
+    schemaApi (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:33:10)
+    async TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:184:34)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: a storage.get failure fails closed to the off baseline
+not ok 28 - OB6-12: a storage.get failure fails closed to the off baseline
+  ---
+  duration_ms: 2.756207
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:194:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    storage.ts must expose loadSettingsResult() for safe error reporting
+    + actual - expected
+    
+    + 'undefined'
+    - 'function'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'function'
+  actual: 'undefined'
+  operator: 'strictEqual'
+  stack: |-
+    schemaApi (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:33:10)
+    async TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:196:34)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: OB6-12: the SIDEBAR page refuses to ask with a corrupt persisted record
+not ok 29 - OB6-12: the SIDEBAR page refuses to ask with a corrupt persisted record
+  ---
+  duration_ms: 28.620483
+  type: 'test'
+  location: '/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:202:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    composer stays hidden: the assistant is OFF
+    
+    false !== true
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/workspace/openbook/wt/ai/extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts:209:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..29
+# tests 29
+# suites 0
+# pass 5
+# fail 24
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 590.898735
+EXIT=1

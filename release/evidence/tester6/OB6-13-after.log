@@ -1,0 +1,39 @@
+OB6-13 (APT side) — AFTER (fixed publisher, branch t6/apt)
+date: 2026-09-18T13:50:16Z   host user: builder (uid 1000)
+sha256(make-apt-repo.sh)=9f579f8ab620888cc91cfc292fbe3936f9d9232ef039f79deafd52254b4952e0
+sha256(test_apt_repo.py)=f795e5f7fe72c85139dfa5b6ff11e335ed2e56f3b5c6a25c37b04f00a4044541
+
+The OB6-13 group drives the REAL publisher CLI end to end with disposable
+keys only (ephemeral GNUPGHOMEs under a 0700 TemporaryDirectory; no real
+release key is ever touched). Refusal matrix exercised, each asserting
+exit 8 AND that nothing was published (no dists/, no current, no snapshot):
+  * no channel flag at all                       -> REFUSED
+  * --approval and --dev-channel together        -> REFUSED (usage)
+  * approval signed by a DECOY key whose UID contains the approved
+    fingerprint as text, decoy present in the keyring -> REFUSED
+  * approval signed by a key ABSENT from the isolated keyring (NO_PUBKEY)
+  * keyring swapped to hold ONLY the decoy       -> REFUSED by the pin
+  * approval modified after signing (BADSIG)     -> REFUSED
+  * approval with its .asc removed               -> REFUSED
+  * wrong candidate.sha256 / wrong candidate.version -> REFUSED
+  * mandatory gate not PASS / gate run against another candidate -> REFUSED
+  * classification != release                    -> REFUSED
+  * signing_identity not in the pinned allowlist -> REFUSED
+  * --approval --suite dev                       -> REFUSED
+  * --dev-channel over a repo serving the consumer suite -> REFUSED, and
+    the consumer repo is left byte-for-byte intact
+  * --approval over a DEV-UNPROMOTABLE repo      -> REFUSED (no promotion)
+  * a VALID signed approval                      -> PUBLISHES, and the
+    index names exactly the approved candidate (sha256 + version)
+
+==========================================================================
+$ cd <worktree> && python3 tests/install-upgrade/test_apt_repo.py OB6-13
+OK: apt repo publisher — 54 checks passed ['OB6-13'].
+EXIT=0
+
+=== REAL ROOT in the pinned build container (openbook-build-linux) ===
+$ docker run --rm -v <scratch>:<scratch> -w <worktree> openbook-build-linux \
+      bash -lc 'id -u; python3 tests/install-upgrade/test_apt_repo.py OB6-13'
+0
+OK: apt repo publisher — 54 checks passed ['OB6-13'].
+EXIT=0

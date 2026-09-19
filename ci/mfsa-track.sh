@@ -1,63 +1,82 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MPL-2.0
 #
-# OpenBook Browser — Mozilla Foundation Security Advisories (MFSA) tracker
-# (Build Plan §9 / §11 / §12 Phase 6).
+# OpenBook Browser — upstream security tracking (Build Plan §9 / §11).
 #
-# A fork is always some distance behind upstream Firefox stable. Maintainers must
-# always KNOW which security advisories (and thus CVEs) apply at/after the pinned
-# Firefox version, so they can judge the patch-coverage gap and meet the ~1–2 day
-# rebase SLA (§9). This script fetches Mozilla's MFSA index and reports the
-# advisories that affect Firefox AT or AFTER the pinned version.
+# TWO jobs, one script:
 #
-# The pinned version is a single variable below (FIREFOX_PIN) — bump it in one
-# place when the pin moves.
+#   ci/mfsa-track.sh              REPORT  — Mozilla Foundation Security Advisories
+#                                           fixed in a Firefox NEWER than our pin,
+#                                           i.e. the CVEs this build does NOT have.
+#   ci/mfsa-track.sh --check-pin  GATE    — HARD check that the pin IS the current
+#                                           Firefox stable. Exits nonzero if not.
 #
-# OFFLINE TOLERANCE: this is meant to run in CI with network. If the network is
-# unavailable (no curl, DNS/connect failure), it prints a clear "network
-# unavailable, run in CI" message and exits 0 — a missing network is NOT a build
-# failure here. It exits NONZERO only on a genuine logic/parse error when data
-# WAS retrieved.
+# WHY THIS WAS REWRITTEN (tester6 audit item f): the previous version fetched
+# https://www.mozilla.org/en-US/security/advisories/index.json, which does not
+# exist (HTTP 404) — so the tracker reported nothing, forever. It was also wired
+# into no workflow at all, and it kept a SECOND copy of the Firefox pin that
+# could silently drift from the real one. All three are fixed here:
+#
+#   * the feed is now Mozilla's advisory SOURCE of record, the git repository
+#     mozilla/foundation-security-advisories (announce/<year>/mfsa<year>-<n>.yml);
+#   * --check-pin is a blocking gate in .github/workflows/ci.yml (and on a weekly
+#     schedule) so a new upstream stable cannot go unnoticed for a week;
+#   * the pin is READ from build/scripts/fetch-verify-upstream.sh — the single
+#     source of truth. There is no FIREFOX_PIN variable in this file.
+#
+# NETWORK POSTURE. A genuine connectivity failure (curl 6 DNS, 7 connect,
+# 28 timeout) is a SKIP, not a verdict: the script says so and exits 0. Anything
+# else — an HTTP error, unparseable data, or a pin that is behind — is a real
+# finding and exits nonzero. The gate never converts "we could not look" into
+# "everything is fine".
 #
 # Usage:
-#   ci/mfsa-track.sh [--pin VERSION] [--json] [--url URL]
+#   ci/mfsa-track.sh [--pin VERSION] [--years N] [--json]
+#   ci/mfsa-track.sh --check-pin [--pin VERSION]
 #   ci/mfsa-track.sh -h
 #
-# Exit codes: 0 normal (including graceful offline skip); 2 usage error;
-# 3 retrieved data could not be parsed; 4 the feed URL answered with an HTTP
-# error (wrong/moved endpoint) — a real tracking gap, NOT a transient skip.
+# Exit codes: 0 OK (incl. a graceful no-network skip); 1 --check-pin MISMATCH
+# (the pin is not current — rebase, §9 ~1-2 day SLA); 2 usage error; 3 data was
+# retrieved but could not be parsed (schema drift — fail closed, never a clean
+# all-clear); 4 the feed answered with an HTTP error (wrong/moved endpoint).
 
 set -euo pipefail
 
 PROG="$(basename "$0")"
+REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"
 
-# --- the pin (single source of truth) ---------------------------------------
-FIREFOX_PIN="155.0.1"
+# --- endpoints ---------------------------------------------------------------
+# Advisory source of record (the repo Mozilla publishes the advisories from).
+ADVISORY_API="https://api.github.com/repos/mozilla/foundation-security-advisories/contents/announce"
+# Mozilla's machine-readable release index — LATEST_FIREFOX_VERSION is the
+# current stable. This is the same file Mozilla's own tooling reads.
+PRODUCT_DETAILS_URL="https://product-details.mozilla.org/1.0/firefox_versions.json"
 
-# Mozilla publishes advisories at this index. There is also a per-product JSON
-# feed; we try the JSON feed first (machine-readable) and fall back to noting the
-# HTML index. Both are overridable via --url for mirrors/testing.
-MFSA_JSON_URL="https://www.mozilla.org/en-US/security/advisories/index.json"
-MFSA_HTML_URL="https://www.mozilla.org/en-US/security/advisories/"
-
+MODE="report"
+PIN_OVERRIDE=""
+YEARS=2
 OUTPUT_JSON=0
-URL_OVERRIDE=""
 
 usage() {
   cat <<USAGE
-$PROG — report Mozilla Security Advisories at/after the pinned Firefox version.
+$PROG — upstream Firefox security tracking for the OpenBook pin.
 
 Usage:
-  $PROG [--pin VERSION] [--json] [--url URL]
+  $PROG [--pin VERSION] [--years N] [--json]   report advisories fixed AFTER the pin
+  $PROG --check-pin [--pin VERSION]            HARD gate: pin must be current stable
   $PROG -h | --help
 
 Options:
-  --pin VERSION  Override the pinned Firefox version (default: $FIREFOX_PIN).
-  --json         Emit the raw retrieved advisory JSON to stdout (for piping).
-  --url URL      Override the advisories source URL (JSON index or mirror).
+  --check-pin    Compare the pin against LATEST_FIREFOX_VERSION from
+                 $PRODUCT_DETAILS_URL.
+                 Exit 0 when they match, 1 when the pin is not current.
+  --pin VERSION  Override the pin (default: read from
+                 build/scripts/fetch-verify-upstream.sh).
+  --years N      How many calendar years of announce/ to scan (default: $YEARS,
+                 i.e. the current and the previous year).
+  --json         Emit the selected advisories as JSON instead of a table.
 
-Offline-tolerant: with no network it prints a notice and exits 0 (run in CI for
-real coverage). The pinned version lives in the FIREFOX_PIN variable in this file.
+The pin is NOT duplicated here: it is read from build/scripts/fetch-verify-upstream.sh.
 USAGE
 }
 
@@ -66,142 +85,251 @@ warn() { echo "$PROG: WARN: $*" >&2; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --check-pin) MODE="check-pin"; shift ;;
     --pin)
       [[ $# -ge 2 ]] || { echo "$PROG: --pin requires a version" >&2; exit 2; }
-      FIREFOX_PIN="$2"; shift 2 ;;
-    --json)
-      OUTPUT_JSON=1; shift ;;
-    --url)
-      [[ $# -ge 2 ]] || { echo "$PROG: --url requires a URL" >&2; exit 2; }
-      URL_OVERRIDE="$2"; shift 2 ;;
-    -h|--help)
-      usage; exit 0 ;;
-    *)
-      echo "$PROG: unknown argument: $1 (try -h)" >&2; exit 2 ;;
+      PIN_OVERRIDE="$2"; shift 2 ;;
+    --years)
+      [[ $# -ge 2 ]] || { echo "$PROG: --years requires a count" >&2; exit 2; }
+      YEARS="$2"; shift 2 ;;
+    --json) OUTPUT_JSON=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "$PROG: unknown argument: $1 (try -h)" >&2; exit 2 ;;
   esac
 done
 
-info "pinned Firefox version: $FIREFOX_PIN"
+[[ "$YEARS" =~ ^[1-9][0-9]*$ ]] || { echo "$PROG: --years must be a positive integer" >&2; exit 2; }
 
-# --- network availability ----------------------------------------------------
+# --- the pin: READ, never duplicated -----------------------------------------
+read_pin() {
+  local f="$REPO_ROOT/build/scripts/fetch-verify-upstream.sh" v
+  [[ -r "$f" ]] || { echo "$PROG: cannot read the pin source $f" >&2; exit 2; }
+  v="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' "$f" | head -1)"
+  [[ -n "$v" ]] || { echo "$PROG: no FIREFOX_VERSION= found in $f" >&2; exit 2; }
+  printf '%s' "$v"
+}
+PIN="${PIN_OVERRIDE:-$(read_pin)}"
+info "pinned Firefox version: $PIN (from build/scripts/fetch-verify-upstream.sh)"
 
-if ! command -v curl >/dev/null 2>&1; then
-  warn "curl not found; cannot fetch MFSA feed."
-  info "network unavailable — run this in CI with curl + network for real MFSA coverage. (exit 0)"
+command -v curl >/dev/null 2>&1 || {
+  warn "curl not found — cannot reach the network."
+  info "SKIP: no verdict was produced. Run this in CI with network. (exit 0)"
   exit 0
-fi
+}
 
-SRC_URL="${URL_OVERRIDE:-$MFSA_JSON_URL}"
-info "fetching advisories from: $SRC_URL"
+# Fetch $1 into stdout. On failure set FETCH_RC and print nothing.
+# Callers decide what a given failure MEANS; this function never exits.
+FETCH_RC=0
+fetch() {
+  FETCH_RC=0
+  local hdr=()
+  # A token lifts the api.github.com 60/hour anonymous rate limit. Optional:
+  # raw.githubusercontent.com (where the advisory bodies live) does not need one.
+  [[ "$1" == https://api.github.com/* && -n "${GITHUB_TOKEN:-}" ]] && \
+    hdr=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  curl --fail --silent --show-error --location --proto '=https' --max-time 30 \
+       -H 'Accept: application/vnd.github+json' -H 'User-Agent: openbook-mfsa-track' \
+       "${hdr[@]}" "$1" 2>/dev/null || FETCH_RC=$?
+}
 
-# Fetch with a short timeout. Discriminate a genuine no-network condition (a
-# graceful skip) from a SERVER error such as a permanent 404. Previously ANY
-# curl failure — including a 404 from a wrong/moved feed URL — was swallowed as
-# "offline, exit 0", so a broken endpoint reported nothing forever while exiting
-# green. curl's exit code tells them apart.
-RAW=""
-curl_rc=0
-RAW="$(curl --fail --silent --show-error --location --proto '=https' --max-time 20 "$SRC_URL" 2>/dev/null)" || curl_rc=$?
-if [[ "$curl_rc" -ne 0 ]]; then
-  case "$curl_rc" in
-    6|7|28|35)
-      # 6 DNS, 7 connect, 28 timeout, 35 TLS handshake — genuinely no network.
-      warn "network unavailable (curl exit $curl_rc)."
-      info "run this in CI with network for real MFSA coverage. (exit 0)"
-      exit 0 ;;
-    22)
-      # HTTP >= 400 with --fail: the server ANSWERED with an error. A permanent
-      # 404 means the feed URL is wrong or moved — a real coverage gap that must
-      # be fixed, not silently skipped. Fail loudly.
-      warn "advisory feed returned an HTTP error (curl exit 22) for $SRC_URL."
-      warn "the MFSA source URL is wrong or moved — fix MFSA_JSON_URL / pass --url."
-      info "manual index for review: $MFSA_HTML_URL"
-      exit 4 ;;
-    *)
-      warn "could not retrieve $SRC_URL (curl exit $curl_rc)."
-      exit 4 ;;
-  esac
-fi
+# curl 6 = DNS, 7 = connect refused/unreachable, 28 = timeout. ONLY these three
+# mean "we could not look"; every other code is a finding.
+is_network_failure() { [[ "$1" == 6 || "$1" == 7 || "$1" == 28 ]]; }
 
-if [[ -z "$RAW" ]]; then
-  warn "empty response from $SRC_URL."
-  info "treating as offline/transient — run in CI. (exit 0)"
-  exit 0
-fi
-
-if [[ "$OUTPUT_JSON" -eq 1 ]]; then
-  printf '%s\n' "$RAW"
-  exit 0
-fi
-
-# --- parse + report ----------------------------------------------------------
-#
-# Prefer jq (clean JSON parse). If jq is absent we fall back to a best-effort
-# grep over the raw text so the script still gives a signal without extra deps.
-
-info "advisories affecting Firefox >= $FIREFOX_PIN (best-effort; verify against the MFSA pages):"
-
-if command -v jq >/dev/null 2>&1; then
-  # The index.json schema lists advisory entries. Field names vary across the
-  # feed's history, so we defensively probe a few likely shapes and print
-  # mfsa id + title + affected version where present. A non-JSON body makes jq
-  # fail; we treat that as a parse error (exit 3) since data WAS retrieved.
-  if ! printf '%s' "$RAW" | jq -e . >/dev/null 2>&1; then
-    warn "retrieved data is not valid JSON (the feed schema/URL may have changed)."
-    info "see the HTML index for manual review: $MFSA_HTML_URL"
-    exit 3
+# --- mode: --check-pin (HARD gate) -------------------------------------------
+if [[ "$MODE" == "check-pin" ]]; then
+  info "pin-currency gate: $PRODUCT_DETAILS_URL"
+  raw="$(fetch "$PRODUCT_DETAILS_URL")"
+  if [[ "$FETCH_RC" -ne 0 ]]; then
+    if is_network_failure "$FETCH_RC"; then
+      warn "network unavailable (curl exit $FETCH_RC) — the pin was NOT checked."
+      info "SKIP: no verdict. (exit 0)"
+      exit 0
+    fi
+    warn "product-details answered with an error (curl exit $FETCH_RC) for $PRODUCT_DETAILS_URL."
+    exit 4
   fi
-  # Print entries; tolerate missing fields. We do NOT attempt strict semver
-  # comparison in jq (the feed mixes formats); instead we surface entries and let
-  # the maintainer confirm coverage relative to $FIREFOX_PIN. Where an explicit
-  # 'fixed_in'/'firefox' field exists we include it for quick scanning.
-  if ! REPORT="$(printf '%s' "$RAW" | jq -r --arg pin "$FIREFOX_PIN" '
-    def entries:
-      if type == "array" then .
-      elif has("mfsa") then [.mfsa[]?]
-      elif has("advisories") then [.advisories[]?]
-      else [ .[]? ] end;
-    entries[]?
-    | {
-        id: (.mfsa_id // .id // .mfsaId // "MFSA-?"),
-        title: (.title // .summary // "(no title)"),
-        fixed_in: (.fixed_in // .firefox // .affected // null),
-        date: (.date // .announced // null)
-      }
-    | "  \(.id)  [\(.fixed_in // "fixed-in n/a")]  \(.date // "")  \(.title)"
-  ' 2>/dev/null)"; then
-      warn "could not interpret the advisory JSON schema with the built-in jq filter."
-      info "dump it with --json and inspect, or review the index: $MFSA_HTML_URL"
-      exit 3
+  latest="$(printf '%s' "$raw" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(3)
+v = d.get("LATEST_FIREFOX_VERSION")
+if not v:
+    sys.exit(3)
+print(v)
+')" || { warn "could not read LATEST_FIREFOX_VERSION from the release index (schema drift)."; exit 3; }
+  info "LATEST_FIREFOX_VERSION = $latest"
+  if [[ "$latest" == "$PIN" ]]; then
+    info "PASS: the pin ($PIN) IS the current Firefox stable."
+    exit 0
   fi
-  # FAIL CLOSED on schema drift: a 200 response of valid JSON that parses to ZERO
-  # advisory entries almost certainly means the feed schema changed under us (the
-  # MFSA feed is never legitimately empty). Reporting "0 advisories" as a clean
-  # exit 0 would be a false all-clear on the one signal this tracker exists to
-  # provide, so treat an empty parse as a hard error the maintainer must resolve.
-  entry_count="$(printf '%s\n' "$REPORT" | grep -c 'MFSA' || true)"
-  if [[ "${entry_count:-0}" -eq 0 ]]; then
-    warn "advisory feed parsed to ZERO entries — the schema has almost certainly changed."
-    info "update the jq 'entries' filter against the current feed and re-run: $MFSA_HTML_URL"
-    exit 3
-  fi
-  printf '%s\n' "$REPORT"
-  info "parsed $entry_count advisory entries."
-  info "NOTE: confirm each advisory's 'Fixed in' against the pin ($FIREFOX_PIN). Anything"
-  info "fixed AFTER $FIREFOX_PIN is a CVE your current build does NOT yet contain — rebase (§9)."
-else
-  warn "jq not found; emitting a raw grep over the feed (install jq in CI for a clean report)."
-  # Best-effort: surface lines that look like MFSA identifiers. FAIL CLOSED if the
-  # grep finds none — with data retrieved, zero matches means the format changed
-  # and we CANNOT produce a report, which must not read as a clean all-clear.
-  ids="$(printf '%s\n' "$RAW" | grep -oE 'MFSA[ -][0-9]{4}-[0-9]+' 2>/dev/null | sort -u || true)"
-  if [[ -z "$ids" ]]; then
-    warn "no MFSA identifiers found in the retrieved feed — the format may have changed."
-    info "install jq in CI for a structured report, or review the index: $MFSA_HTML_URL"
-    exit 3
-  fi
-  printf '%s\n' "$ids" | sed 's/^/  /'
-  info "Install jq in CI for a structured 'fixed-in vs pin' report. Manual index: $MFSA_HTML_URL"
+  echo "::error::OpenBook pins Firefox $PIN but the current stable is $latest — this build is missing that release's security fixes. Re-pin (build/scripts/fetch-verify-upstream.sh) and rebase the patch series (§9, ~1-2 day SLA)." >&2
+  warn "PIN NOT CURRENT: pinned $PIN, upstream stable $latest."
+  exit 1
 fi
 
-info "done. Track advisories continuously and rebase the patch series onto each upstream stable (§9, ~1–2 day SLA)."
+# --- mode: report -------------------------------------------------------------
+this_year="$(date -u +%Y)"
+scan_years=()
+for ((i = 0; i < YEARS; i++)); do scan_years+=("$((this_year - i))"); done
+info "scanning announce/{${scan_years[*]}} in mozilla/foundation-security-advisories"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/openbook-mfsa.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+urls=()
+for y in "${scan_years[@]}"; do
+  listing="$(fetch "$ADVISORY_API/$y")"
+  if [[ "$FETCH_RC" -ne 0 ]]; then
+    if is_network_failure "$FETCH_RC"; then
+      warn "network unavailable (curl exit $FETCH_RC) — no advisory report was produced."
+      info "SKIP: no verdict. (exit 0)"
+      exit 0
+    fi
+    # A missing year directory early in January is normal; anything else is not.
+    warn "listing announce/$y failed (curl exit $FETCH_RC) — skipping that year."
+    continue
+  fi
+  while IFS= read -r u; do [[ -n "$u" ]] && urls+=("$u"); done < <(
+    printf '%s' "$listing" | python3 -c '
+import json, sys
+try:
+    entries = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+if not isinstance(entries, list):
+    sys.exit(0)
+for e in entries:
+    n = e.get("name", "")
+    if n.startswith("mfsa") and n.endswith(".yml") and e.get("download_url"):
+        print(e["download_url"])
+')
+done
+
+if [[ "${#urls[@]}" -eq 0 ]]; then
+  warn "the advisory index listed ZERO mfsa*.yml files — the feed moved or the schema changed."
+  warn "this is a real tracking gap, not an all-clear: fix ADVISORY_API in $PROG."
+  exit 4
+fi
+info "advisories to inspect: ${#urls[@]}"
+
+# One curl invocation, connection-reused, writing each body to its own file.
+curl_args=()
+for u in "${urls[@]}"; do curl_args+=(-o "$WORK/$(basename "$u")" "$u"); done
+curl --fail --silent --show-error --location --proto '=https' --max-time 300 \
+     -H 'User-Agent: openbook-mfsa-track' "${curl_args[@]}" 2>/dev/null || {
+  rc=$?
+  if is_network_failure "$rc"; then
+    warn "network dropped while fetching advisory bodies (curl exit $rc)."
+    info "SKIP: no verdict. (exit 0)"; exit 0
+  fi
+  warn "fetching advisory bodies failed (curl exit $rc) — reporting on what arrived."
+}
+
+# Parse the advisory files and select the ones fixed in a Firefox NEWER than the
+# pin. The MFSA schema is a tiny, stable YAML shape (announced / impact /
+# fixed_in list / title / advisories map of CVE ids), so this reads it directly
+# rather than depending on PyYAML being installed on the runner.
+PIN="$PIN" OUTPUT_JSON="$OUTPUT_JSON" python3 - "$WORK" <<'PY'
+import json, os, re, sys
+
+work = sys.argv[1]
+pin = os.environ["PIN"]
+as_json = os.environ["OUTPUT_JSON"] == "1"
+
+
+def ver(s):
+    return tuple(int(p) for p in re.findall(r"\d+", s))
+
+
+def newer(a, b):
+    """True when version a is strictly newer than b, padding the shorter one.
+
+    'Firefox 156' from an advisory and the pin '156.0' are the SAME release:
+    (156,) padded to (156, 0) is not greater than (156, 0)."""
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
+
+
+pin_v = ver(pin)
+# 'Firefox 157' / 'Firefox 157.0.1' only. NOT 'Firefox ESR 140.4' (a different
+# train) and not Thunderbird.
+FIXED_IN = re.compile(r"^Firefox (\d[\d.]*)$")
+
+parsed = 0
+selected = []
+for name in sorted(os.listdir(work)):
+    if not (name.startswith("mfsa") and name.endswith(".yml")):
+        continue
+    try:
+        text = open(os.path.join(work, name), encoding="utf-8").read()
+    except OSError:
+        continue
+    rec, section, fixed = {}, None, []
+    for line in text.splitlines():
+        m = re.match(r"^([a-z_]+):\s*(.*)$", line)
+        if m:
+            section = m.group(1)
+            val = m.group(2).strip()
+            if section in ("announced", "impact", "title") and val:
+                rec[section] = val.strip("'\"")
+            continue
+        if section == "fixed_in":
+            # Both list styles occur in the real feed: items at column 0 and
+            # items indented under the key (e.g. mfsa2025-80 "  - Firefox
+            # 143.0.3"). Requiring column 0 silently dropped 5 of 194.
+            m = re.match(r"^[ \t]*-\s*(.+?)\s*$", line)
+            if m:
+                fixed.append(m.group(1).strip("'\""))
+    if not fixed:
+        continue
+    parsed += 1
+    hits = [f for f in fixed if FIXED_IN.match(f) and newer(ver(FIXED_IN.match(f).group(1)), pin_v)]
+    if not hits:
+        continue
+    # CVE ids are the keys indented under the 'advisories:' map.
+    cves = sorted(set(re.findall(r"^\s+(CVE-\d{4}-\d+):", text, re.MULTILINE)))
+    selected.append({
+        "id": name[:-4],
+        "announced": rec.get("announced", "?"),
+        "impact": rec.get("impact", "?"),
+        "title": rec.get("title", "(no title)"),
+        "fixed_in": hits,
+        "cve_count": len(cves),
+    })
+
+# FAIL CLOSED on schema drift: files were downloaded but none carried a fixed_in
+# list, so the parser is reading a shape that no longer exists. Printing
+# "0 advisories" here would be a false all-clear on the one signal this tracker
+# exists to produce.
+if parsed == 0:
+    print("mfsa-track.sh: WARN: downloaded advisories but NONE had a parseable "
+          "'fixed_in:' list — the schema changed. Fix the parser.", file=sys.stderr)
+    sys.exit(3)
+
+if as_json:
+    json.dump(selected, sys.stdout, indent=2, sort_keys=True)
+    print()
+    sys.exit(0)
+
+print(f"mfsa-track.sh: parsed {parsed} advisories; "
+      f"{len(selected)} fixed in a Firefox NEWER than the pin {pin}.")
+if not selected:
+    print(f"mfsa-track.sh: no advisory is fixed after Firefox {pin} — "
+          "the pin currently carries every published Firefox security fix.")
+    sys.exit(0)
+print()
+print(f"  {'MFSA':<16} {'ANNOUNCED':<22} {'IMPACT':<9} {'CVEs':>5}  FIXED IN / TITLE")
+for a in selected:
+    print(f"  {a['id']:<16} {a['announced']:<22} {a['impact']:<9} {a['cve_count']:>5}  "
+          f"{', '.join(a['fixed_in'])} — {a['title']}")
+print()
+print(f"mfsa-track.sh: the CVEs above are NOT in a build pinned to Firefox {pin}. "
+      "Re-pin and rebase the patch series (§9, ~1-2 day SLA).")
+PY
+rc=$?
+[[ "$rc" -eq 0 ]] || exit "$rc"
+
+info "done."

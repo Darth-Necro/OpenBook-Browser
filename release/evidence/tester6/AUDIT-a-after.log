@@ -1,0 +1,72 @@
+# AUDIT-a PASS-AFTER — the fixed tree (branch t6/ci), FINAL state.
+# date: 2026-09-18T14:02:42Z
+# cwd:  /workspace/openbook/wt/ci
+# cmd:  python3 tests/release/test_ci_workflows.py AUDIT-a
+OK: CI/release-pipeline parity [AUDIT-a] — 1 checks passed.
+# exit=0
+
+# ---- # ---- AUDIT-a RUNTIME PASS-AFTER: the real lint + tests CI runs ----
+# date: 2026-09-18T13:56:03Z
+# cwd:  /workspace/openbook/wt/ci
+# cmd:  cargo +1.90.0 clippy --locked --manifest-path native/vpn-helper/Cargo.toml --all-targets -- -D warnings
+    Checking openbook-vpn-helper v0.1.0 (/workspace/openbook/wt/ci/native/vpn-helper)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.42s
+# exit=0
+
+# cmd: cargo +1.90.0 test --locked --manifest-path native/vpn-helper/Cargo.toml   (behaviour unchanged)
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.1
+   Compiling serde_core v1.0.229
+   Compiling zmij v1.0.21
+   Compiling serde_json v1.0.151
+   Compiling serde v1.0.229
+   Compiling openbook-vpn-helper v0.1.0 (/workspace/openbook/wt/ci/native/vpn-helper)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.03s
+     Running unittests src/protocol.rs (native/vpn-helper/target/debug/deps/openbook_vpn_helper-5ef037f1464890f8)
+
+running 23 tests
+test tests::non_utf8_is_invalid_request ... ok
+test tests::bad_json_is_invalid_request ... ok
+test tests::read_frame_oversized_length_not_allocated ... ok
+test tests::read_frame_roundtrip ... ok
+test tests::parses_verify_with_no_ips ... ok
+test tests::read_frame_truncated_body ... ok
+test tests::fuzz_like_garbage_never_panics ... ok
+test tests::parses_status ... ok
+test tests::read_frame_clean_eof ... ok
+test tests::unknown_dispatch_is_invalid_request ... ok
+test tests::verify_capability_query_is_not_implemented ... ok
+test tests::oversized_payload_rejected_without_panic ... ok
+test tests::read_frame_truncated_header ... ok
+test tests::verify_invalid_expected_ip_returns_error ... ok
+test tests::unknown_type_is_unknown_not_error ... ok
+test tests::verify_invalid_observed_ip_returns_error ... ok
+test tests::write_frame_roundtrip ... ok
+test tests::parses_verify_with_both_ips ... ok
+test tests::verify_without_observed_is_not_implemented ... ok
+test tests::verify_match_offline ... ok
+test tests::status_dispatch_is_offline_descriptor ... ok
+test tests::verify_mismatch_offline_fails_closed ... ok
+test tests::verify_semantic_ip_equality ... ok
+
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (native/vpn-helper/target/debug/deps/openbook_vpn_helper-d6ed7b08d098c3ab)
+
+running 6 tests
+test tests::clean_eof_writes_nothing ... ok
+test tests::garbage_frame_is_invalid_request_then_stops ... ok
+test tests::unknown_type_yields_invalid_request ... ok
+test tests::verify_offline_match ... ok
+test tests::status_request_yields_descriptor ... ok
+test tests::two_sequential_requests_both_answered ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests openbook_vpn_helper
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# exit=0

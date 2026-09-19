@@ -2,9 +2,15 @@
 // OpenBook Assistant — provider registry (build plan §7).
 //
 // OFF BY DEFAULT. `getActiveProvider` returns null unless the assistant is
-// explicitly enabled AND a provider is configured. This is the code-level proof
-// that no network call can occur out of the box: with the default settings
-// there is simply no provider to call.
+// explicitly enabled AND a valid provider is configured. This is the code-level
+// proof that no network call can occur out of the box: with the default
+// settings there is simply no provider to call.
+//
+// This module owns THREE things, deliberately kept together because they must
+// never disagree:
+//   1. the persisted settings SCHEMA (versioned, validated, fail-closed),
+//   2. the canonical ENDPOINT model (what a base URL may be), and
+//   3. provider construction, which consumes both.
 
 import { type Provider, type ProviderConfig } from "./providers/provider.js";
 import { LocalOllamaProvider, DEFAULT_OLLAMA_BASE_URL } from "./providers/ollama.js";
@@ -30,45 +36,291 @@ export const DEFAULT_SETTINGS: AssistantSettings = {
   acknowledgedEgress: false
 };
 
-/** Provider ids we know how to build. */
-export const KNOWN_PROVIDER_IDS = ["ollama", "byok"] as const;
-export type KnownProviderId = (typeof KNOWN_PROVIDER_IDS)[number];
+/** Provider ids this build knows how to construct. */
+const PROVIDER_IDS = ["ollama", "byok"];
+
+// ---------------------------------------------------------------------------
+// 1. Persisted settings schema (OB6-12)
+// ---------------------------------------------------------------------------
+//
+// storage.local is UNTRUSTED input: it survives downgrades, sync, profile
+// copies and anything else with write access to the profile. The previous code
+// spread whatever it found over the typed defaults and then tested the flags
+// for TRUTHINESS, so a record holding the STRINGS "false" activated a remote
+// provider. Everything below is therefore parsed from `unknown` and fails
+// closed to DEFAULT_SETTINGS.
+
+/** Bump when the persisted shape changes; older records are migrated. */
+export const SETTINGS_SCHEMA_VERSION = 2;
+
+/** What actually goes into storage.local. */
+export interface StoredSettings extends AssistantSettings {
+  v: number;
+}
 
 /**
- * True when the URL's host is loopback (localhost, 127.0.0.0/8, [::1]). PURE.
- *
- * The "local model" provider is labeled "nothing leaves the machine"
- * (sendsDataOffDevice=false) and is exempt from the egress acknowledgement —
- * so its endpoint MUST actually be local. Without this check, a remote
- * baseUrl on the ollama provider would ship page content off-device while
- * the UI says "local only" (and a lingering broad host-permission grant from
- * an earlier BYOK setup could let the fetch through).
+ * Why a persisted record was rejected. A CODE, never the offending value: the
+ * record can contain an API key and diagnostics get rendered into the UI.
  */
-export function isLoopbackBaseUrl(raw: string): boolean {
+export type SettingsProblem = "corrupt-record" | "unsupported-version" | "storage-error";
+
+export interface SettingsLoad {
+  /** Always a valid, safe value — DEFAULT_SETTINGS when anything was wrong. */
+  settings: AssistantSettings;
+  /** null when the record was absent or valid. */
+  problem: SettingsProblem | null;
+  /** True when an older/unversioned record was upgraded in place. */
+  migrated: boolean;
+}
+
+function isPlainObject(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+/**
+ * Parse a persisted provider config. PURE.
+ *
+ * Returns the validated config, `null` for "no provider configured" (a valid
+ * state), or `undefined` for "this record is corrupt". Only declared keys are
+ * copied out, so unknown persisted properties can never reach the rest of the
+ * code.
+ */
+function parseProviderConfig(raw: unknown): ProviderConfig | null | undefined {
+  if (raw === null || raw === undefined) return null;
+  if (!isPlainObject(raw)) return undefined;
+  const id = raw["id"];
+  if (typeof id !== "string" || !PROVIDER_IDS.includes(id)) return undefined;
+  const model = raw["model"];
+  if (typeof model !== "string") return undefined;
+  const cfg: ProviderConfig = { id, model };
+  const baseUrl = raw["baseUrl"];
+  if (baseUrl !== undefined) {
+    if (typeof baseUrl !== "string") return undefined;
+    cfg.baseUrl = baseUrl;
+  }
+  const apiKey = raw["apiKey"];
+  if (apiKey !== undefined) {
+    if (typeof apiKey !== "string") return undefined;
+    cfg.apiKey = apiKey;
+  }
+  return cfg;
+}
+
+/** A boolean field: only a literal boolean is accepted; absent means false. */
+function parseFlag(raw: unknown): boolean | undefined {
+  if (raw === undefined) return false;
+  if (raw === true || raw === false) return raw;
+  return undefined; // "false", 0, 1, null, [], {} … all corrupt, never truthy
+}
+
+function failClosed(problem: SettingsProblem): SettingsLoad {
+  return { settings: { ...DEFAULT_SETTINGS }, problem, migrated: false };
+}
+
+/**
+ * Validate an arbitrary persisted record into settings. PURE, total, and
+ * fail-closed: any type confusion, unknown provider id, or version we do not
+ * understand yields DEFAULT_SETTINGS (assistant OFF, no provider object, so no
+ * network call is even constructible).
+ *
+ * Migration: a record with no `v` is a legacy (pre-versioning) record. It is
+ * accepted when every field type-checks and reported as `migrated` so the next
+ * save rewrites it in the current shape. A record from a FUTURE version is not
+ * guessed at — we cannot know what its flags mean, so it is refused.
+ */
+export function parseSettings(raw: unknown): SettingsLoad {
+  if (raw === undefined || raw === null) {
+    return { settings: { ...DEFAULT_SETTINGS }, problem: null, migrated: false };
+  }
+  if (!isPlainObject(raw)) return failClosed("corrupt-record");
+
+  let migrated = false;
+  const v = raw["v"];
+  if (v === undefined) {
+    migrated = true; // legacy, unversioned
+  } else if (typeof v !== "number" || !Number.isInteger(v) || v < 1) {
+    return failClosed("corrupt-record");
+  } else if (v > SETTINGS_SCHEMA_VERSION) {
+    return failClosed("unsupported-version");
+  } else if (v < SETTINGS_SCHEMA_VERSION) {
+    migrated = true;
+  }
+
+  const enabled = parseFlag(raw["enabled"]);
+  const acknowledgedEgress = parseFlag(raw["acknowledgedEgress"]);
+  if (enabled === undefined || acknowledgedEgress === undefined) {
+    return failClosed("corrupt-record");
+  }
+  const provider = parseProviderConfig(raw["provider"]);
+  if (provider === undefined) return failClosed("corrupt-record");
+
+  return { settings: { enabled, provider, acknowledgedEgress }, problem: null, migrated };
+}
+
+/** The record to persist. */
+export function toStoredSettings(s: AssistantSettings): StoredSettings {
+  const provider = s.provider === null ? null : { ...s.provider };
+  // Never persist keys that carry no value — in particular a stale apiKey.
+  if (provider) {
+    if (provider.baseUrl === undefined || provider.baseUrl === "") delete provider.baseUrl;
+    if (provider.apiKey === undefined || provider.apiKey === "") delete provider.apiKey;
+  }
+  return {
+    v: SETTINGS_SCHEMA_VERSION,
+    enabled: s.enabled === true,
+    provider,
+    acknowledgedEgress: s.acknowledgedEgress === true
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. The canonical endpoint model (OB6-11)
+// ---------------------------------------------------------------------------
+//
+// ONE function decides what a base URL may be, and it derives the host
+// permission from the SAME parse. Previously two rules disagreed:
+// `isLoopbackBaseUrl` accepted `https://localhost` and any 127.0.0.0/8 address,
+// while the grant was always the fixed pair localhost + 127.0.0.1 over http.
+// An endpoint could therefore be accepted (provider built, UI claiming "local
+// only") while no grantable host permission could ever cover its request.
+
+/** The only local hosts expressible as a WebExtension match pattern here. */
+export const LOCAL_ENDPOINT_HOSTS = ["localhost", "127.0.0.1"];
+
+export type EndpointReason =
+  | "provider"
+  | "empty"
+  | "unparseable"
+  | "credentials"
+  | "scheme"
+  | "host";
+
+export type EndpointResult =
+  | {
+      ok: true;
+      /** Normalised endpoint: origin + path, no credentials, query or fragment. */
+      url: string;
+      /** The single host permission this endpoint needs. */
+      origin: string;
+    }
+  | { ok: false; reason: EndpointReason; message: string };
+
+function reject(reason: EndpointReason, message: string): EndpointResult {
+  return { ok: false, reason, message };
+}
+
+/**
+ * Classify a base URL for a provider. PURE, and the single source of truth for
+ * validation, the settings-page message, and the requested host permission.
+ *
+ * Local ("ollama"): `http://localhost:<port>` or `http://127.0.0.1:<port>`
+ * only. https is refused because `https://localhost/*` is not a pattern this
+ * extension declares (so it could never be granted); other 127/8 addresses and
+ * `[::1]` are refused for the same reason — a WebExtension match pattern cannot
+ * name them, so the request would be blocked after the UI promised it worked.
+ *
+ * Remote ("byok"): https only — an http endpoint would put the user's API key
+ * and prompt on the wire in the clear.
+ *
+ * Credentials embedded in the URL are refused for both: they would be sent on
+ * every request and, unlike the rest of the config, are invisible in the UI.
+ */
+export function classifyEndpoint(providerId: string, raw: string): EndpointResult {
+  const local = providerId === "ollama";
+  if (!local && providerId !== "byok") {
+    return reject("provider", "Unknown provider.");
+  }
+  const text = (raw ?? "").trim();
+  if (text === "") {
+    if (!local) {
+      return reject("empty", "Enter the base URL of your OpenAI-compatible endpoint.");
+    }
+    return classifyEndpoint(providerId, DEFAULT_OLLAMA_BASE_URL);
+  }
+
   let u: URL;
   try {
-    u = new URL(raw);
+    u = new URL(text);
   } catch {
-    return false;
+    return reject(
+      "unparseable",
+      local
+        ? `That is not a valid URL. Use ${DEFAULT_OLLAMA_BASE_URL}.`
+        : "That is not a valid URL. Include the scheme, e.g. https://api.openai.com/v1."
+    );
   }
-  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
-  const host = u.hostname.toLowerCase();
-  if (host === "localhost" || host === "[::1]") return true;
-  const v4 = host.match(/^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!v4) return false;
-  return v4.slice(1).every((o) => Number(o) <= 255);
+
+  if (u.username !== "" || u.password !== "") {
+    return reject(
+      "credentials",
+      "Remove the credentials from the endpoint URL — a user:password@ URL is not supported."
+    );
+  }
+
+  if (local) {
+    if (u.protocol !== "http:") {
+      return reject(
+        "scheme",
+        `The local model endpoint must start with http:// — only ${LOCAL_ENDPOINT_HOSTS.map(
+          (h) => `http://${h}`
+        ).join(" and ")} can be granted.`
+      );
+    }
+    if (!LOCAL_ENDPOINT_HOSTS.includes(u.hostname)) {
+      return reject(
+        "host",
+        `The local model endpoint must be http://localhost:<port> or http://127.0.0.1:<port>; "${u.hostname}" cannot be granted.`
+      );
+    }
+  } else if (u.protocol !== "https:") {
+    return reject(
+      "scheme",
+      "The base URL must use https:// — an http:// endpoint would send your API key in the clear."
+    );
+  }
+
+  return {
+    ok: true,
+    // Drop query/fragment (and, already refused above, credentials) so the
+    // provider appends its path to a clean base.
+    url: `${u.origin}${u.pathname}`,
+    origin: `${u.protocol}//${u.hostname}/*`
+  };
 }
+
+/**
+ * The host permissions a provider needs, as WebExtension match patterns. PURE.
+ * Derived from `classifyEndpoint`, so acceptance and grant can never drift:
+ * an endpoint we refuse is granted NOTHING, and an endpoint we accept is
+ * granted EXACTLY the one pattern its request needs — not the whole loopback
+ * pair, and never a wildcard. The caller MUST treat `[]` as "cannot enable".
+ *
+ * Match-pattern hosts must not carry a port, so `hostname` (portless) is used;
+ * it matches the endpoint on whatever port it uses.
+ */
+export function originsFor(providerId: string, baseUrl: string): string[] {
+  const r = classifyEndpoint(providerId, baseUrl);
+  return r.ok ? [r.origin] : [];
+}
+
+// ---------------------------------------------------------------------------
+// 3. Provider construction
+// ---------------------------------------------------------------------------
 
 /**
  * Build the active provider from settings, or return null. PURE (fetch is
  * injected into the constructed provider, not called here).
  *
+ * Settings reaching this function may have come straight from storage, so the
+ * flags are compared to the LITERAL `true` and the provider config is
+ * re-validated here too — truthiness checks are what let `"false"` switch the
+ * assistant on.
+ *
  * Returns null when:
- *   - the assistant is disabled, OR
- *   - no provider is configured, OR
- *   - the provider id is unknown, OR
- *   - a BYOK provider lacks the egress acknowledgement, OR
- *   - required fields are missing.
+ *   - the assistant is not explicitly enabled, OR
+ *   - no valid provider config is present, OR
+ *   - the endpoint is not one we both accept and can be granted, OR
+ *   - a BYOK provider lacks the egress acknowledgement or required fields.
  *
  * @param fetchImpl optional fetch to inject into the provider (tests).
  */
@@ -76,33 +328,28 @@ export function getActiveProvider(
   settings: AssistantSettings,
   fetchImpl?: typeof fetch
 ): Provider | null {
-  if (!settings.enabled) return null;
-  const cfg = settings.provider;
-  if (!cfg) return null;
+  if (!isPlainObject(settings)) return null;
+  if (settings.enabled !== true) return null;
+  const cfg = parseProviderConfig(settings.provider);
+  if (!cfg) return null; // null (none configured) or undefined (invalid)
+
+  const endpoint = classifyEndpoint(cfg.id, cfg.baseUrl ?? "");
+  if (!endpoint.ok) return null;
 
   const f = fetchImpl ?? (typeof fetch !== "undefined" ? fetch : undefined);
 
   switch (cfg.id) {
-    case "ollama": {
-      // "Local" must be provably local: refuse non-loopback endpoints rather
-      // than construct a mislabeled provider (see isLoopbackBaseUrl).
-      const base = cfg.baseUrl || DEFAULT_OLLAMA_BASE_URL;
-      if (!isLoopbackBaseUrl(base)) return null;
-      return new LocalOllamaProvider(cfg.model || undefined, base, f as typeof fetch);
-    }
+    case "ollama":
+      // "Local" must be provably local AND grantable: see classifyEndpoint.
+      return new LocalOllamaProvider(cfg.model || undefined, endpoint.url, f as typeof fetch);
     case "byok": {
       // Remote provider: require explicit egress acknowledgement + full config.
-      if (!settings.acknowledgedEgress) return null;
-      if (!cfg.baseUrl || !cfg.apiKey || !cfg.model) return null;
-      return new BringYourOwnKeyProvider(
-        cfg.baseUrl,
-        cfg.apiKey,
-        cfg.model,
-        f as typeof fetch
-      );
+      if (settings.acknowledgedEgress !== true) return null;
+      if (!cfg.apiKey || !cfg.model) return null;
+      return new BringYourOwnKeyProvider(endpoint.url, cfg.apiKey, cfg.model, f as typeof fetch);
     }
     default:
-      return null; // unknown id: never construct anything
+      return null; // unreachable: parseProviderConfig gates the id
   }
 }
 
@@ -112,34 +359,15 @@ export function networkAllowed(settings: AssistantSettings): boolean {
 }
 
 /**
- * The optional host permissions a provider needs, as WebExtension match
- * patterns. PURE. Returns `[]` when no valid host can be derived — the caller
- * MUST treat an empty result as "cannot enable", NEVER as "request everything".
- *
- * An earlier version fell back to a wildcard over EVERY https host when the BYOK
- * base URL failed to parse, so a scheme-less entry like `api.example.com/v1`
- * requested access to every https site (and then didn't even work). We now
- * request only the exact host, or nothing. Match-pattern hosts must not carry a
- * port, so `hostname`
- * (portless) is used — it matches the endpoint on whatever port it uses and
- * keeps non-default-port endpoints grantable.
+ * True when two settings records would drive the SAME active provider. Used by
+ * the sidebar to decide whether an in-flight request still belongs to the
+ * configuration the user has now. PURE.
  */
-export function originsFor(providerId: string, baseUrl: string): string[] {
-  if (providerId === "ollama") {
-    // Local daemon only.
-    return ["http://localhost/*", "http://127.0.0.1/*"];
-  }
-  if (providerId === "byok") {
-    let u: URL;
-    try {
-      u = new URL(baseUrl);
-    } catch {
-      return []; // unparseable -> request NOTHING (never broaden to all hosts)
-    }
-    if (u.protocol !== "https:" && u.protocol !== "http:") {
-      return []; // only http(s) endpoints are addressable
-    }
-    return [`${u.protocol}//${u.hostname}/*`];
-  }
-  return [];
+export function sameActiveProvider(a: AssistantSettings, b: AssistantSettings): boolean {
+  if (a.enabled !== b.enabled) return false;
+  if (a.acknowledgedEgress !== b.acknowledgedEgress) return false;
+  const p = a.provider;
+  const q = b.provider;
+  if (p === null || q === null) return p === q;
+  return p.id === q.id && p.model === q.model && p.baseUrl === q.baseUrl && p.apiKey === q.apiKey;
 }

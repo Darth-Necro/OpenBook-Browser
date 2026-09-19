@@ -14,15 +14,12 @@ REQUIRED_DIRS = [
     "branding",
     "config/autoconfig",
     "config/policies",
-    "config/distribution",
     "extensions/vault-ui",
     "extensions/proxy-manager",
     "extensions/ai-sidebar",
     "native/vault-host",
     "native/vpn-helper",
     "ci",
-    "tests/native",
-    "tests/extensions",
     "tests/privacy-regression",
     "tests/leak",
     "tests/repro",
@@ -45,7 +42,8 @@ REQUIRED_FILES = [
     "build/mozconfig/mozconfig.win-x64",
     "build/mozconfig/mozconfig.macos-universal",
     "build/mozconfig/mozconfig.artifact",
-    ".github/workflows/phase0.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/experimental.yml",
 ]
 
 
@@ -77,7 +75,7 @@ def main() -> None:
         if script.startswith("build/scripts/"):
             assert_executable(script)
 
-    assert_contains("build/scripts/fetch-verify-upstream.sh", 'FIREFOX_VERSION="155.0.1"')
+    assert_contains("build/scripts/fetch-verify-upstream.sh", 'FIREFOX_VERSION="156.0"')
     # gpgv with an explicit keyring (not gpg --verify against the ambient keyring).
     assert_contains("build/scripts/fetch-verify-upstream.sh", "gpgv")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "--keyring")
@@ -87,10 +85,14 @@ def main() -> None:
     assert_contains("build/scripts/fetch-verify-upstream.sh", "EXPECTED_KEY_FPRS")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "VALIDSIG")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "sha256sum --check --strict")
-    assert_contains(".github/workflows/phase0.yml", "linux-x64")
-    assert_contains(".github/workflows/phase0.yml", "win-x64")
-    assert_contains(".github/workflows/phase0.yml", "macos-universal")
-    assert_contains(".github/workflows/phase0.yml", "permissions:")
+    # phase0.yml/phase1.yml were folded into ci.yml (their gates were duplicates
+    # and their 3-OS build matrices were dead: the preview target is linux-x64
+    # only — release/scope-manifest.json, ADR-0020). Assert the gates now live in
+    # ci.yml, and that the EXCLUDED components have their own workflow.
+    assert_contains(".github/workflows/ci.yml", "linux-x64")
+    assert_contains(".github/workflows/ci.yml", "tests/phase0/test_phase0_structure.py")
+    assert_contains(".github/workflows/ci.yml", "permissions:")
+    assert_contains(".github/workflows/experimental.yml", "permissions:")
 
 
 if __name__ == "__main__":

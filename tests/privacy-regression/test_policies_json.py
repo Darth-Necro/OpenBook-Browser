@@ -17,7 +17,6 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICIES = ROOT / "config" / "policies" / "policies.json"
 # The distribution copy is what some packaging/CI paths validate; it MUST stay in
 # lockstep with the canonical config/policies copy (see test_distribution_copy_in_sync).
-DISTRIBUTION_POLICIES = ROOT / "config" / "distribution" / "policies.json"
 
 
 def load() -> dict:
@@ -35,31 +34,19 @@ def test_is_valid_json_with_policies_root() -> None:
     assert isinstance(P, dict)
 
 
-def test_distribution_copy_in_sync() -> None:
-    # Two committed copies exist: config/policies/policies.json (canonical, shipped
-    # by install-config.sh + validated by this suite) and config/distribution/
-    # policies.json (validated by phase1). Nothing else keeps them equal, so a
-    # hardening change to one could silently not ship / not be tested. Assert they
-    # are byte-for-byte identical (parsed-equal is enough; we check both).
-    assert DISTRIBUTION_POLICIES.is_file(), "config/distribution/policies.json is missing"
-    canon = POLICIES.read_text(encoding="utf-8")
-    dist = DISTRIBUTION_POLICIES.read_text(encoding="utf-8")
-    assert json.loads(canon) == json.loads(dist), (
-        "config/policies/policies.json and config/distribution/policies.json have DIVERGED — "
-        "keep them identical (a policy hardened in one must be hardened in the other)"
-    )
-    assert canon == dist, (
-        "policies.json copies differ byte-for-byte (whitespace/ordering) — regenerate one from the other"
-    )
-
-
 def test_telemetry_and_studies_disabled() -> None:
     assert P.get("DisableTelemetry") is True
     assert P.get("DisableFirefoxStudies") is True
 
 
-def test_pocket_disabled() -> None:
-    assert P.get("DisablePocket") is True
+def test_pocket_policy_not_reintroduced() -> None:
+    # Firefox 156 retired the DisablePocket policy; the built candidate's active
+    # policy list does not contain it. Keeping the key would read as protection
+    # while doing nothing. Pocket is disabled by the locked pref instead
+    # (asserted in test_policy_cfg_agreement.py and on the running browser by
+    # tests/acceptance/marionette_probe.py).
+    assert "DisablePocket" not in P, (
+        "DisablePocket is not implemented by the pinned Firefox and must not be listed")
 
 
 def test_default_browser_agent_off() -> None:
@@ -86,6 +73,31 @@ def test_tracking_protection_policy() -> None:
     assert etp.get("Value") is True
 
 
+def test_firefox_suggest_is_locked() -> None:
+    """Finding P-g. PoliciesUtils.setDefaultPref UNLOCKS a pref when the policy
+    passes Locked:false:
+
+        if (locked || (prefWasLocked && locked !== false)) lockPref(prefName)
+
+    AutoConfig runs BEFORE enterprise policies, so a `Locked: false` policy on a
+    pref openbook.cfg locked does not merely "not lock" it — it strips the
+    existing lock and overwrites the default. FirefoxSuggest drives
+    browser.urlbar.suggest.quicksuggest.{all,sponsored} and
+    browser.urlbar.quicksuggest.online.enabled, all of which the cfg locks, so
+    it MUST be Locked: true or the policy layer silently undoes the cfg."""
+    fs = P.get("FirefoxSuggest")
+    assert isinstance(fs, dict)
+    assert fs.get("Locked") is True, (
+        "FirefoxSuggest must be Locked:true — Locked:false UNLOCKS the "
+        "openbook.cfg quicksuggest locks (PoliciesUtils.setDefaultPref)")
+    assert fs.get("SponsoredSuggestions") is False
+    assert fs.get("WebSuggestions") is False
+    # `ImproveSuggest` is deprecated in 156 and replaced by `OnlineEnabled`.
+    assert "ImproveSuggest" not in fs, (
+        "ImproveSuggest is the deprecated 156 spelling; use OnlineEnabled")
+    assert fs.get("OnlineEnabled") is False
+
+
 def test_user_messaging_recommendations_off() -> None:
     um = P.get("UserMessaging")
     assert isinstance(um, dict)
@@ -100,6 +112,72 @@ def test_firefox_home_no_sponsored_or_pocket() -> None:
     assert fh.get("SponsoredTopSites") is False
     assert fh.get("Pocket") is False
     assert fh.get("SponsoredPocket") is False
+    # Firefox 156 renamed the story surface and added a weather widget that
+    # calls the Merino weather endpoints. Both must be off here too, or the
+    # policy layer re-enables what openbook.cfg turned off.
+    assert fh.get("Stories") is False, "FirefoxHome.Stories must be false in 156"
+    assert fh.get("SponsoredStories") is False
+    assert fh.get("Weather") is False
+
+
+def test_firefox_home_carries_no_dead_keys() -> None:
+    """`FirefoxHome.Snippets` is in the 156 policy SCHEMA but has no
+    implementation in Policies.sys.mjs — nothing reads it. Same class of defect
+    as DisablePocket: a key that reads as protection and does nothing. The
+    snippets surface is disabled by pref instead."""
+    fh = P.get("FirefoxHome", {})
+    assert "Snippets" not in fh, (
+        "FirefoxHome.Snippets is schema-only in Firefox 156 (no handler in "
+        "Policies.sys.mjs); remove the dead key")
+
+
+def test_homepage_policy_absent() -> None:
+    """Finding P-c. The Homepage policy pointed startup and the Home button at
+    about:home — Firefox's activity stream — while new-tab was the OpenBook
+    page, so the browser had two different, inconsistent home surfaces. The
+    homepage is owned by the first-party extension
+    (chrome_settings_overrides.homepage); branding prefs keep about:home as the
+    fallback. A policy Homepage would OVERRIDE the extension, so it must not
+    exist here."""
+    assert "Homepage" not in P, (
+        "the Homepage policy overrides the extension's chrome_settings_overrides"
+        ".homepage; the extension owns the home surface")
+
+
+def test_ai_controls_blocked_and_locked() -> None:
+    """Finding P-a, policy half. AIControls is the 156 enterprise control for
+    every built-in AI feature; `Default` applies to all of them unless a
+    per-feature key overrides it, so a future upstream AI feature is blocked
+    too."""
+    ai = P.get("AIControls")
+    assert isinstance(ai, dict), "AIControls policy missing (Firefox 156 AI control)"
+    default = ai.get("Default")
+    assert isinstance(default, dict)
+    assert default.get("Value") == "blocked", (
+        f'AIControls.Default.Value must be "blocked", got {default.get("Value")!r}')
+    assert default.get("Locked") is True, (
+        "AIControls.Default must be Locked; an unlocked policy value UNLOCKS the "
+        "matching openbook.cfg lockPref (PoliciesUtils.setDefaultPref)")
+    # No per-feature key may re-open a feature.
+    for key, item in ai.items():
+        if key == "Default":
+            continue
+        assert item.get("Value") == "blocked", (
+            f"AIControls.{key} re-enables an AI feature: {item!r}")
+
+
+def test_remote_experiments_disabled() -> None:
+    """Nimbus rollouts are remote pref flips. `DisableRemoteImprovements`
+    disallows the NimbusRollouts feature (Policies.sys.mjs:1288) and
+    `UserMessaging.FirefoxLabs: false` disallows FirefoxLabs — the other two
+    terms of ExperimentAPI.enabled besides studies."""
+    assert P.get("DisableRemoteImprovements") is True, (
+        "DisableRemoteImprovements must be true; without it NimbusRollouts stays "
+        "allowed and remote experiment recipes are still applied")
+    um = P.get("UserMessaging", {})
+    assert um.get("FirefoxLabs") is False, (
+        "UserMessaging.FirefoxLabs must be false; ExperimentAPI.enabled is true "
+        "whenever FirefoxLabs is allowed, regardless of the studies setting")
 
 
 def test_search_engine_privacy_default_declared() -> None:
@@ -118,19 +196,37 @@ def test_search_engine_privacy_default_declared() -> None:
     assert se.get("PreventInstalls") in (False, None)
 
 
-def test_bundled_extensions_allowed() -> None:
+def _scope_extension_ids() -> tuple[set[str], set[str]]:
+    """(included_addon_ids, excluded_addon_ids) from the scope manifest."""
+    scope = json.loads((ROOT / "release" / "scope-manifest.json").read_text(encoding="utf-8"))
+    comps = scope["preview"]["components"]
+    inc = {c["addon_id"] for c in comps["included"] if c.get("kind") == "extension"}
+    exc = {c["addon_id"] for c in comps["excluded"] if c.get("kind") == "extension"}
+    return inc, exc
+
+
+def test_bundled_extensions_match_scope() -> None:
+    # The shipped policy MUST allow exactly the extensions the scope manifest
+    # includes, and MUST NOT carry a dead ExtensionSettings entry for an excluded
+    # feature (Gate A: no dead permission for excluded features). Derived from the
+    # scope manifest so a scope change reconciles automatically.
     ext = P.get("ExtensionSettings")
     assert isinstance(ext, dict)
-    for ext_id in (
-        "vault-ui@openbook.browser",
-        "proxy-manager@openbook.browser",
-        "ai-sidebar@openbook.browser",
-    ):
-        assert ext_id in ext, f"missing ExtensionSettings entry for {ext_id}"
+    included, excluded = _scope_extension_ids()
+    assert included, "scope manifest lists no included extensions"
+    for ext_id in included:
+        assert ext_id in ext, f"included extension missing ExtensionSettings entry: {ext_id}"
         assert ext[ext_id].get("installation_mode") == "allowed"
+    for ext_id in excluded:
+        assert ext_id not in ext, (
+            f"EXCLUDED feature {ext_id} still has a policy entry — remove the dead permission (Gate A)"
+        )
     # Sane default for everything else.
     assert "*" in ext
     assert ext["*"].get("installation_mode") in ("allowed", "blocked")
+    # The blocked-install message must not advertise excluded features.
+    msg = ext["*"].get("blocked_install_message", "")
+    assert "vault" not in msg.lower(), "blocked_install_message advertises the excluded vault feature"
 
 
 # The pinned privacy resolver. The default DNS provider is a privacy-relevant

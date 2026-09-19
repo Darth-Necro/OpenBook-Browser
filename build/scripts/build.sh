@@ -5,6 +5,7 @@ SOURCE_DIR=""
 TARGET="linux-x64"
 ARTIFACT=0
 SKIP_CONFIG=0
+SKIP_XPI_STAGING=0
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
@@ -18,6 +19,9 @@ dist. Fails closed if branding, the dist, or the config cannot be installed.
   --skip-config-install   Build only; do NOT install the OpenBook security config.
                           Local development ONLY — such a build MUST NOT be released
                           (it has no telemetry-off / hardening layer).
+  --skip-xpi-staging      Do NOT build/stage the first-party extension XPIs.
+                          Local development ONLY — `mach package` will then fail
+                          on the add-ons the packaging manifest lists.
 USAGE
 }
 
@@ -48,6 +52,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-config-install)
       SKIP_CONFIG=1
+      shift
+      ;;
+    --skip-xpi-staging)
+      SKIP_XPI_STAGING=1
       shift
       ;;
     -h|--help)
@@ -89,18 +97,10 @@ if [[ ! -r "$MOZCONFIG_PATH" ]]; then
   exit 3
 fi
 
-# Stage the OpenBook branding into the source tree so the branding patch's
-# MOZ_BRANDING_DIRECTORY default and the mozconfig --with-branding both resolve to
-# a populated browser/branding/openbook (Phase 1; Build Plan §13).
-branding_src="$REPO_ROOT/branding/openbook"
-branding_dst="$SOURCE_DIR/browser/branding/openbook"
-if [[ ! -d "$branding_src" ]]; then
-  echo "OpenBook branding source not found: $branding_src" >&2
-  exit 4
-fi
-echo "Staging OpenBook branding -> $branding_dst"
-mkdir -p "$branding_dst"
-cp -R "$branding_src/." "$branding_dst/"
+# Stage the OpenBook brand directory (browser/branding/openbook — the directory
+# the mozconfig selects with --with-branding) and render its rasters; fails
+# closed if the rasterizer or any referenced asset is missing (Build Plan §13).
+"$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR" || exit 4
 
 cd "$SOURCE_DIR"
 export MOZCONFIG="$MOZCONFIG_PATH"
@@ -122,6 +122,14 @@ if [[ -z "${SOURCE_DATE_EPOCH:-}" ]]; then
   fi
 fi
 export SOURCE_DATE_EPOCH
+# Derive the Gecko BuildID from SOURCE_DATE_EPOCH so two builds of the same
+# source produce the same application.ini BuildID (OB6-10). Without this the
+# BuildID is wall-clock and every rebuild differs, which makes the attestation's
+# build identity unreproducible and a repro-diff meaningless.
+if [[ -z "${MOZ_BUILD_DATE:-}" ]]; then
+  MOZ_BUILD_DATE="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || true)"
+  [[ -n "$MOZ_BUILD_DATE" ]] && export MOZ_BUILD_DATE
+fi
 
 echo "Building target ${TARGET} with MOZCONFIG=${MOZCONFIG}."
 ./mach build
@@ -152,4 +160,92 @@ if [[ -z "$dist_dir" ]]; then
 fi
 
 "$REPO_ROOT/build/scripts/install-config.sh" --dist "$dist_dir"
+
+# --- stage the scope-included first-party XPIs (application add-on scope) ----
+# The packaging manifest lists <install>/browser/extensions/<addon_id>.xpi for
+# every INCLUDED extension, so `mach package` fails closed if they are absent.
+# They must also exist BEFORE the attestation below, so the signed inventory
+# covers the exact add-on bytes that ship. The directory comes from the scope
+# manifest (install_root.extension_dir) — one source of truth, checked by
+# tests/release/test_patch_scope.py.
+if [[ "$SKIP_XPI_STAGING" -eq 0 ]]; then
+  _scope="$REPO_ROOT/release/scope-manifest.json"
+  _extdir="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["preview"]["install_root"].get("extension_dir","browser/extensions"))' "$_scope")"
+  _xpidir="$(mktemp -d)"
+  if ! "$REPO_ROOT/build/scripts/package-components.sh" --out "$_xpidir" --skip-native >/dev/null; then
+    rm -rf "$_xpidir"
+    echo "Error: could not build the first-party extension XPIs (run 'npm ci && npm run build' in each extension)." >&2
+    echo "Refusing to produce a build whose packaging manifest lists add-ons that are missing." >&2
+    exit 4
+  fi
+  mkdir -p "$dist_dir/$_extdir"
+  while IFS= read -r _id; do
+    [[ -z "$_id" ]] && continue
+    _src="$(find "$_xpidir" -maxdepth 1 -name "openbook-${_id}-*.xpi" | head -1)"
+    if [[ -z "$_src" ]]; then
+      rm -rf "$_xpidir"
+      echo "Error: scope includes extension '$_id' but package-components.sh produced no XPI for it." >&2
+      exit 4
+    fi
+    _addon_id="$(python3 -c 'import json,sys
+scope=json.load(open(sys.argv[1]))
+for c in scope["preview"]["components"]["included"]:
+    if c.get("id")==sys.argv[2] and c.get("kind")=="extension":
+        print(c["addon_id"]); break' "$_scope" "$_id")"
+    [[ -n "$_addon_id" ]] || { rm -rf "$_xpidir"; echo "Error: no addon_id for '$_id' in the scope manifest." >&2; exit 4; }
+    install -m 0444 "$_src" "$dist_dir/$_extdir/${_addon_id}.xpi"
+    echo "staged first-party extension: $_extdir/${_addon_id}.xpi"
+  done < <(python3 -c 'import json,sys
+scope=json.load(open(sys.argv[1]))
+for c in scope["preview"]["components"]["included"]:
+    if c.get("kind")=="extension": print(c["id"])' "$_scope")
+  rm -rf "$_xpidir"
+else
+  echo "WARNING: --skip-xpi-staging set; the first-party extensions were NOT staged." >&2
+  echo "This is a development-only build and MUST NOT be released." >&2
+fi
+
+# --- build-provenance attestation (T5-01) -----------------------------------
+# THIS is the trusted-build boundary that produces the attestation the packager
+# later consumes. It records the full build identity + the SHA-256 of every
+# security-relevant shipped file, over the dist we just built. It MUST then be
+# signed on maintainer hardware (build/scripts/sign.sh) — packaging refuses a
+# verified release without an authenticated signature. The packager never
+# regenerates this record (that was the tester5 circularity).
+if [[ -f "$REPO_ROOT/VERSION" ]]; then
+  OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+  UPSTREAM_VERSION="${OB_VERSION%-*}"
+  SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
+  UPSTREAM_DIGEST="${OPENBOOK_UPSTREAM_SHA256:-}"
+  # The real BuildID is read from the built application.ini by build_provenance;
+  # this is only the deterministic value we asked Gecko to use.
+  BUILD_ID="${MOZ_BUILD_DATE:-$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo "")}"
+  OB_PROV="$dist_dir/openbook-build-provenance.json"
+  # A release attestation must identify the build: verified upstream digest,
+  # clean tree, builder, flags and the SERIES-ordered patch receipt (OB6-10).
+  _release_args=()
+  if [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then
+    _release_args+=(--release)
+    if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+       && [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]]; then
+      _release_args+=(--source-dirty)
+    fi
+  fi
+  if [[ -z "$SRC_REV" ]]; then
+    echo "Error: no source revision — cannot emit a build attestation." >&2
+    [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && exit 4
+  elif python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit \
+        --dist "$dist_dir" --repo-root "$REPO_ROOT" --version "$OB_VERSION" \
+        --upstream-version "$UPSTREAM_VERSION" --source-revision "$SRC_REV" \
+        --upstream-digest "$UPSTREAM_DIGEST" --build-id "$BUILD_ID" \
+        --mozconfig "$MOZCONFIG_PATH" --build-flag-file "$MOZCONFIG_PATH" \
+        "${_release_args[@]}" \
+        --source-date-epoch "$SOURCE_DATE_EPOCH" --out "$OB_PROV"; then
+    echo "OpenBook build attestation written: $OB_PROV — SIGN IT (build/scripts/sign.sh) before packaging."
+  else
+    echo "Error: could not write the build attestation. A release build MUST produce and sign it." >&2
+    # OB6-10: in release mode this is FATAL, never a warning that still reports success.
+    [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && exit 4
+  fi
+fi
 echo "OpenBook build complete for ${TARGET}: branding staged; AutoConfig + policies installed into $dist_dir."

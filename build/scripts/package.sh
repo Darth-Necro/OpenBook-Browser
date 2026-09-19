@@ -175,6 +175,24 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 MOZCONFIG_FILE="$REPO_ROOT/build/mozconfig/mozconfig.${TARGET}"
 [[ -f "$MOZCONFIG_FILE" ]] || die 3 "mozconfig not found for target: $MOZCONFIG_FILE"
 
+# Version identity: the OpenBook build version (VERSION) and the pinned upstream
+# Firefox version drive the exact expected-artifact contract in
+# package_manifest.py (R4-03). Fail closed on drift here rather than let a
+# wrong-version archive be published.
+VERSION_FILE="$REPO_ROOT/VERSION"
+[[ -f "$VERSION_FILE" ]] || die 3 "VERSION file not found at $VERSION_FILE"
+OB_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+[[ "$OB_VERSION" =~ ^[0-9]+(\.[0-9]+)*-[0-9]+$ ]] \
+  || die 3 "VERSION '$OB_VERSION' is not <firefox-version>-<openbook-build>"
+UPSTREAM_VERSION="${OB_VERSION%-*}"
+UPSTREAM_PIN="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' "$REPO_ROOT/build/scripts/fetch-verify-upstream.sh" | head -1)"
+[[ -n "$UPSTREAM_PIN" && "$UPSTREAM_PIN" == "$UPSTREAM_VERSION" ]] \
+  || die 3 "VERSION upstream '$UPSTREAM_VERSION' != fetch-verify-upstream pin '$UPSTREAM_PIN'"
+SCOPE_MANIFEST="$REPO_ROOT/release/scope-manifest.json"
+# Source revision for provenance: an explicit env wins (a released source
+# tarball has no .git), else git HEAD, else empty.
+SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
+
 echo "$PROG: running './mach package' (base package, MOZCONFIG=$MOZCONFIG_FILE)"
 # Before packaging, remove any pre-existing archives of the target format from
 # dist/ so that a future-dated or timestamp-touched stale artifact cannot
@@ -204,6 +222,42 @@ _BEFORE_PACKAGE_STAMP="$(mktemp /tmp/openbook-package-stamp.XXXXXX)"
 # yet implemented FAIL CLOSED instead of pretending success.)
 VERIFY_PERMS="$REPO_ROOT/build/scripts/verify-release-permissions.sh"
 [[ -x "$VERIFY_PERMS" ]] || die 3 "verify-release-permissions.sh missing/not executable"
+
+# --- build-provenance: CONSUME the build's signed attestation (T5-01) --------
+# The packager must NOT create the evidence it then trusts (that was the tester5
+# circularity). build.sh emits the attestation over the exact dist it built and
+# sign.sh signs it; here we CONSUME it: verify the shipped bytes match it AND its
+# detached signature verifies against the approved key. Only then is the build
+# "verified" and promotable. Without an authenticated signature the package is
+# DEV-ONLY (verified=false) — a verified release is unreachable without the key,
+# which is the honest outcome, not a self-generated pass.
+OB_PROV="$dist_dir/openbook-build-provenance.json"
+_prov_arg=()
+PROV_VERIFIED=0
+if [[ -f "$OB_PROV" ]]; then
+  _prov_arg=(--build-provenance "$OB_PROV")
+  # OB6-01: authentication needs BOTH the approved fingerprint and an EXPLICIT
+  # isolated keyring. Verifying against the invoking user's default keyring let a
+  # decoy key whose user ID merely contained the approved fingerprint pass.
+  if [[ -n "${OPENBOOK_PROVENANCE_PUBKEY:-}" && -n "${OPENBOOK_PROVENANCE_KEYRING:-}" ]] \
+     && python3 "$REPO_ROOT/build/scripts/build_provenance.py" --verify \
+          --root "$dist_dir" --provenance "$OB_PROV" \
+          --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
+          --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
+          --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING" >/dev/null 2>&1; then
+    PROV_VERIFIED=1
+    echo "$PROG: build attestation authenticated (signature from the approved key + bytes match)"
+  else
+    echo "$PROG: WARNING: build attestation present but NOT authenticated (no approved key / no valid signature). Bytes will still be hash-bound, but this is DEV-ONLY." >&2
+  fi
+else
+  echo "$PROG: no build attestation in dist ($OB_PROV). build.sh must emit it (the packager never generates it)." >&2
+fi
+if [[ "$RELEASE_MODE" -eq 1 && "$PROV_VERIFIED" -ne 1 ]]; then
+  die 6 "release requires a SIGNED build attestation verified against OPENBOOK_PROVENANCE_PUBKEY in the isolated keyring OPENBOOK_PROVENANCE_KEYRING (T5-01, OB6-01). The packager does not create it — build.sh emits it, sign.sh signs it. Without an authenticated attestation this is a DEV build only (pass --dev)."
+fi
+# Only an authenticated attestation marks the manifest verified=true.
+_verified_arg=(); [[ "$PROV_VERIFIED" -eq 1 ]] && _verified_arg=(--provenance-verified)
 
 # --- per-format orchestration -----------------------------------------------
 # Each branch verifies its prerequisite tool, then runs the packager. The actual
@@ -246,21 +300,12 @@ case "$FORMAT" in
     OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
     OB_ARCHIVE_NAME="$(basename "$OB_ARCHIVE")"
 
-    # Validate archive name encodes the expected target platform. mach package
-    # names artifacts using the Firefox convention (linux-x86_64, win64, mac).
-    # Reject archives whose names suggest a different platform from --target, so
-    # a cross-built artifact cannot silently satisfy this check.
-    case "$TARGET" in
-      linux-x64)     _EXPECTED_ARCH="linux-x86_64" ;;
-      win-x64)        _EXPECTED_ARCH="win64" ;;
-      macos-universal) _EXPECTED_ARCH="mac" ;;
-    esac
-    if [[ "$OB_ARCHIVE_NAME" != *"$_EXPECTED_ARCH"* ]]; then
-      die 6 "produced archive name '$OB_ARCHIVE_NAME' does not contain expected platform marker '$_EXPECTED_ARCH' for --target $TARGET — possible mozconfig/target mismatch"
-    fi
-
-    echo "$PROG: verifying §11 permissions on the produced archive: $OB_ARCHIVE"
-    if "$VERIFY_PERMS" --archive "$OB_ARCHIVE"; then
+    # §11 (RELEASE BLOCKER): verify the WHOLE shipped payload (executable,
+    # libraries, extensions, config) is root-owned, not user-writable, and free
+    # of setuid/setgid — using --full so the tar path enforces the SAME contract
+    # as the .deb path (T3-06), not just the three config files.
+    echo "$PROG: verifying §11 full-payload permissions on the produced archive: $OB_ARCHIVE"
+    if "$VERIFY_PERMS" --archive "$OB_ARCHIVE" --full; then
       echo "$PROG: §11 permissions verified"
     elif [[ "$RELEASE_MODE" -eq 0 ]]; then
       echo "$PROG: WARNING: §11 permissions NOT satisfied." >&2
@@ -269,32 +314,184 @@ case "$FORMAT" in
       die 6 "§11 permissions check failed — privileged files must be root-owned and not user-writable in the shipped package. This is a release blocker; for an explicit dev-only build pass --dev."
     fi
 
-    # Write a release manifest binding archive name, format, target, and hash so
-    # downstream release automation can verify it received the exact artifact that
-    # was produced here. Without a manifest, a renamed or substituted archive is
-    # indistinguishable from the genuine output.
-    OB_SHA256="$(sha256sum "$OB_ARCHIVE" | awk '{print $1}')"
+    # R4-03: EXACT package-identity validation + serializer-generated provenance
+    # manifest. Replaces the old "does the name contain a platform substring?"
+    # check and the heredoc manifest (which produced invalid JSON for tricky
+    # filenames). package_manifest.py detects REAL compression from magic bytes,
+    # enforces the exact expected-artifact name contract, confirms the binary
+    # target (application.ini Version) and required privileged files by reading
+    # archive metadata WITHOUT extracting, then emits the manifest via a JSON
+    # serializer and re-parses it. An identity mismatch is ALWAYS fatal (even
+    # under --dev): --dev only relaxes the root-ownership gate, never "is this
+    # the right artifact". Downstream/signing binds to content_sha256.
+    command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
     OB_MANIFEST="${OB_ARCHIVE%.tar.xz}.manifest.json"
-    cat >"$OB_MANIFEST" <<MANIFEST_JSON
-{
-  "format": "tar.xz",
-  "target": "$TARGET",
-  "archive": "$OB_ARCHIVE_NAME",
-  "sha256": "$OB_SHA256",
-  "dev_only": $([ "$RELEASE_MODE" -eq 0 ] && echo "true" || echo "false")
-}
-MANIFEST_JSON
-    echo "$PROG: manifest written: $OB_MANIFEST (sha256=$OB_SHA256)"
+    _dev_flag="--dev"; [[ "$RELEASE_MODE" -eq 1 ]] && _dev_flag="--release"
+    _scope_arg=(); [[ -f "$SCOPE_MANIFEST" ]] && _scope_arg=(--scope-manifest "$SCOPE_MANIFEST")
+    _rev_arg=();   [[ -n "$SRC_REV" ]] && _rev_arg=(--source-revision "$SRC_REV")
+    if ! python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
+        --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
+        --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
+        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
+      die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
+    fi
+    echo "$PROG: manifest written: $OB_MANIFEST"
     ;;
 
   deb)
     require_tool dpkg-deb "Install dpkg-dev (provides dpkg-deb). Run on a Debian/Ubuntu build host."
-    # Fail closed until the recipe lands: a success exit with no .deb produced
-    # would let a caller (or CI) believe a package exists. When implementing:
-    # assemble the DEBIAN/ control tree + payload, run
-    #   "$VERIFY_PERMS" --root <stagedir>   (§11 — release blocker on failure)
-    # then: dpkg-deb --build --root-owner-group <stagedir> <out.deb>
-    die 6 "deb packaging recipe not implemented yet — refusing to report success (fail closed)"
+    require_tool install "coreutils"
+    # FHS layout (proposal §5): the browser payload + privileged config under
+    # /usr/lib/openbook/, a stable /usr/bin/openbook launcher, a desktop entry,
+    # and the scalable icon. The privileged files MUST be root-owned; we chown
+    # the buildroot to 0:0 (works as root or under fakeroot), verify §11 on the
+    # install root, then build with --root-owner-group. As an ordinary user
+    # WITHOUT fakeroot/root the chown fails and we abort — you cannot honestly
+    # build a root-owned package without one of them.
+    _DEB_ARCH="amd64"
+    BUILDROOT="$(mktemp -d /tmp/openbook-deb.XXXXXX)"
+    trap 'rm -rf "$BUILDROOT"' EXIT
+    INSTALL_ROOT="$BUILDROOT/usr/lib/openbook"
+    mkdir -p "$INSTALL_ROOT" "$BUILDROOT/usr/bin" \
+             "$BUILDROOT/usr/share/applications" \
+             "$BUILDROOT/usr/share/icons/hicolor/scalable/apps" \
+             "$BUILDROOT/DEBIAN"
+
+    # Payload: the built browser dist (includes openbook.cfg, defaults/pref/
+    # autoconfig.js, distribution/policies.json installed by install-config.sh).
+    cp -a "$dist_dir/." "$INSTALL_ROOT/"
+    for rel in openbook.cfg defaults/pref/autoconfig.js distribution/policies.json; do
+      [[ -f "$INSTALL_ROOT/$rel" ]] || die 7 "staged payload missing privileged file: $rel"
+    done
+    [[ -x "$INSTALL_ROOT/openbook" ]] || die 7 "staged payload missing the openbook binary ($INSTALL_ROOT/openbook)"
+
+    # Stable launcher entry (safe arg handling; never a source script).
+    install -m 0755 "$REPO_ROOT/packaging/linux/openbook-launcher.sh" "$BUILDROOT/usr/bin/openbook"
+
+    # Desktop entry.
+    sed "s/@VERSION@/$OB_VERSION/g" "$REPO_ROOT/packaging/linux/openbook.desktop.in" \
+      > "$BUILDROOT/usr/share/applications/openbook.desktop"
+
+    # Icons: the scalable SVG is always shippable; PNG sizes require a rasterizer
+    # (best-effort — a missing one is a WARNING here, not a failure, so the deb is
+    # still buildable in a dev env; a release build installs the full PNG set).
+    install -m 0644 "$REPO_ROOT/branding/openbook/content/icon.svg" \
+      "$BUILDROOT/usr/share/icons/hicolor/scalable/apps/openbook.svg"
+    if "$REPO_ROOT/build/scripts/generate-icons.sh" --out "$BUILDROOT/usr/share/icons" --linux >/dev/null 2>&1; then
+      echo "$PROG: generated hicolor PNG icon set"
+    else
+      echo "$PROG: WARNING: no SVG rasterizer — shipping scalable SVG only (PNG sizes NOT RUN). Install librsvg2-bin for the full set." >&2
+    fi
+
+    # DEBIAN metadata.
+    cat > "$BUILDROOT/DEBIAN/control" <<CONTROL
+Package: openbook
+Version: $OB_VERSION
+Architecture: $_DEB_ARCH
+Maintainer: OpenBook <security@openbook.browser>
+Section: web
+Priority: optional
+Depends: libgtk-3-0, libdbus-glib-1-2, libx11-6, libxcb1, libxext6, fontconfig
+Description: OpenBook Browser (privacy-hardened Firefox fork)
+ Privacy-hardened, telemetry-free web browser built on Firefox $UPSTREAM_VERSION.
+ Ships hardened AutoConfig + enterprise policy, the fail-closed proxy manager,
+ and an opt-in, off-by-default AI assistant. Not a VPN; no profile encryption or
+ hardware lockout in this preview.
+CONTROL
+    # postinst/prerm: refresh desktop+icon caches; NEVER launch the browser (and
+    # never as root). Guarded so a minimal environment without the helpers is ok.
+    cat > "$BUILDROOT/DEBIAN/postinst" <<'POSTINST'
+#!/bin/sh
+set -e
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+exit 0
+POSTINST
+    cat > "$BUILDROOT/DEBIAN/prerm" <<'PRERM'
+#!/bin/sh
+set -e
+exit 0
+PRERM
+    chmod 0755 "$BUILDROOT/DEBIAN/postinst" "$BUILDROOT/DEBIAN/prerm"
+
+    # Root-own the tree (root or fakeroot). Abort if we cannot — an honest
+    # root-owned package requires privilege.
+    if ! chown -R 0:0 "$BUILDROOT" 2>/dev/null; then
+      die 4 "cannot chown buildroot to root:0 — run this deb build as root or under fakeroot (e.g. 'fakeroot build/scripts/package.sh ... --format deb')"
+    fi
+    # Normalize modes: privileged config/dirs must NOT be group/other-writable
+    # (§11). The build dist inherits the dev umask (often 0664/0775); strip all
+    # group+other write bits across the staged tree.
+    chmod -R go-w "$BUILDROOT"
+
+    # PRODUCT IDENTITY + SCOPE (T2-06/T2-09): the SAME contract as the tar path.
+    # Reject a non-ELF/wrong-arch stub, missing Gecko runtime, wrong product
+    # identity, a missing INCLUDED extension, or any EXCLUDED component that
+    # leaked into the staged tree. Identity mismatch is ALWAYS fatal (even --dev).
+    echo "$PROG: validating staged browser payload identity + scope: $INSTALL_ROOT"
+    python3 "$REPO_ROOT/build/scripts/verify_payload.py" \
+      --root "$INSTALL_ROOT" --upstream-version "$UPSTREAM_VERSION" \
+      --version "$OB_VERSION" --scope-manifest "$SCOPE_MANIFEST" "${_prov_arg[@]}" \
+      || die 6 "staged .deb payload failed identity/scope validation (T2-06/09)"
+
+    # §11 FULL-tree integrity (T2-07): EVERY file/dir (executable, libraries,
+    # extensions, launcher, config) must be root-owned, non-writable, no
+    # setuid/setgid — not just the three config files.
+    echo "$PROG: verifying §11 full-payload permissions on staged install root: $INSTALL_ROOT"
+    if "$VERIFY_PERMS" --root "$INSTALL_ROOT" --full; then
+      echo "$PROG: §11 full-payload permissions verified"
+    elif [[ "$RELEASE_MODE" -eq 0 ]]; then
+      echo "$PROG: WARNING: §11 permissions NOT satisfied (--dev). DEV/TEST ONLY." >&2
+    else
+      die 6 "§11 full-payload permissions check failed on the staged .deb install root (release blocker)"
+    fi
+
+    # Write the .deb NEXT TO the dist (not inside dist/bin, which is the payload).
+    OB_DEB="$SOURCE_DIR/$objdir/dist/openbook-$OB_VERSION-linux-x64.deb"
+    dpkg-deb --root-owner-group --build "$BUILDROOT" "$OB_DEB" \
+      || die 6 "dpkg-deb build failed"
+
+    # Classification is passed EXPLICITLY (T2-08) — never inferred from an
+    # unexported shell variable that defaults to release.
+    _DEB_CLASS="release"; [[ "$RELEASE_MODE" -eq 0 ]] && _DEB_CLASS="developer-preview"
+    # OBT4-03: a release .deb must carry real provenance — the SAME requirement
+    # the tar path enforces. Refuse to emit a release manifest with a null source
+    # revision (a promotable candidate with no provenance).
+    if [[ "$RELEASE_MODE" -eq 1 && -z "$SRC_REV" ]]; then
+      die 6 "release .deb requires a source revision (provenance) — set OPENBOOK_SOURCE_REVISION or build in a git checkout (OBT4-03); refusing null provenance for a promotable candidate"
+    fi
+    OB_DEB_SHA="$(sha256sum "$OB_DEB" | awk '{print $1}')"
+    _DEB_PROV="none"; [[ -f "$OB_PROV" ]] && _DEB_PROV="$OB_PROV"
+    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" "$_DEB_PROV" "$PROV_VERIFIED" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
+import json, os, sys
+deb, sha, ver, up, rev, classification, prov, verified = sys.argv[1:9]
+if classification == "release" and not rev:
+    sys.exit("release .deb manifest refuses null source_revision (OBT4-03)")
+if classification == "release" and verified != "1":
+    sys.exit("release .deb manifest refuses an unauthenticated build attestation (T5-01)")
+print(json.dumps({
+    "manifest_kind": "openbook-package-manifest",
+    "schema_version": 1,
+    "format": "deb",
+    "target": "linux-x64",
+    "archive": os.path.basename(deb),
+    "version": ver,
+    "upstream": {"product": "firefox", "version": up},
+    "source_revision": rev or None,
+    "content_sha256": sha,
+    "build_provenance": {"verified": verified == "1", "authenticated_signature": verified == "1",
+                          "path": os.path.basename(prov) if prov != "none" else None},
+    "classification": classification,
+    "dev_only": classification != "release",
+}, indent=2, sort_keys=True))
+PYDEB
+    trap - EXIT
+    rm -rf "$BUILDROOT"
+    echo "$PROG: built $OB_DEB (sha256=$OB_DEB_SHA) + provenance manifest"
     ;;
 
   rpm)

@@ -1,0 +1,714 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+#
+# OpenBook Browser — build-provenance attestation (OBT4-01, T5-01, T5-02).
+#
+# WHY THIS EXISTS, AND WHY THE tester5 ROUND REWROTE IT.
+# ------------------------------------------------------
+# A structural check ("is this an ELF?") cannot tell the OpenBook build from any
+# other ELF. tester4 added a hash record — but tester5 correctly showed that
+# implementation was CIRCULAR: the PACKAGER generated the record from whatever
+# files it was handed and then compared those files to it, labelling the result
+# "verified". That authenticates nothing.
+#
+# The trust boundary is therefore split, and this module enforces the split:
+#
+#   * GENERATION happens at the trusted BUILD boundary (build/scripts/build.sh),
+#     over the dist the build just produced, and records the full build identity:
+#     git commit, upstream Firefox version + source SHA-256, the OpenBook patch-
+#     set SHA-256, toolchain, build flags, SOURCE_DATE_EPOCH, build id, and the
+#     builder identity — plus the SHA-256 of EVERY security-relevant shipped file
+#     (executable, Gecko runtime, application.ini, the AutoConfig loader,
+#     openbook.cfg, the enterprise policy, and each bundled extension XPI).
+#
+#   * The attestation is SIGNED on maintainer hardware (build/scripts/sign.sh) —
+#     never here.
+#
+#   * CONSUMPTION happens at packaging (build/scripts/package.sh), which does NOT
+#     regenerate the record. It loads the build's attestation, VERIFIES its
+#     detached signature against an approved key, and only then treats the shipped
+#     bytes as a "verified" build. Without an approved signature the result is
+#     UNVERIFIED and the package is developer-only — never a promotable release.
+#
+# So `verified` now means "an approved builder signed this exact inventory and the
+# shipped bytes match it", not "a file equals a hash I just computed from it".
+# Signature verification needs the approved public key; in an environment without
+# it, a verified release is correctly UNREACHABLE (BLOCKED), not faked.
+#
+# Exit codes: 0 ok; 2 usage; 3 missing input; 6 provenance violation.
+from __future__ import annotations
+
+import argparse
+import hashlib
+import pathlib
+import json
+import os
+import shutil
+import stat
+import subprocess
+import tempfile
+import sys
+
+PROVENANCE_KIND = "openbook-build-provenance"
+SCHEMA_VERSION = 2
+
+# role -> relative path under the install/dist root. The FULL security-relevant
+# inventory (T5-02) — not just the executable/runtime. Extension XPIs are added
+# dynamically at generation time (their ids vary), each with role "extension".
+CORE_ARTIFACTS = {
+    "openbook": "openbook",
+    "libxul": "libxul.so",
+    "application_ini": "application.ini",
+    "autoconfig_loader": "defaults/pref/autoconfig.js",
+    "openbook_cfg": "openbook.cfg",
+    "policies": "distribution/policies.json",
+}
+# The application add-on scope, from release/scope-manifest.json
+# (install_root.extension_dir). Runtime-verified as <install>/browser/extensions.
+EXT_DIR = "browser/extensions"
+
+# Files that legitimately appear in a shipped tree but are NOT part of the sealed
+# runtime: the attestation itself (it cannot contain its own hash), its detached
+# signature, and the packager's manifest. Everything else is sealed — a member
+# that is added, removed, resized, re-moded, re-linked or re-hashed invalidates.
+SEAL_EXCLUSIONS = (
+    "openbook-build-provenance.json",
+    "openbook-build-provenance.json.asc",
+    "openbook-build-provenance.json.sig",
+)
+
+
+def _seal_excluded(rel: str) -> bool:
+    return rel in SEAL_EXCLUSIONS or rel.endswith(".manifest.json")
+
+
+def seal_tree(root: str) -> dict:
+    """Canonical inventory of EVERY member of an application tree.
+
+    tester6 OB6-02 showed the previous six-path inventory was blind: changing
+    omni.ja or adding defaults/pref/zzz-audit.js left verify_tree() returning no
+    errors, so a signed attestation certified a tree that no longer matched the
+    build. This records path -> {type, size, sha256, mode, target} for every file,
+    symlink and directory, so any mutation is detectable.
+    """
+    members: dict[str, dict] = {}
+    root = os.path.abspath(root)
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort()
+        for name in sorted(dirnames + filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if _seal_excluded(rel):
+                continue
+            st = os.lstat(full)
+            mode = stat.S_IMODE(st.st_mode)
+            if stat.S_ISLNK(st.st_mode):
+                members[rel] = {"type": "symlink", "target": os.readlink(full), "mode": mode}
+            elif stat.S_ISDIR(st.st_mode):
+                members[rel] = {"type": "dir", "mode": mode}
+            elif stat.S_ISREG(st.st_mode):
+                digest, size = _sha256_path(full)
+                members[rel] = {"type": "file", "sha256": digest, "size": size, "mode": mode,
+                                "setuid": bool(st.st_mode & stat.S_ISUID),
+                                "setgid": bool(st.st_mode & stat.S_ISGID),
+                                "exec": bool(mode & 0o111)}
+            else:
+                members[rel] = {"type": "other", "mode": mode}
+    return members
+
+
+def verify_seal(root: str, prov: dict) -> list[str]:
+    """Diff the sealed inventory BOTH ways: unexpected AND missing members fail."""
+    sealed = prov.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        return ["attestation carries no sealed_tree inventory (pre-OB6-02 format); refusing"]
+    found = seal_tree(root)
+    errors: list[str] = []
+    for rel in sorted(set(sealed) - set(found)):
+        errors.append(f"sealed member MISSING from the tree: {rel}")
+    for rel in sorted(set(found) - set(sealed)):
+        errors.append(f"UNEXPECTED member not covered by the attestation: {rel}")
+    for rel in sorted(set(sealed) & set(found)):
+        want, got = sealed[rel], found[rel]
+        # CONTENT and shape must match exactly.
+        mismatched = None
+        for field in ("type", "sha256", "size", "target"):
+            if field in want and want[field] != got.get(field):
+                mismatched = (field, want[field], got.get(field))
+                break
+        if mismatched:
+            f, w, g = mismatched
+            errors.append(f"sealed member {rel} {f}: shipped {g!r} != attested {w!r}")
+            continue
+        # PERMISSIONS are compared DIRECTIONALLY. Packaging legitimately
+        # TIGHTENS modes between the build tree and the shipped tree (the .deb
+        # path chowns to root and strips group/other write; the tar path
+        # normalizes ownership), so an exact mode match would fail every real
+        # package for a safe reason. What must never happen is LOOSENING, so any
+        # permission bit the shipped file has that the attested file did not is a
+        # violation — as is gaining setuid/setgid or becoming executable.
+        w_mode, g_mode = want.get("mode"), got.get("mode")
+        if isinstance(w_mode, int) and isinstance(g_mode, int) and (g_mode & ~w_mode):
+            errors.append(
+                f"sealed member {rel} mode: shipped 0o{g_mode:o} is MORE permissive than attested "
+                f"0o{w_mode:o} (added {oct(g_mode & ~w_mode)})")
+            continue
+        for bit in ("setuid", "setgid"):
+            if got.get(bit) and not want.get(bit):
+                errors.append(f"sealed member {rel}: gained {bit} after the build")
+                break
+        else:
+            if got.get("exec") and want.get("exec") is False:
+                errors.append(f"sealed member {rel}: became executable after the build")
+    return errors
+
+EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6
+
+
+class ProvenanceError(Exception):
+    pass
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_path(path: str) -> tuple[str, int]:
+    h = hashlib.sha256()
+    n = 0
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+            n += len(chunk)
+    return h.hexdigest(), n
+
+
+def patch_receipt(repo_root: str) -> dict:
+    """The ORDERED applied-patch receipt (OB6-10).
+
+    The previous implementation walked the patches directory and sorted by
+    filename, ignoring patches/SERIES — the file that actually determines apply
+    order. tester6 reproduced the consequence: REVERSING SERIES left the hash
+    unchanged, so two builds with different transformations of upstream had the
+    same recorded identity. Order matters (a later patch can depend on, or undo,
+    an earlier one), so the receipt is built strictly from SERIES and the hash
+    covers the sequence, each entry's position and its bytes.
+
+    Returns {"order": [{"index", "path", "sha256"}...], "sha256": <digest>}.
+    """
+    patch_dir = os.path.join(repo_root, "patches")
+    series_path = os.path.join(patch_dir, "SERIES")
+    if not os.path.isfile(series_path):
+        raise ProvenanceError(
+            "patches/SERIES is missing — the applied-patch order cannot be recorded, so the "
+            "build identity would not identify the build (OB6-10)")
+    entries: list[dict] = []
+    h = hashlib.sha256()
+    h.update(b"openbook-patch-series-v2\n")
+    with open(series_path, encoding="utf-8") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            full = os.path.join(patch_dir, line)
+            if not os.path.isfile(full):
+                raise ProvenanceError(f"patches/SERIES lists a missing patch: {line}")
+            with open(full, "rb") as pf:
+                data = pf.read()
+            digest = hashlib.sha256(data).hexdigest()
+            idx = len(entries)
+            entries.append({"index": idx, "path": line, "sha256": digest})
+            # Position is part of the hash, so reversing SERIES changes it.
+            h.update(f"{idx}\0{line}\0{digest}\n".encode())
+    if not entries:
+        raise ProvenanceError("patches/SERIES lists no patches — refusing to record an empty transformation")
+    return {"order": entries, "sha256": h.hexdigest()}
+
+
+def _patch_set_sha256(repo_root: str) -> str:
+    return patch_receipt(repo_root)["sha256"]
+
+
+def _toolchain() -> dict:
+    """Best-effort record of the build toolchain (identity, not a guarantee)."""
+    out = {}
+    for key, cmd in (("cc", ["cc", "--version"]), ("rustc", ["rustc", "--version"]),
+                     ("node", ["node", "--version"])):
+        exe = cmd[0]
+        if shutil.which(exe):
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                out[key] = (r.stdout or r.stderr).splitlines()[0].strip() if (r.stdout or r.stderr) else ""
+            except (OSError, subprocess.SubprocessError):
+                out[key] = "error"
+    return out
+
+
+def _effective_build_flags(path: str) -> list:
+    """The configure-visible options of the mozconfig actually used (OB6-10).
+
+    Only lines configure reads are recorded: ac_add_options and exported
+    environment options. mk_add_options lines are make variables that never reach
+    configure, so recording them would overstate what the build enforced."""
+    flags: list[str] = []
+    if not path or not os.path.isfile(path):
+        return flags
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.split("#", 1)[0].strip()
+            if line.startswith("ac_add_options "):
+                flags.append(line[len("ac_add_options "):].strip())
+            elif line.startswith("export "):
+                flags.append(line.strip())
+    return flags
+
+
+def read_application_ini_build_id(dist_root: str) -> str:
+    """The BuildID the BUILD actually produced, read from application.ini.
+
+    OB6-10: deriving it from SOURCE_DATE_EPOCH recorded what the packager wished
+    the build id were, not what the binary carries."""
+    ini = os.path.join(dist_root, "application.ini")
+    if not os.path.isfile(ini):
+        return ""
+    section = ""
+    with open(ini, encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].lower()
+            elif section == "app" and line.lower().startswith("buildid="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+def generate(dist_root: str, *, ob_version: str, upstream_version: str,
+             source_revision: str, repo_root: str = "",
+             upstream_source_sha256: str = "", build_id: str = "",
+             source_date_epoch: str = "", builder: str = "",
+             build_flags: list | None = None, release: bool = False,
+             mozconfig: str = "", source_dirty: bool = False) -> dict:
+    """Hash the FULL security-relevant inventory under a build/dist root and record
+    the build identity. Run ONLY by build.sh at the trusted-build boundary."""
+    if not source_revision:
+        raise ProvenanceError("build provenance requires a non-empty source_revision")
+    # The BuildID the build really produced always wins over a caller-supplied one.
+    actual_build_id = read_application_ini_build_id(dist_root)
+    if actual_build_id and build_id and actual_build_id != build_id:
+        # Not fatal by itself — but the attestation records what shipped, and the
+        # mismatch is recorded so a reproducibility diff can explain itself.
+        build_id_note = f"caller passed {build_id!r}; application.ini says {actual_build_id!r}"
+    else:
+        build_id_note = ""
+    build_id = actual_build_id or build_id
+    receipt = patch_receipt(repo_root) if repo_root else None
+    builder = builder or os.environ.get("OPENBOOK_BUILDER") or ""
+    if release:
+        # OB6-10: release-mode identity gaps are FATAL, never a warning.
+        missing = []
+        if not upstream_source_sha256:
+            missing.append("upstream source_sha256 (set OPENBOOK_UPSTREAM_SHA256)")
+        if not build_id:
+            missing.append("build_id (application.ini had none)")
+        if not builder:
+            missing.append("builder identity (set OPENBOOK_BUILDER)")
+        if not build_flags:
+            missing.append("effective build flags")
+        if not receipt:
+            missing.append("applied-patch receipt (no repo root)")
+        if source_dirty:
+            missing.append("a CLEAN source tree (the working tree has uncommitted changes)")
+        if missing:
+            raise ProvenanceError(
+                "release build identity is incomplete: " + "; ".join(missing) +
+                " — refusing to emit an attestation that does not identify the build")
+    artifacts: dict[str, dict] = {}
+
+    def _record(rel: str, role: str, required: bool):
+        p = os.path.join(dist_root, rel)
+        if not os.path.isfile(p):
+            if required:
+                raise ProvenanceError(f"cannot record provenance: missing artifact {rel} under {dist_root}")
+            return
+        digest, size = _sha256_path(p)
+        entry = {"sha256": digest, "size": size, "role": role}
+        # Record the build-id for ELF members so the packager can still bind them
+        # after `mach package` strips them (sha256 alone cannot survive that).
+        bid = build_id_of_file(p)
+        if bid:
+            entry["gnu_build_id"] = bid
+        artifacts[rel] = entry
+
+    for _role, rel in CORE_ARTIFACTS.items():
+        _record(rel, _role, required=True)
+    # Every bundled extension XPI (T5-02: extensions bound to the reviewed build).
+    ext_path = os.path.join(dist_root, EXT_DIR)
+    if os.path.isdir(ext_path):
+        for fn in sorted(os.listdir(ext_path)):
+            if fn.endswith(".xpi"):
+                _record(f"{EXT_DIR}/{fn}", "extension", required=True)
+
+    sealed = seal_tree(dist_root)
+    return {
+        "manifest_kind": PROVENANCE_KIND,
+        "schema_version": SCHEMA_VERSION,
+        "openbook_build": ob_version,
+        "upstream": {
+            "product": "firefox",
+            "version": upstream_version,
+            "source_sha256": upstream_source_sha256 or None,
+        },
+        "patch_set_sha256": receipt["sha256"] if receipt else None,
+        # The ordered receipt itself, so a reviewer can see WHICH patches in WHICH
+        # order produced this build (reversing SERIES changes patch_set_sha256).
+        "applied_patches": receipt["order"] if receipt else None,
+        "source_dirty": bool(source_dirty),
+        "mozconfig_sha256": (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
+                             if mozconfig and os.path.isfile(mozconfig) else None),
+        "build_id_note": build_id_note or None,
+        "source_revision": source_revision,
+        "build_id": build_id or None,
+        "source_date_epoch": source_date_epoch or None,
+        "toolchain": _toolchain(),
+        "build_flags": build_flags or [],
+        "builder": builder or (os.environ.get("OPENBOOK_BUILDER") or ""),
+        "artifacts": artifacts,
+        # The COMPLETE application tree (OB6-02). `artifacts` keeps the
+        # role-tagged security-relevant subset for readable diagnostics; this is
+        # what actually binds the build: every file, symlink and directory.
+        "sealed_tree": sealed,
+        "sealed_member_count": len(sealed),
+        # This attestation is meaningless until an approved key signs it; the
+        # packager REFUSES a verified release without a valid signature.
+        "signature_required": True,
+        "generated_by": "build_provenance.py",
+    }
+
+
+def load(path: str) -> dict:
+    if not os.path.isfile(path):
+        raise ProvenanceError(f"build-provenance manifest not found: {path}")
+    try:
+        obj = json.loads(open(path, encoding="utf-8").read())
+    except json.JSONDecodeError as e:
+        raise ProvenanceError(f"build-provenance manifest is not valid JSON: {e}")
+    if not isinstance(obj, dict) or obj.get("manifest_kind") != PROVENANCE_KIND:
+        raise ProvenanceError("not an openbook-build-provenance manifest")
+    if not obj.get("source_revision"):
+        raise ProvenanceError("build-provenance manifest has no source_revision (null provenance)")
+    arts = obj.get("artifacts")
+    if not isinstance(arts, dict) or not arts:
+        raise ProvenanceError("build-provenance manifest records no artifacts")
+    for role_rel in CORE_ARTIFACTS.values():
+        if role_rel not in arts:
+            raise ProvenanceError(f"build-provenance manifest is missing core artifact {role_rel!r}")
+    for rel, meta in arts.items():
+        if not isinstance(meta, dict) or len((meta.get("sha256") or "")) != 64:
+            raise ProvenanceError(f"build-provenance artifact {rel!r} has no valid sha256")
+    sealed = obj.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        raise ProvenanceError(
+            "build-provenance manifest has no sealed_tree inventory — it can only bind six paths "
+            "and would certify a tree whose omni.ja or pref files were replaced (OB6-02)")
+    return obj
+
+
+def assert_identity(prov: dict, *, ob_version: str, upstream_version: str) -> None:
+    if prov.get("openbook_build") != ob_version:
+        raise ProvenanceError(
+            f"build-provenance openbook_build {prov.get('openbook_build')!r} != candidate {ob_version!r}")
+    up = (prov.get("upstream") or {}).get("version")
+    if up != upstream_version:
+        raise ProvenanceError(
+            f"build-provenance upstream version {up!r} != {upstream_version!r}")
+
+
+# --- GNU build-id -------------------------------------------------------------
+# OB6-02 follow-up: `mach package` STRIPS the launcher and libxul.so, so the
+# shipped bytes legitimately differ from the build-tree bytes and a sha256
+# comparison must fail. Exempting those two members from the attestation — the
+# first fix attempted here — left the two largest and most security-relevant
+# files in the package bound to NOTHING, which is precisely the hole OB6-02
+# described. tests/release/test_package_identity.py caught it: an unrelated ELF
+# sailed through.
+#
+# The GNU build-id is the binding that survives the transformation. It is
+# computed by the linker over the linked image and carried in a PT_NOTE segment,
+# which `strip` preserves byte-for-byte. Verified on the real candidate: the
+# launcher's sha256 changes (727,616 -> 578,512 bytes) while its build-id
+# a6369699b8d954c054a622d548ad7382c7be2c05 is identical on both sides.
+#
+# Parsed from PROGRAM headers, not section headers: a stripped binary may have
+# its section table removed entirely, and an attacker controls section names.
+PT_NOTE = 4
+NT_GNU_BUILD_ID = 3
+
+
+def elf_build_id(data: bytes) -> str | None:
+    """Return the lowercase hex GNU build-id of an ELF64 image, or None.
+
+    Returns None rather than raising for anything malformed: the caller decides
+    what an absent build-id means, and for a member that must be bound the
+    absence is itself a refusal.
+    """
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return None
+    e_phoff = int.from_bytes(data[32:40], "little")
+    e_phentsize = int.from_bytes(data[54:56], "little")
+    e_phnum = int.from_bytes(data[56:58], "little")
+    if e_phentsize != 56 or e_phnum == 0 or e_phoff == 0:
+        return None
+    if e_phoff + e_phnum * e_phentsize > len(data):
+        return None
+    for i in range(e_phnum):
+        ph = e_phoff + i * e_phentsize
+        if int.from_bytes(data[ph:ph + 4], "little") != PT_NOTE:
+            continue
+        off = int.from_bytes(data[ph + 8:ph + 16], "little")
+        size = int.from_bytes(data[ph + 32:ph + 40], "little")
+        if off + size > len(data):
+            continue
+        note, pos = data[off:off + size], 0
+        while pos + 12 <= len(note):
+            namesz = int.from_bytes(note[pos:pos + 4], "little")
+            descsz = int.from_bytes(note[pos + 4:pos + 8], "little")
+            ntype = int.from_bytes(note[pos + 8:pos + 12], "little")
+            name_off = pos + 12
+            desc_off = name_off + ((namesz + 3) // 4) * 4
+            desc_end = desc_off + descsz
+            if desc_end > len(note):
+                break
+            if ntype == NT_GNU_BUILD_ID and note[name_off:name_off + namesz] == b"GNU\x00":
+                if descsz:
+                    return note[desc_off:desc_end].hex()
+            pos = desc_off + ((descsz + 3) // 4) * 4
+    return None
+
+
+def build_id_of_file(path: str) -> str | None:
+    """Read just enough of a file to extract its build-id (avoids slurping libxul)."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(64)
+            if len(head) < 64 or head[:4] != b"\x7fELF":
+                return None
+            e_phoff = int.from_bytes(head[32:40], "little")
+            e_phnum = int.from_bytes(head[56:58], "little")
+            e_phentsize = int.from_bytes(head[54:56], "little")
+            if e_phentsize != 56 or e_phnum == 0:
+                return None
+            fh.seek(e_phoff)
+            phdrs = fh.read(e_phnum * e_phentsize)
+            for i in range(e_phnum):
+                ph = phdrs[i * 56:(i + 1) * 56]
+                if len(ph) < 56 or int.from_bytes(ph[0:4], "little") != PT_NOTE:
+                    continue
+                off = int.from_bytes(ph[8:16], "little")
+                size = int.from_bytes(ph[32:40], "little")
+                if size > (1 << 20):
+                    continue
+                fh.seek(off)
+                # reuse the in-memory parser on a synthetic minimal image
+                note, pos = fh.read(size), 0
+                while pos + 12 <= len(note):
+                    namesz = int.from_bytes(note[pos:pos + 4], "little")
+                    descsz = int.from_bytes(note[pos + 4:pos + 8], "little")
+                    ntype = int.from_bytes(note[pos + 8:pos + 12], "little")
+                    name_off = pos + 12
+                    desc_off = name_off + ((namesz + 3) // 4) * 4
+                    desc_end = desc_off + descsz
+                    if desc_end > len(note):
+                        break
+                    if ntype == NT_GNU_BUILD_ID and note[name_off:name_off + namesz] == b"GNU\x00" and descsz:
+                        return note[desc_off:desc_end].hex()
+                    pos = desc_off + ((descsz + 3) // 4) * 4
+    except OSError:
+        return None
+    return None
+
+
+def verify_members(prov: dict, digests: dict) -> list[str]:
+    """Role-tagged subset check (readable diagnostics).
+
+    NOTE: this deliberately tolerates extra files — it is NOT the binding check.
+    verify_seal() is, and it rejects unexpected members. Keeping both means a
+    failure names the security-relevant file by role when it can."""
+    errors: list[str] = []
+    for rel, meta in prov["artifacts"].items():
+        got = digests.get(rel)
+        if got is None:
+            errors.append(f"attested artifact absent from package: {rel}")
+        elif got != meta["sha256"]:
+            errors.append(
+                f"shipped {rel} sha256 {got[:12]}… != attested {meta['sha256'][:12]}… "
+                f"— not the verified build output")
+    return errors
+
+
+def digests_for_tree(root: str) -> dict:
+    d = {}
+    for rel in list(CORE_ARTIFACTS.values()):
+        p = os.path.join(root, rel)
+        if os.path.isfile(p):
+            d[rel], _ = _sha256_path(p)
+    ext_path = os.path.join(root, EXT_DIR)
+    if os.path.isdir(ext_path):
+        for fn in sorted(os.listdir(ext_path)):
+            if fn.endswith(".xpi"):
+                p = os.path.join(ext_path, fn)
+                d[f"{EXT_DIR}/{fn}"], _ = _sha256_path(p)
+    return d
+
+
+def verify_tree(root: str, prov: dict, *, ob_version: str, upstream_version: str) -> list[str]:
+    errors: list[str] = []
+    try:
+        assert_identity(prov, ob_version=ob_version, upstream_version=upstream_version)
+    except ProvenanceError as e:
+        errors.append(str(e))
+    errors.extend(verify_members(prov, digests_for_tree(root)))
+    # OB6-02: the role-tagged subset above is diagnostics; the SEAL is the bind.
+    errors.extend(verify_seal(root, prov))
+    return errors
+
+
+def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
+                     keyring: str = "") -> tuple[bool, str]:
+    """Authenticate the attestation's detached signature. Returns (ok, reason).
+
+    tester6 OB6-01: the previous implementation concatenated gpg's stdout and
+    stderr, searched that text for "GOODSIG"/"VALIDSIG" anywhere, searched it for
+    the approved fingerprint anywhere, ignored gpg's exit status, and used the
+    invoking user's DEFAULT keyring. A DIFFERENT key whose user ID merely
+    contained the approved fingerprint therefore verified as approved.
+
+    Now: an explicitly supplied ISOLATED keyring, gpgv with machine-readable
+    --status-fd records, and the decision delegated to build/scripts/pin-signer.sh
+    — exactly one VALIDSIG, GOODSIG present, no BADSIG/ERRSIG/EXPSIG/EXPKEYSIG/
+    REVKEYSIG/KEYREVOKED/NO_PUBKEY/FAILURE, full 40-hex pins only, and an EXACT
+    match on the signing-key or its bound primary-key fingerprint.
+    """
+    if not approved_key:
+        return False, "no approved key fingerprint supplied — an attestation cannot be authenticated"
+    keyring = keyring or os.environ.get("OPENBOOK_PROVENANCE_KEYRING", "")
+    if not keyring:
+        return False, ("no approved KEYRING supplied (OPENBOOK_PROVENANCE_KEYRING / --approved-keyring); "
+                       "refusing to authenticate against the invoking user's default keyring")
+    if not os.path.isfile(keyring):
+        return False, f"approved keyring is not a file: {keyring}"
+    if not shutil.which("gpgv"):
+        return False, "gpgv not available to verify the attestation signature"
+    sig = sig_path or (path + ".asc")
+    if not os.path.isfile(sig):
+        sig = path + ".sig"
+    if not os.path.isfile(sig):
+        return False, f"no detached signature next to {os.path.basename(path)} (.asc/.sig)"
+
+    pin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pin-signer.sh")
+    if not os.path.isfile(pin):
+        return False, "build/scripts/pin-signer.sh is missing — cannot evaluate the signature safely"
+    fd, status_path = tempfile.mkstemp(prefix="openbook-prov-status-")
+    os.close(fd)
+    try:
+        # Status records on fd 1 and human text on fd 2, so the file we hand to
+        # pin-signer.sh contains ONLY machine-readable records — never the
+        # attacker-influenced user-ID text that misled the old substring check.
+        r = subprocess.run(["gpgv", "--status-fd", "1", "--keyring", keyring, sig, path],
+                           capture_output=True, text=True, timeout=60)
+        pathlib.Path(status_path).write_text(r.stdout)
+        if r.returncode != 0:
+            return False, f"gpgv rejected the signature (exit {r.returncode})"
+        pr = subprocess.run([pin, status_path, approved_key], capture_output=True, text=True, timeout=30)
+        if pr.returncode != 0:
+            return False, (pr.stderr.strip().splitlines() or ["signer is not the approved key"])[-1]
+        return True, pr.stdout.strip() or "signature authenticated against the approved key"
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, f"signature verification failed to run: {e}"
+    finally:
+        try:
+            os.unlink(status_path)
+        except OSError:
+            pass
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="build_provenance",
+                                description="Emit (build-time) or verify (package-time) an OpenBook build-provenance attestation.")
+    sub = p.add_mutually_exclusive_group(required=True)
+    sub.add_argument("--emit", action="store_true", help="hash a dist root and write the attestation (build.sh only)")
+    sub.add_argument("--verify", action="store_true", help="verify a tree + signature against an attestation")
+    p.add_argument("--dist", help="dist/install root (with --emit)")
+    p.add_argument("--root", help="install tree to verify (with --verify)")
+    p.add_argument("--provenance", help="attestation path (with --verify)")
+    p.add_argument("--out", help="output path (with --emit)")
+    p.add_argument("--repo-root", default="")
+    p.add_argument("--version", help="OpenBook build version, e.g. 156.0-1")
+    p.add_argument("--upstream-version", help="pinned Firefox version, e.g. 156.0")
+    p.add_argument("--source-revision", default="")
+    p.add_argument("--upstream-digest", default="")
+    p.add_argument("--build-id", default="")
+    p.add_argument("--source-date-epoch", default="")
+    p.add_argument("--builder", default="")
+    p.add_argument("--release", action="store_true",
+                   help="release mode: an incomplete build identity is FATAL (OB6-10)")
+    p.add_argument("--source-dirty", action="store_true",
+                   help="the source tree had uncommitted changes (refused in release mode)")
+    p.add_argument("--mozconfig", default="", help="mozconfig to bind by hash")
+    p.add_argument("--build-flag-file", default="",
+                   help="file whose ac_add_options/export lines are recorded as the effective flags")
+    p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""),
+                   help="ISOLATED keyring holding ONLY approved signing keys (never the user default)")
+    p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""),
+                   help="approved signing key id/fingerprint; --verify requires a signature from it")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit:
+        return EXIT_USAGE
+
+    try:
+        if args.emit:
+            if not (args.dist and args.version and args.upstream_version and args.out):
+                print("build_provenance --emit requires --dist --version --upstream-version --out", file=sys.stderr)
+                return EXIT_USAGE
+            prov = generate(args.dist, ob_version=args.version,
+                            upstream_version=args.upstream_version,
+                            source_revision=args.source_revision,
+                            repo_root=args.repo_root,
+                            upstream_source_sha256=args.upstream_digest,
+                            build_id=args.build_id,
+                            source_date_epoch=args.source_date_epoch,
+                            builder=args.builder,
+                            release=args.release,
+                            source_dirty=args.source_dirty,
+                            mozconfig=args.mozconfig,
+                            build_flags=_effective_build_flags(args.build_flag_file))
+            text = json.dumps(prov, indent=2, sort_keys=True)
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(text + "\n")
+            print(f"build_provenance: wrote {args.out} ({len(prov['artifacts'])} artifacts; "
+                  f"SIGN IT with build/scripts/sign.sh before packaging)")
+            return EXIT_OK
+        # --verify
+        if not (args.root and args.provenance and args.version and args.upstream_version):
+            print("build_provenance --verify requires --root --provenance --version --upstream-version", file=sys.stderr)
+            return EXIT_USAGE
+        prov = load(args.provenance)
+        errors = verify_tree(args.root, prov, ob_version=args.version, upstream_version=args.upstream_version)
+        ok, reason = verify_signature(args.provenance, approved_key=args.approved_key,
+                                      keyring=args.approved_keyring)
+        if not ok:
+            errors.append(f"attestation not authenticated: {reason}")
+        if errors:
+            print("build_provenance: PROVENANCE VIOLATION:", file=sys.stderr)
+            for e in errors:
+                print(f"  - {e}", file=sys.stderr)
+            return EXIT_VIOLATION
+        print(f"build_provenance: OK — {args.root} matches the signed, approved build attestation")
+        return EXIT_OK
+    except ProvenanceError as e:
+        print(f"build_provenance: {e}", file=sys.stderr)
+        return EXIT_VIOLATION
+
+
+if __name__ == "__main__":
+    sys.exit(main())
