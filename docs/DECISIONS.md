@@ -668,3 +668,71 @@ checkout paths must not leak into tracked content.
   — `npx tsc --noEmit` (clean), `npx jest` (32 passed); `python3
   tests/repro/test_docker_base_pinned.py` and `python3
   tests/release/test_doc_consistency.py` (303 checks, all green).
+
+## ADR-0030 — Pruned 145 raw tester6 evidence transcripts as redundant audit-trail noise (2026-09-19)
+
+- **Date:** 2026-09-19
+- **Context:** Asked to remove AI-generated documentation that does not serve
+  a human user. Every `.md`/`.txt` doc in the repo (39 files: `docs/*.md`,
+  every `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `security.txt`, etc.)
+  was read and classified against one rubric — does a real end user,
+  contributor, maintainer, or security evaluator have concrete forward-looking
+  reason to read this — with an independent adversarial second pass on every
+  file an initial pass flagged for removal. 38 of 39 were confirmed KEEP
+  outright (substantive, specific, still-accurate technical content, not
+  generic filler). The one REMOVE verdict, `docs/REMEDIATION-HISTORY.md`, was
+  overturned on adversarial review: `tests/release/test_doc_consistency.py`
+  (run by both CI and `release-gate.sh`) hard-asserts that file exists and
+  that all 96 historical disposition IDs appear in it — a real, enforced
+  dependency the first pass missed. It stays, unmodified.
+- **What was actually removed:** 145 of the 146 files under
+  `release/evidence/tester6/` — 143 raw `.log`/`.json` command-output
+  transcripts from the tester6 audit round (`AUDIT-*`, `OB6-*`, `P-*`,
+  `GATE-*`, `report-*.json`, etc.) plus two frozen manual bug-reproduction
+  scripts (`OB6-06-before.repro.ts`, `OB6-06-before.surface-probe.ts`,
+  each headed "kept verbatim as evidence... NOT part of the gate glob").
+  Verified before deletion, not assumed: grepped every `.py`/`.sh`/`.ts`/
+  `.js`/`.yml` file in the repo for every one of the 145 filenames — zero
+  functional reads (no test/build/CI script opens, parses, or executes any
+  of them; the only hits were false-positive substring matches, e.g. a
+  finding-ID literally named `AUDIT-a` in `test_ci_workflows.py`, unrelated
+  to the log file `AUDIT-a-before.log`). The narrative content a human would
+  actually need — root cause, the exact failing-before/passing-after
+  behavior, changed files, remaining risk — already lives in full, per
+  finding, in `release/tester6-ledger.json` (44 structured entries, kept)
+  and in this file's own ADR history; the raw transcripts were a second,
+  redundant copy with no future reader. The two `.ts` scripts' behavioral
+  assertions are permanently covered by the maintained
+  `extensions/proxy-manager/nodetests/home.nodetest.ts` and are not
+  referenced anywhere else in the repo.
+- **What was kept despite being in the same directory:**
+  `release/evidence/tester6/P-d-realbuild_check.py` is not a log — it is the
+  one implementation anywhere in the repo of the "RE-PIN PROCEDURE" that
+  `tests/privacy-regression/known_prefs_156.txt` explicitly instructs a
+  future maintainer to re-run "deliberately on every upstream bump." Deleting
+  it would leave a documented, standing maintenance procedure with no tool to
+  execute it. It remains in place under `release/evidence/tester6/` for this
+  change; relocating it to `build/scripts/` or `tools/` so it does not read
+  as evidence-directory debris is worthwhile follow-up, out of scope here.
+- **Not touched:** `release/evidence-manifest.json`,
+  `release/scope-manifest.json`, `release/mandatory-gates.json`,
+  `release/egress-policy.json`, `release/tester6-ledger.json` — all four are
+  functional manifests actively read by build/release scripts and tests
+  (confirmed by grep), not documentation, and `evidence-manifest.json`
+  specifically does not cite any of the 145 removed filenames at all.
+  `egress-policy.json` and `tester6-ledger.json` do still cite a handful of
+  the removed filenames inline inside historical `evidence`/`passing_after`/
+  `failing_before` prose strings (e.g. `"...(release/evidence/tester6/
+  OB6-08-observed-flows.log)"`); these are receipts embedded in an otherwise
+  complete narrative, not fields any code validates for existence (grepped;
+  none), and were left as-is rather than hand-edited across dozens of
+  citations — the full technical narrative each citation supports is already
+  present in the same record, so the citation going stale loses nothing a
+  human reader needs. This entry is the record of why, for anyone who
+  follows one of those paths and finds it gone.
+- **Evidence:** file count before/after (`find release/evidence/tester6 -type
+  f | wc -l`: 146 → 1); zero hits grepping all 145 removed filenames across
+  `.py`/`.sh`/`.ts`/`.js`/`.yml`; `tests/release/test_doc_consistency.py`
+  (303 checks) and the full `tests/release/*.py` + `tests/repro/test_*.py` +
+  `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
+  gate suite green before and after removal.

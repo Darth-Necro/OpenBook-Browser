@@ -1,8 +1,0 @@
-=== PASS-AFTER evidence: P-b
-=== date:    2026-09-18T14:57:22Z
-=== command: cd tests/privacy-regression && python3 <runner> test_autoconfig_hardening.py test_no_duplicate_pref_assignments
-
-PASS test_no_duplicate_pref_assignments
-
-1 passed, 0 failed
-=== exit code: 0
