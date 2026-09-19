@@ -472,3 +472,130 @@
   regenerated with build-ids, re-signed, and the browser repackaged in release
   mode — `content_sha256 b8f7f128c3cb…`, §11 permissions verified, attestation
   authenticated, acceptance 6 PASS / 0 FAIL / 1 BLOCKED.
+
+## ADR-0028 — Pre-publication security sweep: one confirmed DoS, defense-in-depth fixes, no secrets found (2026-09-19)
+
+- **Date:** 2026-09-19
+- **Context:** Before making this repository public, every file was swept for
+  hardcoded secrets/credentials, contributor-identifying PII, and exploitable
+  vulnerabilities across four independent surfaces: (1) the full git history
+  and working tree for secrets/PII, (2) `native/vault-host` + `native/vpn-helper`
+  Rust source, (3) the three first-party WebExtensions, (4) `build/scripts/*`,
+  `ci/*`, `.github/workflows/*` and the Dockerfiles. Every finding below was
+  verified against the actual code (not just its comments) before being acted
+  on; fixes were confirmed with `cargo build`/`cargo test`/`cargo clippy -D
+  warnings` (86/86 Rust tests green), the vault-ui `tsc`/Jest suite (32/32
+  green), and `tests/release/test_doc_consistency.py` (303/303 green).
+- **Decisions:**
+  1. **[HIGH, fixed] Algorithmic-complexity DoS in `check_software_secret_strength`
+     (`native/vault-host/src/engine.rs`).** `is_periodic` doubled the candidate
+     secret and linearly scanned every rotation offset — O(n²) — with no upper
+     bound on the `setup` request's `secret` field (only the 1 MiB frame cap
+     applied). Empirically confirmed: a ~1 MiB near-periodic secret hung the
+     process for ~107s while holding `Engine::handle_setup`'s exclusive
+     per-vault-directory lock, blocking every other concurrently-spawned host
+     process's `setup`/`unlock`/`erase` on the same vault. Fixed two ways,
+     independently: added `MAX_SOFTWARE_SECRET_LEN` (512 bytes, checked before
+     any structural analysis), and rewrote `is_periodic` to compute the
+     smallest period in O(n) via the KMP failure function. Regression tests
+     added (`periodicity_detector_runs_in_linear_time_on_large_input`,
+     `setup_rejects_oversized_secret_before_any_structural_check`).
+  2. **[MEDIUM, fixed] Plaintext passphrase/wire-frame never zeroized.** Every
+     *derived* secret (Argon2 output, KEK, MK) was already wrapped in
+     `zeroize::Zeroizing`, but the raw `secret` field on `Request::Setup`/
+     `Request::Unlock` (`native/vault-host/src/protocol.rs`) was a plain
+     `String`, and the raw length-prefixed frame buffer (`main.rs`) was a plain
+     `Vec<u8>` — both hold a plaintext passphrase copy that could survive in
+     freed heap memory after the request completes. Fixed: the two `secret`
+     fields deserialize directly into `Zeroizing<String>`
+     (`deserialize_zeroizing_string`, a `#[serde(deserialize_with = ...)]`
+     helper — the move into `Zeroizing::new` is a pointer/len/cap move, not a
+     copy); `main.rs`'s `run_loop` explicitly `.zeroize()`s the frame buffer
+     once `parse_frame` has returned an owned `Request`.
+  3. **[LOW, fixed] Internal error messages crossed the wire verbatim.**
+     `ErrorCode::Internal` messages are built from foreign error `Display` text
+     (`std::io::Error`/`serde_json::Error`), the one category of message not
+     authored by this codebase, and were sent to the (less-trusted) extension
+     as-is. No secret material or paths were found leaking in practice, but
+     this is now redacted defense-in-depth: `ErrorResponse::from_error`
+     (`protocol.rs`) sends a fixed generic string for `Internal` and logs the
+     real detail to stderr instead. Every other error code's message remains
+     one of our own fixed, reviewed strings and is unaffected.
+  4. **[LOW, fixed] vault-ui: plaintext passphrase left in the DOM after
+     successful unlock/setup.** `lock.ts`'s bad-secret path already cleared the
+     `#secret` input on failure; the success path did not. `setup.ts` had the
+     same gap on both its `#secret` and `#confirm` inputs. Both now clear the
+     input value(s) on success too.
+  5. **[LOW, fixed] vault-ui pages carried no explicit CSP.** All four pages
+     (`lock.html`, `options.html`, `setup.html`, `background.html`) now declare
+     `default-src 'none'; script-src 'self'; style-src 'self'` via a `<meta
+     http-equiv="Content-Security-Policy">` tag, matching the convention
+     already used by `proxy-manager`'s pages. Not exploitable today (no remote
+     content is loaded anywhere in vault-ui and Firefox's MV2 default is
+     already reasonably strict) but cheap, consistent defense-in-depth.
+  6. **[MEDIUM, fixed] `build/docker/vault-harness.Dockerfile` — the one
+     Dockerfile with no base-image pin.** `build.linux.Dockerfile` and
+     `repro.Dockerfile` pin `FROM ${BASE_IMAGE}` by digest and are asserted
+     digest-pinned by `tests/repro/test_docker_base_pinned.py` (a CI gate);
+     this Dockerfile — the disposable container that runs the destructive
+     cryptographic-lockout/erasure test suite (CLAUDE.md invariant #7, Build
+     Plan §5.4) — used a floating `rust:1.90-slim` tag with no CI check on it
+     at all. Pinned to
+     `rust@sha256:7fa728f3678acf5980d5db70960cf8491aff9411976789086676bdf0c19db39e`
+     (the tag's current manifest-list digest, retrieved from the Docker Hub
+     registry API) and added to `test_docker_base_pinned.py`'s `DOCKERFILES`
+     list. Also dropped `--locked` from both `cargo build` and `cargo test` in
+     the same file on a stale comment claiming no lockfile was committed —
+     `native/vault-host/Cargo.lock` *is* committed and every other Rust
+     invocation in the repo already enforces `--locked`; both commands now do
+     too.
+  7. **[Informational, fixed] `.well-known/security.txt` / `security.txt`
+     `Policy:` URL pointed at a different, non-existent repository path**
+     (`github.com/openbook-browser/openbook` instead of the actual
+     `github.com/Darth-Necro/OpenBook-Browser`). A dead link in the disclosure
+     policy, not a secret/privacy leak; corrected in both copies (kept
+     identical, per `test_doc_consistency.py`). The intentionally-placeholder
+     `security@openbook.browser` contact and `openbook.browser` canonical
+     domain are untouched — that placeholder is deliberate and already
+     explicitly disclosed (`TODO-maintainer`), tracked separately as
+     operational work, not a defect of this sweep.
+  8. **[Reviewed, no code change] Hardware-backed lockout (TPM 2.0 / Secure
+     Enclave) has no functioning implementation today.**
+     `TpmProvider::probe()`/`SecureEnclaveProvider::probe()`
+     (`native/vault-host/src/hardware.rs`) unconditionally return
+     `hardware-unavailable`, so `detect()` always falls back to
+     `SoftwareFallback` even when built with `--features tpm`/
+     `--features secure-enclave`. This is honestly disclosed in the module's
+     own comments and already reflected in `docs/THREAT-MODEL.md` ("the
+     no-hardware fallback is labeled weaker") and `docs/SECURITY.md`
+     ("hardware-enforced lockout where available"). Flagged here loudly, with
+     no code change, because "hardware-enforced lockout" is a headline
+     invariant (CLAUDE.md #4) and must not be assumed functional pre-launch;
+     implementing real TPM 2.0 / Secure Enclave backing is tracked as
+     substantial follow-up work, not a fix-in-place.
+  9. **[Reviewed, no code change] `ai-sidebar` BYOK API key is stored
+     unencrypted in `browser.storage.local`.** Already disclosed directly to
+     the user in `settings.html`'s copy ("stored in this browser profile's
+     extension storage in plain text"), and correctly uses the extension
+     storage API rather than `localStorage`. Accepted as a disclosed risk;
+     sealing it behind the vault-host's hardware-backed key material is a
+     candidate future enhancement, not required for this sweep.
+  - **What was checked and found clean, with no action needed:** no secrets,
+    private keys, or credentials anywhere in the working tree or the full
+    `git log --all -p` history; no real contributor names/emails/addresses
+    (all commit identities are GitHub noreply aliases or `dependabot[bot]`); no
+    identifying real-world IPs/hostnames in `release/evidence/tester6/*`; the
+    1 MiB frame cap is enforced before allocation on both native hosts; no
+    `unsafe` code in either Rust crate; no command injection or path traversal
+    surface in the native hosts; no XSS/`eval`/unvalidated-`postMessage`
+    surface in any WebExtension; the AI-off-by-default, per-action
+    confirmation, and proxy fail-closed invariants all hold under direct code
+    reading; no GitHub Actions script-injection pattern, no `pull_request_target`,
+    no `tarfile.extractall`-style archive-extraction vulnerability, and no
+    `curl | sh`-style unverified download-and-execute anywhere in the build/CI
+    tooling.
+- **Evidence:** `native/vault-host` — `cargo test --locked` (86 passed),
+  `cargo clippy --locked --all-targets -- -D warnings` (clean); `extensions/vault-ui`
+  — `npx tsc --noEmit` (clean), `npx jest` (32 passed); `python3
+  tests/repro/test_docker_base_pinned.py` and `python3
+  tests/release/test_doc_consistency.py` (303 checks, all green).

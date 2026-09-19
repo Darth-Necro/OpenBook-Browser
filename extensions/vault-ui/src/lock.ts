@@ -113,7 +113,11 @@ async function onSubmit(ev: Event): Promise<void> {
       setText("message", `Error: ${res.error}`);
       return;
     }
-    // Unlocked.
+    // Unlocked. Clear the plaintext passphrase from the DOM element's value
+    // (and thus from memory) now that it has served its purpose, rather than
+    // leaving it to linger — the bad-secret path a few lines up already does
+    // this on failure; success must not be the one path that skips it.
+    if (input) input.value = "";
     setText("message", "Unlocked.");
     show("form", false);
     show("unlocked", true);

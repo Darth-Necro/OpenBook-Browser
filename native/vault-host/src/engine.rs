@@ -33,6 +33,16 @@ use crate::vault::Vault;
 /// software mode cannot, so we force entropy via length (and block all-digits).
 pub const MIN_SOFTWARE_SECRET_LEN: usize = 12;
 
+/// Maximum accepted software-mode secret length, in UTF-8 bytes, checked before
+/// any structural analysis runs. No legitimate passphrase needs more than this;
+/// the cap exists to bound `check_software_secret_strength`'s own work against a
+/// pathological `setup` request submitting a secret sized close to the 1 MiB
+/// frame cap (`protocol::MAX_MESSAGE_LEN`) — see the `is_periodic` doc comment
+/// for the specific quadratic-time issue this closes off. Checked on the raw
+/// byte length (cheap, no allocation) before the string is ever collected into
+/// a `Vec<char>`.
+pub const MAX_SOFTWARE_SECRET_LEN: usize = 512;
+
 /// Upper bound on the configurable attempt budget. High enough for any sane
 /// policy, low enough that the lockout still actually fires. An unbounded budget
 /// silently disables cryptographic erasure.
@@ -149,8 +159,13 @@ impl Engine {
                 secret,
                 max_attempts,
                 acknowledge_no_recovery,
-            } => self.handle_setup(*id, secret, *max_attempts, *acknowledge_no_recovery),
-            Request::Unlock { id, secret } => self.handle_unlock(*id, secret),
+            } => self.handle_setup(
+                *id,
+                secret.as_str(),
+                *max_attempts,
+                *acknowledge_no_recovery,
+            ),
+            Request::Unlock { id, secret } => self.handle_unlock(*id, secret.as_str()),
             Request::Lock { id } => self.handle_lock(*id),
             Request::Erase { id, confirm } => self.handle_erase(*id, *confirm),
             Request::Unknown { .. } => Err(VaultError::invalid_request("unknown request type")),
@@ -492,6 +507,21 @@ impl Engine {
 /// without a non-extractable hardware secret, an offline attacker's only cost is
 /// Argon2id per guess, so the passphrase MUST carry real entropy.
 pub fn check_software_secret_strength(secret: &str) -> Result<()> {
+    // Bound the work below *before* doing anything else. `secret.len()` is the
+    // UTF-8 byte length (a `str` field, O(1), no allocation) and is always >=
+    // the char count checked next, so this cap also bounds every subsequent
+    // O(n)/O(n log n) pass over the collected characters. See the security
+    // fixed-issue note on `is_periodic` for why this cap exists at all: without
+    // it, a `setup` request could submit a secret sized close to the 1 MiB
+    // frame cap and previously drove this function's periodicity check
+    // quadratic, hanging the vault host (and the exclusive vault-directory lock
+    // `handle_setup` holds for the whole request) for well over a minute on a
+    // single crafted frame.
+    if secret.len() > MAX_SOFTWARE_SECRET_LEN {
+        return Err(VaultError::weak_secret(format!(
+            "software-mode secret must be at most {MAX_SOFTWARE_SECRET_LEN} bytes"
+        )));
+    }
     let chars: Vec<char> = secret.chars().collect();
     if chars.len() < MIN_SOFTWARE_SECRET_LEN {
         return Err(VaultError::weak_secret(format!(
@@ -512,9 +542,9 @@ pub fn check_software_secret_strength(secret: &str) -> Result<()> {
         )));
     }
     // Reject a fully periodic string (a short block repeated to length), e.g.
-    // "qwertyqwerty" or "abcabcabcabc": doubling the string and searching for it
-    // offset by one finds the original iff its period is shorter than its length.
-    if is_periodic(secret) {
+    // "qwertyqwerty" or "abcabcabcabc". Reuses the `chars` slice already
+    // collected above instead of having `is_periodic` collect its own copy.
+    if is_periodic(&chars) {
         return Err(VaultError::weak_secret(
             "software-mode secret is a repeated pattern; use a non-repeating passphrase",
         ));
@@ -526,23 +556,52 @@ pub fn check_software_secret_strength(secret: &str) -> Result<()> {
     Ok(())
 }
 
-/// True if `s` is a non-trivial repetition of a shorter block (period < len).
+/// True if `chars` is a non-trivial repetition of a shorter block (period < len).
 ///
-/// Operates on Unicode scalar values, not bytes: the earlier byte-doubling
+/// Operates on Unicode scalar values, not bytes: an earlier byte-doubling
 /// implementation trimmed one *byte* off each end and would silently return
 /// `false` when the first or last character was multi-byte UTF-8 (the byte
 /// offset landed mid-character, `str::get` returned `None`), so a fully periodic
 /// non-ASCII passphrase like "ééééééééééé…" bypassed the periodicity filter.
-fn is_periodic(s: &str) -> bool {
-    let chars: Vec<char> = s.chars().collect();
+///
+/// SECURITY FIXED ISSUE: the previous implementation doubled `chars` and
+/// linearly scanned for every rotation offset (`doubled[start..start+n] ==
+/// chars[..]` for `start` in `1..n`), an O(n) slice-equality check run O(n)
+/// times — O(n²) overall with no cap on `n` from the caller at the time. A
+/// `setup` request's `secret` has no length limit of its own (only the 1 MiB
+/// frame cap applied), so a single crafted request could hang the vault host
+/// for well over a minute while holding the exclusive per-vault-directory lock
+/// (`Engine::handle_setup`), blocking every other concurrently-spawned host
+/// process's `setup`/`unlock`/`erase` on the same vault for the duration — a
+/// local denial-of-service confirmed empirically before this fix. This
+/// implementation instead computes the string's smallest period in O(n) time
+/// via the KMP failure function: `chars` has a period `p < n` iff `p = n -
+/// failure[n-1]` evenly divides `n`, a standard result (the failure function
+/// gives the length of the longest proper prefix that is also a suffix of
+/// `chars[..=i]`, so `n - failure[n-1]` is the string's shortest period).
+/// `check_software_secret_strength` additionally caps input length before
+/// calling this, so the two fixes are independent and each closes the DoS on
+/// its own.
+fn is_periodic(chars: &[char]) -> bool {
     let n = chars.len();
     if n < 2 {
         return false;
     }
-    // `s` has a period p (< n) iff `s` reappears in `s+s` at some offset 1..n.
-    let mut doubled = chars.clone();
-    doubled.extend_from_slice(&chars);
-    (1..n).any(|start| doubled[start..start + n] == chars[..])
+    // failure[i] = length of the longest proper prefix of chars[..=i] that is
+    // also a suffix of chars[..=i] (the classic KMP failure/pi function).
+    let mut failure = vec![0usize; n];
+    let mut k = 0usize;
+    for i in 1..n {
+        while k > 0 && chars[i] != chars[k] {
+            k = failure[k - 1];
+        }
+        if chars[i] == chars[k] {
+            k += 1;
+        }
+        failure[i] = k;
+    }
+    let period = n - failure[n - 1];
+    period < n && n.is_multiple_of(period)
 }
 
 #[cfg(test)]
@@ -578,19 +637,61 @@ mod tests {
         assert!(check_software_secret_strength("correct horse battery").is_ok());
     }
 
+    /// Test-only convenience: `is_periodic` takes an already-collected `&[char]`
+    /// in production code (so callers can reuse one collection across checks);
+    /// tests still read most naturally against string literals.
+    fn periodic(s: &str) -> bool {
+        let chars: Vec<char> = s.chars().collect();
+        is_periodic(&chars)
+    }
+
     #[test]
     fn periodicity_detector() {
-        assert!(is_periodic("abcabcabc"));
-        assert!(is_periodic("xxxxxx"));
-        assert!(!is_periodic("abcabca")); // not a whole repetition
-        assert!(!is_periodic("a strong enough passphrase"));
-        assert!(!is_periodic(""));
+        assert!(periodic("abcabcabc"));
+        assert!(periodic("xxxxxx"));
+        assert!(!periodic("abcabca")); // not a whole repetition
+        assert!(!periodic("a strong enough passphrase"));
+        assert!(!periodic(""));
         // Multibyte / non-ASCII: the detector must operate on scalar values, not
         // bytes. A leading multi-byte char used to make byte-trimming return false.
-        assert!(is_periodic("éééééé")); // period 1, multi-byte
-        assert!(is_periodic("αβγδεζαβγδεζ")); // period 6, multi-byte
-        assert!(is_periodic("😀🎈😀🎈😀🎈")); // period 2, 4-byte chars
-        assert!(!is_periodic("é strong enough")); // non-periodic, multi-byte lead
+        assert!(periodic("éééééé")); // period 1, multi-byte
+        assert!(periodic("αβγδεζαβγδεζ")); // period 6, multi-byte
+        assert!(periodic("😀🎈😀🎈😀🎈")); // period 2, 4-byte chars
+        assert!(!periodic("é strong enough")); // non-periodic, multi-byte lead
+    }
+
+    #[test]
+    fn periodicity_detector_runs_in_linear_time_on_large_input() {
+        // Regression test for the confirmed algorithmic-complexity DoS: prior to
+        // the KMP rewrite this took over 100s on a ~1 MiB near-periodic input
+        // while holding the vault's exclusive lock. A generous wall-clock bound
+        // (well under a second even on slow CI) catches any reintroduction of
+        // quadratic behavior without being flaky about exact timing.
+        let mut s = String::with_capacity(200_000);
+        for _ in 0..40_000 {
+            s.push_str("abcde");
+        }
+        s.push('!'); // break exact periodicity; still worst-case-shaped input
+        let start = std::time::Instant::now();
+        let chars: Vec<char> = s.chars().collect();
+        let result = is_periodic(&chars);
+        assert!(!result);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "is_periodic took {:?} on a 200,001-character input; expected linear time",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn setup_rejects_oversized_secret_before_any_structural_check() {
+        // A secret over MAX_SOFTWARE_SECRET_LEN must be rejected fast, before
+        // the (now-linear, but still real) per-character checks run at all.
+        let huge = "a".repeat(MAX_SOFTWARE_SECRET_LEN + 1);
+        let start = std::time::Instant::now();
+        let result = check_software_secret_strength(&huge);
+        assert!(result.is_err());
+        assert!(start.elapsed() < std::time::Duration::from_millis(200));
     }
 
     #[test]

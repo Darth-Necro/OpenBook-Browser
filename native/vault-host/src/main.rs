@@ -26,6 +26,8 @@ use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use zeroize::Zeroize;
+
 use openbook_vault_host::engine::Engine;
 use openbook_vault_host::error::VaultError;
 use openbook_vault_host::protocol::{self, ErrorResponse, FrameRead};
@@ -60,11 +62,19 @@ pub fn run_loop<R: Read, W: Write>(
     loop {
         match protocol::read_frame(reader)? {
             FrameRead::Eof => return Ok(()), // clean shutdown
-            FrameRead::Message(payload) => {
+            FrameRead::Message(mut payload) => {
                 let response = match protocol::parse_frame(&payload) {
                     Ok(req) => engine.handle(req),
                     Err(e) => err_value(None, &e),
                 };
+                // `payload` is the raw UTF-8 JSON bytes, which for a `setup`/
+                // `unlock` frame still contain a plaintext copy of the secret
+                // even though `parse_frame` returns an owned `Request` that
+                // does not borrow from it. `Request`'s own secret fields are
+                // `Zeroizing<String>` (protocol.rs) so *they* self-wipe on
+                // drop; this clears the other plaintext copy, the frame buffer
+                // itself, now that parsing is done and it is no longer needed.
+                payload.zeroize();
                 protocol::write_frame(writer, &response)?;
             }
             FrameRead::Invalid(e) => {

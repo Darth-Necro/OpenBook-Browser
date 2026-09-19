@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Assert the build/repro Docker base images are pinned BY DIGEST.
+"""Assert every Docker base image in the repo is pinned BY DIGEST.
 
 The reproducible-build trust model (a distrustful user rebuilds to verify the
 published binary) requires that the base image cannot move under us. A floating
 tag like ``ubuntu:24.04`` breaks determinism, and an all-zeros placeholder digest
-is not a real pin. Both Dockerfiles' comments claim "CI verifies/asserts the
-pin"; this test is that CI check, so the claim is not paper.
+is not a real pin. All three Dockerfiles' comments claim "CI verifies/asserts
+the pin"; this test is that CI check, so the claim is not paper.
+
+vault-harness.Dockerfile builds and runs the destructive cryptographic-lockout
+/ erasure test suite (Build Plan §5.4) — the most security-sensitive test
+surface in the repo — and previously used a floating ``rust:1.90-slim`` tag
+with no CI check on it at all; it is pinned and covered here for parity with
+the other two.
 
 Wired into CI via .github/workflows/ci.yml (python-gates).
 """
@@ -18,6 +24,7 @@ REPO = Path(__file__).resolve().parents[2]
 DOCKERFILES = [
     REPO / "build" / "docker" / "build.linux.Dockerfile",
     REPO / "build" / "docker" / "repro.Dockerfile",
+    REPO / "build" / "docker" / "vault-harness.Dockerfile",
 ]
 
 # ARG BASE_IMAGE=<repo>@sha256:<64 hex>
@@ -71,7 +78,7 @@ def main() -> int:
         for e in all_errors:
             print(f"FAIL: {e}", file=sys.stderr)
         return 1
-    print("OK: Docker base images are digest-pinned (build.linux + repro).")
+    print("OK: Docker base images are digest-pinned (build.linux + repro + vault-harness).")
     return 0
 
 

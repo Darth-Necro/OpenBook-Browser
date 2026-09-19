@@ -94,6 +94,19 @@ allowed it direct; WebRTC safety revocation waited behind unrelated storage
 writes; shortcut edits from two windows could silently lose one; and malformed
 stored settings could activate the AI assistant without consent.
 
+**Pre-publication security sweep (ADR-0028):** a `setup` request could hang the
+vault host for well over a minute — while holding the exclusive per-vault lock,
+blocking every other concurrently-spawned host process on the same vault — via
+a crafted near-periodic passphrase driving the weak-secret check's periodicity
+test quadratic; both a length cap and a linear-time rewrite close it. The raw
+passphrase and wire frame are now zeroized after use (derived keys already
+were); internal error messages no longer cross the native-messaging boundary
+verbatim; vault-ui clears the passphrase input on success (it already did on
+failure) and its pages now declare an explicit CSP; the one Dockerfile without
+a pinned base image (the destructive crypto-test harness) is now digest-pinned
+and `--locked`; `security.txt`'s disclosure-policy link pointed at the wrong
+repository and is corrected.
+
 **Removed:** a byte-identical duplicate policy file, a dead branding patch, the
 `frontend/` re-export shims, an unused packaging dependency and two orphaned test
 runners.
