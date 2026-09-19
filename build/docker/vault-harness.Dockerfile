@@ -39,16 +39,40 @@
 # intentionally bumping the base and record it in docs/DECISIONS.md:
 #   docker inspect --format='{{index .RepoDigests 0}}' rust:1.90-slim
 #
-# RUST_VERSION is not consumed below (a digest cannot be derived from a tag at
-# Dockerfile-syntax time) — it exists so the pinned toolchain version is
-# asserted in real, non-comment Dockerfile syntax that tests/release/
-# test_ci_workflows.py's AUDIT-k can check without trusting a comment (this
-# repo's own standard: a comment claiming a property is not the property).
-# AUDIT-k fails if this drifts from the toolchain .github/workflows/
-# experimental.yml uses to build/test vault-host.
+# RUST_VERSION exists so the pinned toolchain version is asserted in real,
+# non-comment Dockerfile syntax that tests/release/test_ci_workflows.py's
+# AUDIT-k can check without trusting a comment (this repo's own standard: a
+# comment claiming a property is not the property). AUDIT-k fails if this
+# drifts from the toolchain .github/workflows/experimental.yml uses to
+# build/test vault-host.
+#
+# A digest cannot be derived from a tag at Dockerfile-syntax time, so
+# RUST_VERSION cannot itself select BASE_IMAGE — but leaving it at that would
+# make it purely decorative: a maintainer could refresh BASE_IMAGE's digest to
+# a different Rust release (a registry mirror change, a manual `docker
+# inspect` mistake) and AUDIT-k would keep passing on the stale text while the
+# real image silently drifted. The toolchain-version check below closes that
+# gap by asserting RUST_VERSION against the ACTUAL rustc in the resolved
+# image, failing the build (not just the doc gate) on a mismatch.
 ARG RUST_VERSION=1.90-slim
 ARG BASE_IMAGE=rust@sha256:7fa728f3678acf5980d5db70960cf8491aff9411976789086676bdf0c19db39e
 FROM ${BASE_IMAGE}
+
+# ARGs declared before FROM do not carry into the build stage; redeclare to
+# use it below (https://docs.docker.com/reference/dockerfile/#understand-how-arg-and-from-interact).
+ARG RUST_VERSION
+
+# Enforce, not just assert, that BASE_IMAGE's actual toolchain matches the
+# declared RUST_VERSION (major.minor; the tag's "-slim"/"-bookworm"/etc. flavor
+# suffix is stripped before comparing, and the patch version is intentionally
+# not pinned here — that's BASE_IMAGE's job via the digest).
+RUN set -eu; \
+    expected="${RUST_VERSION%-*}"; \
+    actual="$(rustc --version | cut -d' ' -f2)"; \
+    case "$actual" in \
+      "$expected".*) echo "toolchain check OK: rustc $actual matches declared RUST_VERSION=$RUST_VERSION" ;; \
+      *) echo "toolchain mismatch: BASE_IMAGE resolves to rustc $actual, but RUST_VERSION=$RUST_VERSION declares $expected.x — update RUST_VERSION (and the comment above pinning it to experimental.yml) or fix BASE_IMAGE" >&2; exit 1 ;; \
+    esac
 
 # No network access is needed at runtime; the build downloads crates. Keep the
 # image minimal. (pkg-config/libssl are not required by the default feature set.)

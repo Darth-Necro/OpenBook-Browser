@@ -190,11 +190,24 @@ export const DEFAULT_MAX_ATTEMPTS = 6;
 export interface WeakSecretResult {
   ok: boolean;
   /** Stable reason code when not ok. */
-  reason?: "too-short" | "all-digits";
+  reason?: "too-short" | "too-long" | "all-digits";
   message?: string;
 }
 
 export const MIN_SOFTWARE_SECRET_LENGTH = 12;
+
+// Mirrors native/vault-host/src/engine.rs's MAX_SOFTWARE_SECRET_LEN. The host
+// is authoritative and enforces this regardless of what the client sends, but
+// without a client-side mirror the setup form would accept an over-long
+// passphrase as valid and only report the opaque "Setup failed: weak-secret"
+// after a round trip to the host. Counted in UTF-8 bytes (matching the host,
+// which counts `str::len()`), NOT JavaScript's UTF-16 `string.length` — those
+// diverge for any character outside the Basic Multilingual Plane.
+export const MAX_SOFTWARE_SECRET_LENGTH = 512;
+
+function utf8ByteLength(s: string): number {
+  return new TextEncoder().encode(s).length;
+}
 
 /**
  * Evaluate a candidate secret against the software-mode weak-secret rule.
@@ -216,6 +229,13 @@ export function evaluateSecretStrength(
       ok: false,
       reason: "too-short",
       message: `Without hardware protection, use at least ${MIN_SOFTWARE_SECRET_LENGTH} characters.`
+    };
+  }
+  if (utf8ByteLength(secret) > MAX_SOFTWARE_SECRET_LENGTH) {
+    return {
+      ok: false,
+      reason: "too-long",
+      message: `Passphrase must be at most ${MAX_SOFTWARE_SECRET_LENGTH} bytes.`
     };
   }
   if (/^[0-9]+$/.test(secret)) {
