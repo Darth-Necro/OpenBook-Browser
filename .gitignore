@@ -49,5 +49,29 @@ __pycache__/
 .idea/
 .vscode/
 
+# Secrets / credentials / local config (defense in depth — none of this
+# should ever be a build input; if a file matching these patterns is needed
+# as a checked-in fixture, exempt it explicitly with a `!path` rule).
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+*.bak
+*.orig
+*.sqlite
+*.sqlite3
+*.db
+*.core
+core.*
+*.dmp
+
 # Claude Code local state (per-machine settings, harness worktrees)
 .claude/
