@@ -240,4 +240,61 @@ mod tests {
         let k2 = derive_kek(SECRET, b"fedcba9876543210", &HW, p).unwrap();
         assert_ne!(k1.as_ref(), k2.as_ref());
     }
+
+    // --- known-answer vectors across a dependency generation ------------------
+    //
+    // argon2 0.5 -> 0.6, hkdf 0.12 -> 0.13, hmac 0.12 -> 0.13 and sha2 0.10 ->
+    // 0.11 move to the digest 0.11 / crypto-common 0.2 generation. Nothing above
+    // this line would have caught a change in the DERIVED BYTES: the KEK tests
+    // only assert determinism and difference, so a vault written by the old
+    // build could have become permanently unopenable by the new one and every
+    // test would still pass.
+    //
+    // These three vectors close that gap. The first two were computed under the
+    // OLD versions and must still hold; the third is RFC 5869's own vector, so
+    // the HKDF implementation is checked against the standard and not merely
+    // against itself.
+
+    #[test]
+    fn kek_known_vector_across_dependency_bump() {
+        let p = Argon2Params::testing_cheap();
+        let kek = derive_kek(SECRET, SALT, &HW, p).unwrap();
+        assert_eq!(
+            hex::encode(kek.as_ref()),
+            "8d9fff64465d7937874a0c76507f9ef799f3f14a18e4c8b8e317736c188b6f3e",
+            "the KEK changed: every existing vault just became undecryptable"
+        );
+    }
+
+    #[test]
+    fn policy_mac_key_known_vector_across_dependency_bump() {
+        let k = derive_policy_mac_key(&HW);
+        assert_eq!(
+            hex::encode(k.as_ref()),
+            "d46ed501f3941344eda7482d3ac8c1a498718e2825ca2b67259e94365905d6c4",
+            "the policy MAC key changed: stored policy MACs would all fail to verify"
+        );
+    }
+
+    #[test]
+    fn hkdf_sha256_matches_rfc5869_test_case_1() {
+        // RFC 5869 Appendix A.1. An external vector: it checks the dependency
+        // against the standard rather than against our own previous output.
+        let ikm = [0x0bu8; 22];
+        let salt: Vec<u8> = (0u8..=0x0c).collect();
+        let info: Vec<u8> = (0xf0u8..=0xf9).collect();
+        let hk = Hkdf::<Sha256>::new(Some(&salt), &ikm);
+        let mut okm = [0u8; 42];
+        hk.expand(&info, &mut okm).expect("42 bytes is a valid length");
+        assert_eq!(
+            hex::encode(okm),
+            concat!(
+                "3cb25f25faacd57a90434f64d0362f2a",
+                "2d2d0a90cf1a5a4c5db02d56ecc4c5bf",
+                "34007208d5b887185865",
+            ),
+            "HKDF-SHA256 no longer matches RFC 5869"
+        );
+    }
+
 }
