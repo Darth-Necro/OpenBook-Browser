@@ -36,7 +36,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "build" / "scripts" / "build_provenance.py"
 # Last commit before the OB6-01/OB6-02 rewrite; used to reproduce both defects.
-PRE_FIX_REV = "4dd1e17"
+# Full object id, not an abbreviation: `git fetch origin <rev>` only accepts a
+# complete SHA, and the shallow-clone fallback below depends on it.
+PRE_FIX_REV = "4dd1e17ef80d32e7eb28786476c4d92610556e31"
 
 checks = 0
 failures: list[str] = []
@@ -59,11 +61,26 @@ def load_module(path: Path, name: str):
     return mod
 
 
+def _git(*args, timeout=120):
+    return subprocess.run(["git", "-C", str(ROOT), *args],
+                          capture_output=True, text=True, timeout=timeout)
+
+
 def pre_fix_module(tmp: Path):
-    """The implementation as it shipped before this fix, or None if unavailable."""
+    """The implementation as it shipped before this fix, or None if unavailable.
+
+    This gate reproduces the ORIGINAL defects against the ORIGINAL code, so it
+    needs that commit to exist locally. A CI checkout is shallow by default and
+    does not have it, which failed this gate for an environment reason rather
+    than a real one. The fix is to GET the history, never to skip the gate: the
+    workflow now checks out with fetch-depth 0, and if the object is still
+    missing we fetch it on demand before giving up.
+    """
     try:
-        src = subprocess.run(["git", "-C", str(ROOT), "show", f"{PRE_FIX_REV}:build/scripts/build_provenance.py"],
-                             capture_output=True, text=True, timeout=30)
+        if _git("cat-file", "-e", f"{PRE_FIX_REV}^{{commit}}").returncode != 0:
+            # Shallow clone: ask the remote for just that commit.
+            _git("fetch", "--depth=1", "origin", PRE_FIX_REV, timeout=180)
+        src = _git("show", f"{PRE_FIX_REV}:build/scripts/build_provenance.py", timeout=60)
         if src.returncode != 0 or not src.stdout:
             return None
     except (OSError, subprocess.SubprocessError):
