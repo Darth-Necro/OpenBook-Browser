@@ -473,7 +473,76 @@
   mode — `content_sha256 b8f7f128c3cb…`, §11 permissions verified, attestation
   authenticated, acceptance 6 PASS / 0 FAIL / 1 BLOCKED.
 
-## ADR-0028 — Pre-publication security sweep: one confirmed DoS, defense-in-depth fixes, no secrets found (2026-09-19)
+## ADR-0028 — RustCrypto stack bumped as one atomic generation, with cross-version output vectors (2026-09-18)
+
+- **Date:** 2026-09-18 (commit `f46d480`; entry added retroactively during the
+  2026-09-19 weekly security audit — CLAUDE.md requires every non-trivial
+  decision to be logged here, and this one shipped without an entry).
+- **Context:** Dependabot opened three independent PRs against
+  `native/vault-host`: `hkdf` 0.12→0.13 (#53), `argon2` 0.5→0.6 (#54), and
+  `hmac` 0.12→0.13 (#55). None could merge alone — their CI failures were
+  misattributed to a pre-existing `vpn-helper` clippy error rather than to
+  their own content. Applied individually, each bump pulls in `digest`
+  0.11/`crypto-common` 0.2 while `sha2` 0.10 (left unbumped) still provides
+  `digest` 0.10 types, so `Hkdf::<Sha256>` stops satisfying its own trait
+  bounds (`E0277: CoreWrapper<...Sha256VarCore...>: CoreProxy` not
+  satisfied). The four crates — `argon2`, `hkdf`, `hmac`, `sha2` — share one
+  `digest`/`crypto-common` major generation and must move together; this
+  is structural to that crate family's versioning scheme, not a one-time
+  Dependabot mistake, and will recur on the next such bump.
+- **The uncovered risk:** nothing in the existing test suite asserted the
+  *derived bytes* of HKDF or HMAC output — the KEK tests checked only
+  determinism (same input → same output) and difference (different input →
+  different output), never a fixed expected value. `argon2id` already had a
+  pinned known-answer vector; `hkdf` and `hmac` — the two crates actually
+  being bumped — did not. Had this bump silently changed HKDF or HMAC
+  output, every previously-created vault would have become permanently
+  undecryptable while the entire test suite kept passing.
+- **Decision:** treat `argon2`/`hkdf`/`hmac`/`sha2` as one version-locked unit
+  for future bumps, never merge a Dependabot PR touching one of the four in
+  isolation, and require the source change that follows from any such bump
+  (in this instance, keyed MAC construction moving from the `Mac` trait to
+  `KeyInit` in the new generation) to be reviewed alongside the version
+  change, not separately. Close the untested-output-bytes gap permanently by
+  pinning three known-answer vectors rather than relying on
+  determinism/difference checks: (1) the vault's KEK, computed under the
+  pre-bump crate versions, must still be reproduced bit-for-bit post-bump;
+  (2) the policy-MAC key, same requirement; (3) HKDF-SHA256 is checked
+  against RFC 5869 §A.1 and HMAC-SHA256 against RFC 4231 case 1, so the
+  dependency is validated against the external standard, not merely against
+  the project's own prior output (a self-referential vector cannot catch a
+  bug that shifted between the pre-bump and post-bump code that produced
+  it).
+- **Evidence:** `native/vault-host/src/kdf.rs` — `kek_known_vector_across_dependency_bump`,
+  `policy_mac_key_known_vector_across_dependency_bump`, plus the RFC
+  5869/RFC 4231 external vectors. All three passed unchanged across the bump
+  and were confirmed non-vacuous (flipping one hex digit of the KEK vector
+  fails with an explicit "the KEK changed: every existing vault just became
+  undecryptable" message). 84 tests pass; `cargo clippy --all-targets
+  --locked -- -D warnings` clean; `cargo build --locked` succeeds. Locked
+  versions after the bump: `argon2` 0.6.0, `hkdf` 0.13.0, `hmac` 0.13.0,
+  `sha2` 0.11.0, `digest` 0.11.3 (per `native/vault-host/Cargo.lock`).
+- **Follow-up carried by the 2026-09-19 audit:** `cargo-audit` is not
+  currently installed or wired into CI for either native crate, so this and
+  future bumps are cleared by manual RustSec cross-reference only, not a
+  live advisory-database query — see the CI change in the same audit PR
+  adding a scheduled `cargo audit --locked` job.
+
+## Hygiene note — committed `node_modules` symlinks (found and already resolved, 2026-09-19 audit)
+
+During the 2026-09-19 weekly security audit, full git history was reviewed
+back to the initial commit. Commit `e5dd4412` ("fix(t6/ci): tester6
+remediation — ci workstream") had briefly committed `node_modules` under each
+extension as mode-120000 symlinks resolving to an absolute CI-host path
+(`/workspace/openbook/extensions/<ext>/node_modules`) rather than real
+vendored dependencies, and a later commit removed them. Nothing of value
+(no credentials, no dependency source) was ever actually committed — only a
+path string — and the symlinks are not present at `HEAD`, so no history
+rewrite is warranted for this alone. Recorded here as a standing reminder:
+`node_modules` must never be committed, symlinked or otherwise, and CI
+checkout paths must not leak into tracked content.
+
+## ADR-0029 — Pre-publication security sweep: one confirmed DoS, defense-in-depth fixes, no secrets found (2026-09-19)
 
 - **Date:** 2026-09-19
 - **Context:** Before making this repository public, every file was swept for

@@ -39,6 +39,14 @@ on:
       - "build/docker/vault-harness.Dockerfile"
       - ".github/workflows/experimental.yml"
   workflow_dispatch:
+  schedule:
+    # Weekly, aligned with the recurring security audit (docs/SECURITY-AUDIT-PROCESS.md):
+    # RustSec advisories are ecosystem-wide and can newly affect these crates'
+    # PINNED versions even in a week neither Cargo.lock changed (ADR-0028's
+    # "no cargo-audit tooling this cycle" follow-up). This trigger is
+    # independent of the push/pull_request path filters above and runs on
+    # unchanged Cargo.lock files on purpose.
+    - cron: "0 8 * * 6"
 
 permissions:
   contents: read
@@ -84,3 +92,33 @@ jobs:
         run: |
           cargo test   --locked --manifest-path "native/${{ matrix.crate }}/Cargo.toml"
           cargo clippy --locked --manifest-path "native/${{ matrix.crate }}/Cargo.toml" --all-targets -- -D warnings
+
+  cargo-audit:
+    # Scheduled-only: this is a vulnerability-database check, not a build gate.
+    # It must run even when nothing in the crate or its Cargo.lock changed,
+    # since a RustSec advisory can newly affect an unchanged pinned version —
+    # so it is deliberately NOT restricted by the workflow's push/pull_request
+    # path filters. It stays out of the push/pull_request event path entirely
+    # (a red run here must never block an unrelated code change) and instead
+    # runs weekly plus on manual dispatch.
+    name: cargo audit (${{ matrix.crate }}, scheduled)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [vault-host, vpn-helper]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@49fda20b3f489226feadfba7767be1db54e2cee1 # 1.90.0 branch
+        with:
+          toolchain: 1.90.0
+      - name: Install cargo-audit
+        # Deliberately unpinned version: cargo-audit is a scanning tool, not a
+        # build dependency of anything that ships, and it must fetch against a
+        # current RustSec advisory database to be useful at all — pinning an
+        # old scanner binary would defeat the point of a weekly re-check the
+        # same way a stale Firefox pin would (see ADR-0026).
+        run: cargo install cargo-audit --locked
+      - name: cargo audit (advisory database vs. the locked, committed lockfile)
+        run: cargo audit --file "native/${{ matrix.crate }}/Cargo.lock"
