@@ -30,6 +30,9 @@ use std::path::{Path, PathBuf};
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+// `Mac` carries update/finalize; keyed construction moved to `KeyInit` in the
+// digest 0.11 / crypto-common 0.2 generation. `KeyInit` is already in scope
+// from the AEAD import below, and both now come from the same crypto-common.
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -151,7 +154,7 @@ impl VaultMeta {
 
     /// Compute the policy MAC hex under `mac_key`.
     fn compute_policy_mac(&self, mac_key: &[u8; KEY_LEN]) -> String {
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(mac_key)
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(mac_key)
             .expect("HMAC accepts a 32-byte key");
         mac.update(&self.policy_mac_input());
         hex::encode(mac.finalize().into_bytes())
@@ -619,5 +622,21 @@ mod tests {
 
         let err = v.read_container(&mk).unwrap_err();
         assert_eq!(err.code, ErrorCode::Internal); // auth failure surfaces as internal
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc4231_test_case_1() {
+        // RFC 4231 Test Case 1. The policy MAC authenticates vault.json's
+        // security fields, so if HMAC-SHA256 ever changed under a dependency
+        // bump every stored MAC would fail to verify and the vault would read
+        // as tampered. Checked against the RFC, not against our own output.
+        let key = [0x0bu8; 20];
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&key).expect("20-byte key");
+        mac.update(b"Hi There");
+        assert_eq!(
+            hex::encode(mac.finalize().into_bytes()),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+            "HMAC-SHA256 no longer matches RFC 4231"
+        );
     }
 }
