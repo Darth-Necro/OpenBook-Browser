@@ -8,6 +8,7 @@ import {
   isVaultResponse,
   isErrorResponse,
   MIN_SOFTWARE_SECRET_LENGTH,
+  MAX_SOFTWARE_SECRET_LENGTH,
   DEFAULT_MAX_ATTEMPTS,
   type PortLike,
   type VaultResponse,
@@ -264,5 +265,38 @@ describe('evaluateSecretStrength (software-mode weak-secret rule)', () => {
     const exact = 'aB' + 'a'.repeat(MIN_SOFTWARE_SECRET_LENGTH - 2); // length === min, has letters
     expect(evaluateSecretStrength(justUnder, 'software').ok).toBe(false);
     expect(evaluateSecretStrength(exact, 'software').ok).toBe(true);
+  });
+
+  it('rejects a secret over the host-mirrored max length in software mode', () => {
+    const tooLong = 'aB' + 'a'.repeat(MAX_SOFTWARE_SECRET_LENGTH); // over the cap, has letters
+    const r = evaluateSecretStrength(tooLong, 'software');
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('too-long');
+  });
+
+  it('enforces the documented maximum length boundary, in UTF-8 bytes not UTF-16 code units', () => {
+    const atLimit = 'aB' + 'a'.repeat(MAX_SOFTWARE_SECRET_LENGTH - 2); // exactly at the cap
+    const overLimit = atLimit + 'a'; // one byte over
+    expect(evaluateSecretStrength(atLimit, 'software').ok).toBe(true);
+    expect(evaluateSecretStrength(overLimit, 'software').ok).toBe(false);
+  });
+
+  it('does not skip hardware modes over the max length either', () => {
+    // Hardware modes are exempt from the whole software-mode rule, length cap
+    // included - a long passphrase is still fine there.
+    const huge = 'a'.repeat(MAX_SOFTWARE_SECRET_LENGTH + 1000);
+    expect(evaluateSecretStrength(huge, 'tpm2').ok).toBe(true);
+  });
+
+  it('counts UTF-8 bytes, not JS UTF-16 string.length, for the max length', () => {
+    // Each '\u{10000}' astral character is 2 UTF-16 code units (string.length
+    // counts it as 2) but 4 UTF-8 bytes. A string whose JS .length is under
+    // the byte cap can still exceed it in real UTF-8 bytes, which is exactly
+    // what the host actually enforces (Rust `str::len()` is UTF-8 bytes).
+    const astral = '\u{10000}'.repeat(129); // .length = 258, utf-8 bytes = 516
+    expect(astral.length).toBeLessThan(MAX_SOFTWARE_SECRET_LENGTH);
+    const r = evaluateSecretStrength(astral, 'software');
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe('too-long');
   });
 });

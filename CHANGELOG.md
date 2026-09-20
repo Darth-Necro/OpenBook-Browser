@@ -94,6 +94,31 @@ allowed it direct; WebRTC safety revocation waited behind unrelated storage
 writes; shortcut edits from two windows could silently lose one; and malformed
 stored settings could activate the AI assistant without consent.
 
+**Pre-publication security sweep (ADR-0029):** a `setup` request could hang the
+vault host for well over a minute — while holding the exclusive per-vault lock,
+blocking every other concurrently-spawned host process on the same vault — via
+a crafted near-periodic passphrase driving the weak-secret check's periodicity
+test quadratic; both a length cap and a linear-time rewrite close it. The raw
+passphrase and wire frame are now zeroized after use (derived keys already
+were); internal error messages no longer cross the native-messaging boundary
+verbatim; vault-ui clears the passphrase input on success (it already did on
+failure) and its pages now declare an explicit CSP; the one Dockerfile without
+a pinned base image (the destructive crypto-test harness) is now digest-pinned
+and `--locked`; `security.txt`'s disclosure-policy link pointed at the wrong
+repository and is corrected.
+
+**Documentation pruning (ADR-0030):** every doc file in the repo was read and
+judged against one test — does a real end user, contributor, or maintainer
+have concrete reason to read it — with an adversarial second pass on anything
+flagged for removal (one such flag, on `docs/REMEDIATION-HISTORY.md`, was
+correctly overturned: CI depends on it). 145 of 146 files under
+`release/evidence/tester6/` — raw command-output transcripts and two frozen
+repro scripts from a past audit round, verified to have zero functional
+readers anywhere in the repo — were removed as redundant with the full
+narrative already preserved in `release/tester6-ledger.json`. The one file in
+that directory with ongoing value, the real-build dead-pref sweep script a
+documented re-pin procedure depends on, was kept.
+
 **Removed:** a byte-identical duplicate policy file, a dead branding patch, the
 `frontend/` re-export shims, an unused packaging dependency and two orphaned test
 runners.

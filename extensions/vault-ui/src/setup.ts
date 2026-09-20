@@ -58,6 +58,13 @@ async function onSubmit(ev: Event): Promise<void> {
       setText("status-line", `Setup failed: ${res.error}`);
       return;
     }
+    // Clear the plaintext passphrase from both DOM inputs (and thus from
+    // memory) now that it has served its purpose. Same fix as lock.ts's
+    // unlock success path.
+    const secretInput = byId<HTMLInputElement>("secret");
+    const confirmInput = byId<HTMLInputElement>("confirm");
+    if (secretInput) secretInput.value = "";
+    if (confirmInput) confirmInput.value = "";
     setText("status-line", "Vault enabled and locked.");
     show("done", true);
     show("form", false);

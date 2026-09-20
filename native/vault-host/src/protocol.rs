@@ -16,6 +16,7 @@
 use std::io::{self, Read, Write};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::error::{ErrorCode, VaultError};
 
@@ -40,7 +41,8 @@ pub enum Request {
     #[serde(rename = "setup")]
     Setup {
         id: i64,
-        secret: String,
+        #[serde(deserialize_with = "deserialize_zeroizing_string")]
+        secret: Zeroizing<String>,
         /// Wire key is `maxAttempts`. Defaults to 6 when omitted.
         #[serde(rename = "maxAttempts", default = "default_max_attempts")]
         max_attempts: u32,
@@ -50,7 +52,11 @@ pub enum Request {
     },
 
     #[serde(rename = "unlock")]
-    Unlock { id: i64, secret: String },
+    Unlock {
+        id: i64,
+        #[serde(deserialize_with = "deserialize_zeroizing_string")]
+        secret: Zeroizing<String>,
+    },
 
     #[serde(rename = "lock")]
     Lock { id: i64 },
@@ -72,6 +78,21 @@ pub enum Request {
 
 fn default_max_attempts() -> u32 {
     6
+}
+
+/// Deserialize a JSON string field straight into a `Zeroizing<String>` so the
+/// plaintext `secret` carried by `setup`/`unlock` is wiped from memory as soon
+/// as the owning `Request` value is dropped, rather than lingering as an
+/// ordinary `String` for however long the caller's scope happens to hold it.
+/// The move into `Zeroizing::new` is a pointer/len/cap move, not a copy, so no
+/// extra plaintext copy of the secret is created here.
+fn deserialize_zeroizing_string<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Zeroizing::new(String::deserialize(deserializer)?))
 }
 
 impl Request {
@@ -104,12 +125,33 @@ pub struct ErrorResponse {
 impl ErrorResponse {
     /// Build an error response from a `VaultError`, echoing the given id. When
     /// the request id could not be parsed we use `0` (documented sentinel).
+    ///
+    /// `ErrorCode::Internal` messages are built from foreign error `Display`
+    /// text (`std::io::Error`, `serde_json::Error`; see the `From` impls in
+    /// `error.rs`) and are the one category of message not authored by this
+    /// codebase — they can carry library/implementation detail (error-kind
+    /// strings, libc errno text) that has no reason to cross the native-
+    /// messaging trust boundary to the WebExtension. Every other code's
+    /// message is one of our own fixed, reviewed strings and is safe to send
+    /// as-is. So only `Internal` is redacted on the wire; the real detail
+    /// still reaches a maintainer, via stderr.
     pub fn from_error(id: Option<i64>, err: &VaultError) -> Self {
+        let message = if err.code == ErrorCode::Internal {
+            let _ = writeln!(
+                io::stderr(),
+                "openbook-vault-host: internal error (id={}): {}",
+                id.unwrap_or(0),
+                err.message
+            );
+            "an internal error occurred".to_string()
+        } else {
+            err.message.clone()
+        };
         ErrorResponse {
             id: id.unwrap_or(0),
             ok: false,
             error: err.code.as_str(),
-            message: err.message.clone(),
+            message,
         }
     }
 

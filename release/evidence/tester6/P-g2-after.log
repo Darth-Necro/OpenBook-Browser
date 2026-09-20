@@ -1,8 +1,0 @@
-=== PASS-AFTER evidence: P-g2
-=== date:    2026-09-18T14:57:22Z
-=== command: cd tests/privacy-regression && python3 <runner> test_policies_json.py test_firefox_suggest_is_locked
-
-PASS test_firefox_suggest_is_locked
-
-1 passed, 0 failed
-=== exit code: 0

@@ -1,6 +1,0 @@
-# GATE-LIST PASS-AFTER — the fixed tree (branch t6/ci), FINAL state.
-# date: 2026-09-18T14:02:42Z
-# cwd:  /workspace/openbook/wt/ci
-# cmd:  python3 tests/release/test_ci_workflows.py GATE-LIST
-OK: CI/release-pipeline parity [GATE-LIST] — 13 checks passed.
-# exit=0
