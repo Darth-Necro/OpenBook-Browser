@@ -736,3 +736,81 @@ checkout paths must not leak into tracked content.
   (303 checks) and the full `tests/release/*.py` + `tests/repro/test_*.py` +
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
+
+## AI sidebar — a response is finished only when the provider says so; framing is independent of read boundaries (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** Two reviewed defects in `extensions/ai-sidebar`, plus two found
+  while reproducing them against the built pages.
+  1. *Interrupted responses.* Both providers returned normally when the body
+     ended, whatever had been received. A stream that delivered one text frame
+     and then disconnected was therefore shown as “Done.” — and offered for
+     copying — exactly like a finished answer.
+  2. *Chunk-boundary dependence.* The buffer limit was checked on everything a
+     read appended, before the complete frames in it were consumed. The same
+     bytes passed when delivered a frame at a time and failed with “buffer
+     exceeded … without a line delimiter” when delivered in one read (BYOK:
+     1,000 frames of 1,024 characters).
+  3. *Found:* the providers stored `fetch` in a field and called it as
+     `this.fetchImpl(...)`. The platform `fetch` rejects any receiver but the
+     global object (“Illegal invocation”), so with the default `fetch` no
+     request could be issued from a real page at all; every existing test
+     injected an arrow function, which has no receiver to check.
+  4. *Found (accessibility, component-level):* the confirmation dialog had no
+     accessible name, did not take focus, did not contain Tab, ignored Escape
+     and dropped focus on close; pressing Stop from the keyboard dropped focus
+     to `<body>`; and the proxy popup said nothing at all when the background
+     refused a command.
+- **Decisions:**
+  1. **One terminal signal per wire format.** Ollama: the final object's
+     `"done": true`. OpenAI-compatible SSE: the `data: [DONE]` line.
+     `finish_reason` is deliberately *not* accepted as completion: it reports
+     why the model stopped, arrives on a content chunk and may be followed by
+     more chunks, so treating it as the end would reintroduce a “Done.” that the
+     transport never confirmed. Cost, accepted: an endpoint that omits `[DONE]`
+     is labelled interrupted even when its text is whole. Whether every host on
+     the BYOK allowlist sends `[DONE]` has **not** been verified against the
+     real services (no provider credentials are used in this repository's
+     tests); if one does not, the fix is a per-host decision, not a silent
+     relaxation here.
+  2. **Endings are a typed error, not a return value.** A provider stream
+     returns normally only after its terminal signal; otherwise it throws
+     `StreamError` with `kind` ∈ `interrupted | cancelled | timeout |
+     provider-error | limit`. Throwing (rather than yielding a status object)
+     keeps the `AsyncIterable<string>` contract and makes it impossible for a
+     consumer to finish a `for await` loop without noticing. Text already
+     yielded is partial output: the sidebar keeps it on screen, labels it
+     incomplete, and offers the copy action only for a completed response.
+  3. **Limits apply to frames.** Complete frames are consumed incrementally;
+     the per-frame limit (UTF-16 code units; unchanged values) applies to each
+     complete frame and to the unfinished remainder, with distinct messages.
+     The total-output cap (UTF-8 bytes; unchanged values), cancellation and
+     reader cleanup are kept. The decoder is flushed at end of input so a
+     truncated multibyte character is not silently dropped.
+  4. **One loop, not two.** The Ollama and BYOK read loops were copies and had
+     both defects; they are now a single `streamCompletion()` in
+     `providers/streaming.ts`, with only the per-format frame parser left in
+     each provider.
+  5. **`fetch` is called detached.**
+- **Compatibility:** `Provider.complete()` keeps its signature. Callers that
+  relied on a truncated stream returning normally now receive a `StreamError`
+  after the same pieces. Error messages for non-2xx responses and for the
+  total-output and undelimited-input limits keep their wording; the per-frame
+  limit has a new message. Four existing test fixtures that served a body with
+  no terminal signal were updated to end their stream properly (two) or to
+  assert the interruption explicitly while keeping their original assertions
+  (two); no assertion was removed.
+- **Evidence and its limits:** provider behaviour is covered by Jest
+  (`stream-completion`, `chunk-boundaries`, `fetch-binding`) and the sidebar by
+  `node:test` suites that drive the real page controllers. The accessibility
+  work was additionally observed in Chromium against the built pages with a
+  stubbed WebExtension API and a local mock model. That is **component-level
+  evidence only**: nothing here was run in an installed OpenBook/Firefox build
+  or with a screen reader, and the `ai-provider-integration` acceptance gate
+  remains blocked on that.
+- **Not changed:** the response box remains a live region that receives one
+  mutation per chunk (screen-reader verbosity unmeasured); `finish_reason:
+  "length"` followed by `[DONE]` is still shown as “Done.”; settings/proxy form
+  errors are announced but do not move focus to, or mark, the offending field;
+  the proxy *options* page announces a refused kill-switch change but leaves
+  the checkbox showing the unapplied value.
