@@ -144,7 +144,7 @@ test("OB-PERM-1g: record deletion failure is reported separately from a verified
     throw new Error("disk I/O error");
   };
   await forget(p);
-  assert.match(status(p), /Could not remove the saved settings: disk I\/O error/);
+  assert.match(status(p), /Could not remove the saved settings: .*disk I\/O error/);
   assert.match(status(p), /revoked \(verified/i);
   assert.ok(p.fb.data[KEY], "record still present and the page says so");
 });

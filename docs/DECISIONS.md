@@ -765,3 +765,32 @@ checkout paths must not leak into tracked content.
   (breaks A when B and A share an origin).
 - **Verification level:** real `settings.ts`/`grants.ts` against the fake
   `browser` in `nodetests/harness.ts`, not a Firefox runtime.
+
+## ADR-0032 — AI settings: session-only API key via storage.session, explicit key-storage choice (2026-12-10)
+
+- **Original behavior:** the BYOK API key was always stored in plain text in
+  `storage.local`; the settings page disclosed it but offered no alternative.
+- **Decision:** add a saved preference `keyStorage: "session" | "remember"`
+  (default `session` for new setups). Session keys live only in
+  `browser.storage.session` under `assistantSessionApiKey`; `toStoredSettings`
+  strips the key from the persisted record in session mode, and `saveSettings`
+  orders the writes so no failure leaves the key somewhere the user did not
+  choose (session: store key, then record, restore on failure; remember: record,
+  then drop the session copy). If `storage.session` is missing, session mode is
+  refused, never downgraded to `storage.local`. Legacy records that hold a key
+  migrate as `remember` (no silent move or drop); a legacy record with no key
+  gets `session`. The schema stays at v2 (additive field), so a rollback to an
+  older build still reads the record and fails closed without a key.
+  Disabling the assistant discards a session key (least retention). The page
+  shows the saved preference and whether a key is currently held as separate
+  facts.
+- **Verified in a real runtime (Firefox 162.0, MV2 temporary add-on):**
+  `storage.session` exists; the key is absent from `storage.local` and from every
+  profile file after shutdown; present after reopening the page; absent after
+  extension reload, disable/enable and browser restart; remember survives a
+  restart; switching remember -> session removes it from `storage.local`.
+  Firefox binary was fetched over the session proxy and not signature-verified;
+  it is a throwaway probe, not a build input.
+- **Rejected:** encrypting the remembered key with a key held in the same
+  profile (no real protection); a silent fallback to `storage.local`; moving
+  legacy keys to session without asking.

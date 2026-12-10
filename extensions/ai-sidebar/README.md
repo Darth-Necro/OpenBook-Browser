@@ -121,13 +121,30 @@ egress, an unknown provider id or a field of the wrong type fails closed to the
 off-by-default baseline, and a record from a newer schema version is refused
 rather than guessed at.
 
-A BYOK `apiKey` is stored **in plain text** in the profile's extension storage.
-**OpenBook does not encrypt it**, and the profile itself is not encrypted at
-rest in this preview. It is user-supplied and never bundled; routing it through
-the vault host is a tracked hardening follow-up. It is written only for the
-provider that uses it (switching away from BYOK drops it), and
-“Forget saved settings” on the settings page deletes the whole record and
-revokes every granted host permission.
+A BYOK API key is kept where the user chooses (`keyStorage`, a saved *preference*):
+
+- **Session only** (default for new setups): held in `browser.storage.session` —
+  in-memory, extension-page-only, **never written to `storage.local`**. Verified
+  in Firefox 162 (MV2): it survives reopening the settings page, and does not
+  survive an extension reload, a disable/enable, or a browser restart
+  (`tests/acceptance/ai-session-key-firefox.py`). After any of those the saved
+  record still says "session", the key is absent, and the assistant stays off
+  until the key is entered again; a key is never recovered from disk. If the
+  browser has no `storage.session`, session mode is refused — it never falls
+  back to `storage.local`. Disabling the assistant discards the key.
+- **Remember on this device**: saved **in plain text** in the profile's extension
+  storage. **OpenBook does not encrypt it**, and the profile itself is not
+  encrypted at rest in this preview. Records written before this choice existed
+  and holding a key are read as "remember" (nothing is moved or dropped);
+  routing remembered keys through the vault host is a tracked follow-up.
+
+`toStoredSettings` is the single choke point that strips the key from the persisted
+record in session mode; a session-mode record that nonetheless carries a key
+(hand-edited) has it ignored. The key is written only for the provider that uses
+it, and “Forget saved settings” deletes the record **and** the session key and
+revokes every granted host permission (each reported separately). Deleting a
+remembered key from `storage.local` is not secure erasure of the underlying
+database pages.
 
 ## Prompt-injection stance (§7)
 

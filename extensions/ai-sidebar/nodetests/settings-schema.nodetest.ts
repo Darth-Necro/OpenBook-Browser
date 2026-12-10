@@ -139,7 +139,7 @@ test("OB6-12: unknown persisted keys are dropped, not spread into the settings",
   });
   assert.deepEqual(
     Object.keys(s).sort(),
-    ["acknowledgedEgress", "enabled", "provider"],
+    ["acknowledgedEgress", "enabled", "keyStorage", "provider"],
     "only the declared schema keys survive"
   );
   assert.equal(Object.getPrototypeOf(s), Object.prototype, "plain object, no prototype games");

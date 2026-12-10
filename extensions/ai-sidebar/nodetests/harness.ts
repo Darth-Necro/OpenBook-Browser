@@ -99,6 +99,12 @@ export interface FakeBrowserOptions {
   failSet?: Error;
   /** Make storage.local.get reject with this error. */
   failGet?: Error;
+  /** Initial storage.session contents (memory-only area). */
+  session?: Record<string, unknown>;
+  /** Simulate a browser WITHOUT storage.session. */
+  noSessionStorage?: boolean;
+  /** Make storage.session.set reject with this error. */
+  failSessionSet?: Error;
   /** permissions.* faults active from the start (page open included). */
   faults?: PermissionFaults;
   /** Manifest returned by runtime.getManifest (default: the real one). */
@@ -120,6 +126,9 @@ export interface PermissionFaults {
 }
 
 export interface FakeBrowser {
+  /** Contents of storage.session. */
+  session: Record<string, unknown>;
+  setFailSessionSet(err: Error | undefined): void;
   faults: PermissionFaults;
   data: Record<string, unknown>;
   granted: Set<string>;
@@ -145,8 +154,14 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   let failSet = opts.failSet;
   const manifest = opts.manifest ?? readManifest();
 
+  const session: Record<string, unknown> = { ...(opts.session ?? {}) };
+  let failSessionSet = opts.failSessionSet;
   const faults: PermissionFaults = { ...(opts.faults ?? {}) };
   const fb: FakeBrowser = {
+    session,
+    setFailSessionSet(err) {
+      failSessionSet = err;
+    },
     faults,
     data,
     granted,
@@ -183,6 +198,27 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
           delete data[key];
         }
       },
+      ...(opts.noSessionStorage
+        ? {}
+        : {
+            session: {
+              async get(key: string) {
+                log.push(`storage.session.get:${key}`);
+                return key in session ? { [key]: session[key] } : {};
+              },
+              async set(obj: Record<string, unknown>) {
+                log.push(`storage.session.set:${Object.keys(obj).join(",")}`);
+                if (failSessionSet) throw failSessionSet;
+                Object.assign(session, obj);
+                for (const cb of [...changedListeners]) cb(obj, "session");
+              },
+              async remove(key: string) {
+                log.push(`storage.session.remove:${key}`);
+                delete session[key];
+                for (const cb of [...changedListeners]) cb({}, "session");
+              }
+            }
+          }),
       onChanged: {
         addListener(cb: (changes: unknown, area: string) => void) {
           changedListeners.push(cb);

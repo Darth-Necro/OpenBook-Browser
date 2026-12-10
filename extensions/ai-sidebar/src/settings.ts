@@ -19,6 +19,7 @@ import {
   type SettingsProblem,
   DEFAULT_SETTINGS,
   classifyEndpoint,
+  type KeyStorage,
   getActiveProvider,
   originsFor
 } from "./registry.js";
@@ -33,7 +34,12 @@ import {
 } from "./grants.js";
 import { type ProviderConfig } from "./providers/provider.js";
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL } from "./providers/ollama.js";
-import { loadSettingsResult, saveSettings, forgetSettings } from "./storage.js";
+import {
+  loadSettingsResult,
+  saveSettings,
+  forgetSettings,
+  sessionStorageAvailable
+} from "./storage.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -46,6 +52,9 @@ function show(id: string, visible: boolean): void {
   const el = byId(id);
   if (el) el.hidden = !visible;
 }
+
+/** Observed runtime state of a session-only key, from the last load. */
+let sessionKeyState: "present" | "missing" | "unavailable" | null = null;
 
 /** What is PERSISTED right now (not what the form currently shows). */
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
@@ -137,6 +146,11 @@ function readForm(): { providerId: string; cfg: ProviderConfig } {
   return { providerId, cfg };
 }
 
+/** The key-storage choice currently selected. Neither selected means "session": the safe default. */
+function readKeyStorage(): KeyStorage {
+  return byId<HTMLInputElement>("key-storage-remember")?.checked ? "remember" : "session";
+}
+
 function refreshProviderFields(): void {
   const providerId = byId<HTMLSelectElement>("provider")?.value ?? "";
   const isByok = providerId === "byok";
@@ -144,12 +158,56 @@ function refreshProviderFields(): void {
   show("egress-warning", isByok);
   // The local-only reassurance is shown for Ollama.
   show("local-note", providerId === "ollama");
+  renderKeyState();
+}
+
+/**
+ * Three different things are shown, never blended: the saved PREFERENCE (where
+ * a key is to be kept), whether a key is currently HELD, and — on the status
+ * line elsewhere — the observed runtime state of the assistant.
+ */
+function renderKeyState(): void {
+  const el = byId("key-state");
+  if (!el) return;
+  const isByok = settings.provider?.id === "byok";
+  if (!isByok) {
+    el.textContent = "";
+    return;
+  }
+  const hasKey = !!settings.provider?.apiKey;
+  if (settings.keyStorage === "session") {
+    el.textContent = !sessionStorageAvailable()
+      ? "Saved preference: this session only — but this browser has no session storage, so no key can be held."
+      : hasKey
+        ? "Saved preference: this session only. A key is held in memory right now; it is discarded when the browser closes, when the extension is reloaded or disabled, when you disable the assistant, or on Forget."
+        : "Saved preference: this session only. No key is held in memory right now (the browser was restarted or the extension reloaded) — enter it again to use the assistant.";
+  } else {
+    el.textContent = hasKey
+      ? "Saved preference: remember. The key is saved in this profile's extension storage in plain text."
+      : "Saved preference: remember. No key is saved.";
+  }
 }
 
 /** Put the enable checkbox back to the value that is actually persisted. */
 function syncEnabledCheckbox(): void {
   const el = byId<HTMLInputElement>("enabled");
   if (el) el.checked = settings.enabled;
+}
+
+/**
+ * What the page holds after a successful commit. A session-only key survives a
+ * commit only while the assistant is enabled (storage.ts discards it otherwise),
+ * so the in-memory copy and the form follow what storage actually kept.
+ */
+function adoptCommitted(candidate: AssistantSettings): AssistantSettings {
+  const adopted: AssistantSettings = { ...candidate };
+  if (adopted.provider && adopted.keyStorage === "session" && !adopted.enabled) {
+    adopted.provider = { ...adopted.provider };
+    delete adopted.provider.apiKey;
+    setValue("api-key", "");
+  }
+  sessionKeyState = adopted.keyStorage === "session" && adopted.provider?.apiKey ? "present" : sessionKeyState;
+  return adopted;
 }
 
 /**
@@ -194,9 +252,11 @@ async function saveDisabled(candidate: AssistantSettings, okMessage: string): Pr
     renderActiveLine();
     return;
   }
-  settings = candidate;
+  settings = adoptCommitted(candidate);
   renderActiveLine();
-  setText("status", isVerifiedClean(outcome) ? okMessage : `${okMessage} ${host}`);
+  renderKeyState();
+  const warn = res.warning ? ` Note: ${res.warning}.` : "";
+  setText("status", (isVerifiedClean(outcome) ? okMessage : `${okMessage} ${host}`) + warn);
 }
 
 async function onEnableChange(): Promise<void> {
@@ -256,7 +316,8 @@ async function onSave(): Promise<void> {
   const candidate: AssistantSettings = {
     enabled: enabledWanted,
     provider: cfg,
-    acknowledgedEgress
+    acknowledgedEgress,
+    keyStorage: readKeyStorage()
   };
 
   if (!enabledWanted) {
@@ -333,14 +394,16 @@ async function onSave(): Promise<void> {
   }
 
   // Committed. Now, and only now, drop grants the new settings do not need.
-  settings = candidate;
+  settings = adoptCommitted(candidate);
   renderActiveLine();
+  renderKeyState();
   const outcome = await revokeAllExcept(neededOrigins(settings));
   await refreshGrantCache();
   setRetry(outcome);
+  const keyNote = res.warning ? ` Note: ${res.warning}.` : "";
   const cleanup = isVerifiedClean(outcome)
-    ? ""
-    : ` Your new settings were saved, but ${describeRevoke(outcome)} Use "Retry revoking host access".`;
+    ? keyNote
+    : ` Your new settings were saved, but ${describeRevoke(outcome)} Use "Retry revoking host access".${keyNote}`;
   if (getActiveProvider(settings) !== null) {
     // The only place this is printed, and only when it is true.
     setText("status", `Assistant enabled.${cleanup}`);
@@ -377,7 +440,17 @@ async function onForget(): Promise<void> {
 function renderActiveLine(): void {
   const provider = getActiveProvider(settings);
   if (!provider) {
-    setText("active-line", "Status: OFF — no provider active, no network calls.");
+    const waitingForKey =
+      settings.enabled &&
+      settings.provider?.id === "byok" &&
+      settings.keyStorage === "session" &&
+      !settings.provider.apiKey;
+    setText(
+      "active-line",
+      waitingForKey
+        ? "Status: OFF — enabled in your saved settings, but no session key is held, so no provider is active and no network calls are made."
+        : "Status: OFF — no provider active, no network calls."
+    );
     return;
   }
   setText(
@@ -404,11 +477,17 @@ function clearForm(): void {
   setValue("model", "");
   setValue("base-url", "");
   setValue("api-key", "");
+  setChecked("key-storage-session", true);
+  setChecked("key-storage-remember", false);
 }
 
 function fillForm(): void {
   setChecked("enabled", settings.enabled);
   setChecked("ack-egress", settings.acknowledgedEgress);
+  setChecked("key-storage-session", settings.keyStorage === "session");
+  setChecked("key-storage-remember", settings.keyStorage === "remember");
+  const sessionRadio = byId<HTMLInputElement>("key-storage-session");
+  if (sessionRadio) sessionRadio.disabled = !sessionStorageAvailable();
   if (settings.provider) {
     setValue("provider", settings.provider.id);
     setValue("model", settings.provider.model);
@@ -448,11 +527,20 @@ async function auditGrants(keepStatus: boolean): Promise<void> {
 async function init(): Promise<void> {
   const loaded = await loadSettingsResult();
   settings = loaded.settings;
+  sessionKeyState = loaded.sessionKey ?? null;
   fillForm();
   refreshProviderFields();
   renderActiveLine();
   if (loaded.problem) setText("status", PROBLEM_TEXT[loaded.problem]);
-  await auditGrants(Boolean(loaded.problem));
+  else if (sessionKeyState === "missing" || sessionKeyState === "unavailable") {
+    setText(
+      "status",
+      sessionKeyState === "unavailable"
+        ? "Your saved preference is a session-only key, but this browser has no session storage, so the assistant stays off."
+        : "Your saved preference is a session-only key and none is held (the browser was restarted or the extension was reloaded), so the assistant stays off until you enter the key again."
+    );
+  }
+  await auditGrants(Boolean(loaded.problem) || sessionKeyState === "missing" || sessionKeyState === "unavailable");
   browser.permissions.onAdded?.addListener(() => void refreshGrantCache());
   browser.permissions.onRemoved?.addListener(() => void refreshGrantCache());
   byId<HTMLSelectElement>("provider")?.addEventListener("change", refreshProviderFields);

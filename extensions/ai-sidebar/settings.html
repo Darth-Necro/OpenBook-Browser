@@ -54,11 +54,30 @@
     <div id="byok-fields" hidden>
       <label for="api-key">API key</label>
       <input id="api-key" type="password" autocomplete="off" />
-      <p class="muted">
-        The key is stored in this browser profile's extension storage in plain
-        text. OpenBook does not encrypt it. Use “Forget saved settings” below to
-        delete it.
-      </p>
+      <fieldset id="key-storage" class="check-group">
+        <legend>How should OpenBook keep this key?</legend>
+        <div class="check">
+          <input id="key-storage-session" name="key-storage" type="radio" value="session" checked />
+          <label for="key-storage-session">Use for this session only (recommended)</label>
+        </div>
+        <p class="muted">
+          Held in the browser's memory for this session and never written to
+          the extension's saved storage. It is discarded when you close or
+          restart the browser, reload or disable the extension, disable the
+          assistant, or press “Forget saved settings”. You will enter it again
+          next time.
+        </p>
+        <div class="check">
+          <input id="key-storage-remember" name="key-storage" type="radio" value="remember" />
+          <label for="key-storage-remember">Remember on this device</label>
+        </div>
+        <p class="muted">
+          Saved in this browser profile's extension storage in plain text;
+          OpenBook does not encrypt it, and it survives restarts. Use “Forget
+          saved settings” to delete it.
+        </p>
+      </fieldset>
+      <p id="key-state" class="muted" aria-live="polite"></p>
     </div>
 
     <div id="egress-warning" class="banner banner-warn" hidden>

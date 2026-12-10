@@ -14,13 +14,37 @@ import {
 } from "./registry.js";
 
 const KEY = "assistantSettings";
+/** storage.session key for a session-only API key. Lives in memory only. */
+const SESSION_KEY = "assistantSessionApiKey";
 
 /** Outcome of a write. Never throws: a caller that cannot see a failure will
- * happily tell the user "saved" when nothing was saved. */
-export type SaveResult = { ok: true } | { ok: false; message: string };
+ * happily tell the user "saved" when nothing was saved. `warning` is set when
+ * the write succeeded but a cleanup step did not; it never contains a key. */
+export type SaveResult = { ok: true; warning?: string } | { ok: false; message: string };
 
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** True when this browser exposes storage.session (Firefox 115+; the manifest requires 145). */
+export function sessionStorageAvailable(): boolean {
+  const area = (browser.storage as { session?: browser.storage.StorageArea }).session;
+  return !!area && typeof area.get === "function" && typeof area.set === "function";
+}
+
+function sessionArea(): browser.storage.StorageArea {
+  return (browser.storage as unknown as { session: browser.storage.StorageArea }).session;
+}
+
+async function readSessionKey(): Promise<{ state: "present"; key: string } | { state: "missing" | "unavailable" }> {
+  if (!sessionStorageAvailable()) return { state: "unavailable" };
+  try {
+    const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
+    const v = got[SESSION_KEY];
+    return typeof v === "string" && v !== "" ? { state: "present", key: v } : { state: "missing" };
+  } catch {
+    return { state: "unavailable" };
+  }
 }
 
 /**
@@ -29,6 +53,10 @@ function describe(e: unknown): string {
  * the off-by-default baseline, so a corrupt record can never activate a
  * provider. The diagnostic is a code, never the offending value (the record can
  * hold an API key).
+ *
+ * For a session-only BYOK record the key is merged in from storage.session; if
+ * it is not there (browser restarted, extension reloaded) the provider simply
+ * has no key and therefore is not active — it is never recovered from disk.
  */
 export async function loadSettingsResult(): Promise<SettingsLoad> {
   let raw: unknown;
@@ -38,7 +66,14 @@ export async function loadSettingsResult(): Promise<SettingsLoad> {
   } catch {
     return { settings: { ...DEFAULT_SETTINGS }, problem: "storage-error", migrated: false };
   }
-  return parseSettings(raw);
+  const load = parseSettings(raw);
+  const { settings } = load;
+  if (settings.keyStorage === "session" && settings.provider?.id === "byok") {
+    const k = await readSessionKey();
+    load.sessionKey = k.state;
+    if (k.state === "present") settings.provider = { ...settings.provider, apiKey: k.key };
+  }
+  return load;
 }
 
 /** Read the persisted settings, falling back to the off-by-default baseline. */
@@ -46,22 +81,86 @@ export async function loadSettings(): Promise<AssistantSettings> {
   return (await loadSettingsResult()).settings;
 }
 
-/** Persist settings in the current schema version. Reports failure, never throws. */
+/**
+ * Persist settings in the current schema version. Reports failure, never throws.
+ *
+ * Key placement is part of the transaction, in an order that never leaves the
+ * key in a place the user did not choose:
+ *   session mode : put the key in storage.session FIRST, then write the record
+ *                  (which toStoredSettings guarantees has no key). If the record
+ *                  write fails the previous session value is restored. If
+ *                  storage.session is unavailable the save is REFUSED — it never
+ *                  falls back to storage.local.
+ *   remember mode: write the record (with the key), then drop any session copy.
+ * Writing the record replaces the whole object, which is what removes a
+ * previously remembered key when switching to session mode.
+ */
 export async function saveSettings(settings: AssistantSettings): Promise<SaveResult> {
+  const stored = toStoredSettings(settings);
+  const wantsSessionKey =
+    settings.keyStorage === "session" &&
+    settings.enabled === true &&
+    settings.provider?.id === "byok" &&
+    !!settings.provider.apiKey;
+
+  let previousSession: { had: boolean; value?: unknown } | null = null;
+  if (wantsSessionKey) {
+    if (!sessionStorageAvailable()) {
+      return { ok: false, message: "this browser has no session storage, so a session-only key cannot be held (it was not saved anywhere)" };
+    }
+    try {
+      const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
+      previousSession = { had: SESSION_KEY in got, value: got[SESSION_KEY] };
+      await sessionArea().set({ [SESSION_KEY]: settings.provider!.apiKey });
+    } catch (e) {
+      return { ok: false, message: `could not hold the key for this session (${describe(e)})` };
+    }
+  }
+
   try {
-    await browser.storage.local.set({ [KEY]: toStoredSettings(settings) });
-    return { ok: true };
+    await browser.storage.local.set({ [KEY]: stored });
   } catch (e) {
+    if (wantsSessionKey && previousSession) {
+      try {
+        if (previousSession.had) await sessionArea().set({ [SESSION_KEY]: previousSession.value });
+        else await sessionArea().remove(SESSION_KEY);
+      } catch {
+        /* the key stays in memory only; nothing was written to disk */
+      }
+    }
     return { ok: false, message: describe(e) };
   }
+
+  // Committed. A session key that the committed settings do not call for is
+  // discarded: remembered mode, a non-BYOK provider, or the assistant disabled.
+  if (!wantsSessionKey && sessionStorageAvailable()) {
+    try {
+      await sessionArea().remove(SESSION_KEY);
+    } catch (e) {
+      return { ok: true, warning: `the key held for this session could not be cleared (${describe(e)})` };
+    }
+  }
+  return { ok: true };
 }
 
-/** Delete the persisted record outright, including any stored API key. */
+/**
+ * Delete the persisted record outright, including any stored API key, AND the
+ * session-only key. The two removals are attempted independently; the result
+ * names whichever failed.
+ */
 export async function forgetSettings(): Promise<SaveResult> {
+  const problems: string[] = [];
   try {
     await browser.storage.local.remove(KEY);
-    return { ok: true };
   } catch (e) {
-    return { ok: false, message: describe(e) };
+    problems.push(`saved record: ${describe(e)}`);
   }
+  if (sessionStorageAvailable()) {
+    try {
+      await sessionArea().remove(SESSION_KEY);
+    } catch (e) {
+      problems.push(`session key: ${describe(e)}`);
+    }
+  }
+  return problems.length === 0 ? { ok: true } : { ok: false, message: problems.join("; ") };
 }

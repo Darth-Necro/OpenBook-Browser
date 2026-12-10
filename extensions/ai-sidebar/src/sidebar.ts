@@ -242,7 +242,8 @@ async function init(): Promise<void> {
   });
   // Re-read settings when they change (opt-in toggled in the settings page).
   browser.storage.onChanged.addListener((_changes, area) => {
-    if (area === "local") {
+    // "session": a session-only API key was set or cleared (storage.session).
+    if (area === "local" || area === "session") {
       void loadSettings().then((s) => {
         const reconfigured = !sameActiveProvider(settings, s);
         settings = s;
