@@ -18,7 +18,26 @@ export class FakeEl {
   textContent = "";
   hidden = false;
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly attrs = new Map<string, string>();
+  /** Set by FakeDocument so focus() can move document.activeElement. */
+  owner: { activeElement: FakeEl | null } | null = null;
   constructor(public readonly id: string) {}
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+  focus(): void {
+    if (this.owner) this.owner.activeElement = this;
+  }
+  /** Dispatch a keydown; returns true if a listener called preventDefault(). */
+  keydown(key: string, shiftKey = false): boolean {
+    let prevented = false;
+    const ev = { type: "keydown", key, shiftKey, target: this, preventDefault: () => { prevented = true; } };
+    for (const cb of [...(this.listeners.get("keydown") ?? [])]) cb(ev);
+    return prevented;
+  }
   addEventListener(type: string, cb: Listener): void {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type)!.add(cb);
@@ -43,6 +62,8 @@ export async function flush(rounds = 8): Promise<void> {
 }
 
 export class FakeDocument {
+  /** The focused element (null stands for <body>: focus was dropped). */
+  activeElement: FakeEl | null = null;
   private els = new Map<string, FakeEl>();
   private readonly listeners = new Map<string, Set<Listener>>();
   constructor(private readonly ids: string[]) {
@@ -51,6 +72,8 @@ export class FakeDocument {
   /** Fresh elements (a "new page"); DOMContentLoaded listeners are kept. */
   reset(): void {
     this.els = new Map(this.ids.map((id) => [id, new FakeEl(id)]));
+    for (const el of this.els.values()) el.owner = this;
+    this.activeElement = null;
   }
   getElementById(id: string): FakeEl | null {
     return this.els.get(id) ?? null;
@@ -218,6 +241,29 @@ export function throwingFetch(): { fetch: typeof fetch; hits: () => number } {
 }
 
 /**
+ * A response body that carries NO text and ends the way the provider behind
+ * `url` really ends a stream: its terminal signal (`"done": true` for Ollama's
+ * /api/chat, `data: [DONE]` for an OpenAI-compatible endpoint). For tests that
+ * only care about the REQUEST: a body that merely stops would be reported,
+ * correctly, as an interrupted response.
+ */
+export function terminatedBody(url: string): unknown {
+  const marker = url.endsWith("/api/chat") ? '{"done":true}\n' : "data: [DONE]\n\n";
+  let sent = false;
+  return {
+    getReader: () => ({
+      read: async () => {
+        if (sent) return { value: undefined, done: true };
+        sent = true;
+        return { value: new TextEncoder().encode(marker), done: false };
+      },
+      cancel: async () => undefined,
+      releaseLock: () => undefined
+    })
+  };
+}
+
+/**
  * A streaming fake fetch whose body reader blocks until the test releases it.
  * Captures the RequestInit the provider passed (signal, redirect, ...) and
  * rejects the pending read with an AbortError when the signal aborts — the
@@ -228,23 +274,28 @@ export interface StreamFetch {
   calls: Array<{ url: string; init: RequestInit }>;
   /** Push a chunk to the pending/next read. */
   push(chunk: string): void;
-  /** Finish the stream normally. */
+  /** End the body cleanly (EOF). Says nothing about the provider being done. */
   end(): void;
+  /** Fail the pending/next read, as a dropped connection does. */
+  fail(err: unknown): void;
   cancelled: () => number;
 }
 export function streamingFetch(): StreamFetch {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const enc = new TextEncoder();
   let cancelled = 0;
-  const queue: Array<{ value?: Uint8Array; done: boolean }> = [];
+  type Item = { value?: Uint8Array; done: boolean; error?: unknown };
+  const queue: Item[] = [];
   let waiter: ((r: { value?: Uint8Array; done: boolean }) => void) | null = null;
   let rejecter: ((e: unknown) => void) | null = null;
-  const deliver = (item: { value?: Uint8Array; done: boolean }) => {
+  const deliver = (item: Item) => {
     if (waiter) {
       const w = waiter;
+      const r = rejecter;
       waiter = null;
       rejecter = null;
-      w(item);
+      if ("error" in item) r?.(item.error);
+      else w(item);
     } else queue.push(item);
   };
   const f = (async (url: string, init: RequestInit) => {
@@ -265,7 +316,10 @@ export function streamingFetch(): StreamFetch {
         return {
           read(): Promise<{ value?: Uint8Array; done: boolean }> {
             if (signal?.aborted) return Promise.reject(abortErr());
-            if (queue.length > 0) return Promise.resolve(queue.shift()!);
+            if (queue.length > 0) {
+              const item = queue.shift()!;
+              return "error" in item ? Promise.reject(item.error) : Promise.resolve(item);
+            }
             return new Promise((resolve, reject) => {
               waiter = resolve;
               rejecter = reject;
@@ -288,6 +342,7 @@ export function streamingFetch(): StreamFetch {
     calls,
     push: (chunk) => deliver({ value: enc.encode(chunk), done: false }),
     end: () => deliver({ value: undefined, done: true }),
+    fail: (err) => deliver({ done: false, error: err }),
     cancelled: () => cancelled
   };
 }

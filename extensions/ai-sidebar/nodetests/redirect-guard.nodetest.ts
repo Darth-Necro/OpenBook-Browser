@@ -12,6 +12,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getActiveProvider, type AssistantSettings } from "../src/registry.js";
+import { terminatedBody } from "./harness.js";
 
 function capturingFetch(): { fetch: typeof fetch; inits: RequestInit[]; urls: string[] } {
   const inits: RequestInit[] = [];
@@ -22,13 +23,7 @@ function capturingFetch(): { fetch: typeof fetch; inits: RequestInit[]; urls: st
     return {
       ok: true,
       status: 200,
-      body: {
-        getReader: () => ({
-          read: async () => ({ value: undefined, done: true }),
-          cancel: async () => undefined,
-          releaseLock: () => undefined
-        })
-      }
+      body: terminatedBody(url)
     } as unknown as Response;
   }) as unknown as typeof fetch;
   return { fetch: f, inits, urls };
