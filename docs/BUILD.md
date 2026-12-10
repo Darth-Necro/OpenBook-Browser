@@ -203,6 +203,7 @@ build/scripts/install-config.sh --dist <objdir>/dist/*.app/Contents/Resources   
 ```bash
 build/scripts/package.sh --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64 --format deb
 build/scripts/verify-release-permissions.sh --root <staged-package-root>     # §11 root-owned check
+build/scripts/verify-release-permissions.sh --archive <candidate.tar.xz|.deb> --full   # same check on a produced artifact, from recorded metadata
 build/scripts/sign.sh    --target linux-x64 --artifact dist/openbook_*.deb   # keys from HSM/env only
 ci/sbom.sh                                                                   # CycloneDX SBOM
 ci/repro-diff.sh DIR_A DIR_B                                                 # rebuild-and-diff

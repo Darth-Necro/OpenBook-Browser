@@ -23,8 +23,15 @@
 # installed tree) into a single Inventory model and applies one set of rules to
 # both. Crafted archives are NEVER extracted — only their metadata is read.
 #
+# A Debian package is handled the same way: its filesystem archive (the
+# data.tar.* member of the ar container) is read member by member and the
+# ownership, mode, type and layout RECORDED in it are judged. A .deb is never
+# unpacked to look at the result — an unprivileged extraction owns every file as
+# the extracting user and so says nothing about what dpkg will install as root.
+#
 # Usage:
 #   verify_release_permissions.py --archive FILE.tar.{xz,bz2,gz}
+#   verify_release_permissions.py --archive FILE.deb
 #   verify_release_permissions.py --root DIR
 #
 # Exit codes (kept compatible with the previous shell gate):
@@ -35,9 +42,14 @@
 from __future__ import annotations
 
 import argparse
+import bz2
+import gzip
+import io
 import lzma
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 from dataclasses import dataclass, field
@@ -207,21 +219,10 @@ def xz_multistream_reason(path: str) -> Optional[str]:
     return None
 
 
-def inventory_from_archive(path: str) -> Inventory:
-    """Read tar metadata WITHOUT extracting. Auto-detects xz/gz/bz2.
-
-    Reading TarInfo is metadata-only: no member is ever written to disk, so a
-    crafted archive (symlink escape, device node, etc.) is inspected safely.
-    """
-    inv = Inventory()
-    multi = xz_multistream_reason(path)
-    if multi:
-        inv.structural_errors.append(multi)
-        return inv
+def _read_tar_members(inv: Inventory, **open_args) -> None:
+    """Append one Entry per tar member to `inv`, from RECORDED metadata only."""
     try:
-        # "r:*" transparently handles .xz/.gz/.bz2/uncompressed. We only read
-        # members; nothing is extracted.
-        with tarfile.open(path, mode="r:*") as tf:
+        with tarfile.open(**open_args) as tf:
             for ti in tf:
                 try:
                     parts = normalize_path(ti.name)
@@ -244,7 +245,234 @@ def inventory_from_archive(path: str) -> Inventory:
                 )
     except (tarfile.TarError, OSError, EOFError) as e:
         inv.structural_errors.append(f"cannot read archive: {e}")
+
+
+def inventory_from_archive(path: str) -> Inventory:
+    """Read tar metadata WITHOUT extracting. Auto-detects xz/gz/bz2.
+
+    Reading TarInfo is metadata-only: no member is ever written to disk, so a
+    crafted archive (symlink escape, device node, etc.) is inspected safely.
+    """
+    inv = Inventory()
+    multi = xz_multistream_reason(path)
+    if multi:
+        inv.structural_errors.append(multi)
+        return inv
+    # "r:*" transparently handles .xz/.gz/.bz2/uncompressed. We only read
+    # members; nothing is extracted.
+    _read_tar_members(inv, name=path, mode="r:*")
     return inv
+
+
+# --- Debian packages ---------------------------------------------------------
+AR_MAGIC = b"!<arch>\n"
+# Where build/scripts/package.sh installs the browser inside the package. The
+# privileged-file invariant is applied to THIS directory as the install root.
+DEB_INSTALL_ROOT = ("usr", "lib", "openbook")
+# Refuse to buffer an absurd member: the real package is a few hundred MB.
+DEB_MAX_DATA_BYTES = 4 * 1024 * 1024 * 1024
+
+
+class DebError(Exception):
+    """The file is not a Debian package this tool can read."""
+
+
+def is_deb(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(len(AR_MAGIC)) == AR_MAGIC
+    except OSError:
+        return False
+
+
+def _deb_data_member(path: str) -> tuple[str, bytes]:
+    """Return (member name, raw bytes) of the package's filesystem archive.
+
+    A .deb is an `ar` archive: debian-binary, control.tar.*, data.tar.*. The
+    container is parsed here with the standard library so that a malformed
+    package is diagnosed precisely instead of surfacing as a tool error.
+    """
+    members: list[tuple[str, int, int]] = []  # name, offset, size
+    with open(path, "rb") as fh:
+        if fh.read(len(AR_MAGIC)) != AR_MAGIC:
+            raise DebError("not an ar archive (bad magic)")
+        total = os.fstat(fh.fileno()).st_size
+        while True:
+            header = fh.read(60)
+            if not header:
+                break
+            if len(header) < 60:
+                raise DebError("truncated ar member header")
+            if header[58:60] != b"`\n":
+                raise DebError("corrupt ar member header (bad terminator)")
+            name = header[:16].decode("ascii", "replace").rstrip()
+            if name.endswith("/"):
+                name = name[:-1]
+            try:
+                size = int(header[48:58].decode("ascii").strip())
+            except ValueError:
+                raise DebError(f"corrupt ar member header (size of {name!r})") from None
+            offset = fh.tell()
+            if size < 0 or offset + size > total:
+                raise DebError(f"ar member {name!r} runs past the end of the file (truncated package)")
+            members.append((name, offset, size))
+            fh.seek(offset + size + (size & 1))
+        if not members or members[0][0] != "debian-binary":
+            raise DebError("not a Debian package (first ar member is not debian-binary)")
+        fh.seek(members[0][1])
+        version = fh.read(members[0][2])
+        if not version.startswith(b"2."):
+            raise DebError(f"unsupported Debian package format version {version[:8]!r}")
+        data = [m for m in members if m[0] == "data.tar" or m[0].startswith("data.tar.")]
+        if len(data) != 1:
+            raise DebError(f"expected exactly one data.tar member, found {len(data)} "
+                           f"(members: {', '.join(m[0] for m in members)})")
+        name, offset, size = data[0]
+        if size > DEB_MAX_DATA_BYTES:
+            raise DebError(f"{name} is implausibly large ({size} bytes)")
+        fh.seek(offset)
+        raw = fh.read(size)
+        if len(raw) != size:
+            raise DebError(f"short read of {name}")
+        return name, raw
+
+
+def _zstd_decompress(raw: bytes, deb_path: str) -> bytes:
+    """Decompress a zstd data.tar. Python gained zstd in 3.14; before that the
+    system tools dpkg itself relies on are used, and their failure is reported."""
+    try:
+        from compression import zstd  # type: ignore[import-not-found]
+        return zstd.decompress(raw)
+    except ImportError:
+        pass
+    attempts = []
+    if shutil.which("zstd"):
+        attempts.append((["zstd", "-dc"], raw))
+    if shutil.which("dpkg-deb"):
+        attempts.append((["dpkg-deb", "--fsys-tarfile", deb_path], None))
+    if not attempts:
+        raise DebError("data.tar.zst needs zstd support: install 'zstd' or 'dpkg' "
+                       "(or run under Python >= 3.14)")
+    errors = []
+    for cmd, stdin in attempts:
+        try:
+            cp = subprocess.run(cmd, input=stdin, capture_output=True, timeout=600)
+        except (OSError, subprocess.SubprocessError) as e:
+            errors.append(f"{cmd[0]}: {e}")
+            continue
+        if cp.returncode == 0 and cp.stdout:
+            return cp.stdout
+        errors.append(f"{cmd[0]} exited {cp.returncode}: "
+                      f"{cp.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    raise DebError("could not decompress data.tar.zst — " + "; ".join(errors))
+
+
+def deb_data_tar_bytes(path: str) -> bytes:
+    """The package's filesystem archive as an UNCOMPRESSED tar stream."""
+    name, raw = _deb_data_member(path)
+    try:
+        if name == "data.tar":
+            return raw
+        if name == "data.tar.xz":
+            dec = lzma.LZMADecompressor()
+            out = dec.decompress(raw)
+            if not dec.eof or dec.unused_data:
+                # Same hidden-second-stream rule as for a .tar.xz (R4-01 #9).
+                raise DebError("data.tar.xz is truncated or has data after its first xz stream")
+            return out
+        if name == "data.tar.gz":
+            return gzip.decompress(raw)
+        if name == "data.tar.bz2":
+            return bz2.decompress(raw)
+        if name == "data.tar.zst":
+            return _zstd_decompress(raw, path)
+    except (lzma.LZMAError, OSError, EOFError, ValueError) as e:
+        raise DebError(f"{name} is corrupt: {e}") from None
+    raise DebError(f"unsupported filesystem-archive compression: {name}")
+
+
+def inventory_from_deb(path: str) -> Inventory:
+    """Inventory of EVERYTHING the package installs, from recorded tar metadata."""
+    inv = Inventory()
+    try:
+        data = deb_data_tar_bytes(path)
+    except (DebError, OSError) as e:
+        inv.structural_errors.append(f"cannot read archive: not a readable Debian package: {e}")
+        return inv
+    _read_tar_members(inv, fileobj=io.BytesIO(data), mode="r:")
+    return inv
+
+
+def validate_deb_inventory(inv: Inventory, *, full: bool = False) -> Result:
+    """Apply the privileged-file invariant to a Debian package.
+
+    Two checks, because a package is more than its install directory:
+
+      1. the install tree at DEB_INSTALL_ROOT is validated by the SAME policy as
+         a tarball (required files, privileged prefs, ancestors, link targets,
+         and the whole payload when `full`), re-rooted so one model serves both;
+      2. the rest of the package — the directories that lead to the install
+         tree, the /usr/bin launcher, the desktop entry, the icons — is installed
+         by dpkg as root with exactly the recorded owner and mode, so every
+         entry must be root-owned, not group/other-writable, free of
+         setuid/setgid, and not a special file; links must not point outside
+         the package.
+    """
+    res = Result(ok=True)
+    for err in inv.structural_errors:
+        res.add(err)
+    if not inv.entries:
+        if res.ok:
+            res.add("empty inventory — nothing to verify")
+        return res
+    n = len(DEB_INSTALL_ROOT)
+    label = "/".join(DEB_INSTALL_ROOT)
+    res.root = label
+    by_path = inv.by_path()
+
+    # (2) the whole package, and the chain of directories down to the install root
+    for e in inv.entries:
+        if e.kind in ("file", "dir"):
+            if e.uid != 0 or e.gid != 0:
+                res.add(f"package entry not root-owned (uid={e.uid} gid={e.gid}, {e.kind}): {e.path}")
+            if e.group_or_other_writable:
+                res.add(f"package entry group/other-writable (mode={oct(e.mode)}, {e.kind}): {e.path}")
+            if e.mode & 0o6000:
+                res.add(f"package entry has a setuid/setgid bit (mode={oct(e.mode)}, {e.kind}): {e.path}")
+        elif e.kind in ("fifo", "dev", "other"):
+            res.add(f"package contains a special file (kind={e.kind}): {e.path}")
+        elif e.parts[:n] != DEB_INSTALL_ROOT and e.linkname:
+            # Links INSIDE the install tree are judged by the shared policy below.
+            try:
+                resolved = (normalize_path(e.linkname) if e.linkname.startswith("/")
+                            else _resolve_relative(e.parts[:-1], e.linkname))
+            except PathError:
+                resolved = ()
+            if not resolved:
+                res.add(f"{e.kind} target escapes the package: {e.path} -> {e.linkname}")
+    for i in range(1, n + 1):
+        anc = DEB_INSTALL_ROOT[:i]
+        matches = by_path.get(anc)
+        if not matches:
+            res.add(f"missing directory entry (cannot verify): {'/'.join(anc)}")
+        elif any(m.kind != "dir" for m in matches):
+            res.add(f"install-root ancestor is not a directory "
+                    f"(kind={', '.join(sorted(m.kind for m in matches))}): {'/'.join(anc)}")
+
+    # (1) the install tree, under the shared policy
+    tree = Inventory()
+    for e in inv.entries:
+        if e.parts[:n] == DEB_INSTALL_ROOT:
+            tree.entries.append(Entry(parts=(DEB_INSTALL_ROOT[-1], *e.parts[n:]), kind=e.kind,
+                                      mode=e.mode, uid=e.uid, gid=e.gid, linkname=e.linkname))
+    if not tree.entries:
+        res.add(f"required privileged file missing at expected position: the package has no "
+                f"install tree at {label}")
+        return res
+    inner = validate_inventory(tree, require_all_present=True, full=full)
+    for v in inner.violations:
+        res.add(f"[{label}] {v}")
+    return res
 
 
 def _lstat_kind(st: os.stat_result) -> str:
@@ -610,7 +838,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         description="Verify OpenBook privileged-file ownership/mode/layout (§11).",
     )
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--archive", metavar="FILE", help="a produced .tar.{xz,bz2,gz}")
+    g.add_argument("--archive", metavar="FILE", help="a produced .tar.{xz,bz2,gz} or .deb")
     g.add_argument("--root", metavar="DIR", help="a staged/installed release tree")
     p.add_argument("--full", action="store_true",
                    help="enforce whole-payload integrity: EVERY file/dir root-owned, "
@@ -624,6 +852,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.archive:
         if not os.path.isfile(args.archive):
             print(f"archive does not exist: {args.archive}", file=sys.stderr)
+            return EXIT_MISSING
+        # Detected by content, not by file name: a .deb is an ar container.
+        if is_deb(args.archive):
+            res = validate_deb_inventory(inventory_from_deb(args.archive), full=args.full)
+            return _report(res, f"Debian package {args.archive}")
+        if args.archive.endswith(".deb"):
+            print(f"verify-release-permissions: FAIL — {args.archive}: cannot read archive: "
+                  f"named .deb but not a Debian package (no ar magic)", file=sys.stderr)
             return EXIT_MISSING
         inv = inventory_from_archive(args.archive)
         res = validate_inventory(inv, require_all_present=True, full=args.full)

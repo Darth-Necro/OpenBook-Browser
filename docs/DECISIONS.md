@@ -915,3 +915,35 @@ checkout paths must not leak into tracked content.
   and/or name a monitored mailbox, then replace the `Contact` and
   re-set `Expires`. Not addressed here: `build/scripts/package.sh` still writes
   the same placeholder address into the `.deb` `Maintainer:` field.
+
+## ADR-0034 — A `.deb` is judged from its recorded `data.tar` metadata, under the same policy as a tarball (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `candidate-acceptance.sh` hands the candidate to
+  `verify-release-permissions.sh --archive`, and accepts a `.deb` candidate. The
+  verifier opened every archive with `tarfile`, and a `.deb` is an `ar`
+  container, so a valid package failed with "cannot read archive … invalid
+  header" (exit 3) before a single permission was looked at. The
+  `release-permissions-invariant` gate could therefore never pass for the
+  package format the apt channel publishes.
+- **Decision:** the verifier recognises a Debian package by its `ar` magic and
+  reads the `data.tar[.xz|.gz|.bz2|.zst]` member with a standard-library `ar`
+  reader. Each tar member's RECORDED owner, mode, type and link target feeds the
+  existing inventory model; nothing is extracted, because an unprivileged
+  extraction owns every file as the extracting user and proves nothing about
+  what dpkg installs as root. The install tree at `usr/lib/openbook` (where
+  `package.sh` puts it) is re-rooted and validated by the unchanged tarball
+  policy. Because dpkg also installs everything else in the package as root, the
+  rest of it (the directories leading to the install tree, the `/usr/bin`
+  launcher, the desktop entry, icons) must be root-owned, not
+  group/other-writable, without setuid/setgid, and free of special files.
+  xz/gzip/bzip2 are decompressed in-process; zstd (the dpkg default on current
+  Ubuntu, absent from the standard library before Python 3.14) goes through
+  `zstd -dc` or `dpkg-deb --fsys-tarfile`, and a missing tool, a non-zero exit or
+  a timeout is reported as "cannot read archive" — never as an empty, passing
+  inventory. A malformed container (truncated, wrong first member, zero or two
+  `data.tar` members, corrupt stream, data after the first xz stream) exits 3
+  with the reason.
+- **Not covered:** maintainer scripts and `control.tar` contents are not
+  inspected by this gate; `conffiles` handling and `postinst` behaviour belong
+  to the install/upgrade tests. Only the `usr/lib/openbook` layout is accepted.
