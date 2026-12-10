@@ -17,6 +17,44 @@ async function send<T = unknown>(msg: Record<string, unknown>): Promise<T> {
   return browser.runtime.sendMessage(msg) as Promise<T>;
 }
 
+/** What the background answers: the state rides along on refusals too. */
+interface StateResponse {
+  ok: boolean;
+  state?: ProxyManagerState;
+  error?: string;
+}
+
+/**
+ * Send a command and SAY what happened. A refusal ({ok:false}) or a failed
+ * message is written to #form-error — a role="alert" region, so it is both
+ * visible and announced — instead of being dropped; a success clears it.
+ *
+ * On a refusal the state the background reports is rendered too, so a control
+ * (the kill-switch checkbox in particular) never keeps showing a value that
+ * was not applied. `keepForm` opts out of that for the proxy form itself: what
+ * the user typed must survive a refusal so they can correct it and retry.
+ */
+async function command(
+  msg: Record<string, unknown>,
+  failure: string,
+  keepForm = false
+): Promise<void> {
+  let res: StateResponse;
+  try {
+    res = await send<StateResponse>(msg);
+  } catch (e) {
+    setText("form-error", `${failure}: ${e instanceof Error && e.message ? e.message : "no response"}.`);
+    return;
+  }
+  if (res && res.ok) {
+    if (res.state) render(res.state);
+    setText("form-error", "");
+  } else {
+    if (res && res.state && !keepForm) render(res.state);
+    setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
+  }
+}
+
 function render(state: ProxyManagerState): void {
   // Status pill.
   const status = displayStatus(state);
@@ -79,8 +117,7 @@ function render(state: ProxyManagerState): void {
 }
 
 async function refresh(): Promise<void> {
-  const res = await send<{ ok: boolean; state: ProxyManagerState }>({ cmd: "getState" });
-  if (res.ok) render(res.state);
+  await command({ cmd: "getState" }, "Could not read the proxy state");
 }
 
 async function onSave(ev: Event): Promise<void> {
@@ -112,26 +149,23 @@ async function onSave(ev: Event): Promise<void> {
         }
       : null;
 
-  const res = await send<{ ok: boolean; state: ProxyManagerState }>({
-    cmd: "setProxy",
-    proxy,
-    proxyEnabled
-  });
-  if (res.ok) render(res.state);
+  await command(
+    { cmd: "setProxy", proxy, proxyEnabled },
+    "Proxy settings were not applied",
+    true
+  );
 }
 
 async function onKillSwitch(): Promise<void> {
   const killSwitch = byId<HTMLInputElement>("killswitch")?.checked ?? true;
-  const res = await send<{ ok: boolean; state: ProxyManagerState }>({
-    cmd: "setKillSwitch",
-    killSwitch
-  });
-  if (res.ok) render(res.state);
+  await command(
+    { cmd: "setKillSwitch", killSwitch },
+    "The kill-switch was not changed"
+  );
 }
 
 async function onProbe(): Promise<void> {
-  const res = await send<{ ok: boolean; state: ProxyManagerState }>({ cmd: "probeNow" });
-  if (res.ok) render(res.state);
+  await command({ cmd: "probeNow" }, "The re-check did not run");
 }
 
 function init(): void {
