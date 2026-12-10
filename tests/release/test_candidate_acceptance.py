@@ -21,6 +21,8 @@ Run: python3 tests/release/test_candidate_acceptance.py
 """
 from __future__ import annotations
 
+import copy
+import datetime
 import hashlib
 import io
 import json
@@ -152,6 +154,7 @@ def candidate_tar(*, runnable: bool) -> bytes:
 def descriptor(sha: str) -> dict:
     return {"manifest_kind": "openbook-package-manifest", "archive": ARCHIVE, "version": VERSION,
             "content_sha256": sha, "classification": "release", "dev_only": False,
+            "source_revision": "b" * 40, "build_id": "20260101000000",
             "build_provenance": {"verified": True, "authenticated_signature": True}}
 
 
@@ -370,6 +373,235 @@ def unwritable_destination(tmp: Path) -> None:
           f"promote.sh refuses a report whose evidence was not retained (rc={cp.returncode})")
 
 
+# --------------------------------------------------------------------------
+# signed-update-n-to-n1: ONE authoritative record, from validated evidence.
+# --------------------------------------------------------------------------
+SU = SCRIPTS / "signed_update_evidence.py"
+SU_GATE = "signed-update-n-to-n1"
+SU_CASES = ("predecessor-installed-from-signed-channel", "unsigned-channel-rejected",
+            "mismatched-package-hash-refused", "signed-upgrade-accepted", "downgrade-rejected")
+
+
+def utc(days: float = 0.0) -> str:
+    t = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days)
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def su_doc(sha: str, *, rehearsal: bool = False) -> dict:
+    """The SHAPE signed_update_evidence.py run writes (the tool itself is
+    exercised, with real apt, in tests/install-upgrade/test_apt_repo.py). The
+    values are synthetic: this tests the validator and the consumer, and the
+    only artifact it can speak for is the inert fixture archive with this hash."""
+    pred = "b" * 64
+    return {"manifest_kind": "openbook-signed-update-evidence", "schema_version": 1,
+            "gate": SU_GATE, "kind": "installed-candidate",
+            "producer": "build/scripts/signed_update_evidence.py",
+            "observed_utc": utc(-1), "rehearsal": rehearsal,
+            "status": "REHEARSAL" if rehearsal else "PASS",
+            "candidate": {"archive": ARCHIVE, "sha256": sha, "version": "0.0.2-1"},
+            "predecessor": {"archive": "n.deb", "sha256": pred, "version": "0.0.1-1",
+                            "published": not rehearsal,
+                            "approval": None if rehearsal else {
+                                "verified": True, "signer": "A" * 40, "candidate_sha256": pred}},
+            "cases": [{"id": c, "status": "PASS"} for c in SU_CASES]}
+
+
+def su_validator(tmp: Path) -> None:
+    sha = "c" * 64
+    d = tmp / "su-validate"
+    d.mkdir()
+
+    def verdict(doc, name: str) -> tuple[int, str]:
+        p = d / f"{name}.json"
+        p.write_text(doc if isinstance(doc, str) else json.dumps(doc))
+        cp = subprocess.run([sys.executable, str(SU), "validate", "--evidence", str(p),
+                             "--candidate-sha256", sha], capture_output=True, text=True)
+        return cp.returncode, cp.stdout.strip()
+
+    def mut(**top) -> dict:
+        doc = copy.deepcopy(su_doc(sha))
+        for k, v in top.items():
+            if v is None:
+                doc.pop(k, None)
+            else:
+                doc[k] = v
+        return doc
+
+    rc, why = verdict(su_doc(sha), "valid")
+    check(rc == 0 and why.startswith("PASS"), f"valid published-predecessor evidence for this candidate is PASS (rc={rc}: {why})")
+    rc, why = verdict(su_doc(sha, rehearsal=True), "rehearsal")
+    check(rc == 77 and "REHEARSAL" in why, f"a fixture rehearsal is BLOCKED, never PASS (rc={rc}: {why})")
+    doc = su_doc(sha, rehearsal=True)
+    doc["status"] = "PASS"
+    rc, why = verdict(doc, "rehearsal-claiming-pass")
+    check(rc == 77, f"a rehearsal whose status field says PASS is still BLOCKED (rc={rc})")
+    doc = su_doc(sha)
+    doc["predecessor"]["published"] = False
+    rc, why = verdict(doc, "unpublished")
+    check(rc == 77, f"an unpublished predecessor is BLOCKED (rc={rc})")
+
+    one_failed = su_doc(sha)
+    one_failed["cases"][3]["status"] = "FAIL"
+    missing_case = su_doc(sha)
+    missing_case["cases"].pop(1)
+    dup_case = su_doc(sha)
+    dup_case["cases"].append({"id": SU_CASES[0], "status": "PASS"})
+    not_run = su_doc(sha)
+    not_run["cases"][4]["status"] = "NOT_RUN"
+    no_approval = su_doc(sha)
+    no_approval["predecessor"]["approval"] = None
+    other_approval = su_doc(sha)
+    other_approval["predecessor"]["approval"]["candidate_sha256"] = "d" * 64
+    same = su_doc(sha)
+    same["predecessor"]["sha256"] = sha
+    rejects = [
+        ("wrong gate id", mut(gate="independent-egress-capture"), "evidence for gate"),
+        ("fixture-integration kind", mut(kind="fixture-integration"), "evidence kind"),
+        ("unit kind", mut(kind="unit"), "evidence kind"),
+        ("wrong producer", mut(producer="by-hand"), "producer"),
+        ("no producer", mut(producer=None), "producer"),
+        ("another artifact", {**su_doc(sha), "candidate": {"sha256": "e" * 64}}, "different artifact"),
+        ("no candidate hash", mut(candidate={}), "no candidate SHA-256"),
+        ("stale", mut(observed_utc=utc(-31)), "stale"),
+        ("future-dated", mut(observed_utc=utc(1)), "future"),
+        ("undated", mut(observed_utc=None), "observed_utc"),
+        ("wrong manifest kind", mut(manifest_kind="openbook-candidate-acceptance"), "manifest_kind"),
+        ("a failed case", one_failed, "signed-upgrade-accepted is 'FAIL'"),
+        ("a case not run", not_run, "downgrade-rejected is 'NOT_RUN'"),
+        ("a missing case", missing_case, "is missing"),
+        ("a duplicated case", dup_case, "recorded 2 times"),
+        ("published without an approval", no_approval, "no verified signed approval"),
+        ("an approval for another predecessor", other_approval, "no verified signed approval"),
+        ("predecessor == candidate", same, "same artifact"),
+        ("status not PASS", mut(status="FAIL"), "status is 'FAIL'"),
+        ("rehearsal flag missing", mut(rehearsal=None), "'rehearsal' is not a boolean"),
+        ("not an object", "[]", "not a JSON object"),
+        ("not JSON", "{nope", "cannot read"),
+    ]
+    for label, doc, needle in rejects:
+        rc, why = verdict(doc, "case")
+        check(rc == 1 and why.startswith("FAIL") and needle in why,
+              f"signed-update evidence with {label} is FAIL for the stated reason (rc={rc}: {why[:140]})")
+
+
+def su_through_acceptance(tmp: Path) -> None:
+    tree = make_tree(tmp / "t4")
+    base = tmp / "su"
+    sha = hashlib.sha256(candidate_tar(runnable=False)).hexdigest()
+
+    def go(name: str, doc) -> Run:
+        w = base / name
+        w.mkdir(parents=True)
+        extra: tuple[str, ...] = ()
+        if doc is not None:
+            (w / "su.json").write_text(json.dumps(doc))
+            extra = ("--signed-update-evidence", str(w / "su.json"))
+        return accept(tree, w, extra=extra)
+
+    def one_record(r: Run, status: str, label: str) -> dict:
+        recs = [g for g in (r.doc or {}).get("gates", []) if g["id"] == SU_GATE]
+        check(len(recs) == 1 and recs[0]["status"] == status and recs[0]["kind"] == "installed-candidate"
+              and recs[0]["candidate_sha256"] == r.sha,
+              f"{label}: acceptance writes exactly ONE {SU_GATE} record, {status}, bound to the candidate "
+              f"(got {[(g['status']) for g in recs]})")
+        return recs[0] if recs else {}
+
+    one_record(go("absent", None), "BLOCKED", "no evidence supplied")
+    rec = one_record(go("rehearsal", su_doc(sha, rehearsal=True)), "BLOCKED", "fixture rehearsal supplied")
+    check("REHEARSAL" in rec.get("command", ""), "the BLOCKED record says the evidence was only a rehearsal")
+    rec = one_record(go("other-artifact", su_doc("f" * 64)), "FAIL", "evidence for another artifact supplied")
+    check("different artifact" in rec.get("command", ""), "the FAIL record says the evidence is for a different artifact")
+    failed = su_doc(sha)
+    failed["cases"][1]["status"] = "FAIL"
+    one_record(go("failed-case", failed), "FAIL", "evidence reporting a failed case supplied")
+    w = base / "missing-file"
+    w.mkdir(parents=True)
+    one_record(accept(tree, w, extra=("--signed-update-evidence", str(w / "nope.json"))), "FAIL",
+               "a named evidence file that does not exist")
+
+    good = su_doc(sha)
+    r = go("valid", good)
+    rec = one_record(r, "PASS", "valid evidence supplied")
+    check(rec.get("observed_utc") == good["observed_utc"] and rec.get("producer") == "build/scripts/candidate-acceptance.sh",
+          "the PASS record carries the time the upgrade was OBSERVED, so promotion's freshness rule applies to the test itself")
+    kept = [f["path"] for f in r.doc["evidence"]["files"] if f["path"].endswith("logs/signed-update-evidence.json")]
+    check(len(kept) == 1 and json.loads((r.out.parent / kept[0]).read_text()) == good,
+          "the evidence document that was judged is retained with the run")
+    check(r.rc == 4, f"the other gates are still BLOCKED, so the run is INCOMPLETE (rc={r.rc})")
+
+    # Promotion: no complaint about signed-update from this report alone…
+    (base / "approved.gpg").write_bytes(b"")
+
+    def promote(*evidence: Path, policy: Path = ROOT) -> subprocess.CompletedProcess:
+        ev = [a for p in evidence for a in ("--evidence", str(p))]
+        return subprocess.run(
+            ["bash", str(SCRIPTS / "promote.sh"), "--candidate", str(r.out.parent / ARCHIVE),
+             "--descriptor", str(r.out.parent / "d.json"), *ev,
+             "--mandatory", str(policy / "release/mandatory-gates.json"),
+             "--scope", str(policy / "release/scope-manifest.json"),
+             "--approved-keyring", str(base / "approved.gpg"), "--signing-key", "A" * 40, "--dry-run"],
+            capture_output=True, text=True)
+
+    cp = promote(r.out)
+    check(cp.returncode == 1 and SU_GATE not in cp.stderr,
+          f"promotion has no objection to {SU_GATE} when acceptance recorded its PASS (rc={cp.returncode})")
+    # …and a second, disagreeing record for the same gate still refuses.
+    side = base / "side.json"
+    side.write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest", "gates": [
+        {"id": SU_GATE, "status": "BLOCKED", "kind": "installed-candidate", "candidate_sha256": sha}]}))
+    cp = promote(r.out, side)
+    check(cp.returncode == 1 and f"mandatory gate {SU_GATE!r} has contradictory records" in cp.stderr,
+          "conflicting results for the gate are still refused")
+
+
+def complete_and_failed_runs(tmp: Path) -> None:
+    """The two outcomes that need every runtime gate to run: reachable only in
+    a tree whose scope carries no pre-ship extension gates (no harness exists
+    for those), with the fake browser and valid signed-update evidence."""
+    tree = make_tree(tmp / "t5", scope_gates=False)
+    sha = hashlib.sha256(candidate_tar(runnable=True)).hexdigest()
+    import concurrent.futures
+
+    def go(name: str, **env) -> Run:
+        w = tmp / name
+        w.mkdir()
+        (w / "su.json").write_text(json.dumps(su_doc(sha)))
+        return accept(tree, w, runnable=True, extra=("--signed-update-evidence", str(w / "su.json")), **env)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_ok, f_bad = pool.submit(go, "e2e-complete"), pool.submit(go, "e2e-failed-only", STUB_PROBE_RC=1)
+        ok, bad = f_ok.result(), f_bad.result()
+    st = ok.statuses()
+    check(bool(st) and set(st.values()) == {"PASS"}, f"fixture: every gate passed ({st})")
+    check(ok.rc == 0 and ok.doc and ok.doc["outcome"] == "COMPLETE",
+          f"candidate-acceptance.sh exits 0 only for a complete pass (rc={ok.rc}) {ok.stderr.strip()[-200:]}")
+    st = bad.statuses()
+    check("FAIL" in st.values() and "BLOCKED" not in st.values(), f"fixture: a gate failed and none is blocked ({st})")
+    check(bad.rc == 1 and bad.doc and bad.doc["outcome"] == "FAILED",
+          f"candidate-acceptance.sh exits 1 for a failed, fully-run candidate (rc={bad.rc})")
+    # The complete report, plus the component-gates record acceptance does not
+    # produce, is enough for promotion under that tree's policy: the single
+    # signed-update PASS is accepted, not contradicted.
+    w = ok.out.parent
+    (w / "approved.gpg").write_bytes(b"")
+    (w / "component.json").write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest", "gates": [
+        {"id": "component-gates", "status": "PASS", "kind": "unit", "candidate_sha256": ok.sha}]}))
+    cp = subprocess.run(
+        ["bash", str(SCRIPTS / "promote.sh"), "--candidate", str(w / ARCHIVE), "--descriptor", str(w / "d.json"),
+         "--evidence", str(ok.out), "--evidence", str(w / "component.json"),
+         "--mandatory", str(tree / "release/mandatory-gates.json"), "--scope", str(tree / "release/scope-manifest.json"),
+         "--approved-keyring", str(w / "approved.gpg"), "--signing-key", "A" * 40, "--dry-run"],
+        capture_output=True, text=True)
+    check(cp.returncode == 0, f"a COMPLETE report is promotable under its tree's policy (dry run; rc={cp.returncode}) {cp.stderr.strip()[-300:]}")
+    cp = subprocess.run(
+        ["bash", str(SCRIPTS / "promote.sh"), "--candidate", str(w / ARCHIVE), "--descriptor", str(w / "d.json"),
+         "--evidence", str(ok.out), "--evidence", str(w / "component.json"),
+         "--approved-keyring", str(w / "approved.gpg"), "--signing-key", "A" * 40, "--dry-run"],
+        capture_output=True, text=True)
+    check(cp.returncode == 1 and "proxy-live-leak-capture" in cp.stderr and "ai-provider-integration" in cp.stderr,
+          "…and the SAME report is refused under the repository's real policy, on the two extension gates")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="openbook-acceptance-test-") as td:
         tmp = Path(td)
@@ -377,10 +609,12 @@ def main() -> int:
         # each, so they run beside the quick ones.
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            slow = [pool.submit(evidence_retention, tmp)]
+            slow = [pool.submit(evidence_retention, tmp), pool.submit(complete_and_failed_runs, tmp)]
             exit_contract_unit(tmp)
             exit_contract_script(tmp)
             unwritable_destination(tmp)
+            su_validator(tmp)
+            su_through_acceptance(tmp)
             for f in slow:
                 f.result()
     print(f"\n{checks} checks, {len(failures)} failures")

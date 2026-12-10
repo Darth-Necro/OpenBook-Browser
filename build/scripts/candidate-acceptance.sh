@@ -11,7 +11,15 @@
 # against its SHA-256 so build/scripts/promote.sh can refuse stale evidence.
 #
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
+#                           [--signed-update-evidence <evidence.json>]
 #                           [--out <evidence.json>] [--keep]
+#
+# --signed-update-evidence takes the document written by
+# `build/scripts/signed_update_evidence.py run` for THIS candidate. It is
+# validated here (gate, evidence kind, producer, candidate SHA-256, age, every
+# required case, and that the predecessor is a promoted release) and becomes the
+# gate's ONE record. Without it the gate is BLOCKED; a fixture rehearsal is
+# BLOCKED too; evidence that is rejected, or that reports a failed case, is FAIL.
 #
 # Results are recorded with their KIND, this command as their PRODUCER and the UTC
 # time each was observed, and a gate that could not run is recorded BLOCKED with
@@ -40,7 +48,7 @@ PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0
+CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0 SIGNED_UPDATE_EVIDENCE=""
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 
 while [[ $# -gt 0 ]]; do
@@ -48,8 +56,9 @@ while [[ $# -gt 0 ]]; do
     --candidate) CANDIDATE="${2:?}"; shift 2 ;;
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
+    --signed-update-evidence) SIGNED_UPDATE_EVIDENCE="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -74,10 +83,12 @@ PRODUCER="build/scripts/candidate-acceptance.sh"
 record() {
   # record ID STATUS KIND EXIT LOG COMMAND...
   local id="$1" status="$2" kind="$3" code="$4" log="$5"; shift 5
-  python3 - "$GATES_JSON" "$id" "$status" "$kind" "$code" "$log" "$CAND_SHA" "$PRODUCER" "$*" <<'PY'
+  # OBSERVED_UTC, when set by the caller, is the time the observation was really
+  # made (evidence consumed from another tool); otherwise it is now.
+  python3 - "$GATES_JSON" "$id" "$status" "$kind" "$code" "$log" "$CAND_SHA" "$PRODUCER" "$*" "${OBSERVED_UTC:-}" <<'PY'
 import datetime, json, sys
-path, gid, status, kind, code, log, sha, producer, cmd = sys.argv[1:10]
-observed = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+path, gid, status, kind, code, log, sha, producer, cmd, observed = sys.argv[1:11]
+observed = observed or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 with open(path, "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"id": gid, "status": status, "kind": kind,
                          "exit_code": int(code), "log": log, "command": cmd,
@@ -263,10 +274,36 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. The signed N -> N+1 upgrade needs a SECOND signed build and a channel.
+# 7. The signed N -> N+1 upgrade needs a SECOND signed build and a channel, so
+#    it cannot be run from inside this command. Its result comes from
+#    signed_update_evidence.py, and this is the ONLY place it becomes a gate
+#    record: promotion refuses contradictory records for one gate, so a result
+#    filed separately from this report could never be accepted next to it.
 # ---------------------------------------------------------------------------
-record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$LOGS/unpack.log" \
-  "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N"
+SU_LOG="$LOGS/signed-update.log"
+if [[ -z "$SIGNED_UPDATE_EVIDENCE" ]]; then
+  echo "no --signed-update-evidence supplied" > "$SU_LOG"
+  record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$SU_LOG" \
+    "needs a previously published signed build plus the release key: run build/scripts/signed_update_evidence.py run against the published predecessor, then pass its output with --signed-update-evidence"
+else
+  python3 "$SCRIPT_DIR/signed_update_evidence.py" validate \
+    --evidence "$SIGNED_UPDATE_EVIDENCE" --candidate-sha256 "$CAND_SHA" \
+    --mandatory "$REPO_ROOT/release/mandatory-gates.json" \
+    --observed-out "$WORK/signed-update.observed" >"$SU_LOG" 2>&1
+  rc=$?
+  # Keep the document that was judged with the rest of this run's evidence.
+  cp -- "$SIGNED_UPDATE_EVIDENCE" "$LOGS/signed-update-evidence.json" 2>>"$SU_LOG" || true
+  verdict="$(head -n 1 "$SU_LOG")"
+  case "$rc" in
+    0)  OBSERVED_UTC="$(tr -d '[:space:]' < "$WORK/signed-update.observed")" \
+          record signed-update-n-to-n1 PASS installed-candidate 0 "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+    77) record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+    *)  record signed-update-n-to-n1 FAIL installed-candidate "$rc" "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+  esac
+fi
 
 # ---------------------------------------------------------------------------
 # 8. The pre-ship acceptance gates of the shipping components.

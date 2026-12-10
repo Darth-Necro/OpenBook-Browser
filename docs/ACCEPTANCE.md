@@ -32,6 +32,15 @@ build.
 | `independent-egress-capture` | installed-candidate | What the browser actually sends, observed from outside it. |
 | `signed-update-n-to-n1` | installed-candidate | An older installed version really upgrades over the signed channel. |
 
+`signed-update-n-to-n1` is the one gate this command cannot run itself: it needs
+a second, already published build. Its result is produced by
+`build/scripts/signed_update_evidence.py run` and handed over with
+`--signed-update-evidence <file>`. The command validates that document — gate,
+evidence kind, producer, this candidate's SHA-256, age, every required case, and
+that the predecessor is a promoted release — and writes the gate's single
+record: `PASS`; `BLOCKED` when no evidence is given or it is only a fixture
+rehearsal; `FAIL` when the evidence is rejected or reports a failed case.
+
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package

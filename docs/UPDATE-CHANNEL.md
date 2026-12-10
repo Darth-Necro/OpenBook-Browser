@@ -327,15 +327,71 @@ upgrade steps below are still unexecuted because they need **signing keys** and 
    `--dev-channel`, suite `dev`, which can never be promoted.) Then install on a
    clean VM (see docs/CLICK-TO-LAUNCH.md), create a profile, choose Normal
    browsing, add a shortcut, configure a proxy.
-4. **Publish N+1** the same way, with `--pool` holding **both** N and N+1 (the
-   index is newest-only; N stays fetchable for clients still on the old index),
-   and run the graphical updater. Expected: upgrade applies; profile + shortcuts
+4. **Stage N+1, test the upgrade, and only then publish it.** N+1 cannot go to
+   the consumer suite first: the publisher needs its approval, the approval
+   needs `signed-update-n-to-n1` to be PASS, and that gate is this very test.
+   So publish N+1 to a **separate** repository with `--dev-channel` (same APT
+   signing key, suite `dev`, never promotable), with `--pool` holding **both** N
+   and N+1, and run:
+
+   ```sh
+   build/scripts/signed_update_evidence.py run \
+     --predecessor <N>.deb --repo-predecessor <consumer repo> --suite-predecessor stable \
+     --candidate <N+1>.deb --repo-candidate <staging repo>    --suite-candidate dev \
+     --keyring <channel public key> \
+     --predecessor-approval <N>.approval.json --approval-keyring <isolated.gpg> \
+     --approval-signer <40-hex> --out <N+1>.signed-update.json
+   ```
+
+   It installs N from the signed consumer index into an **isolated** dpkg root
+   with the real `apt-get`/`dpkg`, then checks that an unsigned copy of the
+   staging repository is rejected, that a package whose bytes differ from the
+   signed index is refused, that the signed upgrade to exactly this candidate's
+   SHA-256 is accepted, and that the channel offering N cannot downgrade it. It
+   verifies N's signed approval first: without one it refuses to run unless
+   `--rehearsal` is given, and a rehearsal can never satisfy the gate. Pass the
+   output to `candidate-acceptance.sh --signed-update-evidence`; nobody edits
+   JSON by hand. After promotion, publish N+1 to the consumer suite the same way
+   as N and run the graphical updater on the VM. Expected: upgrade applies; profile + shortcuts
    + connection choice + policy enforcement + app identity all preserved. If
    N+1 must be withdrawn, `make-apt-repo.sh --out <repo> --rollback` returns
    clients to N without re-signing anything.
 5. **Negative gates:** offer an update signed by a wrong key → rejected; a
    wrong-product/version package → rejected; interrupt mid-upgrade (kill during
    unpack) → recover to a working N (no profile loss). Record each verdict.
-6. **Record evidence:** update `release/evidence-manifest.json` gate
-   `signed-update-n-to-n1` with the exact candidate hashes, test OS, and outputs.
+6. **Record evidence:** the gate's record is written by
+   `candidate-acceptance.sh --signed-update-evidence <N+1>.signed-update.json`,
+   which validates the document against the candidate's SHA-256 and is the only
+   source of that record (promotion refuses two disagreeing records for one
+   gate). The VM observations of step 4 and the negative gates of step 5 are not
+   covered by the tool — record them with the candidate hash and test OS.
    Promote only the exact tested candidate hash.
+
+### What the tool does not establish
+
+It tests the **channel**: apt's signature and hash verification and its version
+selection, against an isolated package database. It does not launch the
+upgraded browser, check that the profile, shortcuts and connection choice
+survive, interrupt an upgrade, or offer a wrong-key repository — steps 4 and 5
+on a VM remain manual. The tool has only been exercised with inert packages. A
+real package's maintainer scripts run under `dpkg --root`, which needs at least
+a shell inside that root: expect to prepare `<--work>/root` as a minimal chroot
+before running it on a real candidate. That path is **not yet exercised**.
+
+### The first release has no predecessor — an owner decision
+
+`signed-update-n-to-n1` requires a previously **published**, signed release to
+upgrade from. This project has no tags and no releases, so for the first release
+the gate cannot be PASS by any test, and promotion refuses. Nothing in the
+tooling resolves that, deliberately. The options, for the maintainer to choose:
+
+| Option | What it means | Consequence |
+|---|---|---|
+| A. Bootstrap release | Build and promote an N₀ whose only purpose is to be upgraded from, then judge the real first release as N₀→N₁. | N₀ itself still cannot pass the gate, so it needs option B or C once. Costs a second full build and signing ceremony. |
+| B. Explicit first-release exception in policy | Change `release/mandatory-gates.json` (and `promote_candidate.py`) so the gate may be satisfied, for one named version only, by a signed statement that no predecessor exists, plus a passing rehearsal against a staging channel. | A reviewed, visible policy change; the exception must be impossible to reuse for a later version. The first release ships with the upgrade path rehearsed, not proven. |
+| C. First preview without an update channel | Publish the first preview as a direct download only (no APT repository), and state that it does not self-update; the gate applies from the second release on. | Needs the same kind of policy change as B to promote at all, or the first preview is distributed unpromoted and labelled as such. Users must reinstall manually once. |
+| D. Do nothing | Keep the gate as it is. | No release can be promoted. This is today's state. |
+
+Until one is chosen and implemented, a fixture rehearsal (synthetic packages,
+disposable keys — `tests/install-upgrade/test_apt_repo.py SIGNED-UPDATE`) shows
+the mechanism works and is recorded as BLOCKED, not PASS.

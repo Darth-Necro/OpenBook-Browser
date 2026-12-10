@@ -135,7 +135,10 @@ other platform is built, signed, packaged or advertised.
       like `FAIL`. Absence is never consent (`docs/PROMOTION.md`). The list
       includes the two extension pre-ship gates from the scope manifest
       (`proxy-live-leak-capture`, `ai-provider-integration`) and
-      `signed-update-n-to-n1`; installed-candidate evidence must come from
+      `signed-update-n-to-n1` (produced by `signed_update_evidence.py run`,
+      consumed by `candidate-acceptance.sh --signed-update-evidence`; the first
+      release has no predecessor — see the owner decision in
+      `docs/UPDATE-CHANNEL.md`); installed-candidate evidence must come from
       `candidate-acceptance.sh` and be no more than 30 days old. All three of
       those gates are BLOCKED today, so no candidate is promotable yet.
 

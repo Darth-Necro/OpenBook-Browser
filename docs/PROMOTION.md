@@ -54,7 +54,11 @@ a rendering of it, and `tests/release/test_promotion.py` exercises each row.
 
 **Current status.** `signed-update-n-to-n1`, `proxy-live-leak-capture` and
 `ai-provider-integration` are **BLOCKED**. The first needs a previously published
-signed build to upgrade from. The other two have **no installed-candidate harness
+signed build to upgrade from: its result is produced by
+`build/scripts/signed_update_evidence.py run` and enters the acceptance report
+through `candidate-acceptance.sh --signed-update-evidence`, which is the gate's
+only record (see `docs/UPDATE-CHANNEL.md`, including the open first-release
+decision). The other two have **no installed-candidate harness
 at all**: `candidate-acceptance.sh` records each of them `BLOCKED` by name on
 every run, and nothing in this repository can produce a `PASS` for them. The
 extension unit, `node:test` and Jest suites run against a mocked `browser.*` API;

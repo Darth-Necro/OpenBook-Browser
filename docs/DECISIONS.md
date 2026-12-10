@@ -996,3 +996,36 @@ checkout paths must not leak into tracked content.
 - **Not done:** no pruning of old run directories (a captured pcap can be
   large); that is an operator decision. `promote.sh` checks the report's
   statement that evidence was retained; it does not re-hash the files.
+
+## ADR-0037 — `signed-update-n-to-n1` has one producer and one record; a rehearsal can never pass it (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `candidate-acceptance.sh` wrote `signed-update-n-to-n1 = BLOCKED`
+  unconditionally. Promotion refuses contradictory records for a gate
+  (ADR-0031), so a genuine PASS filed in a second evidence document could never
+  be accepted next to the acceptance report: the gate was unpassable by
+  construction, and the documented way to record it was to edit
+  `release/evidence-manifest.json` by hand. There was also no tool that
+  performed the upgrade test, and the documented order (publish N+1 to the
+  consumer suite, then test) was circular, because the publisher requires the
+  approval the test is a precondition for.
+- **Decision:** `build/scripts/signed_update_evidence.py run` performs the test
+  with the real apt and dpkg in an isolated root and writes the evidence;
+  `validate` (called by `candidate-acceptance.sh --signed-update-evidence`)
+  turns it into the gate's single record. Validation checks the manifest kind,
+  gate id, evidence kind, producer, candidate SHA-256, age against the existing
+  30-day rule, each required case exactly once and PASS, and that the
+  predecessor carries a verified signed approval naming its SHA-256. The record
+  takes the evidence's observation time, so promotion's freshness rule applies
+  to the upgrade test itself. Absent evidence is BLOCKED; a rehearsal or an
+  unpublished predecessor is BLOCKED whatever its status field says; rejected
+  evidence or a failed case is FAIL. The contradiction rule is unchanged. N+1 is
+  tested from a `--dev-channel` staging repository before it is approved.
+- **Trust boundary, stated plainly:** the evidence document is not signed. Like
+  the acceptance report it is trusted because it is produced on the build host
+  by a named tool; the validator makes accidents and stale or misfiled evidence
+  fail, it does not make forgery by the operator impossible. The tool verifies
+  the predecessor's approval signature; acceptance does not re-verify it.
+- **Open, owner decision:** there is no published predecessor (no tags, no
+  releases), so the first release cannot pass this gate. The options and their
+  consequences are in `docs/UPDATE-CHANNEL.md`; none is chosen here.
