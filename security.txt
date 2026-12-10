@@ -2,18 +2,23 @@
 #
 # OpenBook Browser — security contact and disclosure policy (RFC 9116).
 #
-# This file is served at /.well-known/security.txt and mirrored at the web root.
-# The canonical, machine-read copy is the one under /.well-known/.
+# This file is kept at /.well-known/security.txt and mirrored at the repository
+# root. The copy under /.well-known/ is the one to read.
 #
-# TODO-maintainer: PLACEHOLDER CONTACT — NOBODY IS READING THIS ADDRESS.
-# security@openbook.browser does not resolve to a monitored mailbox. It is a
-# structural placeholder so this file is well-formed, NOT a disclosure channel.
-# Before any public release a maintainer MUST replace it with a real, monitored
-# channel (a monitored mailbox and/or a coordinated-disclosure platform) and
-# populate the signature/encryption fields (Encryption:, and a detached PGP
-# signature served as security.txt.sig per RFC 9116 §2.3).
+# TODO-maintainer: NO PRIVATE REPORTING ROUTE EXISTS YET.
+# There is no monitored security mailbox, and GitHub private vulnerability
+# reporting is not enabled on this repository. The Contact below is therefore
+# NOT a mailbox: it points at the section of the security policy that says the
+# route is pending and where a report must not be sent. Earlier revisions of
+# this file listed a mailbox at openbook.browser; nobody reads it — do not
+# write to it.
+# Before any public release a maintainer MUST replace the Contact with a real,
+# monitored channel (GitHub private vulnerability reporting and/or a monitored
+# mailbox), re-set Expires to a date under a year away that someone is
+# committed to renewing, and add Encryption: and Canonical: once a key and a
+# serving location actually exist (plus a detached signature, RFC 9116 §2.3).
 # This repository deliberately does NOT invent an address: an address that looks
-# real but is unread is worse than an obvious placeholder, because a reporter
+# real but is unread is worse than an honest "pending", because a reporter
 # would believe the report had been delivered.
 #
 # Sustainability note (Build Plan §11): "free forever, no data harvesting" is a
@@ -24,8 +29,7 @@
 # the chosen model in docs/DECISIONS.md before release; the disclosure channel
 # above should be owned by that funded entity.
 
-Contact: mailto:security@openbook.browser
+Contact: https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md#reporting-vulnerabilities
 Expires: 2027-06-08T00:00:00Z
 Preferred-Languages: en
 Policy: https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md
-Canonical: https://openbook.browser/.well-known/security.txt

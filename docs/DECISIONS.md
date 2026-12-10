@@ -888,3 +888,30 @@ checkout paths must not leak into tracked content.
   (provenance 32 checks / 1 failure; launcher 2 of 33). After: see the pull
   request's verification section for the exact run on the final head.
 
+## ADR-0033 — No private vulnerability-reporting route exists; the files no longer present one (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `security.txt` published `Contact:
+  mailto:security@openbook.browser` and a `Canonical:` URL on the same domain.
+  The comments beside it said the mailbox was a placeholder nobody reads, but
+  RFC 9116 consumers read the field, not the comment, and `docs/SECURITY.md`
+  told reporters to "see security.txt for the contact". GitHub private
+  vulnerability reporting was checked through the API on 2026-12-10 and is
+  disabled. There is therefore no verified private route at all.
+- **Decision:** do not invent one. Until the owner establishes a channel, the
+  only `Contact` is the policy section that says the route is pending and that
+  reports must not be sent to the old mailbox or filed publicly with details.
+  `Canonical` is removed because no serving location is verified. `Expires` is
+  kept as it was. `tests/release/test_doc_consistency.py` previously required
+  the string `openbook.browser` to remain in the file — in effect, required the
+  placeholder mailbox to stay — and now requires the opposite: while the
+  `TODO-maintainer` marker is present, no mailbox and no `Canonical` may be
+  published. `docs/SECURITY.md` also now says which of its release-blocking
+  requirements concern capabilities that are UNAVAILABLE in the preview, and
+  that the installed-browser proofs of fail-closed routing and the AI boundary
+  are BLOCKED promotion gates rather than passed.
+- **Owner action required:** enable GitHub private vulnerability reporting
+  (repository Settings → Advanced Security → Private vulnerability reporting)
+  and/or name a monitored mailbox, then replace the `Contact` and
+  re-set `Expires`. Not addressed here: `build/scripts/package.sh` still writes
+  the same placeholder address into the `.deb` `Maintainer:` field.

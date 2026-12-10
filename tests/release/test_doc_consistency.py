@@ -330,18 +330,43 @@ def main() -> int:
                   f"{rel}: links to deleted {old}.md — point at docs/REMEDIATION-HISTORY.md")
 
     # ------------------------------------------------------------ SECTXT ---
-    # RFC 9116 contact is a placeholder. Say so in a way a maintainer can grep.
+    # No verified private reporting route exists. While that is so (the
+    # greppable TODO-maintainer marker is present) the files must not PRESENT
+    # one: no mailbox, and a Contact that leads only to the policy section
+    # saying the route is pending. A maintainer who sets up a real channel
+    # removes the marker and replaces this block's expectations with it.
     st_root = read("security.txt")
     st_well = read(".well-known/security.txt")
+    policy = read("docs/SECURITY.md")
     check("OB6-16-DOC-SECTXT", st_root == st_well,
           "security.txt and .well-known/security.txt must be byte-identical mirrors")
+    pending_contact = ("https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md"
+                       "#reporting-vulnerabilities")
     for rel, text in (("security.txt", st_root), (".well-known/security.txt", st_well)):
+        fields = [ln for ln in text.splitlines() if ln and not ln.startswith("#")]
+        contacts = [ln.split(":", 1)[1].strip() for ln in fields if ln.lower().startswith("contact:")]
         check("OB6-16-DOC-SECTXT", "TODO-maintainer" in text,
-              f"{rel}: the placeholder contact must be marked 'TODO-maintainer' so it is "
+              f"{rel}: the pending reporting route must be marked 'TODO-maintainer' so it is "
               f"greppable and cannot be mistaken for a monitored channel")
-        check("OB6-16-DOC-SECTXT", "openbook.browser" in text,
-              f"{rel}: placeholder contact was replaced with an invented address — "
-              f"a real channel must come from the maintainer, not from this repo")
+        check("OB6-16-DOC-SECTXT", contacts == [pending_contact],
+              f"{rel}: while the route is pending, the only Contact must be the policy section "
+              f"that says so — found {contacts}. An invented or unmonitored address must not be "
+              f"offered as a working route; a real channel must come from the maintainer")
+        check("OB6-16-DOC-SECTXT", not any("mailto:" in ln or "@" in ln for ln in fields),
+              f"{rel}: no mailbox may be published while no monitored mailbox exists")
+        check("OB6-16-DOC-SECTXT", any(ln.startswith("Expires: ") for ln in fields),
+              f"{rel}: RFC 9116 requires an Expires field")
+        check("OB6-16-DOC-SECTXT", not any(ln.startswith("Canonical:") for ln in fields),
+              f"{rel}: Canonical names a serving location; none is verified, so none may be claimed")
+    check("OB6-16-DOC-SECTXT", "## Reporting vulnerabilities" in policy,
+          "docs/SECURITY.md must keep the 'Reporting vulnerabilities' section security.txt links to")
+    check("OB6-16-DOC-SECTXT", "no working private route" in policy and "TODO-maintainer" in policy,
+          "docs/SECURITY.md must say plainly that no private reporting route exists yet")
+    check("OB6-16-DOC-SECTXT",
+          re.search(r"\*\*Do not\*\* email `security@openbook\.browser`", policy) is not None,
+          "docs/SECURITY.md must tell reporters NOT to use the old placeholder mailbox")
+    check("OB6-16-DOC-SECTXT", "See\n`.well-known/security.txt` (RFC 9116) for the contact" not in policy,
+          "docs/SECURITY.md must not point reporters at security.txt 'for the contact' while it has none")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} documentation-consistency checks",
