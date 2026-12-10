@@ -28,6 +28,11 @@ carried forward as 162.0 evidence.
   from signing subkey `827E658608679618CD349F93678E455D76767AA3` of the pinned primary
   `14F26682D0916CDD81E37B6D61B7B526D98F0353`, then the manifest checksum. Mozilla has
   not rotated the release key since the last pin; the trust mechanism is unchanged.
+- **Patch series.** Three of the four patches apply to 162.0 unchanged. The
+  telemetry-endpoint patch did not: upstream deleted the pref that followed
+  `toolkit.telemetry.server_owner`, which was the hunk's trailing context, so
+  `--fuzz=0` rejected it. The hunk was refreshed against the new context and all line
+  numbers updated; the series now applies with no fuzz and no offset.
 - **Build toolchain.** Firefox 162.0 requires Rust 1.95.0 (156.0 required 1.90.0); the
   build and reproducibility images are bumped. Neither image has been rebuilt.
 
