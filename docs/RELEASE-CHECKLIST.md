@@ -124,7 +124,10 @@ other platform is built, signed, packaged or advertised.
 ## 6. Accept the candidate
 
 - [ ] `build/scripts/candidate-acceptance.sh` run against the packaged
-      candidate; its results are recorded against that artifact's hash.
+      candidate; its results are recorded against that artifact's hash. It
+      must exit `0` (`COMPLETE`). Exit `4` means a gate is `BLOCKED` — that is
+      an unfinished run, not an accepted candidate — and `1`/`5` mean a gate
+      failed.
 - [ ] `build/scripts/promote.sh` approves the candidate, given that
       `<artifact>.acceptance.json` as `--evidence`. It refuses unless every gate
       in `release/mandatory-gates.json` is PASS **for that exact hash** —

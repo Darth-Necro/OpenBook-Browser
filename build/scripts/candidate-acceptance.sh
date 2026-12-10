@@ -21,8 +21,14 @@
 # assigns to a shipping component: a gate this command has no harness for is
 # written BLOCKED, by name, rather than left out of the evidence.
 #
-# Exit: 0 no gate FAILED (BLOCKED gates are listed and still refuse promotion);
-#       1 a gate FAILED; 2 usage; 3 missing input.
+# Exit (decided by acceptance_report.py, which writes the report FIRST, for every
+# one of these outcomes):
+#   0  COMPLETE    every gate PASSED — nothing failed, nothing blocked
+#   1  FAILED      a gate FAILED (none blocked)
+#   4  INCOMPLETE  nothing failed, but a gate is BLOCKED — not a pass
+#   5  FAILED and INCOMPLETE (bit 0 = failed, bit 2 = incomplete)
+#   6  the report could not be written
+#   2  usage error; 3 an input could not be used (no gate ran, so no report)
 set -uo pipefail
 
 PROG="$(basename "$0")"
@@ -38,7 +44,7 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -292,48 +298,17 @@ fi
 # ---------------------------------------------------------------------------
 # 9. Emit the evidence, keyed by the candidate hash.
 # ---------------------------------------------------------------------------
-python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" <<'PY'
-import json, sys, datetime, os, shutil
-gates_path, out, sha, archive, logs = sys.argv[1:6]
-gates = [json.loads(l) for l in open(gates_path, encoding="utf-8") if l.strip()]
-# Logs outlive the work dir so a reviewer can read what actually happened.
-keep = os.path.join(os.path.dirname(os.path.abspath(out)), f"{archive}.acceptance-logs")
-try:
-    shutil.rmtree(keep, ignore_errors=True)
-    shutil.copytree(logs, keep)
-    for g in gates:
-        if g.get("log"):
-            g["log"] = os.path.join(keep, os.path.basename(g["log"]))
-except OSError:
-    pass
-doc = {
-    "manifest_kind": "openbook-candidate-acceptance",
-    "schema_version": 1,
-    "candidate": {"archive": archive, "sha256": sha},
-    "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "note": ("Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its "
-             "prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED "
-             "exactly like FAIL, so an unrunnable gate cannot pass by staying silent."),
-    "gates": gates,
-}
-with open(out, "w", encoding="utf-8") as fh:
-    fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
-fails = [g["id"] for g in gates if g["status"] == "FAIL"]
-blocked = [g["id"] for g in gates if g["status"] == "BLOCKED"]
-print(f"\nacceptance: {len(gates)} gates — "
-      f"{sum(1 for g in gates if g['status'] == 'PASS')} PASS, {len(fails)} FAIL, {len(blocked)} BLOCKED")
-if fails:
-    print("  FAILED:  " + ", ".join(fails))
-if blocked:
-    print("  BLOCKED: " + ", ".join(blocked))
-print(f"acceptance evidence: {out}")
-print(f"acceptance logs:     {keep}")
-sys.exit(1 if fails else 0)
-PY
+#    acceptance_report.py writes the report for EVERY outcome and returns the
+#    exit status documented at the top of this file.
+python3 "$SCRIPT_DIR/acceptance_report.py" --gates "$GATES_JSON" --out "$OUT" \
+  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS"
 rc=$?
-if [[ "$rc" -ne 0 ]]; then
-  echo "$PROG: candidate is NOT acceptable" >&2
-  exit 1
-fi
-echo "$PROG: no gate FAILED. Any BLOCKED gate above still refuses promotion (see docs/PROMOTION.md)."
-exit 0
+case "$rc" in
+  0) echo "$PROG: COMPLETE — every gate passed for this exact artifact." ;;
+  1) echo "$PROG: candidate is NOT acceptable: a gate FAILED." >&2 ;;
+  4) echo "$PROG: INCOMPLETE — no gate failed, but at least one is BLOCKED. This is not a pass; promotion refuses it (see docs/PROMOTION.md)." >&2 ;;
+  5) echo "$PROG: candidate is NOT acceptable: a gate FAILED, and others are BLOCKED." >&2 ;;
+  6) echo "$PROG: the acceptance report could not be written." >&2 ;;
+  *) echo "$PROG: internal error writing the acceptance report (status $rc)." >&2; rc=1 ;;
+esac
+exit "$rc"

@@ -87,6 +87,28 @@ path. **`BLOCKED` is never a pass.** It means the gate could not run and names
 the prerequisite; `promote.sh` refuses a blocked mandatory gate exactly as it
 refuses a failed one, so an unrunnable gate cannot slip through by staying quiet.
 
+The command's exit status says the same thing, so a script cannot mistake an
+unfinished run for an accepted candidate. The report is written **first**, for
+every one of these outcomes, and records the outcome in `outcome` / `exit_code`:
+
+| Exit | Outcome | Meaning |
+|---|---|---|
+| `0` | `COMPLETE` | Every gate is `PASS` for this exact artifact. |
+| `1` | `FAILED` | At least one gate `FAIL`ed; none is `BLOCKED`. |
+| `4` | `INCOMPLETE` | Nothing failed, but at least one gate is `BLOCKED`. Not a pass. |
+| `5` | `FAILED+INCOMPLETE` | At least one `FAIL` and at least one `BLOCKED`. |
+| `6` | — | The report could not be written (reason on stderr). |
+| `2`, `3` | — | Usage error; an input that could not be used. No gate ran, so there is no report. |
+
+The codes are a bit set (`1` = failed, `4` = incomplete), so `rc & 1` always
+means "a gate failed" and any non-zero status means "do not promote". Before
+this contract the command returned `0` whenever nothing had failed, which made a
+run in which every runtime gate was `BLOCKED` indistinguishable from a pass to a
+caller that looked only at the status. Nothing in this repository's scripts or
+CI workflows calls the command and branches on its status — CI has no browser —
+so the only callers to update were the documents and
+`tests/release/test_candidate_acceptance.py`, which pins all four outcomes.
+
 Scenarios that need the browser *driven* rather than merely launched — proxy
 failure, reconfiguration, WebRTC, resolver fallback, extension restart, a
 consented provider request — are listed in `tests/leak/capture/scenarios.py` as

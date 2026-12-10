@@ -27,6 +27,10 @@ build/scripts/release-gate.sh --clean
 build/scripts/candidate-acceptance.sh --candidate <path-to-installed-root>
 ```
 
+Command 2 exits `0` only when every gate passed for that artifact; `1` a gate failed, `4` nothing
+failed but a gate is `BLOCKED` (incomplete — not a pass), `5` both. The report is written in every
+case (`docs/ACCEPTANCE.md`, "Reading the result").
+
 Command 1 exits `COMPONENT GATES: PASS | FAIL | INCOMPLETE`. `INCOMPLETE` and every `BLOCKED`
 line are **non-green**: the script exits nonzero, because a gate that could not run has told you
 nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, never a pass.

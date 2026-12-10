@@ -947,3 +947,27 @@ checkout paths must not leak into tracked content.
 - **Not covered:** maintainer scripts and `control.tar` contents are not
   inspected by this gate; `conffiles` handling and `postinst` behaviour belong
   to the install/upgrade tests. Only the `usr/lib/openbook` layout is accepted.
+
+## ADR-0035 — `candidate-acceptance.sh` exits 0 only for a complete pass; BLOCKED has its own status (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** the command returned 0 whenever no gate had FAILED. A run in which
+  every runtime gate was BLOCKED (no browser binary, no harness, no predecessor)
+  therefore exited 0, the same as an accepted candidate. Promotion was not
+  fooled — `promote.sh` reads the per-gate records — but any caller looking only
+  at the status was. Callers were inspected: no script and no CI workflow invokes
+  the command and branches on its status (CI has no browser); the documents and
+  one end-to-end test are the only consumers.
+- **Decision:** the outcome is decided in one place, `build/scripts/acceptance_report.py`,
+  which writes the report first and then returns `0` COMPLETE (every gate PASS),
+  `1` FAILED, `4` INCOMPLETE (blocked only), `5` FAILED+INCOMPLETE, `6` report
+  not written. The codes are a bit set (1 = failed, 4 = incomplete), so failure
+  dominates in the sense that matters to a caller: bit 0 is set whenever a gate
+  failed, whatever else is true, and the mixed case stays distinguishable. A
+  record with an unknown status counts as failed; an empty record set is
+  incomplete. `2` (usage) and `3` (unusable input) are unchanged and produce no
+  report, because no gate was evaluated. The report gains `outcome` and
+  `exit_code` and is now written by atomic rename (`schema_version` 2).
+- **Consequence:** with today's gate list every real run exits 4 or 5 until the
+  signed-update and the two extension gates have evidence. That is the intended
+  reading.
