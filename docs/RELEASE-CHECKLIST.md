@@ -97,8 +97,9 @@ other platform is built, signed, packaged or advertised.
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
       not user-writable. A violation is a release blocker (§11).
 - [ ] Component artifacts assembled: `build/scripts/package-components.sh`
-      (extension XPIs, native-host binaries + manifests, settings overlay
-      bundle, SHA256SUMS) — this is what the tag-driven release workflow
+      (the XPIs of the two included extensions, the settings overlay bundle,
+      `ASSET-MANIFEST` and `SHA256SUMS`; **no native-host binaries or
+      manifests** — the scope manifest includes none, so none are built) — this is what the tag-driven release workflow
       produces automatically as a draft.
 
 ## 5. Reproducibility, SBOM, signing
