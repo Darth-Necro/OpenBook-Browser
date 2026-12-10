@@ -530,8 +530,21 @@ def _signed_update_tool(priv: str, pub: str, signenv: dict, kit: ApprovalKit, ap
     text = {p.name: p.read_text() for p in logs.glob("*.log")}
     check("is not signed" in text.get("2-unsigned-channel.log", ""),
           "SIGNED-UPDATE: apt itself reports the unsigned repository as not signed")
-    check("Hash Sum mismatch" in text.get("3-mismatched-hash.log", ""),
-          "SIGNED-UPDATE: apt itself reports the altered package as a hash mismatch")
+    # apt 2.8 names the cause ("Hash Sum mismatch"); apt 3.2 refuses the same
+    # bytes with "Undetermined Error". So: apt must fail to fetch the .deb, must
+    # not name any OTHER cause, and the tool's own line must show that the only
+    # difference from the signed index is the content hash (same size).
+    t3 = text.get("3-mismatched-hash.log", "")
+    check(re.search(r"Failed to fetch \S+\.deb", t3) is not None,
+          "SIGNED-UPDATE: apt itself fails to fetch the altered package")
+    check("Hash Sum mismatch" in t3 or not any(w in t3 for w in (
+              "is not signed", "NO_PUBKEY", "BADSIG", "unexpected size", "Not Found", "404")),
+          "SIGNED-UPDATE: apt names no cause other than the hash for refusing the altered package")
+    m3 = re.search(r"index names sha256 ([0-9a-f]{64}) size (\d+); "
+                   r"the served bytes are sha256 ([0-9a-f]{64}) size (\d+)", t3)
+    check(m3 is not None and m3.group(1) == sha256_file(d_n1) and m3.group(1) != m3.group(3)
+          and m3.group(2) == m3.group(4),
+          "SIGNED-UPDATE: the refused package differs from the signed index in content hash only")
     check("downgraded" in text.get("5-downgrade.log", ""),
           "SIGNED-UPDATE: apt itself refuses the downgrade")
     rc, why = verdict(out, sha256_file(d_n1))

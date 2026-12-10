@@ -376,15 +376,25 @@ def cmd_run(args) -> int:
         log = "3-mismatched-hash.log"
         tampered = copy_repo(repo_n1, work / "repo-tampered")
         victims = [p for p in (tampered / "pool").rglob("*.deb") if sha256_file(p) == sha_n1]
+        same_size_other_bytes = bool(victims)
         for p in victims:
             data = bytearray(p.read_bytes())
+            size_n1 = len(data)
             data[-1] ^= 0xFF  # same size, different bytes
             p.write_bytes(bytes(data))
+            served = sha256_file(p)
+            same_size_other_bytes &= p.stat().st_size == size_n1 and served != sha_n1
+            # apt's wording for this refusal differs by version (2.8 prints
+            # "Hash Sum mismatch", 3.2 prints "Undetermined Error" for copy:),
+            # so the log states the cause itself instead of relying on it.
+            with open(root.logs / log, "a", encoding="utf-8") as fh:
+                fh.write(f"signed-update: the signed index names sha256 {sha_n1} size {size_n1}; "
+                         f"the served bytes are sha256 {served} size {p.stat().st_size}\n")
         root.use(tampered, args.suite_candidate, args.component)
         up = root.apt(log, "update")
         cp, debs = fetch(log, "dist-upgrade")
         case(REQUIRED_CASES[2],
-             bool(victims) and up.returncode == 0 and cp.returncode != 0 and not debs
+             same_size_other_bytes and up.returncode == 0 and cp.returncode != 0 and not debs
              and root.installed_version(package) == v_n,
              f"signed index accepted (update exit {up.returncode}), altered package refused "
              f"(fetch exit {cp.returncode}, packages kept: {len(debs)}, pool objects altered: {len(victims)})", log)
