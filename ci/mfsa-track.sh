@@ -39,6 +39,10 @@
 # (the pin is not current — rebase, §9 ~1-2 day SLA); 2 usage error; 3 data was
 # retrieved but could not be parsed (schema drift — fail closed, never a clean
 # all-clear); 4 the feed answered with an HTTP error (wrong/moved endpoint).
+#
+# Regression: tests/release/test_mfsa_track.py (curl stub, offline). The fetch
+# helper writes to a FILE and must be called directly, never through $(...):
+# a subshell loses FETCH_RC, which once turned a curl timeout into exit 3.
 
 set -euo pipefail
 
@@ -117,19 +121,31 @@ command -v curl >/dev/null 2>&1 || {
   exit 0
 }
 
-# Fetch $1 into stdout. On failure set FETCH_RC and print nothing.
-# Callers decide what a given failure MEANS; this function never exits.
+# Scratch space (also used by the fetch helper below).
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/openbook-mfsa.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+# fetch URL DEST — download URL into the file DEST. On failure DEST is removed
+# and FETCH_RC holds curl's exit status; this function never exits.
+#
+# IT MUST BE CALLED DIRECTLY, never inside $(...) or a pipeline: command
+# substitution runs the function in a subshell, so the FETCH_RC it sets is
+# discarded and the caller sees 0 with an empty body. That is exactly how a
+# curl timeout (28) used to be reported as JSON schema drift (exit 3) instead
+# of a network skip. Hence the body goes to a file, not to stdout.
 FETCH_RC=0
 fetch() {
   FETCH_RC=0
+  local url="$1" dest="$2"
   local hdr=()
   # A token lifts the api.github.com 60/hour anonymous rate limit. Optional:
   # raw.githubusercontent.com (where the advisory bodies live) does not need one.
-  [[ "$1" == https://api.github.com/* && -n "${GITHUB_TOKEN:-}" ]] && \
+  [[ "$url" == https://api.github.com/* && -n "${GITHUB_TOKEN:-}" ]] && \
     hdr=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
   curl --fail --silent --show-error --location --proto '=https' --max-time 30 \
        -H 'Accept: application/vnd.github+json' -H 'User-Agent: openbook-mfsa-track' \
-       "${hdr[@]}" "$1" 2>/dev/null || FETCH_RC=$?
+       "${hdr[@]}" -o "$dest" "$url" 2>/dev/null || FETCH_RC=$?
+  [[ "$FETCH_RC" -eq 0 ]] || rm -f -- "$dest"
 }
 
 # curl 6 = DNS, 7 = connect refused/unreachable, 28 = timeout. ONLY these three
@@ -139,7 +155,7 @@ is_network_failure() { [[ "$1" == 6 || "$1" == 7 || "$1" == 28 ]]; }
 # --- mode: --check-pin (HARD gate) -------------------------------------------
 if [[ "$MODE" == "check-pin" ]]; then
   info "pin-currency gate: $PRODUCT_DETAILS_URL"
-  raw="$(fetch "$PRODUCT_DETAILS_URL")"
+  fetch "$PRODUCT_DETAILS_URL" "$WORK/firefox_versions.json"
   if [[ "$FETCH_RC" -ne 0 ]]; then
     if is_network_failure "$FETCH_RC"; then
       warn "network unavailable (curl exit $FETCH_RC) — the pin was NOT checked."
@@ -149,17 +165,33 @@ if [[ "$MODE" == "check-pin" ]]; then
     warn "product-details answered with an error (curl exit $FETCH_RC) for $PRODUCT_DETAILS_URL."
     exit 4
   fi
-  latest="$(printf '%s' "$raw" | python3 -c '
+  # Exit 3 is reserved for "data arrived but is not what we expect"; the two
+  # sub-cases get distinct diagnostics so the cause is visible in CI logs.
+  latest="$(python3 - "$WORK/firefox_versions.json" 2>"$WORK/parse.err" <<'PY'
 import json, sys
 try:
-    d = json.load(sys.stdin)
-except Exception:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        d = json.load(fh)
+except Exception as e:
+    print("invalid-json", file=sys.stderr)
+    sys.exit(3)
+if not isinstance(d, dict):
+    print("not-an-object", file=sys.stderr)
     sys.exit(3)
 v = d.get("LATEST_FIREFOX_VERSION")
-if not v:
+if not isinstance(v, str) or not v:
+    print("missing-version", file=sys.stderr)
     sys.exit(3)
 print(v)
-')" || { warn "could not read LATEST_FIREFOX_VERSION from the release index (schema drift)."; exit 3; }
+PY
+  )" || {
+    case "$(cat "$WORK/parse.err" 2>/dev/null)" in
+      invalid-json) warn "the release index is not valid JSON (schema drift)." ;;
+      not-an-object) warn "the release index is not a JSON object (schema drift)." ;;
+      *) warn "the release index has no LATEST_FIREFOX_VERSION string (schema drift)." ;;
+    esac
+    exit 3
+  }
   info "LATEST_FIREFOX_VERSION = $latest"
   if [[ "$latest" == "$PIN" ]]; then
     info "PASS: the pin ($PIN) IS the current Firefox stable."
@@ -176,12 +208,9 @@ scan_years=()
 for ((i = 0; i < YEARS; i++)); do scan_years+=("$((this_year - i))"); done
 info "scanning announce/{${scan_years[*]}} in mozilla/foundation-security-advisories"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/openbook-mfsa.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
-
 urls=()
 for y in "${scan_years[@]}"; do
-  listing="$(fetch "$ADVISORY_API/$y")"
+  fetch "$ADVISORY_API/$y" "$WORK/listing-$y.json"
   if [[ "$FETCH_RC" -ne 0 ]]; then
     if is_network_failure "$FETCH_RC"; then
       warn "network unavailable (curl exit $FETCH_RC) — no advisory report was produced."
@@ -192,20 +221,28 @@ for y in "${scan_years[@]}"; do
     warn "listing announce/$y failed (curl exit $FETCH_RC) — skipping that year."
     continue
   fi
-  while IFS= read -r u; do [[ -n "$u" ]] && urls+=("$u"); done < <(
-    printf '%s' "$listing" | python3 -c '
+  # The listing arrived. If it is not the JSON array we expect, that is schema
+  # drift (exit 3), not "the feed moved" (4) and not an empty year.
+  listed="$(python3 -c '
 import json, sys
 try:
-    entries = json.load(sys.stdin)
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        entries = json.load(fh)
 except Exception:
-    sys.exit(0)
+    sys.exit(3)
 if not isinstance(entries, list):
-    sys.exit(0)
+    sys.exit(3)
 for e in entries:
+    if not isinstance(e, dict):
+        continue
     n = e.get("name", "")
     if n.startswith("mfsa") and n.endswith(".yml") and e.get("download_url"):
         print(e["download_url"])
-')
+' "$WORK/listing-$y.json")" || {
+    warn "announce/$y listing is not a JSON array (schema drift)."
+    exit 3
+  }
+  while IFS= read -r u; do [[ -n "$u" ]] && urls+=("$u"); done <<<"$listed"
 done
 
 if [[ "${#urls[@]}" -eq 0 ]]; then
