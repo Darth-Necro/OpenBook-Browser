@@ -430,6 +430,24 @@
       "exit_code": 77,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "an older installed version really upgrades over the signed channel"
+    },
+    {
+      "id": "proxy-live-leak-capture",
+      "kind": "installed-candidate",
+      "status": "BLOCKED",
+      "command": "NOT RUN against this candidate: no installed-candidate harness exists. Needs a harness that drives the INSTALLED proxy-manager in a VM/netns and captures DNS / WebRTC / IPv6 / direct-bypass traffic from outside the browser (tests/acceptance/installed-extension-boundary.md)",
+      "exit_code": 77,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "pre-ship gate of the proxy-manager component (release/scope-manifest.json): the fail-closed behaviour is proven by unit, node:test and Jest suites against a mocked browser.* API only, which cannot satisfy this gate"
+    },
+    {
+      "id": "ai-provider-integration",
+      "kind": "installed-candidate",
+      "status": "BLOCKED",
+      "command": "NOT RUN against this candidate: no installed-candidate harness exists. Needs a harness that drives the INSTALLED ai-sidebar against a local provider and observes that nothing is contacted or permitted before opt-in and that no action runs without per-action confirmation",
+      "exit_code": 77,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "pre-ship gate of the ai-sidebar component (release/scope-manifest.json): off-by-default, the permission request and the confirmation boundary are proven by unit, node:test and Jest suites against a fake browser and fake provider only, which cannot satisfy this gate"
     }
   ],
   "candidate": {
@@ -441,7 +459,8 @@
   "candidate_acceptance_summary": {
     "pass": 6,
     "fail": 0,
-    "blocked": 1,
-    "blocked_reason": "signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure \u2014 demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone."
+    "blocked": 3,
+    "blocked_reason": "signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure \u2014 demonstrated, not asserted: when this candidate was accepted, promote.sh --dry-run REFUSED on that gate alone. proxy-live-leak-capture and ai-provider-integration are the pre-ship acceptance gates release/scope-manifest.json assigns to the two shipping extensions. They were never run against this or any candidate (no installed-candidate harness exists for either) and were missing from the mandatory list when this candidate was accepted; they are recorded here as BLOCKED so the omission is visible, and promotion now refuses on each of them.",
+    "note_on_older_rows": "The installed-candidate rows above were recorded before promotion required a producer and an observed_utc on installed-candidate evidence (release/mandatory-gates.json evidence_rules). They are kept as the historical record of that acceptance run and are not valid promotion evidence today: a new candidate needs a fresh build/scripts/candidate-acceptance.sh run."
   }
 }

@@ -103,7 +103,10 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    refuses to promote unless every gate in `release/mandatory-gates.json` is PASS
    **against that one artifact hash** — a missing, `SKIPPED`, `NOT_RUN`,
    `BLOCKED` or `PARTIAL` gate refuses exactly like a `FAIL` (see
-   `docs/PROMOTION.md`). Only then are artifacts uploaded with their **SHA-256
+   `docs/PROMOTION.md`). That list carries every pre-ship acceptance gate the
+   scope manifest assigns to a shipping component (`proxy-live-leak-capture`,
+   `ai-provider-integration`); promotion cross-checks the two files and refuses
+   if they disagree. Only then are artifacts uploaded with their **SHA-256
    checksums**, **detached signatures** and a **CycloneDX SBOM** (`ci/sbom.sh`).
    The SBOM is **required per release** (§11 supply chain) and is scoped to the
    components the preview actually ships — it is not a full shipped-runtime

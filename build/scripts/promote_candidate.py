@@ -12,11 +12,22 @@ candidate's hash and refuses unless EVERYTHING lines up with that exact hash.
 
   * the packager's descriptor names this artifact, this version, this source
     revision, classification "release", and an AUTHENTICATED build attestation;
-  * every gate listed in release/mandatory-gates.json is present in the evidence
-    manifest with status PASS, a kind the gate is allowed to be satisfied by, and
-    a candidate_sha256 equal to the candidate actually being promoted;
-  * FAIL / SKIPPED / NOT_RUN / NOT-RUN / BLOCKED / PARTIAL / missing / stale
-    evidence all refuse. Absence is never consent.
+  * the scope manifest and the mandatory-gate policy agree (promotion_policy.py):
+    every pre-ship acceptance gate an INCLUDED scope component names is a
+    mandatory, installed-candidate-only gate. A mismatch refuses — the two
+    manifests once drifted, and the gates the scope called pre-ship were simply
+    not enforced;
+  * every mandatory gate is present in the evidence with status PASS, a kind the
+    gate is allowed to be satisfied by, and a candidate_sha256 equal to the
+    candidate actually being promoted;
+  * installed-candidate evidence was written by the candidate-acceptance command
+    and observed within the policy's freshness window (undated, future-dated and
+    too-old evidence refuse);
+  * EVERY record offered for a mandatory gate must satisfy the above on its own,
+    and records for one gate must agree — a PASS can never outvote a FAIL filed
+    beside it, in the same document or another;
+  * FAIL / SKIPPED / NOT_RUN / NOT-RUN / BLOCKED / PARTIAL / missing / stale /
+    malformed evidence all refuse. Absence is never consent.
 
 On success it emits the approval descriptor that make-apt-repo.sh consumes; that
 file is then signed by the release key, so publication can verify approval
@@ -27,19 +38,33 @@ Exit: 0 approved (approval written); 1 refused; 2 usage; 3 missing input.
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import json
-import os
+import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import promotion_policy  # noqa: E402  (sibling module; this script is run by path)
+
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MISSING = 0, 1, 2, 3
 
+DEFAULT_SCOPE = Path(__file__).resolve().parents[2] / "release" / "scope-manifest.json"
 APPROVAL_KIND = "openbook-candidate-approval"
 # Anything that is not an affirmative PASS refuses. Listed explicitly so a new
 # status string cannot be silently treated as success.
 NON_PASS = {"FAIL", "FAILED", "SKIP", "SKIPPED", "NOT_RUN", "NOT-RUN", "NOTRUN",
             "BLOCKED", "PARTIAL", "INCOMPLETE", "UNKNOWN", ""}
+INSTALLED = promotion_policy.INSTALLED
+# The two documents that carry gate records: the per-candidate output of
+# build/scripts/candidate-acceptance.sh, and the repository's evidence manifest.
+EVIDENCE_KINDS = {"openbook-candidate-acceptance", "openbook-evidence-manifest"}
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# How far ahead of this machine's clock an observation may claim to be before it
+# is treated as wrong rather than as clock skew between two hosts.
+FUTURE_SKEW = datetime.timedelta(minutes=10)
 
 
 def sha256_file(path: Path) -> str:
@@ -59,13 +84,120 @@ def load_json(path: Path, what: str) -> dict:
         raise SystemExit(f"promote: {what} is not valid JSON: {exc}")
 
 
-def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
-             *, version: str, signing_identity: str) -> tuple[list[str], dict]:
+def parse_utc(value) -> datetime.datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.datetime.strptime(value, UTC_FORMAT).replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return None
+
+
+def collect_evidence(sources: list[tuple[str, object]], digest: str) -> tuple[dict[str, list[dict]], list[str]]:
+    """Group every gate record by gate id, across ALL evidence documents.
+
+    Nothing is dropped and nothing is overwritten: a later record never replaces
+    an earlier one. A document or record that is not shaped like evidence is a
+    refusal, not something to skip past — skipping is how a malformed FAIL row
+    would stop counting.
+    """
+    refusals: list[str] = []
+    by_gate: dict[str, list[dict]] = {}
+    for name, doc in sources:
+        if not isinstance(doc, dict):
+            refusals.append(f"evidence document {name} is malformed: top level is not an object")
+            continue
+        if doc.get("manifest_kind") not in EVIDENCE_KINDS:
+            refusals.append(f"evidence document {name} is malformed: manifest_kind "
+                            f"{doc.get('manifest_kind')!r} is not one of {sorted(EVIDENCE_KINDS)}")
+            continue
+        gates = doc.get("gates")
+        if not isinstance(gates, list):
+            refusals.append(f"evidence document {name} is malformed: 'gates' is not a list")
+            continue
+        # A candidate-acceptance document is evidence about ONE artifact. If that
+        # is not this artifact, none of its rows are about this candidate.
+        cand = doc.get("candidate")
+        if doc.get("manifest_kind") == "openbook-candidate-acceptance":
+            doc_sha = cand.get("sha256") if isinstance(cand, dict) else None
+            if doc_sha != digest:
+                refusals.append(
+                    f"evidence document {name} is the acceptance record of candidate "
+                    f"{str(doc_sha)[:12]}…, not {digest[:12]}… — wrong artifact")
+        for i, rec in enumerate(gates):
+            if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or not rec["id"]:
+                refusals.append(f"evidence document {name} is malformed: gates[{i}] is not a "
+                                f"record with a gate id")
+                continue
+            entry = dict(rec)
+            entry["_source"] = name
+            entry["_document_utc"] = doc.get("generated_utc")
+            by_gate.setdefault(rec["id"], []).append(entry)
+    return by_gate, refusals
+
+
+def check_record(gate_id: str, rule: dict, rec: dict, digest: str, rules: dict,
+                 now: datetime.datetime) -> list[str]:
+    """Every reason ONE record fails to satisfy its gate. Empty means it does."""
+    where = f"mandatory gate {gate_id!r} ({rec.get('_source')})"
+    status = rec.get("status")
+    if not isinstance(status, str):
+        return [f"{where}: malformed record — status is not a string"]
+    if status.upper() in NON_PASS or status != "PASS":
+        return [f"{where} status is {status!r}, not PASS"]
+    kind = rec.get("kind")
+    if not isinstance(kind, str) or not kind:
+        return [f"{where}: malformed record — it records no evidence kind"]
+    allowed = rule.get("allowed_kinds") or []
+    if kind not in allowed:
+        return [f"{where} was satisfied by kind {kind!r}; this gate may only be satisfied by "
+                f"{sorted(allowed)} (a unit or fixture test cannot stand in for an "
+                f"installed-candidate observation)"]
+    problems: list[str] = []
+    g_hash = rec.get("candidate_sha256")
+    if g_hash is None or g_hash == "":
+        problems.append(f"{where} records no candidate_sha256 — it cannot be shown to have run "
+                        f"against this candidate")
+    elif not isinstance(g_hash, str) or not SHA256_RE.fullmatch(g_hash):
+        problems.append(f"{where}: malformed record — candidate_sha256 is not 64 lowercase hex")
+    elif g_hash != digest:
+        problems.append(f"{where} ran against candidate {g_hash[:12]}…, not {digest[:12]}… "
+                        f"— evidence for a different artifact")
+    if kind == INSTALLED:
+        want = rules.get("producer")
+        if rec.get("producer") != want:
+            problems.append(
+                f"{where}: installed-candidate evidence must be produced by {want!r}, not "
+                f"{rec.get('producer')!r} — a hand-filed row is not an observation")
+        stamp = rec.get("observed_utc", rec.get("_document_utc"))
+        seen = parse_utc(stamp)
+        max_age = datetime.timedelta(days=int(rules.get("max_age_days") or 0))
+        if stamp is None:
+            problems.append(f"{where} records no observed_utc — undated installed-candidate "
+                            f"evidence cannot be shown to be current")
+        elif seen is None:
+            problems.append(f"{where}: malformed record — observed_utc {stamp!r} is not "
+                            f"YYYY-MM-DDTHH:MM:SSZ")
+        elif seen > now + FUTURE_SKEW:
+            problems.append(f"{where} claims to have been observed at {stamp}, in the future")
+        elif now - seen > max_age:
+            problems.append(f"{where} was observed at {stamp}, more than "
+                            f"{max_age.days} days ago — stale evidence; re-run "
+                            f"build/scripts/candidate-acceptance.sh")
+    return problems
+
+
+def evaluate(candidate: Path, descriptor: dict, evidence: list[tuple[str, object]],
+             mandatory: dict, scope: dict, *, version: str, signing_identity: str,
+             now: datetime.datetime | None = None) -> tuple[list[str], dict]:
     """Return (refusals, approval). An empty refusal list means promotable."""
     refusals: list[str] = []
     digest = sha256_file(candidate)
+    now = now or datetime.datetime.now(datetime.timezone.utc)
 
     # ---- the descriptor must describe THIS artifact --------------------------
+    if not isinstance(descriptor, dict):
+        return ["descriptor is malformed: top level is not an object"], {}
     d_hash = (descriptor.get("content_sha256") or "").lower()
     if d_hash != digest:
         refusals.append(
@@ -90,37 +222,37 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
             "descriptor's build attestation is not authenticated — a release requires a detached "
             "signature that verifies against the approved key in an isolated keyring (OB6-01)")
 
+    # ---- what is required: the policy, cross-checked against the scope --------
+    required, rules, drift = promotion_policy.required_gates(mandatory, scope)
+    for problem in drift:
+        refusals.append(f"promotion policy mismatch: {problem}")
+
     # ---- every mandatory gate, bound to THIS hash ----------------------------
-    gates = {}
-    for g in evidence.get("gates", []):
-        if isinstance(g, dict) and g.get("id"):
-            gates[g["id"]] = g
-    for gate_id, rule in (mandatory.get("gates") or {}).items():
-        allowed_kinds = set(rule.get("allowed_kinds") or [])
-        g = gates.get(gate_id)
-        if g is None:
-            refusals.append(f"mandatory gate {gate_id!r} is absent from the evidence manifest")
+    by_gate, malformed = collect_evidence(evidence, digest)
+    refusals.extend(malformed)
+    accepted: dict[str, dict] = {}
+    for gate_id in sorted(required):
+        rule = required[gate_id]
+        records = by_gate.get(gate_id) or []
+        if not records:
+            refusals.append(f"mandatory gate {gate_id!r} is absent from the evidence")
             continue
-        status = str(g.get("status", "")).upper()
-        if status in NON_PASS or status != "PASS":
-            refusals.append(f"mandatory gate {gate_id!r} status is {g.get('status')!r}, not PASS")
-            continue
-        kind = str(g.get("kind", ""))
-        if allowed_kinds and kind not in allowed_kinds:
+        # Records for one gate must tell one story. Taking any single one of a
+        # disagreeing set would be choosing the answer, so none is taken.
+        stories = {(str(r.get("status")), str(r.get("kind")), str(r.get("candidate_sha256")))
+                   for r in records}
+        if len(stories) > 1:
             refusals.append(
-                f"mandatory gate {gate_id!r} was satisfied by kind {kind!r}; this gate may only be "
-                f"satisfied by {sorted(allowed_kinds)} (a unit test cannot stand in for an "
-                f"installed-candidate observation)")
-            continue
-        g_hash = (g.get("candidate_sha256") or "").lower()
-        if not g_hash:
-            refusals.append(
-                f"mandatory gate {gate_id!r} records no candidate_sha256 — it cannot be shown to "
-                f"have run against this candidate")
-        elif g_hash != digest:
-            refusals.append(
-                f"mandatory gate {gate_id!r} ran against candidate {g_hash[:12]}…, not {digest[:12]}… "
-                f"— stale evidence")
+                f"mandatory gate {gate_id!r} has contradictory records: "
+                + "; ".join(f"{r.get('status')}/{r.get('kind')}@"
+                            f"{str(r.get('candidate_sha256') or '')[:12]} in {r.get('_source')}"
+                            for r in records))
+        gate_problems: list[str] = []
+        for rec in records:
+            gate_problems.extend(check_record(gate_id, rule, rec, digest, rules, now))
+        refusals.extend(gate_problems)
+        if len(stories) == 1 and not gate_problems:
+            accepted[gate_id] = records[0]
 
     approval = {
         "approval_kind": APPROVAL_KIND,
@@ -134,11 +266,16 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
         },
         "signing_identity": signing_identity.upper(),
         "approved_utc": None,  # stamped by the caller (promote.sh) — never invented here
+        # Only gates whose every record satisfied the policy are listed. On a
+        # refusal this document is never written, so a partial list cannot leak.
         "mandatory_gates": [
-            {"id": gid, "status": gates.get(gid, {}).get("status"),
-             "kind": gates.get(gid, {}).get("kind"),
-             "candidate_sha256": (gates.get(gid, {}).get("candidate_sha256") or "").lower()}
-            for gid in sorted((mandatory.get("gates") or {}))
+            {"id": gid, "status": accepted[gid].get("status"),
+             "kind": accepted[gid].get("kind"),
+             "candidate_sha256": accepted[gid].get("candidate_sha256"),
+             "scope_component": required[gid].get("scope_component"),
+             "producer": accepted[gid].get("producer"),
+             "observed_utc": accepted[gid].get("observed_utc", accepted[gid].get("_document_utc"))}
+            for gid in sorted(accepted)
         ],
         "classification": "release",
     }
@@ -152,8 +289,12 @@ def main(argv=None) -> int:
     ap.add_argument("--evidence", required=True, action="append",
                     help="per-gate evidence. Repeatable: the component gates and the "
                          "candidate-acceptance results live in different documents, and a "
-                         "release needs both. A gate appearing in more than one must agree.")
+                         "release needs both. Every record for a mandatory gate must pass on "
+                         "its own, and records for the same gate must agree.")
     ap.add_argument("--mandatory", required=True, help="release/mandatory-gates.json")
+    ap.add_argument("--scope", default=str(DEFAULT_SCOPE),
+                    help="release/scope-manifest.json; its pre-ship acceptance gates are "
+                         "cross-checked against --mandatory and a mismatch refuses")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
     ap.add_argument("--version", default="")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
@@ -171,28 +312,14 @@ def main(argv=None) -> int:
         return EXIT_USAGE
 
     descriptor = load_json(Path(args.descriptor), "descriptor")
-    evidence = {"gates": []}
-    seen: dict[str, dict] = {}
-    for src in args.evidence:
-        doc = load_json(Path(src), "evidence manifest")
-        for g in doc.get("gates", []):
-            if not isinstance(g, dict) or not g.get("id"):
-                continue
-            gid = g["id"]
-            prev = seen.get(gid)
-            if prev is not None and (prev.get("status"), prev.get("candidate_sha256")) != \
-                    (g.get("status"), g.get("candidate_sha256")):
-                # Two documents disagree about the same gate. Refusing is the only
-                # safe reading: taking either one would be choosing the answer.
-                print(f"promote: REFUSED — evidence documents disagree about gate {gid!r}: "
-                      f"{prev.get('status')}@{(prev.get('candidate_sha256') or '')[:12]} vs "
-                      f"{g.get('status')}@{(g.get('candidate_sha256') or '')[:12]}", file=sys.stderr)
-                return EXIT_REFUSED
-            seen[gid] = g
-    evidence["gates"] = list(seen.values())
+    # Every document is kept whole. evaluate() judges each record for a mandatory
+    # gate on its own and refuses when two records disagree, so neither the order
+    # of --evidence arguments nor a duplicate row can pick the outcome.
+    evidence = [(src, load_json(Path(src), "evidence manifest")) for src in args.evidence]
     mandatory = load_json(Path(args.mandatory), "mandatory-gate policy")
+    scope = load_json(Path(args.scope), "scope manifest")
 
-    refusals, approval = evaluate(candidate, descriptor, evidence, mandatory,
+    refusals, approval = evaluate(candidate, descriptor, evidence, mandatory, scope,
                                   version=args.version, signing_identity=key)
     if refusals:
         print("promote: REFUSED — this candidate may not be promoted to the consumer channel:",

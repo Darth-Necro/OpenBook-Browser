@@ -736,3 +736,106 @@ checkout paths must not leak into tracked content.
   (303 checks) and the full `tests/release/*.py` + `tests/repro/test_*.py` +
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
+
+## ADR-0031 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `release/scope-manifest.json` assigns each shipping extension a
+  pre-ship acceptance gate — `proxy-live-leak-capture` (proxy-manager) and
+  `ai-provider-integration` (ai-sidebar) — both `BLOCKED`. The list
+  `build/scripts/promote.sh` actually enforces, `release/mandatory-gates.json`,
+  omitted both, and so did the evidence manifest and
+  `candidate-acceptance.sh`. Reproduced against the pre-change scripts: a
+  candidate whose evidence had no record of either gate, or recorded either as
+  `BLOCKED` or `FAIL`, was **approved** (`promote.sh --dry-run`, exit 0). The
+  README sentence "retained features ship only after their live acceptance
+  gates pass" described no control. Tracing the whole path turned up four more
+  ways a non-pass could become an approval: two records for one gate that
+  differed only in `kind` (a `unit` PASS filed beside an installed-candidate
+  PASS) were accepted, last one winning; a non-record row in `gates` was
+  skipped silently; a document of any `manifest_kind` was read as evidence; and
+  `make-apt-repo.sh --approval`, the publisher's independent re-check, accepted
+  any signed approval listing at least one gate, so an approval issued under an
+  older, shorter list still published.
+- **Decision:**
+  1. Both gates are mandatory, `installed-candidate` only, and each names its
+     `scope_component`. All eight existing gates and their `allowed_kinds` are
+     unchanged, `signed-update-n-to-n1` included.
+  2. **The two manifests are cross-checked, not merged.** A new
+     `build/scripts/promotion_policy.py` requires every `acceptance_gates`
+     entry of an included scope component to be a mandatory,
+     installed-candidate-only gate naming that component, and every mandatory
+     gate with a `scope_component` to still be claimed by it. A mismatch
+     refuses. Deriving the mandatory list purely from the scope was rejected:
+     six of the ten gates (launch, egress, permissions, seal, …) belong to no
+     single component, and a derived list has no place to record `why` or
+     `allowed_kinds`. The same function is called by the promotion decision, by
+     the publisher, by `candidate-acceptance.sh` and by
+     `tests/release/test_scope_manifest.py`, so none can hold an older idea of
+     what is required.
+  3. **Installed-candidate evidence must name its producer and its time.**
+     `evidence_rules.installed-candidate` requires `producer ==
+     build/scripts/candidate-acceptance.sh` and an `observed_utc`. Like `kind`,
+     `producer` is a declared field, not a signature: it stops a unit or
+     fixture result being mis-filed as an observation, it does not stop
+     forgery. The release key signing the approval is still the trust anchor.
+  4. **Freshness.** The repository had no time-based rule: "stale" meant only
+     "bound to a different hash". That rule is kept, and the minimal addition
+     the schema already supports is made: installed-candidate evidence that is
+     undated, dated in the future (beyond 10 minutes of skew), or older than
+     `max_age_days` refuses. **30 days** was chosen as one upstream Firefox
+     release cycle — a candidate observed longer ago is behind on upstream
+     security fixes regardless of what its evidence says. This is a policy
+     number in one JSON field; the owner can change it without touching code.
+     The clock used is the promoting machine's, never the caller-supplied
+     `--approved-utc`, which could otherwise be backdated.
+  5. **Every record must pass on its own.** Evidence is no longer merged
+     last-writer-wins. Each record offered for a mandatory gate is judged
+     separately, across all `--evidence` documents, and records that differ in
+     status, kind or hash refuse in either order. Malformed documents and rows
+     refuse instead of being skipped. An acceptance document recorded for a
+     different candidate refuses as a whole.
+  6. **Evidence generation never omits a scope gate.**
+     `candidate-acceptance.sh` derives the scope gates from the manifest and
+     records each one it has no harness for as `BLOCKED`, by name. It has no
+     harness for either today, so it cannot emit a `PASS` for them.
+  7. **The publisher derives the required set itself.** `make-apt-repo.sh`
+     runs the same cross-check on its own checkout and refuses (exit 8) an
+     approval that does not cover every currently mandatory gate with an
+     allowed kind. The policy paths are deliberately not arguments there.
+  8. `promote.sh` now passes this checkout's `VERSION` to the decision, so the
+     descriptor's version is actually compared (the check existed but the
+     wrapper never supplied a value).
+- **What was not changed, and why:** no gate's real status. Both new gates and
+  `signed-update-n-to-n1` remain `BLOCKED` in the scope and evidence manifests;
+  the two rows added to `release/evidence-manifest.json` say `NOT RUN` and why.
+  `build/scripts/sign.sh --purpose release` can still be run by hand on any
+  file — the same command signs build attestations, so it cannot require an
+  approval — and publishing the GitHub draft release is a human click. Both are
+  now stated as procedural in `docs/PROMOTION.md`, and the checklist no longer
+  tells the maintainer to release-sign the browser package before acceptance.
+- **Consequence for maintainers:** the installed-candidate rows already in
+  `release/evidence-manifest.json` predate the producer/time requirement and
+  are historical record, not promotion evidence. Promotion takes the
+  candidate's own `<artifact>.acceptance.json`. No tool yet generates the
+  `component-gates` record for a candidate hash; it is still written by hand.
+- **Evidence:** `tests/release/test_promotion.py` — 191 checks through
+  `promote.sh --dry-run`, each refusal matched on its stated reason: each new
+  gate absent alone, `BLOCKED`, `FAIL`, `SKIPPED`, `NOT_RUN`, `PARTIAL`; wrong
+  artifact; no hash; stale, undated, future-dated, unparsable date; `unit` and
+  `fixture-integration` evidence for an installed gate; wrong or missing
+  producer; contradictory records in one document and across two; malformed
+  documents and rows; drift in each direction; `signed-update-n-to-n1` absent,
+  `BLOCKED`, `FAIL`; plus the evidence document a real
+  `candidate-acceptance.sh` run writes for an archive with no browser in it.
+  Run against the pre-change scripts and policy the same file reports 123
+  failures of 191, 53 of them a required refusal that was instead approved
+  (exit 0) — each new gate absent, `BLOCKED` and `FAIL` among them. Against the
+  pre-change scripts with the corrected policy file it still reports 75
+  (freshness, producer, contradictory kinds, malformed rows, drift). `tests/install-upgrade/test_apt_repo.py` adds four publisher
+  refusals (an approval omitting either new gate or the signed-update gate, and
+  an installed gate filed under `fixture-integration`).
+  `tests/release/test_scope_manifest.py` runs the cross-check offline and
+  requires each scope gate's evidence row to agree with the component's
+  `acceptance_status`.
+

@@ -74,7 +74,15 @@ other platform is built, signed, packaged or advertised.
       build-host search-configuration override before shipping.
 - [ ] Live leak harness on a built browser (`tests/leak/README.md`): WebRTC,
       DNS, IPv6, and tunnel-failure vectors all hold, including fail-closed on
-      proxy drop.
+      proxy drop. This is the mandatory promotion gate
+      `proxy-live-leak-capture`; it must be recorded by
+      `build/scripts/candidate-acceptance.sh` against the candidate's hash.
+      **BLOCKED today:** no installed-candidate harness exists for it.
+- [ ] AI assistant on a built browser: no provider contact and no host
+      permission before opt-in, the browser's own permission prompt, and no
+      action without per-action confirmation. This is the mandatory promotion
+      gate `ai-provider-integration`. **BLOCKED today:** no installed-candidate
+      harness exists for it.
 - [ ] Lockout acceptance in the disposable VM harness (never on a host):
       N failures → data verifiably unrecoverable; counter survives
       power-cycle; software fallback labeled.
@@ -104,7 +112,10 @@ other platform is built, signed, packaged or advertised.
       shipped-runtime (Gecko) inventory; that remains outstanding.
 - [ ] Sign on maintainer hardware — keys only in HSM / hardware tokens, never
       in CI (§11): `build/scripts/sign.sh --target linux-x64 --artifact <path>`
-      per artifact (GPG detached signature + sha256). Windows Authenticode and
+      for the build attestation and the component artifacts (GPG detached
+      signature + sha256). **Do not release-sign the browser package here:** its
+      release signature is made by `build/scripts/promote.sh` in §6, after the
+      mandatory gates pass, never by a direct `sign.sh` call. Windows Authenticode and
       macOS codesign/notarization are **out of scope** — those targets are not
       built, so there is nothing to sign.
 - [ ] `SHA256SUMS` regenerated over the final artifact set and itself
@@ -114,10 +125,16 @@ other platform is built, signed, packaged or advertised.
 
 - [ ] `build/scripts/candidate-acceptance.sh` run against the packaged
       candidate; its results are recorded against that artifact's hash.
-- [ ] `build/scripts/promote.sh` approves the candidate. It refuses unless
-      every gate in `release/mandatory-gates.json` is PASS **for that exact
-      hash** — missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refuse
-      exactly like `FAIL`. Absence is never consent (`docs/PROMOTION.md`).
+- [ ] `build/scripts/promote.sh` approves the candidate, given that
+      `<artifact>.acceptance.json` as `--evidence`. It refuses unless every gate
+      in `release/mandatory-gates.json` is PASS **for that exact hash** —
+      missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refuse exactly
+      like `FAIL`. Absence is never consent (`docs/PROMOTION.md`). The list
+      includes the two extension pre-ship gates from the scope manifest
+      (`proxy-live-leak-capture`, `ai-provider-integration`) and
+      `signed-update-n-to-n1`; installed-candidate evidence must come from
+      `candidate-acceptance.sh` and be no more than 30 days old. All three of
+      those gates are BLOCKED today, so no candidate is promotable yet.
 
 ## 7. Publish
 

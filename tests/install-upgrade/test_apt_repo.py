@@ -288,11 +288,36 @@ def gpg_verify_good(gnupghome: str, sig: Path, signed: Path) -> bool:
 
 # --- candidate approvals (SHARED CONTRACT, schema 1) -----------------------------
 
+def approval_gates(sha: str, *, gate_status: str = "PASS", gate_sha: str | None = None,
+                   omit_gate: str | None = None,
+                   gate_kind: tuple[str, str] | None = None) -> list[dict]:
+    """One entry per gate the CURRENT promotion policy requires, exactly as
+    build/scripts/promote_candidate.py lists them. The publisher derives that set
+    itself (mandatory-gates.json cross-checked against the scope manifest), so a
+    fixture with an invented or shorter list would be refused — which is the
+    point. gate_status / gate_sha corrupt ONE gate; omit_gate drops one;
+    gate_kind=(id, kind) files one gate under another evidence kind."""
+    policy = json.loads((ROOT / "release" / "mandatory-gates.json").read_text())["gates"]
+    victim = "independent-egress-capture"
+    gates = []
+    for gid in sorted(policy):
+        if gid == omit_gate:
+            continue
+        kind = sorted(policy[gid]["allowed_kinds"])[0]
+        if gate_kind and gate_kind[0] == gid:
+            kind = gate_kind[1]
+        gates.append({"id": gid, "kind": kind,
+                      "status": gate_status if gid == victim else "PASS",
+                      "candidate_sha256": (gate_sha or sha) if gid == victim else sha})
+    return gates
+
+
 def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                    signing_identity: str, keyring: Path, allow: str | None = None,
                    version: str | None = None, sha256: str | None = None,
                    classification: str = "release", gate_status: str = "PASS",
-                   gate_sha: str | None = None, tag: str = "") -> Approval:
+                   gate_sha: str | None = None, omit_gate: str | None = None,
+                   gate_kind: tuple[str, str] | None = None, tag: str = "") -> Approval:
     """<candidate>.approval.json + detached ASCII-armored .asc, exactly the
     contract the release workstream emits. Knobs produce the NEGATIVE fixtures."""
     sha = sha256 or sha256_file(deb)
@@ -305,11 +330,8 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                       "source_revision": "80a3710", "build_id": "20260916000000"},
         "signing_identity": signing_identity,
         "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "mandatory_gates": [
-            {"id": "release-gate", "status": "PASS", "kind": "unit", "candidate_sha256": sha},
-            {"id": "installed-candidate-smoke", "status": gate_status,
-             "kind": "installed-candidate", "candidate_sha256": gate_sha or sha},
-        ],
+        "mandatory_gates": approval_gates(sha, gate_status=gate_status, gate_sha=gate_sha,
+                                          omit_gate=omit_gate, gate_kind=gate_kind),
         "classification": classification,
     }
     os.makedirs(dest_dir, exist_ok=True)
@@ -859,6 +881,18 @@ def _ob6_13_approval_gate(priv: str, pub: str, signenv: dict, kit: ApprovalKit) 
         ("wrong candidate.version", kit.approve(deb, version="156.0-9", tag=".wrongver")),
         ("non-PASS mandatory gate", kit.approve(deb, gate_status="FAIL", tag=".gatefail")),
         ("mandatory gate ran against another candidate", kit.approve(deb, gate_sha=other, tag=".gatesha")),
+        # The publisher derives the required gates itself. An approval that is
+        # perfectly signed and internally consistent but does not COVER a
+        # pre-ship gate (issued before the gate became mandatory, or written by
+        # hand) must not publish.
+        ("approval omits the proxy-live-leak-capture gate",
+         kit.approve(deb, omit_gate="proxy-live-leak-capture", tag=".noleak")),
+        ("approval omits the ai-provider-integration gate",
+         kit.approve(deb, omit_gate="ai-provider-integration", tag=".noai")),
+        ("approval omits the signed-update-n-to-n1 gate",
+         kit.approve(deb, omit_gate="signed-update-n-to-n1", tag=".noupd")),
+        ("an installed-candidate gate filed under fixture-integration evidence",
+         kit.approve(deb, gate_kind=("proxy-live-leak-capture", "fixture-integration"), tag=".kind")),
         ("classification developer-preview", kit.approve(deb, classification="developer-preview", tag=".preview")),
         ("signing_identity not in the pinned allowlist", kit.approve(deb, allow=kit.decoy_fpr, tag=".unpinned")),
     ]

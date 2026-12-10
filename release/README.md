@@ -57,5 +57,18 @@ channel, and the `allowed_kinds` of evidence that may satisfy each: a unit test
 can never stand in for an installed-candidate observation. Absence is never
 consent — a gate that is missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` or `PARTIAL`,
 or recorded against a different hash, refuses the promotion exactly like a
-`FAIL`. Consumed by `build/scripts/promote_candidate.py`; enforced by
-`tests/release/test_promotion.py`. See `docs/PROMOTION.md`.
+`FAIL`. `evidence_rules` adds what installed-candidate evidence must carry: the
+producer (`build/scripts/candidate-acceptance.sh`) and an observation time no
+older than `max_age_days`.
+
+**This list and `scope-manifest.json` cannot drift apart.** Every
+`acceptance_gates` entry of an included scope component must appear here as an
+installed-candidate-only gate naming that component in `scope_component`, and
+vice versa. `build/scripts/promotion_policy.py` is the one cross-check; promotion
+(`promote_candidate.py`), publication (`make-apt-repo.sh`), evidence generation
+(`candidate-acceptance.sh`) and the offline gate
+(`tests/release/test_scope_manifest.py`) all call it, and each refuses on a
+mismatch. To add a pre-ship gate, add it to the component in the scope manifest
+**and** here, and add its (honest) row to `evidence-manifest.json`.
+
+Enforced by `tests/release/test_promotion.py`. See `docs/PROMOTION.md`.

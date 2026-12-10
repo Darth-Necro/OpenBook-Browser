@@ -282,7 +282,11 @@ publisher refuses to run at all unless exactly one channel is selected.
   `approval.signing_identity` must itself be in that allowlist **and** be the key
   that actually made the signature; `classification` must be `release`; every
   entry of `mandatory_gates` must be `PASS` with a recognised `kind` and a
-  `candidate_sha256` equal to this candidate's; every `.deb` in `--pool` must
+  `candidate_sha256` equal to this candidate's; the approval must **cover every
+  gate the publisher's own checkout requires** — `release/mandatory-gates.json`
+  cross-checked against the scope manifest's pre-ship gates by
+  `build/scripts/promotion_policy.py` — each with an evidence kind that gate
+  allows, so an approval issued under an older, shorter gate list is refused; every `.deb` in `--pool` must
   hash to `candidate.sha256` (or be byte-identical to an object already live in
   this repo) with a control `Version` equal to `candidate.version`; and the
   stanza the finished index names must **be** the approved candidate, so an
@@ -333,5 +337,5 @@ upgrade steps below are still unexecuted because they need **signing keys** and 
    wrong-product/version package → rejected; interrupt mid-upgrade (kill during
    unpack) → recover to a working N (no profile loss). Record each verdict.
 6. **Record evidence:** update `release/evidence-manifest.json` gate
-   `signed-n-to-n1-update` with the exact candidate hashes, test OS, and outputs.
+   `signed-update-n-to-n1` with the exact candidate hashes, test OS, and outputs.
    Promote only the exact tested candidate hash.
