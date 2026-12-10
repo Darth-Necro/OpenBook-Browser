@@ -118,6 +118,12 @@ let gate: ConfirmationGate | null = null;
  */
 function setInFlight(ctrl: AbortController | null): void {
   inFlight = ctrl;
+  const stop = byId("stop");
+  // Hiding the focused Stop control would drop keyboard focus onto <body>,
+  // leaving a keyboard user at the top of the page. Hand focus to Ask first.
+  if (ctrl === null && stop && !stop.hidden && document.activeElement === stop) {
+    byId("ask")?.focus();
+  }
   show("stop", ctrl !== null);
 }
 
@@ -142,14 +148,40 @@ function confirmationGate(): ConfirmationGate | null {
   const approveBtn = byId("action-approve");
   const denyBtn = byId("action-deny");
   if (!overlay || !summary || !approveBtn || !denyBtn) return null;
+  // Keyboard contract of a modal dialog: focus moves INTO it when it opens
+  // (onto Cancel, the safe default), Tab cannot leave it while it is open,
+  // Escape takes the deny path, and focus returns to the control that opened it.
+  let returnFocusTo: HTMLElement | null = null;
+  overlay.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (overlay.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      gate?.cancel();
+    } else if (ev.key === "Tab") {
+      const active = document.activeElement;
+      if (ev.shiftKey && active === approveBtn) {
+        ev.preventDefault();
+        denyBtn.focus();
+      } else if (!ev.shiftKey && active === denyBtn) {
+        ev.preventDefault();
+        approveBtn.focus();
+      }
+    }
+  });
   gate = new ConfirmationGate(approveBtn, denyBtn, {
     show(text: string): void {
+      returnFocusTo = document.activeElement as HTMLElement | null;
       summary.textContent = text;
       overlay.hidden = false;
+      denyBtn.focus();
     },
     hide(): void {
       overlay.hidden = true;
       summary.textContent = "";
+      const target = returnFocusTo;
+      returnFocusTo = null;
+      // Do not strand focus on a control that has just been hidden.
+      if (target && typeof target.focus === "function") target.focus();
     }
   });
   return gate;
@@ -263,6 +295,9 @@ function renderEnabledState(): void {
 }
 
 async function init(): Promise<void> {
+  // The gate is bound to this document's dialog elements; build it afresh for
+  // the document being initialised rather than reusing one bound to another.
+  gate = null;
   settings = await loadSettings();
   renderEnabledState();
   show("stop", false);
