@@ -736,3 +736,58 @@ checkout paths must not leak into tracked content.
   (303 checks) and the full `tests/release/*.py` + `tests/repro/test_*.py` +
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
+
+## Maintenance note — CI cost and token bounds, contributor intake, one next milestone (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** A maintenance pass over `.github/`, `README.md`,
+  `CONTRIBUTING.md` and the status documents, made while three other branches
+  were in flight (Firefox rebase, release enforcement, AI streaming). Constraint
+  from the maintainer: keep every control, at the lowest running cost that
+  still works. Unnumbered on purpose — the parallel branches are allocating ADR
+  numbers, and this entry records operating choices, not an architecture change.
+- **Decisions:**
+  - **Dependabot version updates: monthly, one open pull request per root.**
+    Was weekly with caps of 5/3/3. Updates are grouped per root, so one PR is
+    all a root can produce; the weekly cadence only re-ran the updater (six
+    runs a week) and re-ran `ci.yml` on each rebased PR while #64, #65 and #67
+    sat unmerged. The limit-0 entries for excluded components, the grouping and
+    the semver-major ignore are unchanged. Security updates are a repository
+    setting and are not governed by this schedule. *Cost of the choice:* a
+    non-security patch release can wait up to a month to be proposed.
+  - **`persist-credentials: false` on every checkout.** No job pushes with git.
+    The one write-scoped job (`release.yml` `assemble`, `contents: write` for
+    the draft release) runs `npm ci` and a build before the step that needs the
+    token; not persisting it means dependency lifecycle scripts cannot read it
+    from the checkout. Splitting `assemble` into a read-only build job and a
+    write-only publish job would be stronger and was left for the release
+    track, which owns that workflow's behavior.
+  - **`timeout-minutes` on every job** (5–20 minutes; 45 for the manual
+    patch-apply smoke). The default is 360. Observed job times are under one
+    minute except `cargo install cargo-audit` (about six).
+  - **One `cargo audit` job instead of a two-crate matrix.** Each matrix entry
+    compiled cargo-audit separately (398 s and 383 s on run 47497087810). The
+    single job installs once and audits both lockfiles, failing if either has
+    findings. Same weekly schedule, same coverage, roughly half the time.
+  - **Not changed, deliberately:** the weekly `ci.yml` schedule still runs
+    every job, not just pin-currency. Restricting it would save a few runner
+    minutes a week and lose the only signal that the gates still pass on a
+    moved `ubuntu-latest` image during a quiet period.
+  - **Bug reports use an issue form; blank issues stay enabled.** The form
+    requires commit/version, platform, install method, expected, observed and a
+    minimal reproduction, and opens with redaction rules. Security reports are
+    routed to "the private channel in `docs/SECURITY.md`" without naming a
+    contact, because none exists yet.
+  - **`docs/NEXT-MILESTONE.md` is the single statement of what is next.** Older
+    status text is listed there as superseded rather than edited or deleted.
+- **Action pins:** the four `actions/*` pins were re-checked against upstream
+  tags with `git ls-remote` on 2026-12-10 and match their comments
+  (checkout v7.0.1, setup-python v7.0.0, setup-node v7.0.0, upload-artifact
+  v7.0.1). `dtolnay/rust-toolchain@49fda20b…` is a commit titled
+  "toolchain: 1.90.0" that is fetchable from that repository, but the `1.90.0`
+  branch has since been rebased and now points at `532739a…`; the pin is an
+  earlier tip of that branch, not its current head. It is immutable either way
+  and was left alone (`tests/release/test_ci_workflows.py` asserts the value).
+- **Evidence:** `actionlint` 1.7.12 clean on all three workflows before and
+  after; `python3 tests/release/test_ci_workflows.py` (158 checks);
+  `build/scripts/release-gate.sh` ends `COMPONENT GATES: PASS`.
