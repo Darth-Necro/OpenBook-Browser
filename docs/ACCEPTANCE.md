@@ -109,6 +109,34 @@ CI workflows calls the command and branches on its status — CI has no browser 
 so the only callers to update were the documents and
 `tests/release/test_candidate_acceptance.py`, which pins all four outcomes.
 
+### Where the evidence is kept
+
+The work directory is removed when the command ends. Before that, the gate logs
+and everything the egress observer wrote — packet captures, structured verdicts
+and the deliberate-leak control that proves the collector can see traffic — are
+copied next to the report:
+
+```
+<artifact>.acceptance.json                               # the report (latest run)
+<artifact>.acceptance-evidence/<candidate sha256>/<run id>/
+    acceptance.json      # this run's own copy of the report
+    MANIFEST.json        # every file with its SHA-256, bound to the candidate hash
+    logs/                # one log per gate
+    egress/              # verdicts.json, <scenario>/capture.pcap, negative-control/…
+```
+
+Every run gets its own `<run id>` directory, built under a temporary name and
+renamed into place. Nothing an earlier run kept is deleted or overwritten, so a
+failed rerun leaves the previous evidence readable. The report's `log` fields,
+the egress gate's `evidence` list and the top-level `evidence.files` are paths
+**relative to the directory containing the report**, each with a SHA-256, so the
+report and its evidence directory can be moved together. If the copy fails, or
+the observer reports a clean run but leaves no verdict, capture or control file
+to keep, `evidence.status` is `NOT-RETAINED` or `INCOMPLETE` with the reason, the
+exit status has the failed bit set, and `promote.sh` refuses the report. (The
+old location, `<artifact>.acceptance-logs/`, held only the logs and was deleted
+and rewritten by every run; it is no longer written.)
+
 Scenarios that need the browser *driven* rather than merely launched — proxy
 failure, reconfiguration, WebRTC, resolver fallback, extension restart, a
 consented provider request — are listed in `tests/leak/capture/scenarios.py` as

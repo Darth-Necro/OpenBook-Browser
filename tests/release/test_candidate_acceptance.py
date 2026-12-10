@@ -221,6 +221,18 @@ def exit_contract_unit(tmp: Path) -> None:
               f"the report is written for the {name} outcome and records it ({outcome})")
     codes = {c[2] for c in cases[:4]}
     check(len(codes) == 4, "complete, failed, incomplete and mixed have four distinct exit codes")
+    # A clean egress verdict with nothing kept behind it is not acceptable.
+    d = tmp / "pass-without-evidence"
+    (d / "logs").mkdir(parents=True)
+    (d / "gates.jsonl").write_text(json.dumps({"id": "independent-egress-capture", "status": "PASS",
+                                               "kind": "installed-candidate", "log": None}) + "\n")
+    cp = subprocess.run([sys.executable, str(REPORT), "--gates", str(d / "gates.jsonl"), "--out", str(d / "r.json"),
+                         "--sha256", "a" * 64, "--archive", ARCHIVE, "--logs", str(d / "logs"),
+                         "--egress", str(d / "no-such-dir")], capture_output=True, text=True)
+    ev = json.loads((d / "r.json").read_text())["evidence"]
+    check(cp.returncode == 1 and ev["status"] == "INCOMPLETE" and "egress-verdict" in ev["error"]
+          and "EVIDENCE INCOMPLETE" in cp.stderr,
+          f"an egress PASS with no verdict/capture/control files retained fails the run (rc={cp.returncode}, {ev['status']})")
     # The report cannot be written at all: its parent is a regular file.
     (tmp / "plainfile").write_text("x")
     cp, doc = report_cli(tmp, "unwritable-report", ["PASS"], out=tmp / "plainfile" / "report.json")
@@ -262,11 +274,115 @@ def exit_contract_script(tmp: Path) -> None:
           "-h prints the exit contract")
 
 
+# --------------------------------------------------------------------------
+# Evidence retention (synthetic captures from the stub observer).
+# --------------------------------------------------------------------------
+def sha256_file(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def snapshot(d: Path) -> dict:
+    return {str(p.relative_to(d)): sha256_file(p) for p in sorted(d.rglob("*")) if p.is_file()}
+
+
+def references_resolve(r: Run, label: str) -> None:
+    base = r.out.parent
+    ev = r.doc["evidence"]
+    check(ev["status"] == "RETAINED" and ev["candidate_sha256"] == r.sha and f"/{r.sha}/" in ev["directory"] + "/",
+          f"{label}: evidence is RETAINED in a directory bound to the candidate SHA-256 ({ev.get('directory')})")
+    bad = [f["path"] for f in ev["files"]
+           if os.path.isabs(f["path"]) or not (base / f["path"]).is_file()
+           or sha256_file(base / f["path"]) != f["sha256"]]
+    check(ev["files"] and not bad, f"{label}: every evidence reference is report-relative, resolves and matches its SHA-256 (bad: {bad})")
+    roles = {f["role"] for f in ev["files"]}
+    check({"log", "egress-capture", "egress-verdict", "egress-collector-control"} <= roles,
+          f"{label}: captures, verdicts, the collector control and the logs are all retained ({sorted(roles)})")
+    logs = [g["log"] for g in r.doc["gates"]]
+    check(all(l and not os.path.isabs(l) and (base / l).is_file() for l in logs),
+          f"{label}: every gate's log reference is report-relative and resolves")
+    eg = r.rows["independent-egress-capture"].get("evidence") or []
+    check(any(p.endswith("egress/verdicts.json") for p in eg) and any(p.endswith(".pcap") for p in eg)
+          and any("/negative-control/" in p for p in eg) and all((base / p).is_file() for p in eg),
+          f"{label}: the egress gate names its verdicts, captures and control observation")
+    man = json.loads((base / ev["manifest"]).read_text())
+    check(man["candidate"]["sha256"] == r.sha and man["run_id"] == ev["run_id"],
+          f"{label}: the run directory's MANIFEST.json is bound to the candidate SHA-256")
+    check(json.loads((base / ev["report_copy"]).read_text()) == r.doc,
+          f"{label}: the run directory holds a copy of its own report")
+    left = list((r.out.parent / "tmp").glob("openbook-acceptance.*"))
+    check(not left, f"{label}: the work directory was cleaned up ({left})")
+
+
+def evidence_retention(tmp: Path) -> None:
+    tree = make_tree(tmp / "t2")
+    w = tmp / "retain"
+
+    # 1. a normal run, with cleanup
+    r1 = accept(tree, w, runnable=True, STUB_RUN_TAG="first")
+    check(r1.doc is not None and r1.rows["independent-egress-capture"]["status"] == "PASS",
+          f"fixture: the stub observer ran and the egress gate is PASS (rc={r1.rc} {r1.stderr.strip()[-200:]})")
+    if r1.doc is None:
+        return
+    references_resolve(r1, "normal run")
+    dir1 = w / r1.doc["evidence"]["directory"]
+    before = snapshot(dir1)
+
+    # 2. a FAILED rerun of the same candidate must not disturb run 1's evidence
+    r2 = accept(tree, w, runnable=True, STUB_RUN_TAG="second", STUB_EGRESS_RC=1)
+    check(r2.doc is not None and r2.rows["independent-egress-capture"]["status"] == "FAIL" and r2.rc & 1,
+          f"fixture: the rerun failed (rc={r2.rc})")
+    dir2 = w / r2.doc["evidence"]["directory"]
+    check(dir2 != dir1 and dir2.is_dir(), "failed rerun: its evidence went to a NEW run directory")
+    check(snapshot(dir1) == before, "failed rerun: the previous run's evidence is byte-for-byte intact")
+    old_report = json.loads((dir1 / "acceptance.json").read_text())
+    old_verdict = json.loads((dir1 / "egress/verdicts.json").read_text())
+    check(old_report == r1.doc and old_verdict.get("tag") == "first"
+          and {g["id"]: g["status"] for g in old_report["gates"]}["independent-egress-capture"] == "PASS",
+          "failed rerun: the previous run's report and verdicts are still readable and still say PASS for run 1")
+    check(json.loads((dir2 / "egress/verdicts.json").read_text()).get("tag") == "second",
+          "failed rerun: the failing run's own verdicts are retained too")
+
+
+def unwritable_destination(tmp: Path) -> None:
+    tree = make_tree(tmp / "t3")
+    w = tmp / "unwritable"
+    w.mkdir()
+    # Running as root ignores mode bits, so the destination is made unusable by
+    # putting a regular file where the evidence directory has to go.
+    (w / (ARCHIVE + ".acceptance-evidence")).write_text("not a directory\n")
+    r = accept(tree, w)
+    ev = r.doc["evidence"] if r.doc else {}
+    check(r.doc is not None, "unwritable evidence destination: the report is still written")
+    check(ev.get("status") == "NOT-RETAINED" and "could not copy the evidence" in ev.get("error", ""),
+          f"unwritable evidence destination: the report says so ({ev.get('status')}: {ev.get('error')})")
+    check(r.rc == 5 and r.doc and r.doc.get("exit_code") == 5 and r.doc.get("outcome") == "FAILED+INCOMPLETE",
+          f"unwritable evidence destination: the exit status carries the failure (rc={r.rc}; 4 without it)")
+    check("EVIDENCE NOT RETAINED" in r.stderr, "unwritable evidence destination: the failure is printed on stderr")
+    check(all(g.get("log") is None and g.get("log_not_retained") for g in (r.doc or {}).get("gates", [{}])),
+          "unwritable evidence destination: no gate is left pointing at a removed work directory")
+    # …and promotion refuses that report for this reason, by name.
+    (w / "approved.gpg").write_bytes(b"")
+    cp = subprocess.run(
+        ["bash", str(SCRIPTS / "promote.sh"), "--candidate", str(w / ARCHIVE), "--descriptor", str(w / "d.json"),
+         "--evidence", str(r.out), "--approved-keyring", str(w / "approved.gpg"),
+         "--signing-key", "A" * 40, "--dry-run"], capture_output=True, text=True)
+    check(cp.returncode == 1 and "evidence was not retained" in cp.stderr,
+          f"promote.sh refuses a report whose evidence was not retained (rc={cp.returncode})")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="openbook-acceptance-test-") as td:
         tmp = Path(td)
-        exit_contract_unit(tmp)
-        exit_contract_script(tmp)
+        # The cases that launch the fake browser wait out the launch gate's 30 s
+        # each, so they run beside the quick ones.
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            slow = [pool.submit(evidence_retention, tmp)]
+            exit_contract_unit(tmp)
+            exit_contract_script(tmp)
+            unwritable_destination(tmp)
+            for f in slow:
+                f.result()
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
 

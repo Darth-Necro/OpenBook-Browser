@@ -21,10 +21,15 @@
 # assigns to a shipping component: a gate this command has no harness for is
 # written BLOCKED, by name, rather than left out of the evidence.
 #
+# The gate logs and the egress observer's captures, verdicts and collector
+# control are kept next to the report, in a directory of their own per run under
+# <archive>.acceptance-evidence/<sha256>/, and the report refers to them by
+# report-relative path. An earlier run's evidence is never deleted.
+#
 # Exit (decided by acceptance_report.py, which writes the report FIRST, for every
 # one of these outcomes):
 #   0  COMPLETE    every gate PASSED — nothing failed, nothing blocked
-#   1  FAILED      a gate FAILED (none blocked)
+#   1  FAILED      a gate FAILED (none blocked), or the evidence was not retained
 #   4  INCOMPLETE  nothing failed, but a gate is BLOCKED — not a pass
 #   5  FAILED and INCOMPLETE (bit 0 = failed, bit 2 = incomplete)
 #   6  the report could not be written
@@ -44,7 +49,7 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -301,11 +306,11 @@ fi
 #    acceptance_report.py writes the report for EVERY outcome and returns the
 #    exit status documented at the top of this file.
 python3 "$SCRIPT_DIR/acceptance_report.py" --gates "$GATES_JSON" --out "$OUT" \
-  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS"
+  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS" --egress "$WORK/egress"
 rc=$?
 case "$rc" in
   0) echo "$PROG: COMPLETE — every gate passed for this exact artifact." ;;
-  1) echo "$PROG: candidate is NOT acceptable: a gate FAILED." >&2 ;;
+  1) echo "$PROG: candidate is NOT acceptable: a gate FAILED or this run's evidence could not be retained." >&2 ;;
   4) echo "$PROG: INCOMPLETE — no gate failed, but at least one is BLOCKED. This is not a pass; promotion refuses it (see docs/PROMOTION.md)." >&2 ;;
   5) echo "$PROG: candidate is NOT acceptable: a gate FAILED, and others are BLOCKED." >&2 ;;
   6) echo "$PROG: the acceptance report could not be written." >&2 ;;

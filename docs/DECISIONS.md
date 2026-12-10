@@ -971,3 +971,28 @@ checkout paths must not leak into tracked content.
 - **Consequence:** with today's gate list every real run exits 4 or 5 until the
   signed-update and the two extension gates have evidence. That is the intended
   reading.
+
+## ADR-0036 — Acceptance keeps each run's captures and verdicts next to the report, and never deletes an earlier run's (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** the egress observer writes its packet captures, verdicts and the
+  deliberate-leak collector control under the acceptance work directory.
+  `candidate-acceptance.sh` copied only its `logs/` directory and then removed
+  the work directory, so an `independent-egress-capture` PASS survived as a log
+  line with nothing behind it. The copy began with `rmtree` of the previous
+  run's logs, so a failed rerun destroyed the evidence of the run before it, and
+  a copy failure was swallowed (`except OSError: pass`), leaving the report
+  pointing into a directory that had been deleted, with exit status 0.
+- **Decision:** `acceptance_report.py` copies logs and the whole observer output
+  to `<archive>.acceptance-evidence/<sha256>/<run id>/`, staged under a
+  temporary name and renamed. A run never writes into, or removes, another
+  run's directory. The report carries report-relative paths with a SHA-256 per
+  file; the run directory carries a `MANIFEST.json` bound to the candidate hash
+  and a copy of the report. A failed copy is `evidence.status: NOT-RETAINED`; an
+  egress PASS with no verdict, capture or control file kept is `INCOMPLETE`.
+  Both set the failed bit of the exit status and are refused by
+  `promote_candidate.py` by name. After a FAIL whatever the observer left is
+  kept as it is.
+- **Not done:** no pruning of old run directories (a captured pcap can be
+  large); that is an operator decision. `promote.sh` checks the report's
+  statement that evidence was retained; it does not re-hash the files.

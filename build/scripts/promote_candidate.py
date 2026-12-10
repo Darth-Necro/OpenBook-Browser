@@ -124,6 +124,12 @@ def collect_evidence(sources: list[tuple[str, object]], digest: str) -> tuple[di
                 refusals.append(
                     f"evidence document {name} is the acceptance record of candidate "
                     f"{str(doc_sha)[:12]}…, not {digest[:12]}… — wrong artifact")
+            # The producer says when it could not keep the logs, captures and
+            # verdicts behind its records. Such a document is not evidence.
+            kept = doc.get("evidence")
+            if kept is not None and (not isinstance(kept, dict) or kept.get("status") != "RETAINED"):
+                why = kept.get("error") if isinstance(kept, dict) else "malformed 'evidence' block"
+                refusals.append(f"evidence document {name} says its evidence was not retained: {why}")
         for i, rec in enumerate(gates):
             if not isinstance(rec, dict) or not isinstance(rec.get("id"), str) or not rec["id"]:
                 refusals.append(f"evidence document {name} is malformed: gates[{i}] is not a "

@@ -385,6 +385,14 @@ def main() -> int:
         cp = run(tmp, descriptor=desc, evidence=ev, signing_key=KEY[:16])
         check(cp.returncode == 1 and "40-hex" in cp.stderr, "REFUSES a short (16-hex) signing-key id")
 
+        # An acceptance report that says it could not keep its evidence.
+        for kept in ({"status": "NOT-RETAINED", "error": "could not copy the evidence"},
+                     {"status": "INCOMPLETE", "error": "no egress-verdict file(s)"}, "yes"):
+            refuses(f"an acceptance report whose evidence block is {kept!r}", "evidence was not retained",
+                    descriptor=desc, evidence={**ev, "evidence": kept})
+        cp = run(tmp, descriptor=desc, evidence={**ev, "evidence": {"status": "RETAINED", "files": []}})
+        check(cp.returncode == 0, f"an acceptance report with RETAINED evidence is accepted (rc={cp.returncode})")
+
         # A candidate whose bytes changed after the evidence was produced: the
         # hash is recomputed from the file, never taken from the descriptor.
         other = hashlib.sha256(b"tampered").hexdigest()
