@@ -1,0 +1,420 @@
+{
+  "settings_title": {
+    "message": "Asistente de OpenBook — Configuración",
+    "description": "Page title of the AI assistant settings page."
+  },
+  "settings_heading": {
+    "message": "Configuración del Asistente de OpenBook",
+    "description": "Main heading of the AI settings page."
+  },
+  "settings_intro": {
+    "message": "El asistente está <strong>desactivado de forma predeterminada</strong>. No hay ningún proveedor configurado, no se hace ninguna solicitud de red y no se recopila telemetría hasta que lo actives aquí. El asistente es de solo lectura y nunca realiza acciones sin una confirmación independiente para cada una.",
+    "description": "Intro paragraph. Must keep the meaning: off by default, no network, no telemetry, read-only, per-action confirmation."
+  },
+  "settings_enable": {
+    "message": "Activar el asistente",
+    "description": "Checkbox label."
+  },
+  "settings_provider_label": {
+    "message": "Proveedor",
+    "description": "Label of the provider drop-down."
+  },
+  "settings_provider_none": {
+    "message": "— ninguno —",
+    "description": "Provider drop-down: no provider selected."
+  },
+  "settings_provider_ollama_option": {
+    "message": "Modelo local (Ollama, localhost: nada sale de tu dispositivo)",
+    "description": "Provider drop-down option for the local model."
+  },
+  "settings_provider_byok_option": {
+    "message": "Remoto: tu propia clave de API (compatible con OpenAI)",
+    "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
+  },
+  "settings_local_note": {
+    "message": "Proveedor local: las solicitudes van únicamente a tu servicio de Ollama en este equipo. No se envía nada a terceros.",
+    "description": "Reassurance shown for the local provider."
+  },
+  "settings_model_label": {
+    "message": "Modelo",
+    "description": "Label of the model input."
+  },
+  "settings_model_placeholder": {
+    "message": "p. ej., llama3.1 o gpt-4o-mini",
+    "description": "Placeholder of the model input."
+  },
+  "settings_baseurl_label": {
+    "message": "URL base",
+    "description": "Label of the base URL input."
+  },
+  "settings_baseurl_help": {
+    "message": "Modelo local: solo <code>http://localhost:11434</code> o <code>http://127.0.0.1:11434</code>. Son los únicos destinos a los que se puede conceder acceso a OpenBook, así que cualquier otro (incluidos <code>https://localhost</code> y otras direcciones 127.x) se rechaza antes de activar el asistente. Con tu propia clave: la URL base <code>https://</code> de una API compatible con OpenAI; OpenBook envía un POST a <code><URL base>/chat/completions</code> con tu clave en una cabecera <code>Authorization: Bearer</code>.",
+    "description": "Help under the base URL field. Keep the <code> segments exactly."
+  },
+  "settings_apikey_label": {
+    "message": "Clave de API",
+    "description": "Label of the API key input."
+  },
+  "settings_keystorage_legend": {
+    "message": "¿Cómo debe guardar OpenBook esta clave?",
+    "description": "Legend of the key-storage radio group."
+  },
+  "settings_keystorage_session_label": {
+    "message": "Usar solo durante esta sesión (recomendado)",
+    "description": "Radio: the key is held in memory only and discarded afterwards."
+  },
+  "settings_keystorage_session_help": {
+    "message": "Se mantiene en la memoria del navegador durante esta sesión y nunca se escribe en el almacenamiento guardado de la extensión. Se descarta al cerrar o reiniciar el navegador, al recargar o desactivar la extensión, al desactivar el asistente o al pulsar «Olvidar la configuración guardada». La próxima vez tendrás que volver a introducirla.",
+    "description": "Lifetime of a session-only key. The list of discard events must stay complete."
+  },
+  "settings_keystorage_remember_label": {
+    "message": "Recordar esta clave en este dispositivo",
+    "description": "Radio: the key is persisted to disk (plain text)."
+  },
+  "settings_keystorage_remember_help": {
+    "message": "Se guarda sin cifrar, como texto sin formato, en el almacenamiento de extensiones de este perfil del navegador. OpenBook no la cifra y se conserva tras reiniciar. Usa «Olvidar la configuración guardada» para eliminarla.",
+    "description": "Persisted key warning: plain text, not encrypted, survives restarts."
+  },
+  "settings_egress_warning": {
+    "message": "<strong>Salida de datos:</strong> con un proveedor que usa tu propia clave, tu pregunta y el contenido de la página o la selección que incluyas se envían al endpoint que configuraste, bajo las condiciones de ese operador. OpenBook no incluye ninguna clave ni ningún proveedor; esto sale de tu dispositivo.",
+    "description": "Egress warning. 'Page/selection context you include' = the page content the user chooses to send."
+  },
+  "settings_allowlist": {
+    "message": "Solo se puede conceder acceso a una lista cerrada de 10 hosts: <code>api.openai.com</code>, <code>api.anthropic.com</code>, <code>api.mistral.ai</code>, <code>api.groq.com</code>, <code>openrouter.ai</code>, <code>api.together.xyz</code>, <code>api.deepseek.com</code>, <code>api.perplexity.ai</code>, <code>generativelanguage.googleapis.com</code> y <code>api.cohere.com</code>. Cualquier otro host se rechaza sin pedir permiso. Además, el host debe usar el protocolo <code>/chat/completions</code> compatible con OpenAI.",
+    "description": "Allowlist paragraph. Host names are not translated."
+  },
+  "settings_ack_label": {
+    "message": "Entiendo que mis datos se enviarán a este endpoint remoto.",
+    "description": "Acknowledgement checkbox that gates enabling a remote provider."
+  },
+  "settings_save": {
+    "message": "Guardar",
+    "description": "Button."
+  },
+  "settings_forget": {
+    "message": "Olvidar la configuración guardada",
+    "description": "Button that deletes the record, the session key and the host permissions."
+  },
+  "settings_retry_revoke": {
+    "message": "Reintentar revocar el acceso al host",
+    "description": "Button shown when a host permission may still be granted."
+  },
+  "settings_forget_help": {
+    "message": "«Olvidar la configuración guardada» elimina el registro guardado, incluida cualquier clave de API, y revoca todos los permisos de host concedidos al asistente. Los dos resultados se informan por separado, y la revocación se comprueba con los permisos reales de Firefox antes de darla por hecha.",
+    "description": "Explains Forget. Saved record, key and permission revocation are three separate things."
+  },
+  "status_off": {
+    "message": "Estado: DESACTIVADO — ningún proveedor activo, sin llamadas de red.",
+    "description": "Observed runtime state: the assistant is not active."
+  },
+  "status_off_waiting_key": {
+    "message": "Estado: DESACTIVADO — activado en tu configuración guardada, pero no hay ninguna clave de sesión en memoria, así que no hay ningún proveedor activo ni se hacen llamadas de red.",
+    "description": "Saved preference says enabled, but the observed state is off because the session key is missing."
+  },
+  "status_on_remote": {
+    "message": "Estado: ACTIVADO — $LABEL$ (los datos salen de este dispositivo).",
+    "description": "Observed runtime state: active remote provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "status_on_local": {
+    "message": "Estado: ACTIVADO — $LABEL$ (solo local).",
+    "description": "Observed runtime state: active local provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "provider_label_ollama": {
+    "message": "Modelo local (Ollama)",
+    "description": "Display name of the local provider."
+  },
+  "provider_label_byok": {
+    "message": "Tu propia clave de API (compatible con OpenAI)",
+    "description": "Display name of the remote provider."
+  },
+  "keystate_session_unavailable": {
+    "message": "Preferencia guardada: solo esta sesión, pero este navegador no tiene almacenamiento de sesión, así que no se puede mantener ninguna clave."
+  },
+  "keystate_session_held": {
+    "message": "Preferencia guardada: solo esta sesión. Ahora mismo hay una clave en memoria; se descarta al cerrar el navegador, al recargar o desactivar la extensión, al desactivar el asistente o al olvidar la configuración.",
+    "description": "Preference + observed state, kept distinct."
+  },
+  "keystate_session_missing": {
+    "message": "Preferencia guardada: solo esta sesión. Ahora mismo no hay ninguna clave en memoria (se reinició el navegador o se recargó la extensión); introdúcela de nuevo para usar el asistente."
+  },
+  "keystate_remember_saved": {
+    "message": "Preferencia guardada: recordar. La clave está guardada sin cifrar en el almacenamiento de extensiones de este perfil."
+  },
+  "keystate_remember_none": {
+    "message": "Preferencia guardada: recordar. No hay ninguna clave guardada."
+  },
+  "problem_corrupt": {
+    "message": "La configuración guardada del asistente no tenía un formato reconocido, así que el asistente permaneció desactivado. Vuelve a introducirla y guarda."
+  },
+  "problem_unsupported": {
+    "message": "La configuración guardada del asistente fue escrita por una versión más reciente de OpenBook, así que el asistente permaneció desactivado."
+  },
+  "problem_storage": {
+    "message": "No se pudo leer la configuración guardada del asistente del almacenamiento del navegador, así que el asistente permaneció desactivado."
+  },
+  "sessionkey_unavailable_status": {
+    "message": "Tu preferencia guardada es una clave solo de sesión, pero este navegador no tiene almacenamiento de sesión, así que el asistente permanece desactivado."
+  },
+  "sessionkey_missing_status": {
+    "message": "Tu preferencia guardada es una clave solo de sesión y no hay ninguna en memoria (se reinició el navegador o se recargó la extensión), así que el asistente permanece desactivado hasta que vuelvas a introducir la clave."
+  },
+  "pick_provider": {
+    "message": "Elige un proveedor."
+  },
+  "byok_needs_fields": {
+    "message": "Con tu propia clave hacen falta una URL base, una clave de API y un nombre de modelo.",
+    "description": "BYOK = bring your own key."
+  },
+  "ack_required": {
+    "message": "Confirma que tus datos se enviarán a ese endpoint antes de activar el asistente."
+  },
+  "host_not_allowlisted": {
+    "message": "Ese host no está en la lista de proveedores permitidos de OpenBook, así que no se puede conceder el acceso. Usa un proveedor de la lista o ejecuta un modelo local con Ollama. No se cambió nada."
+  },
+  "perm_request_failed": {
+    "message": "No se pudo solicitar el permiso de host. No se guardó nada. $PREVIOUS$",
+    "placeholders": {
+      "previous": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_denied": {
+    "message": "Se denegó el permiso de host; no se guardó nada. $PREVIOUS$",
+    "placeholders": {
+      "previous": {
+        "content": "$1"
+      }
+    }
+  },
+  "save_failed": {
+    "message": "No se pudieron guardar los ajustes: $REASON$.",
+    "description": "$REASON$ is a raw diagnostic from the browser and is not translated.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "save_failed_released": {
+    "message": "El acceso al host solicitado en este intento se liberó de nuevo."
+  },
+  "save_failed_unknown_before": {
+    "message": "No se pudo determinar si este host ya tenía acceso concedido, así que se dejó el acceso como estaba."
+  },
+  "assistant_enabled": {
+    "message": "Asistente activado.",
+    "description": "Printed only when the saved settings really produce an active provider."
+  },
+  "saved_but_off": {
+    "message": "Guardado, pero el asistente sigue desactivado: esa configuración no produce un proveedor utilizable."
+  },
+  "saved_off": {
+    "message": "Guardado. El asistente está desactivado; no se contactará con ningún proveedor."
+  },
+  "disabled_ok": {
+    "message": "Asistente desactivado. No se contactará con ningún proveedor."
+  },
+  "unchanged_setting": {
+    "message": "El ajuste guardado no cambió."
+  },
+  "unchanged_setting_enabled": {
+    "message": "El ajuste guardado no cambió (sigue activado)."
+  },
+  "key_note": {
+    "message": "Nota: $WARNING$.",
+    "placeholders": {
+      "warning": {
+        "content": "$1"
+      }
+    }
+  },
+  "saved_cleanup_failed": {
+    "message": "Se guardaron tus ajustes nuevos, pero $HOST$ Usa «Reintentar revocar el acceso al host».$NOTE$",
+    "description": "$HOST$ is a sentence from the perm_* messages.",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      },
+      "note": {
+        "content": "$2"
+      }
+    }
+  },
+  "retry_hint": {
+    "message": "Usa «Reintentar revocar el acceso al host»."
+  },
+  "retry_hint_forget": {
+    "message": "Usa «Reintentar revocar el acceso al host»: funciona aunque la configuración guardada ya no exista."
+  },
+  "prev_none": {
+    "message": "Tu configuración guardada anteriormente no cambió (asistente desactivado)."
+  },
+  "prev_unchecked": {
+    "message": "Tu configuración guardada anteriormente ($LABEL$) no cambió, pero no se pudo comprobar su acceso al host.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "prev_ok": {
+    "message": "Tu configuración guardada anteriormente ($LABEL$) no cambió y su acceso al host sigue concedido.",
+    "description": "'still granted' = the permission is observed to be present now.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "prev_missing": {
+    "message": "Tu configuración guardada anteriormente ($LABEL$) no cambió, pero su acceso al host ($HOSTS$) ya no está concedido, así que no funcionará hasta que guardes de nuevo.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "hosts": {
+        "content": "$2"
+      }
+    }
+  },
+  "forget_record_ok": {
+    "message": "Se eliminó la configuración guardada, incluida cualquier clave de API almacenada."
+  },
+  "forget_record_failed": {
+    "message": "No se pudo eliminar la configuración guardada: $REASON$.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_revoked": {
+    "message": "Acceso al host revocado (verificado: $HOSTS$ ya no tiene el permiso concedido).",
+    "description": "Verified against the browser's actual grants.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_none": {
+    "message": "No había ningún acceso al host concedido (verificado)."
+  },
+  "perm_still": {
+    "message": "El acceso al host NO se revocó: el permiso sigue concedido para $HOSTS$ ($DETAIL$).",
+    "description": "$DETAIL$ is a raw diagnostic.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      },
+      "detail": {
+        "content": "$2"
+      }
+    }
+  },
+  "perm_unknown": {
+    "message": "Es posible que el acceso al host siga concedido: no se pudo verificar ($DETAIL$).",
+    "description": "Unknown final state: never claim revoked.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "audit_unknown": {
+    "message": "Se desconoce el estado del acceso al host: $DETAIL$.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "audit_stale": {
+    "message": "El acceso al host sigue concedido para $HOSTS$, que la configuración guardada no usa. Usa «Reintentar revocar el acceso al host» para quitarlo.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_no_session_storage": {
+    "message": "este navegador no tiene almacenamiento de sesión, así que no se puede mantener una clave solo de sesión (no se guardó en ningún sitio)"
+  },
+  "err_session_set": {
+    "message": "no se pudo mantener la clave durante esta sesión ($DETAIL$)",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "warn_session_clear": {
+    "message": "no se pudo borrar la clave mantenida durante esta sesión ($DETAIL$)",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_session_forget": {
+    "message": "clave de sesión: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_record_forget": {
+    "message": "registro guardado: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_provider": {
+    "message": "Proveedor desconocido."
+  },
+  "ep_empty": {
+    "message": "Introduce la URL base de tu endpoint compatible con OpenAI."
+  },
+  "ep_unparse_local": {
+    "message": "Esa no es una URL válida. Usa $DEFAULT$.",
+    "placeholders": {
+      "default": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_unparse_remote": {
+    "message": "Esa no es una URL válida. Incluye el esquema, por ejemplo https://api.openai.com/v1."
+  },
+  "ep_credentials": {
+    "message": "Quita las credenciales de la URL del endpoint: no se admite una URL con usuario:contraseña@."
+  },
+  "ep_scheme_local": {
+    "message": "El endpoint del modelo local debe empezar por http://; solo se puede conceder acceso a http://localhost y http://127.0.0.1."
+  },
+  "ep_host_local": {
+    "message": "El endpoint del modelo local debe ser http://localhost:<puerto> o http://127.0.0.1:<puerto>; no se puede conceder acceso a «$HOST$».",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_scheme_remote": {
+    "message": "La URL base debe usar https://: un endpoint http:// enviaría tu clave de API sin cifrar."
+  }
+}

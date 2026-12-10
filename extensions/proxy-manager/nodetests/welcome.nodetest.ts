@@ -7,6 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { wireWelcome, bootstrap, startBrowsingMessage, isNormalConfirmed } from "../src/welcome.js";
+import { installFakeI18n } from "./i18nfake.js";
+installFakeI18n("en");
 
 class FakeButton {
   handler: (() => void) | null = null;

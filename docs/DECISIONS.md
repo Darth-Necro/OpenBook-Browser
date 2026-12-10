@@ -794,3 +794,31 @@ checkout paths must not leak into tracked content.
 - **Rejected:** encrypting the remembered key with a key held in the same
   profile (no real protection); a silent fallback to `storage.local`; moving
   legacy keys to session without asking.
+
+## ADR-0033 — English and Spanish localization of first-party extension UI (2026-12-10)
+
+- **Original behavior:** welcome, popup and AI settings strings were hard-coded
+  English literals in HTML and TypeScript.
+- **Decision:** use the WebExtension mechanism only: `_locales/{en,es}/messages.json`
+  with `default_locale: "en"`, resolved by `browser.i18n.getMessage`. A small
+  `src/i18n.ts` per extension applies `data-i18n` / `data-i18n-attr` to static
+  markup and builds `<code>`/`<strong>` fragments as DOM nodes (no innerHTML). A
+  missing key renders the key itself, so a gap is visible in tests rather than
+  blank. Placeholders are positional and validated at generation time.
+- **Privacy-bearing terms** (browser-local proxy, connection blocked, send page
+  content, remember this key, use for this session, permission still granted) are
+  kept as distinct phrases in both languages. Saved preference, granted
+  permission and observed runtime state keep separate wording and separate
+  elements; no string merges them.
+- **Packaging:** `build/scripts/package-components.sh` ships `_locales/*` and
+  fails if the default-locale catalog is missing or invalid JSON.
+- **Deployment fact:** Spanish is shown only when the browser UI locale resolves
+  to es (es-ES language pack or `intl.locale.requested`). Without a language
+  pack Firefox stays en-US and extensions stay English.
+- **Deferred:** sidebar.html/sidebar.ts (completion/interruption strings, owned by
+  the streaming work), proxy-manager options and home pages, background-originated
+  error strings and `provider.label` values. These remain English.
+- **Verified:** node tests with a Firefox-faithful getMessage fake (lookup,
+  placeholders, fallback); real Firefox 162.0 render of welcome, popup and AI
+  settings in en and es at 1000 and 360 px (lang, title, no raw keys, no
+  overflow) with screenshots reviewed. Not verified on an installed OpenBook build.

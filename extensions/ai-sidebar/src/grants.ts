@@ -26,6 +26,8 @@ export type RevokeOutcome =
   | { kind: "still-granted"; remaining: string[]; detail: string }
   | { kind: "unknown"; detail: string };
 
+import { t } from "./i18n.js";
+
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -123,16 +125,16 @@ export function originList(origins: string[]): string {
   return origins.map((o) => o.replace(/^[a-z]+:\/\//, "").replace(/\/\*$/, "")).join(", ");
 }
 
-/** One value-free sentence describing a revoke outcome. */
+/** One value-free, localized sentence describing a revoke outcome. */
 export function describeRevoke(o: RevokeOutcome): string {
   switch (o.kind) {
     case "revoked":
-      return `Host access revoked (verified: ${originList(o.removed)} no longer granted).`;
+      return t("perm_revoked", originList(o.removed));
     case "nothing":
-      return "No host access was granted (verified).";
+      return t("perm_none");
     case "still-granted":
-      return `Host access was NOT revoked: still granted for ${originList(o.remaining)} (${o.detail}).`;
+      return t("perm_still", [originList(o.remaining), o.detail]);
     case "unknown":
-      return `Host access may still be granted: it could not be verified (${o.detail}).`;
+      return t("perm_unknown", o.detail);
   }
 }

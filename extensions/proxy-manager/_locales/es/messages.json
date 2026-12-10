@@ -1,0 +1,175 @@
+{
+  "welcome_title": {
+    "message": "Te damos la bienvenida a OpenBook",
+    "description": "Title of the first-run page."
+  },
+  "welcome_heading": {
+    "message": "Te damos la bienvenida a OpenBook",
+    "description": "Heading of the first-run page."
+  },
+  "welcome_intro": {
+    "message": "Navega con tu conexión a Internet normal y con la configuración de privacidad de OpenBook.",
+    "description": "Explains what 'Start Browsing' does: no proxy, normal connection."
+  },
+  "welcome_start": {
+    "message": "Empezar a navegar",
+    "description": "Primary button: normal browsing without a proxy."
+  },
+  "welcome_not_vpn": {
+    "message": "La navegación normal no es una VPN y no oculta tu dirección IP.",
+    "description": "Privacy-critical honesty note; must keep both claims."
+  },
+  "welcome_configure": {
+    "message": "Configurar proxy",
+    "description": "Secondary button: opens the proxy settings page."
+  },
+  "welcome_err_start": {
+    "message": "No se pudo iniciar la navegación normal. Inténtalo de nuevo."
+  },
+  "welcome_err_open": {
+    "message": "No se pudo abrir la configuración del proxy: $REASON$",
+    "description": "$REASON$ is a raw diagnostic from the browser; not translated.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "welcome_err_open_generic": {
+    "message": "No se pudo abrir la configuración del proxy. Inténtalo de nuevo."
+  },
+  "popup_title": {
+    "message": "Proxy de OpenBook",
+    "description": "Popup title and heading."
+  },
+  "popup_scope_note": {
+    "message": "Este es un proxy local del navegador: solo enruta el tráfico de OpenBook, no el de todo tu equipo, y no es una VPN.",
+    "description": "'Browser-local' = applies only inside this browser, not system-wide."
+  },
+  "status_protected": {
+    "message": "Protegido (SOCKS: el DNS pasa por el proxy)",
+    "description": "Observed state: SOCKS proxy healthy."
+  },
+  "status_partial": {
+    "message": "Protección parcial: proxy HTTP/HTTPS (el tráfico pasa por el proxy, pero el DNS se filtra al resolvedor local)",
+    "description": "Observed state: DNS is NOT protected."
+  },
+  "status_blocked_webrtc": {
+    "message": "Conexión bloqueada: no se pudo confirmar el control de las conexiones entre pares de WebRTC; el tráfico queda bloqueado hasta que se resuelva",
+    "description": "Observed state: connection blocked."
+  },
+  "status_blocked_nocheck": {
+    "message": "Conexión bloqueada (fail-closed): define una URL de comprobación para poder verificar que el proxy funciona",
+    "description": "Observed state: connection blocked. fail-closed = traffic is blocked rather than sent directly."
+  },
+  "status_blocked": {
+    "message": "Conexión bloqueada (fail-closed)",
+    "description": "Observed state: connection blocked."
+  },
+  "status_leaky": {
+    "message": "Sin proxy: conexión bloqueada por el interruptor de seguridad (kill switch)",
+    "description": "Observed state: connection blocked."
+  },
+  "status_direct": {
+    "message": "Directa (sin proxy)",
+    "description": "Observed state: direct connection, no proxy."
+  },
+  "popup_type": {
+    "message": "Tipo de proxy"
+  },
+  "popup_type_socks": {
+    "message": "SOCKS5 (DNS remoto)"
+  },
+  "popup_host": {
+    "message": "Servidor (host)"
+  },
+  "popup_port": {
+    "message": "Puerto"
+  },
+  "popup_checkurl": {
+    "message": "URL de comprobación de estado (HTTPS, se solicita a través del proxy)"
+  },
+  "popup_checkurl_placeholder": {
+    "message": "https://example.org/ — obligatoria"
+  },
+  "popup_checkurl_help": {
+    "message": "OpenBook no incluye ningún endpoint de comprobación predeterminado (cero conexiones no solicitadas). Elige una URL de confianza; hasta que una comprobación tenga éxito a través del proxy, fail-closed mantiene el tráfico bloqueado."
+  },
+  "popup_enable": {
+    "message": "Enrutar este perfil a través del proxy",
+    "description": "Saved preference (not the observed state, which is the status line)."
+  },
+  "popup_apply": {
+    "message": "Aplicar"
+  },
+  "popup_killswitch": {
+    "message": "Interruptor de seguridad fail-closed (bloquea todo el tráfico salvo que el proxy funcione)",
+    "description": "Saved preference."
+  },
+  "popup_leak_summary": {
+    "message": "Controles de fugas"
+  },
+  "popup_leak_note": {
+    "message": "El DNS a través del proxy y la desactivación de IPv6 dependen de las preferencias de política de OpenBook (<code>network.proxy.socks_remote_dns</code>, <code>network.dns.disableIPv6</code>), no de esta extensión."
+  },
+  "popup_probe": {
+    "message": "Comprobar ahora"
+  },
+  "popup_err_endpoint": {
+    "message": "Introduce un host válido y un puerto entre 1 y 65535."
+  },
+  "popup_err_checkurl": {
+    "message": "La URL de comprobación debe ser una URL https:// válida, sin credenciales ni #fragmento."
+  },
+  "ctl_webrtc_default": {
+    "message": "WebRTC: valor predeterminado"
+  },
+  "ctl_webrtc_off": {
+    "message": "WebRTC: conexiones entre pares desactivadas (sin fuga de IP)"
+  },
+  "ctl_dns_proxy": {
+    "message": "DNS: se resuelve en el proxy (proxyDNS)"
+  },
+  "ctl_dns_local": {
+    "message": "DNS: local (controlado por preferencia para SOCKS)"
+  },
+  "ctl_ipv6_warn": {
+    "message": "IPv6: puede eludir el proxy; desactívalo mediante la política"
+  },
+  "ctl_ipv6_ok": {
+    "message": "IPv6: correcto"
+  },
+  "ctl_ipv6_banner": {
+    "message": "Este proxy podría ser solo IPv4. El IPv6 nativo puede eludirlo y exponer tu dirección real. Desactiva IPv6 (network.dns.disableIPv6, definido mediante la política de OpenBook) si el proxy es solo IPv4."
+  },
+  "ctl_failclosed": {
+    "message": "Fail-closed: $STATE$; estado de salud: $HEALTH$",
+    "description": "Saved preference ($STATE$) and observed health ($HEALTH$) kept in one line.",
+    "placeholders": {
+      "state": {
+        "content": "$1"
+      },
+      "health": {
+        "content": "$2"
+      }
+    }
+  },
+  "state_on": {
+    "message": "ACTIVADO"
+  },
+  "state_off": {
+    "message": "desactivado"
+  },
+  "health_healthy": {
+    "message": "correcto"
+  },
+  "health_degraded": {
+    "message": "degradado"
+  },
+  "health_failing": {
+    "message": "con fallos"
+  },
+  "health_unknown": {
+    "message": "desconocido"
+  }
+}

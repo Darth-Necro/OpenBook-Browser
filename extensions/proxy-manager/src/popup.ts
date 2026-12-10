@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // OpenBook Proxy — popup controller. Browser glue; pure logic is imported.
 
+import { t, applyI18n } from "./i18n.js";
 import { type ProxyManagerState, type ProxyConfig, type ProxyType } from "./types.js";
 import { displayStatus, isValidCheckUrl, isValidEndpoint } from "./failclosed.js";
 import { webrtcPolicyFor, ipv6WarningFor } from "./leakcontrols.js";
@@ -23,16 +24,15 @@ function render(state: ProxyManagerState): void {
   const statusEl = byId("status");
   if (statusEl) statusEl.className = `status status-${status}`;
   const statusText: Record<typeof status, string> = {
-    protected: "Protected (SOCKS — DNS proxied)",
-    "proxied-dns-local":
-      "Partial protection — HTTP/HTTPS proxy (traffic proxied, DNS leaks to local resolver)",
+    protected: t("status_protected"),
+    "proxied-dns-local": t("status_partial"),
     blocked: state.webRtcControlFailed
-      ? "Blocked — WebRTC peer connection control could not be confirmed; traffic blocked until resolved"
+      ? t("status_blocked_webrtc")
       : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
-        ? "Blocked (fail-closed) — set a health-check URL so the proxy can be proven healthy"
-        : "Blocked (fail-closed)",
-    leaky: "No proxy — blocked by kill-switch",
-    direct: "Direct (no proxy)"
+        ? t("status_blocked_nocheck")
+        : t("status_blocked"),
+    leaky: t("status_leaky"),
+    direct: t("status_direct")
   };
   setText("status-text", statusText[status]);
 
@@ -54,27 +54,21 @@ function render(state: ProxyManagerState): void {
 
   // Leak controls summary (derived from pure helpers).
   const webrtc = webrtcPolicyFor(state);
-  setText(
-    "ctl-webrtc",
-    `WebRTC: ${webrtc.peerConnectionEnabled ? "default" : "peer connections disabled (no IP leak)"}`
-  );
+  setText("ctl-webrtc", t(webrtc.peerConnectionEnabled ? "ctl_webrtc_default" : "ctl_webrtc_off"));
   const isSocks = state.proxy?.type === "socks" || state.proxy?.type === "socks4";
-  setText(
-    "ctl-dns",
-    `DNS: ${isSocks && state.proxy?.proxyDNS ? "resolved at proxy (proxyDNS)" : "local (pref-backed for SOCKS)"}`
-  );
+  setText("ctl-dns", t(isSocks && state.proxy?.proxyDNS ? "ctl_dns_proxy" : "ctl_dns_local"));
   // We do not know the tunnel's v6 coverage from the browser; assume v4-only
   // for a SOCKS endpoint unless told otherwise -> warn conservatively.
   const v6 = ipv6WarningFor(state, false);
-  setText("ctl-ipv6", `IPv6: ${v6.warn ? "may bypass proxy — disable via policy" : "ok"}`);
+  setText("ctl-ipv6", t(v6.warn ? "ctl_ipv6_warn" : "ctl_ipv6_ok"));
   const ipv6Banner = byId("ipv6-warning");
   if (ipv6Banner) {
     ipv6Banner.hidden = !v6.warn;
-    ipv6Banner.textContent = v6.message;
+    ipv6Banner.textContent = v6.warn ? t("ctl_ipv6_banner") : "";
   }
   setText(
     "ctl-failclosed",
-    `Fail-closed: ${state.killSwitch ? "ON" : "off"} — health ${state.health}`
+    t("ctl_failclosed", [t(state.killSwitch ? "state_on" : "state_off"), t(`health_${state.health}`)])
   );
 }
 
@@ -92,11 +86,11 @@ async function onSave(ev: Event): Promise<void> {
   const proxyEnabled = byId<HTMLInputElement>("enabled")?.checked ?? false;
 
   if (proxyEnabled && !isValidEndpoint(host, port)) {
-    setText("form-error", "Enter a valid host and a port between 1 and 65535.");
+    setText("form-error", t("popup_err_endpoint"));
     return;
   }
   if (checkUrlRaw.length > 0 && !isValidCheckUrl(checkUrlRaw)) {
-    setText("form-error", "The health-check URL must be a valid https:// URL without credentials or a #fragment.");
+    setText("form-error", t("popup_err_checkurl"));
     return;
   }
   setText("form-error", "");
@@ -135,6 +129,7 @@ async function onProbe(): Promise<void> {
 }
 
 function init(): void {
+  applyI18n();
   byId<HTMLFormElement>("proxy-form")?.addEventListener("submit", (e) => {
     void onSave(e);
   });

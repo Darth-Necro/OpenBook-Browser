@@ -1,0 +1,175 @@
+{
+  "welcome_title": {
+    "message": "Welcome to OpenBook",
+    "description": "Title of the first-run page."
+  },
+  "welcome_heading": {
+    "message": "Welcome to OpenBook",
+    "description": "Heading of the first-run page."
+  },
+  "welcome_intro": {
+    "message": "Browse using your normal Internet connection with OpenBook's privacy settings.",
+    "description": "Explains what 'Start Browsing' does: no proxy, normal connection."
+  },
+  "welcome_start": {
+    "message": "Start Browsing",
+    "description": "Primary button: normal browsing without a proxy."
+  },
+  "welcome_not_vpn": {
+    "message": "Normal browsing is not a VPN and does not hide your IP address.",
+    "description": "Privacy-critical honesty note; must keep both claims."
+  },
+  "welcome_configure": {
+    "message": "Configure Proxy",
+    "description": "Secondary button: opens the proxy settings page."
+  },
+  "welcome_err_start": {
+    "message": "Could not start normal browsing. Please try again."
+  },
+  "welcome_err_open": {
+    "message": "Could not open proxy settings: $REASON$",
+    "description": "$REASON$ is a raw diagnostic from the browser; not translated.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "welcome_err_open_generic": {
+    "message": "Could not open proxy settings. Please try again."
+  },
+  "popup_title": {
+    "message": "OpenBook Proxy",
+    "description": "Popup title and heading."
+  },
+  "popup_scope_note": {
+    "message": "This is a browser-local proxy: it routes only OpenBook's traffic, not your whole computer, and it is not a VPN.",
+    "description": "'Browser-local' = applies only inside this browser, not system-wide."
+  },
+  "status_protected": {
+    "message": "Protected (SOCKS — DNS proxied)",
+    "description": "Observed state: SOCKS proxy healthy."
+  },
+  "status_partial": {
+    "message": "Partial protection — HTTP/HTTPS proxy (traffic proxied, DNS leaks to local resolver)",
+    "description": "Observed state: DNS is NOT protected."
+  },
+  "status_blocked_webrtc": {
+    "message": "Blocked — WebRTC peer connection control could not be confirmed; traffic blocked until resolved",
+    "description": "Observed state: connection blocked."
+  },
+  "status_blocked_nocheck": {
+    "message": "Blocked (fail-closed) — set a health-check URL so the proxy can be proven healthy",
+    "description": "Observed state: connection blocked. fail-closed = traffic is blocked rather than sent directly."
+  },
+  "status_blocked": {
+    "message": "Blocked (fail-closed)",
+    "description": "Observed state: connection blocked."
+  },
+  "status_leaky": {
+    "message": "No proxy — blocked by kill-switch",
+    "description": "Observed state: connection blocked."
+  },
+  "status_direct": {
+    "message": "Direct (no proxy)",
+    "description": "Observed state: direct connection, no proxy."
+  },
+  "popup_type": {
+    "message": "Proxy type"
+  },
+  "popup_type_socks": {
+    "message": "SOCKS5 (remote DNS)"
+  },
+  "popup_host": {
+    "message": "Host"
+  },
+  "popup_port": {
+    "message": "Port"
+  },
+  "popup_checkurl": {
+    "message": "Health-check URL (HTTPS, fetched through the proxy)"
+  },
+  "popup_checkurl_placeholder": {
+    "message": "https://example.org/ — required"
+  },
+  "popup_checkurl_help": {
+    "message": "OpenBook ships no default check endpoint (zero unsolicited connections). Pick a URL you trust; until a check succeeds through the proxy, fail-closed keeps traffic blocked."
+  },
+  "popup_enable": {
+    "message": "Route this profile through the proxy",
+    "description": "Saved preference (not the observed state, which is the status line)."
+  },
+  "popup_apply": {
+    "message": "Apply"
+  },
+  "popup_killswitch": {
+    "message": "Fail-closed kill-switch (block all traffic unless the proxy is healthy)",
+    "description": "Saved preference."
+  },
+  "popup_leak_summary": {
+    "message": "Leak controls"
+  },
+  "popup_leak_note": {
+    "message": "DNS-through-proxy and IPv6 disabling are backed by OpenBook policy prefs (<code>network.proxy.socks_remote_dns</code>, <code>network.dns.disableIPv6</code>), not by this extension."
+  },
+  "popup_probe": {
+    "message": "Re-check now"
+  },
+  "popup_err_endpoint": {
+    "message": "Enter a valid host and a port between 1 and 65535."
+  },
+  "popup_err_checkurl": {
+    "message": "The health-check URL must be a valid https:// URL without credentials or a #fragment."
+  },
+  "ctl_webrtc_default": {
+    "message": "WebRTC: default"
+  },
+  "ctl_webrtc_off": {
+    "message": "WebRTC: peer connections disabled (no IP leak)"
+  },
+  "ctl_dns_proxy": {
+    "message": "DNS: resolved at proxy (proxyDNS)"
+  },
+  "ctl_dns_local": {
+    "message": "DNS: local (pref-backed for SOCKS)"
+  },
+  "ctl_ipv6_warn": {
+    "message": "IPv6: may bypass proxy — disable via policy"
+  },
+  "ctl_ipv6_ok": {
+    "message": "IPv6: ok"
+  },
+  "ctl_ipv6_banner": {
+    "message": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Disable IPv6 (network.dns.disableIPv6, set via OpenBook policy) for a v4-only proxy."
+  },
+  "ctl_failclosed": {
+    "message": "Fail-closed: $STATE$ — health $HEALTH$",
+    "description": "Saved preference ($STATE$) and observed health ($HEALTH$) kept in one line.",
+    "placeholders": {
+      "state": {
+        "content": "$1"
+      },
+      "health": {
+        "content": "$2"
+      }
+    }
+  },
+  "state_on": {
+    "message": "ON"
+  },
+  "state_off": {
+    "message": "off"
+  },
+  "health_healthy": {
+    "message": "healthy"
+  },
+  "health_degraded": {
+    "message": "degraded"
+  },
+  "health_failing": {
+    "message": "failing"
+  },
+  "health_unknown": {
+    "message": "unknown"
+  }
+}

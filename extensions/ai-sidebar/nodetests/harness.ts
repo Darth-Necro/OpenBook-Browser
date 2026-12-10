@@ -89,6 +89,8 @@ export function readManifest(): Record<string, unknown> {
 }
 
 export interface FakeBrowserOptions {
+  /** UI locale for browser.i18n (default "en"). Messages come from the SHIPPED _locales files. */
+  locale?: string;
   /** Initial storage.local contents. */
   stored?: Record<string, unknown>;
   /** Initially granted optional origins. */
@@ -141,6 +143,36 @@ export interface FakeBrowser {
   /** Fire storage.onChanged as Firefox would after an external write. */
   fireChanged(area?: string): Promise<void>;
   setFailSet(err: Error | undefined): void;
+}
+
+/**
+ * browser.i18n.getMessage as Firefox implements it, over the SHIPPED catalogs:
+ * the requested locale first, then default_locale ("en"), else "" (the caller
+ * `t()` then shows the key). Substitutions fill $1..$9 inside each placeholder's
+ * `content`, and `$NAME$` in the message is replaced by that content
+ * (case-insensitive); `$$` is a literal dollar.
+ */
+export function makeGetMessage(locale: string, extraCatalogs?: Record<string, Record<string, unknown>>) {
+  type Entry = { message: string; placeholders?: Record<string, { content: string }> };
+  const load = (loc: string): Record<string, Entry> =>
+    (extraCatalogs?.[loc] as Record<string, Entry> | undefined) ??
+    (JSON.parse(readPkgFile(`_locales/${loc}/messages.json`)) as Record<string, Entry>);
+  const primary = load(locale);
+  const fallback = locale === "en" ? primary : load("en");
+  return (key: string, subs?: string | string[]): string => {
+    const entry = primary[key] ?? fallback[key];
+    if (!entry) return "";
+    const list = subs === undefined ? [] : Array.isArray(subs) ? subs : [subs];
+    const ph = new Map(
+      Object.entries(entry.placeholders ?? {}).map(([n, v]) => [
+        n.toLowerCase(),
+        v.content.replace(/\$([1-9])/g, (_m, d: string) => list[Number(d) - 1] ?? "")
+      ])
+    );
+    return entry.message.replace(/\$\$|\$([A-Za-z0-9_@]+)\$/g, (m, name?: string) =>
+      m === "$$" ? "$" : ph.get((name ?? "").toLowerCase()) ?? m
+    );
+  };
 }
 
 /** Install `globalThis.browser`; returns handles for assertions. */
@@ -259,6 +291,10 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
         }
         return { origins: [...granted], permissions: ["storage"] };
       }
+    },
+    i18n: {
+      getMessage: makeGetMessage(opts.locale ?? "en"),
+      getUILanguage: () => opts.locale ?? "en"
     },
     runtime: {
       getManifest() {

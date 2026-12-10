@@ -20,7 +20,17 @@ const SESSION_KEY = "assistantSessionApiKey";
 /** Outcome of a write. Never throws: a caller that cannot see a failure will
  * happily tell the user "saved" when nothing was saved. `warning` is set when
  * the write succeeded but a cleanup step did not; it never contains a key. */
-export type SaveResult = { ok: true; warning?: string } | { ok: false; message: string };
+export type SaveResult =
+  | { ok: true; warning?: { code: "session-clear"; detail: string } }
+  | {
+      ok: false;
+      /** What failed. The settings page turns this into a localized sentence. */
+      code: "no-session-storage" | "session-set" | "write" | "forget";
+      /** Raw diagnostic from the browser (never a key); not translated. */
+      message: string;
+      /** For "forget": which removals failed. */
+      parts?: Array<{ what: "record" | "session"; detail: string }>;
+    };
 
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -106,14 +116,14 @@ export async function saveSettings(settings: AssistantSettings): Promise<SaveRes
   let previousSession: { had: boolean; value?: unknown } | null = null;
   if (wantsSessionKey) {
     if (!sessionStorageAvailable()) {
-      return { ok: false, message: "this browser has no session storage, so a session-only key cannot be held (it was not saved anywhere)" };
+      return { ok: false, code: "no-session-storage", message: "no session storage" };
     }
     try {
       const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
       previousSession = { had: SESSION_KEY in got, value: got[SESSION_KEY] };
       await sessionArea().set({ [SESSION_KEY]: settings.provider!.apiKey });
     } catch (e) {
-      return { ok: false, message: `could not hold the key for this session (${describe(e)})` };
+      return { ok: false, code: "session-set", message: describe(e) };
     }
   }
 
@@ -128,7 +138,7 @@ export async function saveSettings(settings: AssistantSettings): Promise<SaveRes
         /* the key stays in memory only; nothing was written to disk */
       }
     }
-    return { ok: false, message: describe(e) };
+    return { ok: false, code: "write", message: describe(e) };
   }
 
   // Committed. A session key that the committed settings do not call for is
@@ -137,7 +147,7 @@ export async function saveSettings(settings: AssistantSettings): Promise<SaveRes
     try {
       await sessionArea().remove(SESSION_KEY);
     } catch (e) {
-      return { ok: true, warning: `the key held for this session could not be cleared (${describe(e)})` };
+      return { ok: true, warning: { code: "session-clear", detail: describe(e) } };
     }
   }
   return { ok: true };
@@ -149,18 +159,20 @@ export async function saveSettings(settings: AssistantSettings): Promise<SaveRes
  * names whichever failed.
  */
 export async function forgetSettings(): Promise<SaveResult> {
-  const problems: string[] = [];
+  const parts: Array<{ what: "record" | "session"; detail: string }> = [];
   try {
     await browser.storage.local.remove(KEY);
   } catch (e) {
-    problems.push(`saved record: ${describe(e)}`);
+    parts.push({ what: "record", detail: describe(e) });
   }
   if (sessionStorageAvailable()) {
     try {
       await sessionArea().remove(SESSION_KEY);
     } catch (e) {
-      problems.push(`session key: ${describe(e)}`);
+      parts.push({ what: "session", detail: describe(e) });
     }
   }
-  return problems.length === 0 ? { ok: true } : { ok: false, message: problems.join("; ") };
+  return parts.length === 0
+    ? { ok: true }
+    : { ok: false, code: "forget", message: parts.map((p) => p.detail).join("; "), parts };
 }

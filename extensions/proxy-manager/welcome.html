@@ -1,19 +1,21 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Visible strings are message keys (data-i18n) resolved from _locales/<locale>/messages.json
+     by dist/i18n.js; English lives in _locales/en. See src/i18n.ts. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'" />
-    <title>Welcome to OpenBook</title>
+    <title data-i18n="welcome_title">Welcome to OpenBook</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <main>
-      <h1>Welcome to OpenBook</h1>
-      <p>Browse using your normal Internet connection with OpenBook's privacy settings.</p>
-      <button id="start-browsing" type="button">Start Browsing</button>
-      <p class="hint">Normal browsing is not a VPN and does not hide your IP address.</p>
-      <button id="configure-proxy" type="button">Configure Proxy</button>
+      <h1 data-i18n="welcome_heading">Welcome to OpenBook</h1>
+      <p data-i18n="welcome_intro">Browse using your normal Internet connection with OpenBook's privacy settings.</p>
+      <button id="start-browsing" type="button" data-i18n="welcome_start">Start Browsing</button>
+      <p class="hint" data-i18n="welcome_not_vpn">Normal browsing is not a VPN and does not hide your IP address.</p>
+      <button id="configure-proxy" type="button" data-i18n="welcome_configure">Configure Proxy</button>
       <p id="welcome-error" role="alert" hidden></p>
     </main>
     <!-- Loaded as a MODULE: the compiled output uses ES `export`, which a classic
