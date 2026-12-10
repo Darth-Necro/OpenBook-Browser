@@ -13,6 +13,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { installFakeI18n } from "./i18nfake.js";
 
 const html = readFileSync(fileURLToPath(new URL("../popup.html", import.meta.url)), "utf8");
 
@@ -78,6 +79,7 @@ const sent: string[] = [];
     }
   }
 };
+installFakeI18n("en"); // after the browser fake above: it adds browser.i18n over it
 const settle = async (): Promise<void> => {
   for (let i = 0; i < 6; i++) await new Promise<void>((r) => setImmediate(r));
 };
