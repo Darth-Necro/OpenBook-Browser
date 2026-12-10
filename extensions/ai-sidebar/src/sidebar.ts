@@ -15,6 +15,7 @@ import {
 import { guardedMessages } from "./promptguard.js";
 import { loadSettings } from "./storage.js";
 import { type CompletionRequest } from "./providers/provider.js";
+import { StreamError } from "./providers/streaming.js";
 import {
   performAction,
   type Action,
@@ -32,6 +33,54 @@ function setText(id: string, text: string): void {
 function show(id: string, visible: boolean): void {
   const el = byId(id);
   if (el) el.hidden = !visible;
+}
+
+// --- Request status ----------------------------------------------------------
+// How the LAST request stands. Mirrored onto #status as `data-state` so the
+// label can never be read apart from the state it describes; the text itself is
+// announced through the element's aria-live region.
+//   streaming   — a request is in flight
+//   complete    — the provider sent its terminal signal (the ONLY "Done.")
+//   interrupted — the stream ended before that signal; any text is partial
+//   cancelled   — the user (or a settings change) stopped it
+//   timeout     — the wall-clock limit elapsed
+//   error       — the provider refused, reported an error, or a limit was hit
+type RequestState = "streaming" | "complete" | "interrupted" | "cancelled" | "timeout" | "error";
+
+function setStatus(state: RequestState, text: string): void {
+  const el = byId("status");
+  if (!el) return;
+  el.setAttribute("data-state", state);
+  el.textContent = text;
+}
+
+/** Appended whenever a request ended early but left text in the response box. */
+function partialNote(): string {
+  return (byId("output")?.textContent ?? "") !== ""
+    ? " The response below is incomplete."
+    : "";
+}
+
+/** Turn whatever a request failed with into a state + an honest label. */
+function describeFailure(e: unknown): { state: RequestState; text: string } {
+  const kind = e instanceof StreamError ? e.kind : undefined;
+  const message = e instanceof Error ? e.message : String(e);
+  if (kind === "cancelled" || (e as { name?: string } | null)?.name === "AbortError") {
+    return { state: "cancelled", text: `Request cancelled.${partialNote()}` };
+  }
+  if (kind === "interrupted") {
+    return {
+      state: "interrupted",
+      text: `Response interrupted: the connection ended before the provider finished.${partialNote()}`
+    };
+  }
+  if (kind === "timeout") {
+    return {
+      state: "timeout",
+      text: `Request timed out before the provider finished.${partialNote()}`
+    };
+  }
+  return { state: "error", text: `Request failed: ${message}.${partialNote()}` };
 }
 
 // --- Action gate (CLAUDE.md invariant 5) ------------------------------------
@@ -69,6 +118,12 @@ let gate: ConfirmationGate | null = null;
  */
 function setInFlight(ctrl: AbortController | null): void {
   inFlight = ctrl;
+  const stop = byId("stop");
+  // Hiding the focused Stop control would drop keyboard focus onto <body>,
+  // leaving a keyboard user at the top of the page. Hand focus to Ask first.
+  if (ctrl === null && stop && !stop.hidden && document.activeElement === stop) {
+    byId("ask")?.focus();
+  }
   show("stop", ctrl !== null);
 }
 
@@ -83,7 +138,7 @@ function cancelInFlight(message: string): void {
   if (!ctrl) return;
   setInFlight(null);
   ctrl.abort();
-  setText("status", message);
+  setStatus("cancelled", `${message}${partialNote()}`);
 }
 
 function confirmationGate(): ConfirmationGate | null {
@@ -93,14 +148,40 @@ function confirmationGate(): ConfirmationGate | null {
   const approveBtn = byId("action-approve");
   const denyBtn = byId("action-deny");
   if (!overlay || !summary || !approveBtn || !denyBtn) return null;
+  // Keyboard contract of a modal dialog: focus moves INTO it when it opens
+  // (onto Cancel, the safe default), Tab cannot leave it while it is open,
+  // Escape takes the deny path, and focus returns to the control that opened it.
+  let returnFocusTo: HTMLElement | null = null;
+  overlay.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (overlay.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      gate?.cancel();
+    } else if (ev.key === "Tab") {
+      const active = document.activeElement;
+      if (ev.shiftKey && active === approveBtn) {
+        ev.preventDefault();
+        denyBtn.focus();
+      } else if (!ev.shiftKey && active === denyBtn) {
+        ev.preventDefault();
+        approveBtn.focus();
+      }
+    }
+  });
   gate = new ConfirmationGate(approveBtn, denyBtn, {
     show(text: string): void {
+      returnFocusTo = document.activeElement as HTMLElement | null;
       summary.textContent = text;
       overlay.hidden = false;
+      denyBtn.focus();
     },
     hide(): void {
       overlay.hidden = true;
       summary.textContent = "";
+      const target = returnFocusTo;
+      returnFocusTo = null;
+      // Do not strand focus on a control that has just been hidden.
+      if (target && typeof target.focus === "function") target.focus();
     }
   });
   return gate;
@@ -153,7 +234,6 @@ async function onAsk(): Promise<void> {
     setText("status", "Type a question first.");
     return;
   }
-  setText("status", provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…");
   show("copy-response", false);
 
   inFlight?.abort();
@@ -163,6 +243,10 @@ async function onAsk(): Promise<void> {
   // and makes B un-abortable).
   const ctrl = new AbortController();
   setInFlight(ctrl);
+  setStatus(
+    "streaming",
+    provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…"
+  );
   const req: CompletionRequest = {
     messages: guardedMessages(question, context),
     signal: ctrl.signal
@@ -173,7 +257,10 @@ async function onAsk(): Promise<void> {
     // call aborts us and sets inFlight to its own controller; our completion
     // arriving after that must not overwrite the newer request's output.
     if (inFlight === ctrl) {
-      setText("status", "Done.");
+      // Reached ONLY when the provider's stream returned normally, which the
+      // providers do only after their terminal signal (streaming.ts). A stream
+      // that merely stopped throws instead and is labelled in the catch below.
+      setStatus("complete", "Done.");
       // Reveal the copy-response button so the user can copy output through the
       // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
       show("copy-response", true);
@@ -183,11 +270,10 @@ async function onAsk(): Promise<void> {
     // AbortError catch (triggered when request B aborts A) runs AFTER B has
     // set inFlight to B's controller, and A's catch would overwrite B's status.
     if (inFlight !== ctrl) return;
-    if ((e as { name?: string }).name === "AbortError") {
-      setText("status", "Request cancelled.");
-    } else {
-      setText("status", `Request failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
+    // Whatever was streamed before the failure STAYS in the response box: it
+    // is labelled as partial, never cleared and never presented as finished.
+    const failure = describeFailure(e);
+    setStatus(failure.state, failure.text);
   } finally {
     if (inFlight === ctrl) setInFlight(null);
   }
@@ -209,6 +295,9 @@ function renderEnabledState(): void {
 }
 
 async function init(): Promise<void> {
+  // The gate is bound to this document's dialog elements; build it afresh for
+  // the document being initialised rather than reusing one bound to another.
+  gate = null;
   settings = await loadSettings();
   renderEnabledState();
   show("stop", false);

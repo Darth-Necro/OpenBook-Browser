@@ -45,7 +45,14 @@
       <button id="copy-response" class="secondary" hidden>Copy response to clipboard</button>
 
       <div id="action-confirm-overlay" class="action-overlay" hidden>
-        <div class="action-confirm-dialog" role="alertdialog" aria-modal="true">
+        <div
+          class="action-confirm-dialog"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="action-confirm-title"
+          aria-describedby="action-confirm-summary"
+        >
+          <h2 id="action-confirm-title">Allow this action?</h2>
           <p id="action-confirm-summary"></p>
           <button id="action-approve">Allow</button>
           <button id="action-deny" class="secondary">Cancel</button>
