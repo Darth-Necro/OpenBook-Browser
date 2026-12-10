@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Blank issues stay enabled on purpose: questions and documentation fixes do not
+# need a form. Bugs get the form, because triage needs the version and platform.
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability — do NOT file a public issue
+    url: https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md
+    about: >-
+      Anything that could put a user at risk (a leak, a bypass of a hardening
+      control, a privilege escalation, a signing or update weakness) goes to the
+      private channel described in docs/SECURITY.md, never to this tracker.
