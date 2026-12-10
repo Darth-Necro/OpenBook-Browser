@@ -15,9 +15,10 @@ first and calling the result "green" is the mistake this section exists to preve
 #    Runs anywhere. No Firefox checkout, no build, no browser.
 build/scripts/release-gate.sh
 
-#    ...and the way CI runs it: in a pristine export of the tree with NO
-#    node_modules anywhere, which proves the gates install their own
-#    dependencies instead of borrowing a developer's leftovers.
+#    ...and in a pristine export of the tree — no node_modules and no .git
+#    anywhere — which proves the gates install their own dependencies and need
+#    nothing from a developer's checkout. (CI runs the same gates as separate
+#    jobs on a fresh clone.)
 build/scripts/release-gate.sh --clean
 
 # 2. REAL-CANDIDATE ACCEPTANCE — a built, packaged, INSTALLED browser.
@@ -65,6 +66,24 @@ the Python gates; to run that gate by hand, do the same:
 npm ci --prefix tools/gate-deps
 python3 tests/install-upgrade/test_component_assembly.py
 ```
+
+One gate replays history. `tests/release/test_build_provenance.py` reproduces two defects against
+the implementation that had them, loaded from a committed fixture
+(`tests/release/fixtures/build_provenance_pre_fix.py.txt`) that is pinned to its source commit, git
+blob id and SHA-256. It needs no repository, and reports which mode it ran in:
+
+| Mode | When | What is asserted |
+|---|---|---|
+| `GIT-VERIFIED` | the source commit is in the local object store | fixture SHA-256 and blob id match the pins, **and** git confirms that commit holds that blob; then every defect reproduction |
+| `HASH-PINNED` | a source export (`release-gate.sh --clean`), or a clone without that commit | fixture SHA-256 and blob id match the pins; then every defect reproduction. The git cross-check is reported **NOT RUN** |
+
+The commit is not on the default branch, so a plain clone runs `HASH-PINNED`. Set
+`OPENBOOK_PROVENANCE_REQUIRE_GIT=1` to fetch it from `origin` and make a failed cross-check an
+error; under GitHub Actions the test does that by itself. (The fetch is a `--depth=1` fetch of one commit, which marks a clone shallow; that
+is why it is opt-in.)
+
+When run as root, `--clean` needs its temporary directory to be reachable by an unprivileged user
+(the launcher gate drops privileges): leave `TMPDIR` unset or point it somewhere world-traversable.
 
 ### Upstream security tracking
 

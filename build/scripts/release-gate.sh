@@ -45,10 +45,19 @@
 # Usage:
 #   build/scripts/release-gate.sh            run in the working tree
 #   build/scripts/release-gate.sh --clean    run in a pristine EXPORT of the tree
-#                                            (no node_modules anywhere) — this is
-#                                            what CI does, and it is the only way
-#                                            to prove the gates bootstrap their
-#                                            own dependencies (OB6-07).
+#                                            (no node_modules, no .git) — the
+#                                            only way to prove the gates
+#                                            bootstrap their own dependencies
+#                                            (OB6-07) and need nothing from the
+#                                            developer's checkout. CI runs the
+#                                            same gates as separate jobs on a
+#                                            fresh clone (.github/workflows/ci.yml).
+#
+# The export has no git metadata. One gate (tests/release/test_build_provenance.py)
+# replays a historical implementation: it loads a committed fixture pinned by
+# SHA-256 and git blob id, so it runs in the export with every defect
+# reproduction intact. Only its extra cross-check against git history is NOT RUN
+# there; the mode is printed under the gate list (GIT-VERIFIED or HASH-PINNED).
 set -uo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)"
@@ -98,6 +107,11 @@ if [[ "$CLEAN" -eq 1 ]]; then
         --exclude='./extensions/*/dist' -cf - . | tar -x -C "$export_dir" || {
       echo "  FAIL: pruned copy failed"; exit 1; }
   fi
+  # mktemp -d creates the export 0700. Run as root, the launcher gate drops to an
+  # unprivileged user to prove the launcher starts for one, and that user could
+  # not even traverse into the export — a failure of this wrapper, not of the
+  # launcher. The export holds only the public source tree, so make it readable.
+  chmod 0755 "$export_dir"
   # Belt and braces: the export must contain ZERO node_modules.
   nm_count="$(find "$export_dir" -name node_modules | wc -l | tr -d ' ')"
   echo "  node_modules directories in the export: $nm_count (must be 0)"
@@ -186,6 +200,13 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
     echo "  FAIL $t (see $_log)"; tail -15 "$_log" | sed 's/^/    /'; fail=1
   fi
 done
+
+# Say which provenance mode the historical-fixture gate ran in, so a reader of
+# this report knows whether the git cross-check was part of it.
+_prov_log="$LOGDIR/tests_release_test_build_provenance.py.log"
+if [[ -f "$_prov_log" ]]; then
+  grep -h -m1 -o 'provenance mode: [A-Z-]*' "$_prov_log" | sed 's/^/  build-provenance fixture — /' || true
+fi
 
 section "node:test regressions (deps-free)"
 if "$REPO_ROOT/tools/tsrun/run.sh" \

@@ -3,8 +3,11 @@
 """OB6-01 / OB6-02 regressions for the build-provenance trust boundary.
 
 Both defects were reported by tester6 against the shipped implementation and are
-reproduced here against the PRE-FIX module (read straight out of git history) so
-the "fails before / passes after" claim is executed, not asserted:
+reproduced here against the PRE-FIX module so the "fails before / passes after"
+claim is executed, not asserted. That module is a committed, byte-exact fixture
+(tests/release/fixtures/build_provenance_pre_fix.py.txt) pinned to the commit,
+git blob id and SHA-256 it was taken from, and checked against git itself
+whenever that history is present — see pre_fix_module():
 
   OB6-01  The approved-signing-key check accepted a DIFFERENT key. The old
           verify_signature() concatenated gpg's stdout and stderr, searched that
@@ -23,6 +26,7 @@ is touched. The fixture tree is inert (no browser is executed).
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -35,10 +39,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "build" / "scripts" / "build_provenance.py"
-# Last commit before the OB6-01/OB6-02 rewrite; used to reproduce both defects.
+# Last commit before the OB6-01/OB6-02 rewrite; the source of the pre-fix fixture.
 # Full object id, not an abbreviation: `git fetch origin <rev>` only accepts a
-# complete SHA, and the shallow-clone fallback below depends on it.
+# complete SHA.
 PRE_FIX_REV = "4dd1e17ef80d32e7eb28786476c4d92610556e31"
+PRE_FIX_PATH = "build/scripts/build_provenance.py"
+# `git rev-parse 4dd1e17…:build/scripts/build_provenance.py` and the SHA-256 of
+# that blob's content. Git's blob id is a hash of the content, so it is
+# recomputed from the fixture's bytes on EVERY run, with or without a
+# repository: the fixture cannot be edited without failing this gate.
+PRE_FIX_BLOB = "ca75aa7fa6c189ba7df88c6f8cfb7cbf6d5060b0"
+PRE_FIX_SHA256 = "3fbba1851dd9c746d2f6fb1d776dfc19df571484e4e1664d5e489afaccde6ae4"
+PRE_FIX_FIXTURE = ROOT / "tests" / "release" / "fixtures" / "build_provenance_pre_fix.py.txt"
+# Where the git cross-check must not be left un-run, the source commit is fetched
+# on demand and its absence is a failure. That is the case under GitHub Actions
+# (detected, so no workflow has to remember to ask for it) and wherever
+# OPENBOOK_PROVENANCE_REQUIRE_GIT=1 is set.
+REQUIRE_GIT = (os.environ.get("OPENBOOK_PROVENANCE_REQUIRE_GIT", "") == "1"
+               or os.environ.get("GITHUB_ACTIONS", "") == "true")
 
 checks = 0
 failures: list[str] = []
@@ -66,27 +84,85 @@ def _git(*args, timeout=120):
                           capture_output=True, text=True, timeout=timeout)
 
 
-def pre_fix_module(tmp: Path):
-    """The implementation as it shipped before this fix, or None if unavailable.
+def git_blob_id(data: bytes) -> str:
+    """The object id git assigns to a blob with this content (SHA-1 object format)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
-    This gate reproduces the ORIGINAL defects against the ORIGINAL code, so it
-    needs that commit to exist locally. A CI checkout is shallow by default and
-    does not have it, which failed this gate for an environment reason rather
-    than a real one. The fix is to GET the history, never to skip the gate: the
-    workflow now checks out with fetch-depth 0, and if the object is still
-    missing we fetch it on demand before giving up.
+
+def git_cross_check() -> tuple[str, str]:
+    """Compare the pinned blob id with what git says the source commit holds.
+
+    Returns (state, detail) where state is one of:
+      "verified"     git has the commit and its blob id equals the pin;
+      "mismatch"     git has the commit and it holds a DIFFERENT blob — a failure;
+      "unavailable"  this tree has no git metadata, or not that commit.
+
+    The commit is not an ancestor of the default branch (it sat on a branch that
+    was merged by other means), so even a full clone lacks it. It is fetched from
+    the remote only in CI or when OPENBOOK_PROVENANCE_REQUIRE_GIT=1: an unconditional
+    `git fetch --depth=1` here used to turn a developer's complete clone into a
+    shallow one as a side effect of running a test.
     """
+    if shutil.which("git") is None:
+        return "unavailable", "git is not installed"
     try:
+        inside = _git("rev-parse", "--show-toplevel")
+        # The repository must be THIS tree, not a parent directory's repository
+        # that happens to contain an exported copy of it.
+        if inside.returncode != 0 or Path(inside.stdout.strip()).resolve() != ROOT.resolve():
+            return "unavailable", "this tree has no git metadata (source export)"
         if _git("cat-file", "-e", f"{PRE_FIX_REV}^{{commit}}").returncode != 0:
-            # Shallow clone: ask the remote for just that commit.
+            if not REQUIRE_GIT:
+                return "unavailable", (f"commit {PRE_FIX_REV[:12]} is not in the local object store "
+                                       f"(set OPENBOOK_PROVENANCE_REQUIRE_GIT=1 to fetch it)")
             _git("fetch", "--depth=1", "origin", PRE_FIX_REV, timeout=180)
-        src = _git("show", f"{PRE_FIX_REV}:build/scripts/build_provenance.py", timeout=60)
-        if src.returncode != 0 or not src.stdout:
-            return None
-    except (OSError, subprocess.SubprocessError):
+        blob = _git("rev-parse", "--verify", "--quiet", f"{PRE_FIX_REV}:{PRE_FIX_PATH}", timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "unavailable", f"git could not be run: {exc}"
+    if blob.returncode != 0:
+        return "unavailable", f"commit {PRE_FIX_REV[:12]} could not be read from git"
+    found = blob.stdout.strip()
+    if found != PRE_FIX_BLOB:
+        return "mismatch", f"git says {PRE_FIX_REV[:12]}:{PRE_FIX_PATH} is blob {found}, pinned {PRE_FIX_BLOB}"
+    return "verified", f"git confirms {PRE_FIX_REV[:12]}:{PRE_FIX_PATH} is blob {found}"
+
+
+def pre_fix_module(tmp: Path):
+    """The implementation as it shipped before the fix, from the committed fixture.
+
+    It used to be read out of git at test time, which made this gate depend on
+    things unrelated to the code under test: a `git archive` export (what
+    `release-gate.sh --clean` runs in) has no repository at all, and the source
+    commit is not on the default branch, so every checkout had to fetch it from
+    the remote. The fixture removes that dependency without loosening anything:
+
+      always           the fixture's SHA-256 and git blob id must equal the pins
+                       above, and every defect reproduction below runs;
+      with git history the pinned blob id must ALSO equal what git records for
+                       PRE_FIX_REV — a mismatch fails; it is never ignored.
+    """
+    data = PRE_FIX_FIXTURE.read_bytes() if PRE_FIX_FIXTURE.is_file() else b""
+    check(bool(data), f"pre-fix fixture present: {PRE_FIX_FIXTURE.relative_to(ROOT)}")
+    check(hashlib.sha256(data).hexdigest() == PRE_FIX_SHA256,
+          f"pre-fix fixture matches its pinned SHA-256 ({PRE_FIX_SHA256[:16]}…)")
+    check(git_blob_id(data) == PRE_FIX_BLOB,
+          f"pre-fix fixture is byte-identical to git blob {PRE_FIX_BLOB} "
+          f"({PRE_FIX_REV[:12]}:{PRE_FIX_PATH})")
+    state, detail = git_cross_check()
+    if state == "verified":
+        check(True, f"provenance mode: GIT-VERIFIED — {detail}")
+    elif state == "mismatch":
+        check(False, f"pre-fix fixture is NOT what its source commit holds — {detail}")
+    elif REQUIRE_GIT:
+        check(False, f"the git cross-check is required here (CI, or OPENBOOK_PROVENANCE_REQUIRE_GIT=1) "
+                     f"but could not run — {detail}")
+    else:
+        print(f"  NOTE: provenance mode: HASH-PINNED — the git cross-check was NOT RUN ({detail}). "
+              f"The fixture is still bound to blob {PRE_FIX_BLOB} by content hash.")
+    if failures:
         return None
     p = tmp / "build_provenance_prefix.py"
-    p.write_text(src.stdout)
+    p.write_bytes(data)
     try:
         return load_module(p, "bp_prefix")
     except Exception:  # noqa: BLE001 - a historical module that no longer imports is simply unusable
@@ -127,7 +203,9 @@ def verify(mod, root: Path, prov: dict) -> list[str]:
 
 
 def main() -> int:
-    for tool in ("gpg", "gpgv", "git"):
+    # git is no longer a prerequisite: the pre-fix module is a hash-pinned
+    # fixture, and git is used only to cross-check it when history is present.
+    for tool in ("gpg", "gpgv"):
         if shutil.which(tool) is None:
             print(f"FAIL: required tool missing: {tool} (this gate must not be skipped)")
             return 2
@@ -138,7 +216,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="openbook-prov-") as td:
         tmp = Path(td)
         old = pre_fix_module(tmp)
-        check(old is not None, f"pre-fix implementation loadable from git ({PRE_FIX_REV}) to reproduce the defects")
+        check(old is not None, f"pre-fix implementation ({PRE_FIX_REV[:12]}) loads, to reproduce the defects")
 
         # ---------------- OB6-02: the seal must cover the whole tree ---------
         dist = tmp / "dist"

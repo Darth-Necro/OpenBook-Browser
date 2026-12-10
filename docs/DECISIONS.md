@@ -839,3 +839,52 @@ checkout paths must not leak into tracked content.
   requires each scope gate's evidence row to agree with the component's
   `acceptance_status`.
 
+## ADR-0032 — The pre-fix provenance module is a hash-pinned fixture, so the clean export verifies it without git (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `build/scripts/release-gate.sh --clean` runs the component
+  gates in a `git archive` export. `tests/release/test_build_provenance.py`
+  reproduces OB6-01/OB6-02 against the implementation that had them, which it
+  read from git at test time (`git show 4dd1e17…:build/scripts/build_provenance.py`).
+  The export has no `.git`, so the gate failed: `FAIL: pre-fix implementation
+  loadable from git`. Three separate facts were involved. (1) **No git
+  metadata** in the export — the direct cause. (2) The clone was **not**
+  shallow; that was not the cause. (3) Commit `4dd1e17` is **not an ancestor of
+  `main`** (GitHub compare: diverged, 94 behind) and is on no branch, so no
+  clone of any depth contains it: every checkout, CI's `fetch-depth: 0`
+  included, was satisfying this gate by fetching one unreferenced commit from
+  the remote at test time. That fetch was `--depth=1`, which silently converted
+  a developer's complete clone into a shallow one as a side effect of running a
+  test (observed here). The gate also depended on GitHub continuing to serve an
+  unreferenced object.
+  A second, unrelated `--clean` failure appeared when run as root: `mktemp -d`
+  creates the export `0700`, and the launcher gate drops to an unprivileged
+  user who then cannot traverse into it (`Permission denied`, 2 of 33 checks).
+- **Decision:** commit the pre-fix module as a byte-exact fixture,
+  `tests/release/fixtures/build_provenance_pre_fix.py.txt`, and pin it in the
+  test to its source commit (`4dd1e17ef80d32e7eb28786476c4d92610556e31`), its
+  git blob id (`ca75aa7fa6c189ba7df88c6f8cfb7cbf6d5060b0`) and its SHA-256
+  (`3fbba1851dd9…`). A git blob id is a hash of the content, so the test
+  recomputes it from the fixture's bytes on every run, with or without a
+  repository; the fixture cannot change without failing the gate. Where the
+  source commit is in the local object store the test additionally requires
+  `git rev-parse 4dd1e17…:build/scripts/build_provenance.py` to equal the
+  pinned blob id (`GIT-VERIFIED`); a mismatch fails. Where it is not, the test
+  says the cross-check was **NOT RUN** (`HASH-PINNED`) rather than failing or
+  staying silent. Under GitHub Actions (detected by the test) and wherever
+  `OPENBOOK_PROVENANCE_REQUIRE_GIT=1` is set, the commit is fetched and a
+  cross-check that cannot run is a failure, so CI's assertions are a superset
+  of what they were without any workflow change. No
+  assertion was removed: all defect reproductions run in every mode, and the
+  ones that were silently skipped when the module could not be loaded
+  (`if old is not None`) now always run. The export directory is made `0755`.
+  The `.py.txt` suffix keeps a known-vulnerable historical module from being
+  imported, linted or mistaken for live code.
+- **Rejected:** shipping `.git` in the export (defeats the purpose of an
+  export); having `--clean` fetch history (network in an offline gate, and
+  still dependent on an unreferenced remote object); skipping the reproduction
+  when history is absent (a silent skip of the assertions that prove the fix).
+- **Evidence:** `release-gate.sh --clean` before: `COMPONENT GATES: FAIL`
+  (provenance 32 checks / 1 failure; launcher 2 of 33). After: see the pull
+  request's verification section for the exact run on the final head.
+
