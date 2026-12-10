@@ -33,6 +33,19 @@ carried forward as 162.0 evidence.
   `toolkit.telemetry.server_owner`, which was the hunk's trailing context, so
   `--fuzz=0` rejected it. The hunk was refreshed against the new context and all line
   numbers updated; the series now applies with no fuzz and no offset.
+- **Settings layer, swept against the 162.0 source.** Six preferences the config
+  locked no longer exist upstream and were removed, because a lock on a preference the
+  browser does not implement reads as protection while doing nothing: the coverage
+  ping (two prefs — the ping itself is gone), the partner-link attribution endpoint,
+  the two legacy web-compat reporter prefs, and the update-ping switch. Five were
+  added for AI surfaces that are new or newly on in 162: explicit `blocked` locks for
+  the new speech-recognition and generated-widgets AI controls, Web Speech recognition
+  off (upstream flipped it on for desktop, backed by a downloadable on-device model),
+  and generated widgets off with a blank endpoint. The two new AI controls were
+  already blocked before this change: `browser.ai.control.default` was locked to
+  `blocked` precisely so that a future upstream AI feature would arrive off.
+- **Policies.** Every key in `policies.json` is still in the 162.0 policy schema and
+  still has a handler. No policy change was needed.
 - **Build toolchain.** Firefox 162.0 requires Rust 1.95.0 (156.0 required 1.90.0); the
   build and reproducibility images are bumped. Neither image has been rebuilt.
 
