@@ -59,8 +59,11 @@ jobs:
   vault-ui:
     name: extensions/vault-ui (experimental)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -74,12 +77,15 @@ jobs:
   native-crates:
     name: ${{ matrix.crate }} (experimental Rust)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         crate: [vault-host, vpn-helper]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # PINNED toolchain 1.90.0 — the same compiler as build/docker/build.linux
       # and the vault harness. A floating `stable` silently changed the lint set
       # under the crates and made `-D warnings` a moving target. vault-host also
@@ -101,15 +107,21 @@ jobs:
     # path filters. It stays out of the push/pull_request event path entirely
     # (a red run here must never block an unrelated code change) and instead
     # runs weekly plus on manual dispatch.
-    name: cargo audit (${{ matrix.crate }}, scheduled)
+    #
+    # ONE job for both crates. As a two-entry matrix each job compiled
+    # cargo-audit from source on its own (measured on run 47497087810: 398 s and
+    # 383 s, almost all of it `cargo install`), so the weekly check paid for the
+    # same compile twice. Both lockfiles are still audited every week, and a
+    # finding in the first never hides the second: every lockfile is audited
+    # before the step decides its exit status.
+    name: cargo audit (vault-host + vpn-helper, scheduled)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        crate: [vault-host, vpn-helper]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@49fda20b3f489226feadfba7767be1db54e2cee1 # 1.90.0 branch
         with:
           toolchain: 1.90.0
@@ -120,5 +132,15 @@ jobs:
         # old scanner binary would defeat the point of a weekly re-check the
         # same way a stale Firefox pin would (see ADR-0026).
         run: cargo install cargo-audit --locked
-      - name: cargo audit (advisory database vs. the locked, committed lockfile)
-        run: cargo audit --file "native/${{ matrix.crate }}/Cargo.lock"
+      - name: cargo audit (advisory database vs. each locked, committed lockfile)
+        run: |
+          rc=0
+          for crate in vault-host vpn-helper; do
+            echo "::group::cargo audit native/$crate/Cargo.lock"
+            cargo audit --file "native/$crate/Cargo.lock" || {
+              echo "::error::cargo audit reported findings for native/$crate/Cargo.lock"
+              rc=1
+            }
+            echo "::endgroup::"
+          done
+          exit "$rc"

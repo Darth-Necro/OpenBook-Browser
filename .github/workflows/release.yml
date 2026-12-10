@@ -40,8 +40,11 @@ jobs:
   verify-version:
     name: Tag ↔ VERSION ↔ CHANGELOG consistency (fail hard)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: VERSION format and upstream-pin agreement
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
@@ -86,10 +89,13 @@ jobs:
     name: Shipping scope (release/scope-manifest.json)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         name: Derive the extension matrix/loop from the scope manifest
         run: |
@@ -105,9 +111,11 @@ jobs:
     name: Privacy / leak / packaging / repro gates
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # tests/release/test_build_provenance.py replays the PRE-FIX
           # implementation from git to reproduce the original defects; a
           # shallow checkout does not contain it.
@@ -149,12 +157,15 @@ jobs:
     name: Extension (${{ matrix.ext }})
     needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -169,8 +180,11 @@ jobs:
     name: Extension logic (deps-free node:test)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -188,10 +202,18 @@ jobs:
     # .github/workflows/experimental.yml.
     needs: [scope, python-gates, extension-tests, node-logic-tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The ONLY write-scoped job in the repository's workflows. `contents: write`
+    # exists for one step: creating/refreshing the DRAFT release on a tag build.
+    # The token reaches that step alone (GH_TOKEN in its `env:`); the checkout
+    # does not persist it, so the `npm ci` + build steps above it cannot read it
+    # from disk. A workflow_dispatch dry-run never reaches the release step.
     permissions:
       contents: write # draft-release creation only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
