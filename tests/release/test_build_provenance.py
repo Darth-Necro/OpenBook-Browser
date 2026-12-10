@@ -155,7 +155,10 @@ def pre_fix_module(tmp: Path):
         check(False, f"pre-fix fixture is NOT what its source commit holds — {detail}")
     elif REQUIRE_GIT:
         check(False, f"the git cross-check is required here (CI, or OPENBOOK_PROVENANCE_REQUIRE_GIT=1) "
-                     f"but could not run — {detail}")
+                     f"but could not run — {detail}. To fix: run this from a git checkout of the "
+                     f"repository whose 'origin' can serve commit {PRE_FIX_REV} "
+                     f"(`git fetch origin {PRE_FIX_REV}`), or, outside CI, leave "
+                     f"OPENBOOK_PROVENANCE_REQUIRE_GIT unset to use the hash-pinned fixture alone")
     else:
         print(f"  NOTE: provenance mode: HASH-PINNED — the git cross-check was NOT RUN ({detail}). "
               f"The fixture is still bound to blob {PRE_FIX_BLOB} by content hash.")
