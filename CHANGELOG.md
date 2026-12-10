@@ -7,6 +7,30 @@ OpenBook releases are versioned `<upstream-firefox-version>-<openbook-build>`
 Release tags are `v<version>`. Bundled components (extensions, native hosts)
 carry their own semantic versions, listed per release.
 
+## 162.0-1 (unreleased)
+
+Upstream pin: **Firefox 162.0** (re-pinned 2026-12-10 from 156.0). Firefox 162.0 was
+released 2026-12-08 and was the current stable on the day of the re-pin
+(`LATEST_FIREFOX_VERSION` from product-details.mozilla.org). The 156.0 pin was six
+major releases and twelve weeks behind; eleven Mozilla advisories were published for
+the releases in between (MFSA 2026-97, -104, -106, -111, -118, -123, -125, -130, -131,
+-139 and -136), ten of them rated **high**.
+
+**This is a source-level re-pin. No OpenBook 162.0 build exists yet.** Nothing in this
+entry was observed on a running 162.0 browser. The first-run egress capture, the
+installed add-on activation probe, the locked-pref probe and the built-browser
+dead-pref sweep recorded under 156.0-1 below have not been repeated and are not
+carried forward as 162.0 evidence.
+
+- **Source verification.** `firefox-162.0.source.tar.xz` (822,339,352 bytes, SHA-256
+  `a153aa09209517df35a7adf2c74a2b91d10f0a7f39603387e6cd926c3074d635`) was fetched and
+  verified by `build/scripts/fetch-verify-upstream.sh`: good signature on `SHA256SUMS`
+  from signing subkey `827E658608679618CD349F93678E455D76767AA3` of the pinned primary
+  `14F26682D0916CDD81E37B6D61B7B526D98F0353`, then the manifest checksum. Mozilla has
+  not rotated the release key since the last pin; the trust mechanism is unchanged.
+- **Build toolchain.** Firefox 162.0 requires Rust 1.95.0 (156.0 required 1.90.0); the
+  build and reproducibility images are bumped. Neither image has been rebuilt.
+
 ## 156.0-1 (unreleased)
 
 Upstream pin: **Firefox 156.0** (re-pinned 2026-09-16; MFSA 2026-90, impact high).

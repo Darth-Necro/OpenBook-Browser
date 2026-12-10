@@ -17,10 +17,17 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 [`release/evidence-manifest.json`](release/evidence-manifest.json) — there is **no blanket
 "production ready" flag**, and none is inferred from compilation or offline test success.
 
-**Shipped in the preview:** hardened Firefox 156.0 (AutoConfig + enterprise policy + branding),
+**Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
 package/update path. Retained features ship only after their live acceptance gates pass; those
 gates are currently BLOCKED pending a real build host + VM.
+
+**No OpenBook build of the current pin exists yet.** The pin moved to Firefox 162.0 on
+2026-12-10 (source verified, patch series refreshed, settings layer re-swept against the 162.0
+source tree). Every runtime observation recorded in this repository — the first-run egress
+capture, the active-add-on and locked-pref probes, the built-browser dead-pref sweep — was made
+on the last built candidate, which was built from the previous upstream pin. None of them has
+been repeated on a 162.0 build, and none is inferred from source.
 
 **Explicitly NOT available in this preview** (source retained but segregated — excluded from the
 artifact, its UI, permissions, native-host registration, and policy entries):
@@ -57,9 +64,10 @@ documented in `config/autoconfig/openbook.cfg` and separated from the zero-telem
   interchangeable**: CI runs the static pref/policy gates, and the **live capture** observes a
   *built* browser from outside it via `build/scripts/candidate-acceptance.sh`
   (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`). The static gates do not
-  substitute for the capture. The capture has been run against the Firefox 156.0 build: zero
-  routable flows on first launch, with a deliberately leaking negative control proving the
-  collector was not blind.
+  substitute for the capture. The capture has been run against the last built candidate
+  (built from the previous upstream pin): zero routable flows on first launch, with a
+  deliberately leaking negative control proving the collector was not blind. It has **not**
+  been re-run on a build of the current pin, because no such build exists yet.
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -133,13 +141,13 @@ Fetching, verifying, patching, and building actual Firefox happens on a suitable
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release.gpg \
   build/scripts/fetch-verify-upstream.sh --dest /tmp/openbook-upstream
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-156.0
-build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-156.0 --target linux-x64
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0
+build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64
 ```
 
 ## Releases
 
-Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `156.0-1`; ADR-0017), with the
+Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `162.0-1`; ADR-0017), with the
 `VERSION` file as the source of truth. Pushing tag `v<VERSION>` runs the release workflow:
 all gates re-run, and the component artifacts (extension XPIs, the settings overlay tarball, a
 scoped CycloneDX SBOM, `SHA256SUMS`) are assembled deterministically into a **draft** GitHub

@@ -10,8 +10,9 @@ Nothing was renumbered, merged or dropped to make unrelated work look closed.
 
 **Standing verdict: NOT production-ready.** Rounds R4–T5 ran with no build host,
 no VM and no signing keys, so every installed-browser claim was BLOCKED. That
-changed in tester6 (a real Firefox 156.0 OpenBook build was produced, packaged
-and observed); entries below still describe the state **at the time of their
+changed in tester6 (a real OpenBook build was produced, packaged and observed,
+from the upstream pin of that round — not the current one; no build of the
+current Firefox 162.0 pin exists yet); entries below still describe the state **at the time of their
 round**. Current per-gate truth lives in `release/evidence-manifest.json`, and
 current scope in `release/scope-manifest.json` — those two, not this file, are
 authoritative today.
