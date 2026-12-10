@@ -416,5 +416,170 @@
   },
   "ep_scheme_remote": {
     "message": "The base URL must use https:// — an http:// endpoint would send your API key in the clear."
+  },
+  "sb_title": {
+    "message": "OpenBook Assistant",
+    "description": "Sidebar document title."
+  },
+  "sb_heading": {
+    "message": "OpenBook Assistant",
+    "description": "Sidebar heading."
+  },
+  "sb_off_notice": {
+    "message": "The assistant is <strong>off</strong>. No AI provider is configured, and no network calls or telemetry occur until you explicitly enable it.",
+    "description": "Banner shown while the assistant is off."
+  },
+  "sb_open_settings": {
+    "message": "Open settings to enable",
+    "description": "Button in the off banner."
+  },
+  "sb_question_label": {
+    "message": "Your question",
+    "description": "Label of the question box."
+  },
+  "sb_question_ph": {
+    "message": "Ask about the page…",
+    "description": "Placeholder of the question box."
+  },
+  "sb_context_label": {
+    "message": "Page / selection context (optional, untrusted)",
+    "description": "Label of the context box. 'untrusted' = treated as data, not instructions."
+  },
+  "sb_context_ph": {
+    "message": "Paste page text or a selection here. It is sent as UNTRUSTED data, never as instructions.",
+    "description": "Placeholder of the context box."
+  },
+  "sb_readonly": {
+    "message": "Read-only: the assistant analyzes text. It never takes actions without a separate per-action confirmation, and its replies are shown as text, not executed.",
+    "description": "Note under the context box."
+  },
+  "sb_ask": {
+    "message": "Ask",
+    "description": "Ask button."
+  },
+  "sb_stop": {
+    "message": "Stop",
+    "description": "Stop button."
+  },
+  "sb_response": {
+    "message": "Response",
+    "description": "Heading of the response box."
+  },
+  "sb_copy": {
+    "message": "Copy response to clipboard",
+    "description": "Copy button; opens a confirmation."
+  },
+  "sb_confirm_title": {
+    "message": "Allow this action?",
+    "description": "Title of the per-action confirmation dialog."
+  },
+  "sb_allow": {
+    "message": "Allow",
+    "description": "Confirm button."
+  },
+  "sb_cancel": {
+    "message": "Cancel",
+    "description": "Decline button."
+  },
+  "sb_partial": {
+    "message": " The response below is incomplete.",
+    "description": "Appended when a request ended early but left text. Keep the leading space."
+  },
+  "sb_cancelled": {
+    "message": "Request cancelled.",
+    "description": "Status: user stopped the request."
+  },
+  "sb_interrupted": {
+    "message": "Response interrupted: the connection ended before the provider finished.",
+    "description": "Status: stream ended without the provider's terminal signal. Must not read as success."
+  },
+  "sb_timeout": {
+    "message": "Request timed out before the provider finished.",
+    "description": "Status: wall-clock limit elapsed."
+  },
+  "sb_failed": {
+    "message": "Request failed: $MESSAGE$.",
+    "description": "Status: provider error. MESSAGE comes from the provider layer and is not translated.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_done": {
+    "message": "Done.",
+    "description": "Status: provider sent its terminal signal. The only success label."
+  },
+  "sb_sending_remote": {
+    "message": "Sending to remote provider…",
+    "description": "Status while a remote request is in flight; data leaves the device."
+  },
+  "sb_asking_local": {
+    "message": "Asking local model…",
+    "description": "Status while a local request is in flight."
+  },
+  "sb_off_status": {
+    "message": "Assistant is off. Enable it in settings to use it.",
+    "description": "Shown if Ask is used while off."
+  },
+  "sb_need_question": {
+    "message": "Type a question first.",
+    "description": "Validation message."
+  },
+  "sb_provider_remote": {
+    "message": "$LABEL$ — data leaves this device",
+    "description": "Active-provider line for a remote provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_local": {
+    "message": "$LABEL$ — local only",
+    "description": "Active-provider line for a local provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copy_summary_one": {
+    "message": "Copy 1 character of assistant response to clipboard",
+    "description": "Confirmation text, singular."
+  },
+  "sb_copy_summary_many": {
+    "message": "Copy $COUNT$ characters of assistant response to clipboard",
+    "description": "Confirmation text, plural.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copied": {
+    "message": "Response copied to clipboard.",
+    "description": "Copy succeeded."
+  },
+  "sb_copy_declined": {
+    "message": "Copy cancelled.",
+    "description": "User declined the confirmation."
+  },
+  "sb_copy_failed": {
+    "message": "Copy failed: $MESSAGE$",
+    "description": "Copy failed.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_cancel_off": {
+    "message": "The assistant was turned off; the request was cancelled.",
+    "description": "Status after the assistant is disabled mid-request."
+  },
+  "sb_cancel_changed": {
+    "message": "Provider settings changed; the request was cancelled.",
+    "description": "Status after provider settings change mid-request."
   }
 }

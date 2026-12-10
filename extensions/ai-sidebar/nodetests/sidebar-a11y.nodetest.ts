@@ -42,7 +42,7 @@ test("a11y: the confirmation dialog is named and described", () => {
 
 test("a11y: every form control in the composer has a label", () => {
   for (const id of ["question", "context"]) {
-    assert.match(html, new RegExp(`<label for="${id}">[^<]+</label>`), `#${id} needs a <label for>`);
+    assert.match(html, new RegExp(`<label for="${id}"[^>]*>[^<]*</label>`), `#${id} needs a <label for>`);
   }
 });
 

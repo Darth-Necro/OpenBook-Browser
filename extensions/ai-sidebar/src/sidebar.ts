@@ -22,6 +22,7 @@ import {
   type ActionRequest
 } from "./actions.js";
 import { ConfirmationGate } from "./confirmgate.js";
+import { applyI18n, t } from "./i18n.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -57,7 +58,7 @@ function setStatus(state: RequestState, text: string): void {
 /** Appended whenever a request ended early but left text in the response box. */
 function partialNote(): string {
   return (byId("output")?.textContent ?? "") !== ""
-    ? " The response below is incomplete."
+    ? t("sb_partial")
     : "";
 }
 
@@ -66,21 +67,21 @@ function describeFailure(e: unknown): { state: RequestState; text: string } {
   const kind = e instanceof StreamError ? e.kind : undefined;
   const message = e instanceof Error ? e.message : String(e);
   if (kind === "cancelled" || (e as { name?: string } | null)?.name === "AbortError") {
-    return { state: "cancelled", text: `Request cancelled.${partialNote()}` };
+    return { state: "cancelled", text: `${t("sb_cancelled")}${partialNote()}` };
   }
   if (kind === "interrupted") {
     return {
       state: "interrupted",
-      text: `Response interrupted: the connection ended before the provider finished.${partialNote()}`
+      text: `${t("sb_interrupted")}${partialNote()}`
     };
   }
   if (kind === "timeout") {
     return {
       state: "timeout",
-      text: `Request timed out before the provider finished.${partialNote()}`
+      text: `${t("sb_timeout")}${partialNote()}`
     };
   }
-  return { state: "error", text: `Request failed: ${message}.${partialNote()}` };
+  return { state: "error", text: `${t("sb_failed", message)}${partialNote()}` };
 }
 
 // --- Action gate (CLAUDE.md invariant 5) ------------------------------------
@@ -96,7 +97,7 @@ const copyToClipboardAction: Action<string> = {
   async run(text: string): Promise<{ ok: boolean; message: string }> {
     try {
       await navigator.clipboard.writeText(text);
-      return { ok: true, message: "Response copied to clipboard." };
+      return { ok: true, message: t("sb_copied") };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };
     }
@@ -225,13 +226,13 @@ async function onAsk(): Promise<void> {
   const provider = getActiveProvider(settings);
   if (!provider) {
     // Off by default: refuse to call anything.
-    setText("status", "Assistant is off. Enable it in settings to use it.");
+    setText("status", t("sb_off_status"));
     return;
   }
   const question = byId<HTMLTextAreaElement>("question")?.value.trim() ?? "";
   const context = byId<HTMLTextAreaElement>("context")?.value ?? "";
   if (!question) {
-    setText("status", "Type a question first.");
+    setText("status", t("sb_need_question"));
     return;
   }
   show("copy-response", false);
@@ -245,7 +246,7 @@ async function onAsk(): Promise<void> {
   setInFlight(ctrl);
   setStatus(
     "streaming",
-    provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…"
+    provider.sendsDataOffDevice ? t("sb_sending_remote") : t("sb_asking_local")
   );
   const req: CompletionRequest = {
     messages: guardedMessages(question, context),
@@ -260,7 +261,7 @@ async function onAsk(): Promise<void> {
       // Reached ONLY when the provider's stream returned normally, which the
       // providers do only after their terminal signal (streaming.ts). A stream
       // that merely stopped throws instead and is labelled in the catch below.
-      setStatus("complete", "Done.");
+      setStatus("complete", t("sb_done"));
       // Reveal the copy-response button so the user can copy output through the
       // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
       show("copy-response", true);
@@ -288,8 +289,8 @@ function renderEnabledState(): void {
     setText(
       "provider-label",
       provider.sendsDataOffDevice
-        ? `${provider.label} — data leaves this device`
-        : `${provider.label} — local only`
+        ? t("sb_provider_remote", provider.label)
+        : t("sb_provider_local", provider.label)
     );
   }
 }
@@ -298,6 +299,7 @@ async function init(): Promise<void> {
   // The gate is bound to this document's dialog elements; build it afresh for
   // the document being initialised rather than reusing one bound to another.
   gate = null;
+  applyI18n();
   settings = await loadSettings();
   renderEnabledState();
   show("stop", false);
@@ -305,7 +307,7 @@ async function init(): Promise<void> {
     void onAsk();
   });
   byId<HTMLButtonElement>("stop")?.addEventListener("click", () => {
-    cancelInFlight("Request cancelled.");
+    cancelInFlight(t("sb_cancelled"));
   });
   byId<HTMLButtonElement>("open-settings")?.addEventListener("click", () => {
     void browser.runtime.openOptionsPage();
@@ -316,16 +318,17 @@ async function init(): Promise<void> {
     const charCount = text.length;
     const req: ActionRequest = {
       kind: "copy-to-clipboard",
-      summary: `Copy ${charCount} character${charCount === 1 ? "" : "s"} of assistant response to clipboard`,
+      summary:
+        charCount === 1 ? t("sb_copy_summary_one") : t("sb_copy_summary_many", String(charCount)),
       payload: text
     };
     void performAction(copyToClipboardAction, req, domConfirm).then((outcome) => {
       if (outcome.status === "executed") {
         setText("status", outcome.result.message);
       } else if (outcome.status === "declined") {
-        setText("status", "Copy cancelled.");
+        setText("status", t("sb_copy_declined"));
       } else if (outcome.status === "error") {
-        setText("status", `Copy failed: ${outcome.message}`);
+        setText("status", t("sb_copy_failed", outcome.message));
       }
     });
   });
@@ -343,13 +346,13 @@ async function init(): Promise<void> {
           // action. cancel() runs the deny path AND removes both handlers
           // (symmetric cleanup) — no lingering listener survives teardown.
           gate?.cancel();
-          cancelInFlight("The assistant was turned off; the request was cancelled.");
+          cancelInFlight(t("sb_cancel_off"));
         } else if (reconfigured) {
           // The provider, endpoint, model or key changed. The in-flight request
           // belongs to the OLD configuration — the user pointed the assistant
           // somewhere else, so finishing it (and rendering its output) would be
           // sending/showing data under settings they have already replaced.
-          cancelInFlight("Provider settings changed; the request was cancelled.");
+          cancelInFlight(t("sb_cancel_changed"));
         }
       });
     }

@@ -416,5 +416,170 @@
   },
   "ep_scheme_remote": {
     "message": "La URL base debe usar https://: un endpoint http:// enviaría tu clave de API sin cifrar."
+  },
+  "sb_title": {
+    "message": "Asistente de OpenBook",
+    "description": "Sidebar document title."
+  },
+  "sb_heading": {
+    "message": "Asistente de OpenBook",
+    "description": "Sidebar heading."
+  },
+  "sb_off_notice": {
+    "message": "El asistente está <strong>desactivado</strong>. No hay ningún proveedor de IA configurado y no se realizan llamadas de red ni telemetría hasta que lo actives de forma explícita.",
+    "description": "Banner shown while the assistant is off."
+  },
+  "sb_open_settings": {
+    "message": "Abrir la configuración para activarlo",
+    "description": "Button in the off banner."
+  },
+  "sb_question_label": {
+    "message": "Tu pregunta",
+    "description": "Label of the question box."
+  },
+  "sb_question_ph": {
+    "message": "Pregunta sobre la página…",
+    "description": "Placeholder of the question box."
+  },
+  "sb_context_label": {
+    "message": "Contexto de la página o selección (opcional, no confiable)",
+    "description": "Label of the context box. 'untrusted' = treated as data, not instructions."
+  },
+  "sb_context_ph": {
+    "message": "Pega aquí el texto de la página o una selección. Se envía como datos NO CONFIABLES, nunca como instrucciones.",
+    "description": "Placeholder of the context box."
+  },
+  "sb_readonly": {
+    "message": "Solo lectura: el asistente analiza texto. Nunca realiza acciones sin una confirmación independiente para cada una, y sus respuestas se muestran como texto, no se ejecutan.",
+    "description": "Note under the context box."
+  },
+  "sb_ask": {
+    "message": "Preguntar",
+    "description": "Ask button."
+  },
+  "sb_stop": {
+    "message": "Detener",
+    "description": "Stop button."
+  },
+  "sb_response": {
+    "message": "Respuesta",
+    "description": "Heading of the response box."
+  },
+  "sb_copy": {
+    "message": "Copiar la respuesta al portapapeles",
+    "description": "Copy button; opens a confirmation."
+  },
+  "sb_confirm_title": {
+    "message": "¿Permitir esta acción?",
+    "description": "Title of the per-action confirmation dialog."
+  },
+  "sb_allow": {
+    "message": "Permitir",
+    "description": "Confirm button."
+  },
+  "sb_cancel": {
+    "message": "Cancelar",
+    "description": "Decline button."
+  },
+  "sb_partial": {
+    "message": " La respuesta de abajo está incompleta.",
+    "description": "Appended when a request ended early but left text. Keep the leading space."
+  },
+  "sb_cancelled": {
+    "message": "Solicitud cancelada.",
+    "description": "Status: user stopped the request."
+  },
+  "sb_interrupted": {
+    "message": "Respuesta interrumpida: la conexión terminó antes de que el proveedor acabara.",
+    "description": "Status: stream ended without the provider's terminal signal. Must not read as success."
+  },
+  "sb_timeout": {
+    "message": "Se agotó el tiempo de la solicitud antes de que el proveedor acabara.",
+    "description": "Status: wall-clock limit elapsed."
+  },
+  "sb_failed": {
+    "message": "La solicitud falló: $MESSAGE$.",
+    "description": "Status: provider error. MESSAGE comes from the provider layer and is not translated.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_done": {
+    "message": "Listo.",
+    "description": "Status: provider sent its terminal signal. The only success label."
+  },
+  "sb_sending_remote": {
+    "message": "Enviando al proveedor remoto…",
+    "description": "Status while a remote request is in flight; data leaves the device."
+  },
+  "sb_asking_local": {
+    "message": "Consultando el modelo local…",
+    "description": "Status while a local request is in flight."
+  },
+  "sb_off_status": {
+    "message": "El asistente está desactivado. Actívalo en la configuración para usarlo.",
+    "description": "Shown if Ask is used while off."
+  },
+  "sb_need_question": {
+    "message": "Escribe primero una pregunta.",
+    "description": "Validation message."
+  },
+  "sb_provider_remote": {
+    "message": "$LABEL$ — los datos salen de este dispositivo",
+    "description": "Active-provider line for a remote provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_local": {
+    "message": "$LABEL$ — solo local",
+    "description": "Active-provider line for a local provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copy_summary_one": {
+    "message": "Copiar 1 carácter de la respuesta del asistente al portapapeles",
+    "description": "Confirmation text, singular."
+  },
+  "sb_copy_summary_many": {
+    "message": "Copiar $COUNT$ caracteres de la respuesta del asistente al portapapeles",
+    "description": "Confirmation text, plural.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copied": {
+    "message": "Respuesta copiada al portapapeles.",
+    "description": "Copy succeeded."
+  },
+  "sb_copy_declined": {
+    "message": "Copia cancelada.",
+    "description": "User declined the confirmation."
+  },
+  "sb_copy_failed": {
+    "message": "Error al copiar: $MESSAGE$",
+    "description": "Copy failed.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_cancel_off": {
+    "message": "Se desactivó el asistente; se canceló la solicitud.",
+    "description": "Status after the assistant is disabled mid-request."
+  },
+  "sb_cancel_changed": {
+    "message": "Cambió la configuración del proveedor; se canceló la solicitud.",
+    "description": "Status after provider settings change mid-request."
   }
 }

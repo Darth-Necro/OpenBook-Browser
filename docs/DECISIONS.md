@@ -815,8 +815,13 @@ checkout paths must not leak into tracked content.
 - **Deployment fact:** Spanish is shown only when the browser UI locale resolves
   to es (es-ES language pack or `intl.locale.requested`). Without a language
   pack Firefox stays en-US and extensions stay English.
-- **Deferred:** sidebar.html/sidebar.ts (completion/interruption strings, owned by
-  the streaming work), proxy-manager options and home pages, background-originated
+- **Sidebar (integration branch, stacked on the streaming PR):** sidebar.html and
+  sidebar.ts now use the same mechanism, including the stream-ending states.
+  Only the full-stop success label (`sb_done`) means the provider finished;
+  interrupted, timed-out, cancelled and failed each keep a distinct string.
+  Provider-originated error text inside "Request failed" stays as the provider
+  layer produced it.
+- **Deferred:** proxy-manager options and home pages, background-originated
   error strings and `provider.label` values. These remain English.
 - **Verified:** node tests with a Firefox-faithful getMessage fake (lookup,
   placeholders, fallback); real Firefox 162.0 render of welcome, popup and AI
