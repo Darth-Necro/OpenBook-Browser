@@ -273,7 +273,7 @@ a real Firefox profile and **never** the developer host's data.
   never read or write a real profile. The host's default vault directory is its
   own dir (`$OPENBOOK_VAULT_DIR`, else a per-user data dir), **never** a profile.
 - The disposable container harness is `build/docker/vault-harness.Dockerfile`
-  (and `tests/native/run.sh` from the repo root). Use those for any erasure /
+  (there is no `tests/native/run.sh`; run the crate's tests inside that container). Use that for any erasure /
   lockout exercise you would not want to run on your own machine.
 - The erase path deliberately invalidates key material; do not point the host at
   data you care about.

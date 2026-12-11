@@ -708,7 +708,7 @@ checkout paths must not leak into tracked content.
 - **What was kept despite being in the same directory:**
   `release/evidence/tester6/P-d-realbuild_check.py` is not a log — it is the
   one implementation anywhere in the repo of the "RE-PIN PROCEDURE" that
-  `tests/privacy-regression/known_prefs_156.txt` explicitly instructs a
+  `tests/privacy-regression/known_prefs_156.txt` (now `known_prefs_162.txt`) explicitly instructs a
   future maintainer to re-run "deliberately on every upstream bump." Deleting
   it would leave a documented, standing maintenance procedure with no tool to
   execute it. It remains in place under `release/evidence/tester6/` for this
@@ -737,7 +737,7 @@ checkout paths must not leak into tracked content.
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
 
-## ADR-0031 — Re-pin to Firefox 162.0; settings layer re-swept against source; no build yet (2026-12-10)
+## ADR-0031a — Re-pin to Firefox 162.0; settings layer re-swept against source; no build yet (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `main` pinned Firefox 156.0 (released 2026-09-15). On 2026-12-10
@@ -834,7 +834,7 @@ checkout paths must not leak into tracked content.
   the 162.0 `policies-schema.json` with a handler in `Policies.sys.mjs`;
   `ci/mfsa-track.sh --check-pin` PASS.
 
-## ADR-0031 — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
+## ADR-0031b — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
 
 - **Original behavior (reproduced on b660a8d):** `pruneStaleOrigins()` ignored
   the boolean returned by `permissions.remove()` and swallowed every
@@ -1174,3 +1174,51 @@ checkout paths must not leak into tracked content.
 - **Not done here:** the `release` environment and its reviewers, and the keyring
   secret, are repository settings I cannot create. The new workflow is
   unrun: it is parsed and structurally checked, not executed on a runner.
+
+## ADR-0038 — Egress scenarios, documentation honesty, apt enrollment hardening, deliberate non-changes (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`: angles 5, 8, 9 and 10.
+- **Leak scenarios (A5-5).** `returning-profile` created a second NEW profile, so
+  services that start only after a first run were never observed. It now launches
+  twice against one profile; a new `newtab-and-preferences` scenario opens
+  `about:newtab` and `about:preferences`, which an `about:blank` launch never
+  touches; `ai-disabled-default` opens `about:addons` so it is no longer the same
+  command as the first scenario. `tests/release/test_leak_scenarios.py` checks the
+  definitions. They run only on the build host; nothing here observed a browser.
+- **Documentation (D1, D2, D4 to D6).** The README said "zero routable flows" while
+  the CHANGELOG records five connections, each a security service; the README now
+  states the five and what the claim does and does not mean. `THREAT-MODEL.md`
+  Phase 2 is marked a design target that is not implemented (the TPM and Secure
+  Enclave `probe()` are skeletons). The README says plainly that there is no
+  monitored security contact. `release/evidence-manifest.json` is marked STALE
+  for 162.0 (it records the 156.0 candidate; the promotion evaluator already
+  refuses it for any other revision). A dangling `tests/native/run.sh` reference
+  was removed, the stale `known_prefs_156.txt` pointer corrected, and the second
+  "ADR-0031" renamed `ADR-0031a` / `ADR-0031b` so the numbering is unambiguous.
+- **Apt enrollment (angle 10 F2, F3, F5).** The documented bootstrap and the
+  rehearsal now require exactly one key in the downloaded file (`Signed-By`
+  trusts every key in the keyring and only the first fingerprint was checked), a
+  recommended `/etc/apt/preferences.d/openbook` origin pin is documented, and the
+  docs no longer say `--rollback` returns clients to the older version: it changes
+  what the repository serves and downgrades nobody.
+- **AI sidebar survivors (angle 8).** Added tests that only the boolean `true`
+  enables the assistant and counts as egress consent; the truthiness mutant now
+  fails.
+- **Deliberately NOT changed, and why.**
+  - *Egress prefs as `defaultPref` rather than `lockPref` (A5-2).* The cfg
+    documents these as user-overridable on purpose (a user who needs OpenH264 can
+    re-enable the GMP check). Locking more prefs, blanking discoverystream
+    endpoints and choosing a DoH fallback cannot be verified without a running
+    Firefox 162 and the egress capture, so they wait for the build-host
+    observation instead of being guessed at here.
+  - *CLAUDE.md invariant 1 wording (A5-1).* The retained security services
+    (Remote Settings, OCSP, DoH) are real first-run connections; whether to amend
+    the invariant or add an opt-out is the owner's decision. CLAUDE.md was not
+    edited.
+  - *BYOK port restriction (AI-3), dropping the key on disable (AI-1), binding the
+    key to its host (AI-2), manifest CSP (AI-4).* Low severity; each changes
+    user-visible behaviour (self-hosted endpoints on non-default ports, a
+    remembered key surviving "disable") and needs a product decision, not a
+    silent edit. The grant is already limited to the one endpoint host.
+  - *Security contact and release-key publication.* Owner-only: no address or
+    fingerprint was invented.
