@@ -1,47 +1,75 @@
 {
   "manifest_kind": "openbook-mandatory-gates",
   "schema_version": 1,
-  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. Consumed by build/scripts/promote_candidate.py; enforced by tests/release/test_promotion.py. The REQUIRED set is these gates UNION the acceptance_gates of every component release/scope-manifest.json ships; promote_candidate.py refuses an empty policy, a missing gates key, a rule without allowed_kinds, and a shipped component gate this file has no rule for.",
+  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. Consumed by build/scripts/promote_candidate.py; enforced by tests/release/test_promotion.py. The REQUIRED set is these gates UNION the acceptance_gates of every component release/scope-manifest.json ships; promote_candidate.py refuses an empty policy, a missing gates key, a rule without allowed_kinds, and a shipped component gate this file has no rule for. 'freshness' bounds the age of every evidence document that supplies a required gate and of the upstream pin-currency result. A gate with requires_source_identity must carry the candidate's own source_revision and a clean tree (a component result is about SOURCE inputs; a candidate hash alone is a label anyone can re-stamp).",
   "gates": {
     "installed-candidate-launch": {
       "why": "the exact artifact installs and the browser starts as an ordinary user",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "installed-extension-activation": {
       "why": "the first-party extensions are actually active in the installed browser (OB6-14); an XPI present on disk is not an extension in force",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "runtime-hardening-effective": {
       "why": "the locked prefs are in force in the running browser, queried from chrome context (tests/acceptance/marionette_probe.py) rather than read from static files",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "independent-egress-capture": {
       "why": "first-run traffic observed from OUTSIDE the browser against release/egress-policy.json, with a deliberately leaking negative control proving the collector is not blind (OB6-08)",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "signed-update-n-to-n1": {
       "why": "an older installed version upgrades to this candidate over the signed channel, and an unsigned or downgraded package is refused",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "release-permissions-invariant": {
       "why": "privileged files in the shipped artifact are root-owned and not user-writable (CLAUDE.md invariant 6)",
-      "allowed_kinds": ["fixture-integration", "installed-candidate"]
+      "allowed_kinds": [
+        "fixture-integration",
+        "installed-candidate"
+      ]
     },
     "package-identity-and-seal": {
       "why": "the artifact matches the signed whole-tree attestation (OB6-02) and carries the expected product identity",
-      "allowed_kinds": ["fixture-integration", "installed-candidate"]
+      "allowed_kinds": [
+        "fixture-integration",
+        "installed-candidate"
+      ]
     },
     "proxy-live-leak-capture": {
       "why": "the retained proxy-manager's live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture (the acceptance gate release/scope-manifest.json names for that component); a retained feature ships only after its live gate passes",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "ai-provider-integration": {
       "why": "the retained ai-sidebar's installed-browser provider and permission integration, off by default (the acceptance gate release/scope-manifest.json names for that component); a retained feature ships only after its live gate passes",
-      "allowed_kinds": ["installed-candidate"]
+      "allowed_kinds": [
+        "installed-candidate"
+      ]
     },
     "component-gates": {
       "why": "the offline component suite (privacy/config/packaging/leak/repro gates, node:test, locked npm build+Jest)",
-      "allowed_kinds": ["unit", "fixture-integration"]
+      "allowed_kinds": [
+        "unit",
+        "fixture-integration"
+      ],
+      "requires_source_identity": true
     }
+  },
+  "freshness": {
+    "evidence_max_age_seconds": 604800,
+    "pin_currency_max_age_seconds": 86400
   }
 }

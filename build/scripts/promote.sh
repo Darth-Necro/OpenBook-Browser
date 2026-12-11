@@ -14,6 +14,8 @@
 #              --provenance <signed openbook-build-provenance.json> \
 #              [--package-inventory <signed archive inventory>] \
 #              [--scope-manifest release/scope-manifest.json] \
+#              --pin-currency <signed pin-currency.json> [--policy-pins release/policy-pins.json] \
+#              [--evidence-signer <40-hex> ...] [--evidence-keyring <isolated.gpg>] \
 #              --approved-keyring <isolated.gpg> --signing-key <40-hex> \
 #              [--publish-apt <repo dir> [--apt-args "..."]] [--dry-run]
 #
@@ -36,6 +38,8 @@ PROVENANCE="" INVENTORY="" SCOPE=""
 # separate documents and a release needs both.
 EVIDENCE_ARGS=()
 PUBLISH_APT="" APT_ARGS="" DRY_RUN=0
+PIN_CURRENCY="" POLICY_PINS="" EVIDENCE_KEYRING=""
+EVIDENCE_SIGNER_ARGS=()
 
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 usage() { sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; }
@@ -51,6 +55,10 @@ while [[ $# -gt 0 ]]; do
     --scope-manifest) SCOPE="${2:?}"; shift 2 ;;
     --approved-keyring) KEYRING="${2:?}"; shift 2 ;;
     --signing-key) SIGNING_KEY="${2:?}"; shift 2 ;;
+    --pin-currency) PIN_CURRENCY="${2:?}"; shift 2 ;;
+    --policy-pins) POLICY_PINS="${2:?}"; shift 2 ;;
+    --evidence-keyring) EVIDENCE_KEYRING="${2:?}"; shift 2 ;;
+    --evidence-signer) EVIDENCE_SIGNER_ARGS+=(--evidence-signer "${2:?}"); shift 2 ;;
     --publish-apt) PUBLISH_APT="${2:?}"; shift 2 ;;
     --apt-args) APT_ARGS="${2:?}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -72,6 +80,16 @@ KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
   || die 2 "--approved-keyring must name an ISOLATED keyring holding only approved keys"
 
 command -v gpg >/dev/null 2>&1 || die 4 "gpg is required to sign the approval"
+[[ -n "$PIN_CURRENCY" && -f "$PIN_CURRENCY" ]] \
+  || die 2 "--pin-currency <signed ci/mfsa-track.sh --result-out file> is required: a release needs a fresh upstream-currency PASS for this candidate's upstream version (no result = BLOCKED)"
+POLICY_PINS="${POLICY_PINS:-$REPO_ROOT/release/policy-pins.json}"
+# Evidence is endorsed by detached signatures (<file>.asc). Which keys may endorse is
+# stated, not assumed: with none given, the release key itself is the only endorser
+# (the single-maintainer case) and that is said out loud. See docs/PROMOTION.md.
+if [[ ${#EVIDENCE_SIGNER_ARGS[@]} -eq 0 ]]; then
+  echo "$PROG: NOTE: no --evidence-signer given; evidence must be signed by the release key $SIGNING_KEY itself (no separation of duties)." >&2
+  EVIDENCE_SIGNER_ARGS=(--evidence-signer "$SIGNING_KEY")
+fi
 
 # FROZEN CANDIDATE. The decision, the approval signature, the artifact signature
 # and publication must all be about the SAME bytes. Operating on the caller's path
@@ -107,6 +125,8 @@ python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
   "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" --scope-manifest "$SCOPE" \
   --provenance "$PROVENANCE" "${_inv_args[@]}" \
+  --policy-pins "$POLICY_PINS" --pin-currency "$PIN_CURRENCY" "${EVIDENCE_SIGNER_ARGS[@]}" \
+  --evidence-keyring "${EVIDENCE_KEYRING:-$KEYRING}" \
   --approved-keyring "$KEYRING" --provenance-key "${OPENBOOK_PROVENANCE_PUBKEY:-$SIGNING_KEY}" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
   --out "$APPROVAL" || exit 1
