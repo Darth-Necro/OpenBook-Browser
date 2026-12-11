@@ -1002,3 +1002,49 @@ checkout paths must not leak into tracked content.
   errors are announced but do not move focus to, or mark, the offending field;
   the proxy *options* page announces a refused kill-switch change but leaves
   the checkbox showing the unapplied value.
+
+## ADR-0034 — Proxy manager: saved kill switch survives reload, mutations wait for the initial load, private windows covered (2026-12-11)
+
+- **Origin:** a ten-angle review of `c3631cd` (findings 1, 2, 5 and F4). Each
+  item below was reproduced or confirmed against source before it was changed,
+  and each has a test that fails on the previous code.
+- **Kill switch under "normal" (finding 1).** `parseStoredState` forced
+  `killSwitch = false` for `connectionChoice: "normal"`, discarding a saved
+  `killSwitch: true` that `setKillSwitch` had durably written. After a restart
+  the no-proxy kill switch (block everything) became plain direct browsing.
+  Decision: an explicit stored boolean is honoured; only a legacy record with
+  no `killSwitch` key still means direct. The alternative (reject
+  `setKillSwitch` while normal) was not chosen because the popup and options
+  page already offer the control in that state and the routing code already
+  blocks on it.
+- **Startup race (F2, F3).** A popup message or a WebRTC drift event that
+  arrived before the first storage read completed reduced over the fail-closed
+  default and replaced the saved proxy configuration, and the real read was then
+  discarded as stale. Decision: `commit()` and `persistDerived()` await the
+  initial load before reducing. The in-memory revocation in the drift handler
+  is unchanged and still synchronous, so traffic stays blocked while the read
+  is pending. Consequence: a mutation sent during startup now completes only
+  after the read does (a hung read delays it; it fails closed meanwhile).
+  `txnstaleread.nodetest.ts` previously asserted that a choice made during the
+  read completes immediately and wins over the late read; it now asserts the
+  same outcome (the newer choice wins, nothing is written ahead of the load)
+  through ordering instead of discarding. The guarantee was kept, not weakened.
+- **Probe against a stale view (F4).** `setProxy` bumps the configuration epoch
+  synchronously but its commit can queue behind another slow write, so a probe
+  in that window used the old proxy's check URL under the new epoch. Decision:
+  `runProbe` returns while a proxy change is pending. The guard counts proxy
+  changes only, because probes also verify WebRTC enforcement and must keep
+  running while an unrelated write is held open (OB6-04); a first version that
+  counted every commit broke three `revocation` tests and was narrowed.
+- **Private windows (finding 2).** Added `"incognito": "spanning"` to the
+  proxy-manager manifest and `private_browsing: true` for it in
+  `config/policies/policies.json`, with a static gate
+  (`tests/release/test_private_window_coverage.py`). The AI sidebar is
+  deliberately not given private-window access. **Not verified in a live
+  Firefox:** the gate proves the declarations exist, not that a private window
+  is blocked; `tests/acceptance/installed-extension-boundary.md` Step 6 remains
+  the live check and needs an installed build.
+- **Not done here:** the extensions are still `installation_mode: "allowed"`,
+  so a user can disable or remove the proxy manager. Pinning them needs the
+  exact Mozilla policy semantics for bundled add-ons (`normal_installed` and
+  `force_installed` require an install URL), which could not be checked offline.
