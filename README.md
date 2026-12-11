@@ -23,7 +23,7 @@ package/update path. Retained features ship only after their live acceptance gat
 installed-candidate gate is currently NOT_RUN or BLOCKED (see `release/evidence-manifest.json`; this is
 the manifest's vocabulary, and no gate is a pass because a build exists). The independent egress-capture
 gate cannot reach PASS from a partial observation: the six driven scenarios must all be automated or
-evidenced first (ADR-0042); until then a capture is BLOCKED by design.
+evidenced first (ADR-0047); until then a capture is BLOCKED by design.
 
 **No accepted OpenBook build of the current pin exists.** The pin moved to Firefox 162.0 on
 2026-12-10 (source verified, patch series refreshed, settings layer re-swept against the 162.0

@@ -67,7 +67,7 @@ other platform is built, signed, packaged or advertised.
       recorded), with a deliberately leaking negative control proving the
       collector is not blind and a liveness assertion proving the browser ran.
       CI does not run this; it runs the static pref/policy gates only. This gate
-      cannot PASS from a partial run (ADR-0042): every driven scenario must be
+      cannot PASS from a partial run (ADR-0047): every driven scenario must be
       automated or evidenced first; until then it is BLOCKED by design.
 - [ ] **Private-window acceptance** (`tests/acceptance/installed-extension-boundary.md`,
       step 6): `browser.extension.isAllowedIncognitoAccess()` from the installed

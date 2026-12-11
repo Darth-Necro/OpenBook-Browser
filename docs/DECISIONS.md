@@ -1003,7 +1003,7 @@ checkout paths must not leak into tracked content.
   the proxy *options* page announces a refused kill-switch change but leaves
   the checkbox showing the unapplied value.
 
-## ADR-0034 — Remediation Phase A: a skipped or empty check is never a pass (2026-12-11)
+## ADR-0039 — Remediation Phase A: a skipped or empty check is never a pass (2026-12-11)
 
 - **Context:** Five independent review passes of `c3631cd` (proxy state, AI
   sidebar, supply chain, test validity, documentation vs reality) found that
@@ -1038,7 +1038,7 @@ checkout paths must not leak into tracked content.
 - **Not changed (later phases):** package-member binding, promotion policy,
   egress-harness collection failures, and the extension state/credential defects.
 
-## ADR-0035 — Track C: extension state is round-trippable and credentials are bound to their endpoint (2026-12-11)
+## ADR-0040 — Track C: extension state is round-trippable and credentials are bound to their endpoint (2026-12-11)
 
 `962aa06` (ai-sidebar).
 
@@ -1153,7 +1153,7 @@ not agreed to.
 - Evidence is `node:test` and Jest at component level. Nothing was run in an
   installed OpenBook/Firefox build.
 
-## ADR-0036 — Track B: release gates bind package bytes, derive the full gate set and refuse vacuous evidence (2026-12-11)
+## ADR-0041 — Track B: release gates bind package bytes, derive the full gate set and refuse vacuous evidence (2026-12-11)
 
 ### Release gates - package binding, promotion, source integrity, egress harness, workflow freshness (Track B)
 
@@ -1301,7 +1301,7 @@ the upstream pin could be "checked" by a skipped lookup.
   `ai-provider-integration` are NOT_RUN: promotion is correctly refused until
   real installed-candidate evidence exists.
 
-## ADR-0037 — Proxy state contract: route authorization, identity-keyed certification, truthful status (2026-12-11)
+## ADR-0042 — Proxy state contract: route authorization, identity-keyed certification, truthful status (2026-12-11)
 
 Stream A2. Routing authority comes from the COMMITTED state: a held or rejected normal-mode write can no longer
 authorize direct routing while the previous proxy is in force. Certification is keyed to the route (type, host, port,
@@ -1313,7 +1313,7 @@ browser.privacy readback/onChange ordering and private-window behaviour are mode
 strict WebRTC policy stays until the normal write is acknowledged and is relaxed afterwards; a relax-readback is not a
 precondition for direct routing. Full record: `docs/adr-pending/A2.md`.
 
-## ADR-0038 — AI sidebar: one cross-context owner, immutable credential records, ordered privacy intent (2026-12-11)
+## ADR-0043 — AI sidebar: one cross-context owner, immutable credential records, ordered privacy intent (2026-12-11)
 
 Stream B2. The extension background page owns Save, Disable, Forget and permission reconciliation strictly one at a time;
 pages never write configuration, credentials or grants. Credentials are immutable `assistantCred.<rev>` records bound to
@@ -1323,7 +1323,7 @@ cancelled by Forget and Disable. Every provider needs an acknowledgement bound t
 cloud or unknown, never verified local); BYOK accepts only the default HTTPS port; both providers refuse redirects. Not
 verified in an installed Firefox 162.0. Full record: `docs/adr-pending/B2.md`.
 
-## ADR-0039 — Release tooling: source chain, package binding, promotion trust, staged update rehearsal, repro entry point (2026-12-11)
+## ADR-0044 — Release tooling: source chain, package binding, promotion trust, staged update rehearsal, repro entry point (2026-12-11)
 
 Stream C2. The verified upstream archive digest, signer, extraction tree hash and the patches actually applied are recorded
 and embedded in the build attestation; build.sh refuses a disagreeing environment digest. Packager-generated files are exact
@@ -1335,7 +1335,7 @@ upstream version. `build/scripts/rehearse-update.py` rehearses N to N+1 in a sta
 release stays BLOCKED on the update gate. Not run: a real browser N to N+1 upgrade and a real two-build comparison. Full
 record: `docs/adr-pending/C2.md`.
 
-## ADR-0040 — Capture validity: per-connection attribution, BLOCKED for incomplete captures, one result contract (2026-12-11)
+## ADR-0045 — Capture validity: per-connection attribution, BLOCKED for incomplete captures, one result contract (2026-12-11)
 
 Stream D2. Connections are named only by their own ClientHello or a matching DNS answer; exemptions pin exact
 address/direction/protocol/port; kernel drops, truncation, partial records, unsupported links and missing completeness
@@ -1343,44 +1343,44 @@ information are BLOCKED (a leak still dominates). `tests/lib/result_contract.py`
 exit order. Detector mutation checks (34 of 34 killed) guard the detectors. Private-window acceptance is specified but NOT
 RUN. Full record: `docs/adr-pending/D2.md`.
 
-## ADR-0041 — Claims are bounded by the implementation; gaps are tracked, not reworded (2026-12-11)
+## ADR-0046 — Claims are bounded by the implementation; gaps are tracked, not reworded (2026-12-11)
 
 Stream E. Public wording follows `release/egress-policy.json`, not network silence; claims that exceed implemented coverage
 are listed as release-blocking in `docs/remediation/open-claims.md` instead of being softened; the historical zero-flow
 observation is corrected (invalid first run, later security-service connections, raw captures not retained). Intake
 expectations in `docs/SECURITY.md` are OWNER-ACCEPTANCE-PENDING. Full record: `docs/adr-pending/E.md`.
 
-## ADR-0042 — A partial egress observation is BLOCKED, not PASS (2026-12-11)
+## ADR-0047 — A partial egress observation is BLOCKED, not PASS (2026-12-11)
 
 Lead decision. `candidate-acceptance.sh` records `independent-egress-capture` as PASS only when the observer exits 0 AND
 reports no scenario left unrun; otherwise the row is BLOCKED with the count. A positive control (all scenarios run) keeps the
 PASS path exercised. Rationale: the shipping scope requires the proxy and AI scenarios, and a partial run proves less than
 the gate's name claims.
 
-## ADR-0043 — Real `mach package` archives: declared transformations, sealed symlinks, deb staged from the certified archive (2026-12-11)
+## ADR-0048 — Real `mach package` archives: declared transformations, sealed symlinks, deb staged from the certified archive (2026-12-11)
 
 Stream G1. Four defects only a real 162.0 archive could show. (F1) `mach package` flattens manifests into `omni.ja`; the root `chrome.manifest` is now verified byte-for-byte against the transformation derived from the seal (and, with `--build-root`, each merged manifest against the sealed loose manifests as a multiset of registration lines); there is no broad exemption. (F2) Sealed symlinks record `target_class` plus the resolved hash and build-id. (F3) Exactly one tree-hash exclusion, `browser/.purgecaches`. (F4) The `.deb` payload is staged from the certified archive (`--stage-archive`), and `source_revision` comes from the attestation. Verified on the real archive (sha256 `8159ef07…`) with a SYNTHETIC source chain and a DISPOSABLE-TEST-KEY: tar.xz and `.deb` both pass every validator. This is not a release. Full record: `docs/adr-pending/G1.md`.
 
-## ADR-0044 — Preference, policy and egress truth after probing the real 162.0 browser (2026-12-11)
+## ADR-0049 — Preference, policy and egress truth after probing the real 162.0 browser (2026-12-11)
 
 Stream G2a. Marionette on 162 rewrites default-branch preferences unless `remote.prefs.recommended=false`, so earlier probe values (including "Firefox disables Safe Browsing itself") were automation artifacts; the probe now launches with that pref off and `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (49 assertions). Newly locked off: activity-stream telemetry feed, SERP categorization telemetry, Lockwise and Monitor reports, `extensions.update.enabled` (and policy `ExtensionUpdate:false`), all Safe Browsing prefs. `services.settings.server` is pinned; the shipped channel is "release", so a Remote Settings URL override is ignored there. DoH is DoH-only (`network.trr.mode` 3, `Fallback:false`), user-editable. Remote Settings and the blocklist stay ON as named services in the egress policy. OWNER CONFIRMATION PENDING: DoH-only; `extensions.update.enabled` off versus approving `versioncheck-bg.addons.mozilla.org`. A one-hunk patch dropping `pingsender` from the package is described but NOT applied. Full record: `docs/adr-pending/G2a.md`.
 
-## ADR-0045 — Real-browser proxy defects: stale compiled output (F7) and a WebRTC enforcement livelock (F9) (2026-12-11)
+## ADR-0050 — Real-browser proxy defects: stale compiled output (F7) and a WebRTC enforcement livelock (F9) (2026-12-11)
 
 Stream G2b. (F7) The candidate XPI shipped a stale, gitignored `dist/` containing the pre-fix compiled `statestore.js`; unit tests ran against `src/` and could not see it. `npm run build` now deletes `dist/` first and `npm run verify-dist` fails when `dist/` differs from a fresh compile. (F9) Firefox 162 fires the privacy `onChange` after the extension's own `set()`; the drift handler answered each event with a new request that superseded the one in flight, so no apply verified (19,033 applies, 0 verified) and all proxied traffic was blocked. A matching event no longer starts a new apply when a verified result holds or one is pending; real drift still blocks and re-asserts. Observed in a real browser, as an unprivileged user in a loopback-only netns: before, `setKillSwitch(true)` returned `ok:true, mode:"config-error"` and restart read `killSwitch:false`; after, `mode:"blocked"` and `killSwitch:true` after restart. Full record: `docs/adr-pending/G2b.md`.
 
-## ADR-0046 — Proxy: drift re-assertion independent of storage, probe sequencing, corrupt-record refusal (2026-12-11)
+## ADR-0051 — Proxy: drift re-assertion independent of storage, probe sequencing, corrupt-record refusal (2026-12-11)
 
 Stream A3. The WebRTC re-assertion no longer waits on a durable write (the latch closes in the same turn and the mirror write is not on the apply chain). Probes are numbered and an older probe cannot reopen a route after a newer one started; a negative result still revokes immediately. `setKillSwitch` is refused on a corrupt record (record left byte-identical) and `setProxy` now clears both `stateCorrupt` and `loadFailed`. A legacy v1 saved-but-disabled proxy migrates to the explicit paused state (routing blocked, configuration kept). `policyForCurrentState` is pure. Popup and options replies are sequenced; popup WebRTC and DNS lines state only what is verified (en and es). Verified: 206 node tests; mutation kills with three equivalent or redundant survivors reported; a healthy-proxy, kill-switch-persistence and proxy-killed run in a real browser. Not run in a real browser: drift while storage is held, probe sequencing, corrupt-record refusal, legacy migration, popup rendering. Limit kept: the A to B to A probe identity case. Full record: `docs/adr-pending/A3.md`.
 
-## ADR-0047 — AI sidebar: fail closed on unreadable storage, no legacy consent carry-over, a closed Forget window (2026-12-11)
+## ADR-0052 — AI sidebar: fail closed on unreadable storage, no legacy consent carry-over, a closed Forget window (2026-12-11)
 
 Stream B3. An unreadable store is the off baseline (no request, composer hidden, in-flight request cancelled). A record with `v < 3` or no `v` loses its egress acknowledgement and the assistant stays off until the user confirms again. Forget bumps the counter, removes the record, then bumps again, and a record behind the counter is treated as superseded; with an unreadable store Forget refuses. Owner outcomes `restarted` and `expired` are distinct from `cancelled`; the pending TTL is enforced at commit. Copy that implied local inference was corrected in en and es. Verified: 320 node tests, mutation 49 of 50 killed (survivor equivalent), unit level only, not in a real Firefox. OWNER DECISION PENDING: `data_collection_permissions` in the manifest is unchanged (`required: ["none"]`). Full record: `docs/adr-pending/B3.md`.
 
-## ADR-0048 — Supply chain: deb bound at promotion and acceptance, policy only from the checkout, frozen inputs, honest rehearsal (2026-12-11)
+## ADR-0053 — Supply chain: deb bound at promotion and acceptance, policy only from the checkout, frozen inputs, honest rehearsal (2026-12-11)
 
 Stream C3 (R3-01..R3-12). The `.deb` is read by a strict ar reader cross-checked against `dpkg-deb`, bound to a signed deb inventory and to the signed archive inventory it was staged from, with a narrow member allowlist. Production approval takes policy, scope and pins only from the checkout (`--dev-override-inputs` forces a dry run and a non-promotable approval). Every promotion input is copied into a private directory and hashed from those bytes, evidence merging is order independent, and the APT publisher enforces approval and pin freshness, evidence signers and inventory hashes. `--clean` records the revision and dirtiness measured before export. The update rehearsal is labelled `staging-rehearsal-NOT-ISOLATED` (the isolation claim was dropped, not implemented) and acceptance requires a signed rehearsal record. Inventories record uid, gid, uname and gname; sealed ELFs may not change type. A release build re-hashes the source tree after `mach build`. A release build rebuilds every shipping extension and verifies `dist/` freshness. Limits: same-build-id different-bytes ELF replacement is bound only by the signed inventory; a compromised packaging host holding the signing key can sign a hostile deb; the 48-hour pin-currency freshness job has not run on GitHub. Full record: `docs/adr-pending/C3.md`.
 
-## ADR-0049 — Verification validity: direction, name AND address, loopback, loss, gate parity (2026-12-11)
+## ADR-0054 — Verification validity: direction, name AND address, loopback, loss, gate parity (2026-12-11)
 
 Stream D3. The observer decides flow direction from SYN or subject-address ownership, not first-seen packet; an allowed flow must satisfy both its name and its address rule where the policy can bind them; loopback flows are recorded as local-excluded; `received > captured` is loss; TCP segments with invalid data offset or options are undecoded. `candidate-acceptance.sh` exits 0 only when every gate is PASS, 1 on FAIL, 77 when the only non-PASS results are BLOCKED. `tests/gate-manifest.json` is the one authoritative list of offline gate scripts and is checked against `ci.yml`, `release.yml` and `release-gate.sh`; a behavioural test pins the gate's exit mapping; a guard recomputes evidence-manifest counts from real runs. Verified: 100-mutation reconstruction 99 killed (one equivalent survivor); probe mutations 8 of 8 killed. Documented limits: host-only allow rules cannot bind address to name (DoH hides resolution, TLS 1.3 certificates are encrypted); QUIC Initial is checked for shape only; a packet dropped in the middle is undetectable when kernel counters are honest. `result_contract.py` is emitted only by the egress observer. Two CI-parity survivors remain open: first-run scaffold accepting any exit code, and the evidence-gate dirty flag. Full record: `docs/adr-pending/D3.md`.

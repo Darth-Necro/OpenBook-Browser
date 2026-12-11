@@ -327,7 +327,7 @@
    "release_priority": "blocker",
    "owner": "D/D2/D3",
    "implementation_status": "implemented",
-   "implementation_note": "Observer fails on vacuous captures, judges every connection, and a partial run is BLOCKED (ce49ffd, 75ad641, ADR-0040, ADR-0042); D3 hardened direction, name+address allow, loopback and loss accounting (47424ad, fbf1f1b).",
+   "implementation_note": "Observer fails on vacuous captures, judges every connection, and a partial run is BLOCKED (ce49ffd, 75ad641, ADR-0045, ADR-0047); D3 hardened direction, name+address allow, loopback and loss accounting (47424ad, fbf1f1b).",
    "verification_status": "component-test",
    "verified_boundary": "component-test",
    "verified_at_boundary": "production observer/parser over synthetic pcaps and a scripted fake browser; mutation run 34/34 killed on the D2 detector set",
@@ -378,7 +378,7 @@
      "note": "regression test"
     }
    ],
-   "remaining": "No gate-grade live capture exists. Per ADR-0042 the six driven scenarios are not automated, so independent-egress-capture is BLOCKED by design and cannot reach PASS until all are automated or evidenced. Exploratory no-route captures by Streams F and G2a are not the gate. Host-only allow rules cannot bind address to name.",
+   "remaining": "No gate-grade live capture exists. Per ADR-0047 the six driven scenarios are not automated, so independent-egress-capture is BLOCKED by design and cannot reach PASS until all are automated or evidenced. Exploratory no-route captures by Streams F and G2a are not the gate. Host-only allow rules cannot bind address to name.",
    "reviewer_disposition": "pending final review passes"
   },
   {
@@ -1061,7 +1061,7 @@
    "release_priority": "blocker",
    "owner": "D/D2/D3",
    "implementation_status": "implemented",
-   "implementation_note": "Per-connection judgment (ce49ffd, 75ad641); independent D2 review (ADR-0040): 34 detector mutations, 0 survived; D3 hardening (47424ad, fbf1f1b).",
+   "implementation_note": "Per-connection judgment (ce49ffd, 75ad641); independent D2 review (ADR-0045): 34 detector mutations, 0 survived; D3 hardening (47424ad, fbf1f1b).",
    "verification_status": "component-test",
    "verified_boundary": "component-test",
    "verified_at_boundary": "production parser/judge over synthetic captures",
@@ -1200,7 +1200,7 @@
    "release_priority": "high",
    "owner": "E/E2",
    "implementation_status": "partial",
-   "implementation_note": "Evidence manifest regenerated and guarded (e0aa0f7, bd825dc); claims bounded (267038b, ADR-0041); this pass (E2) corrects remaining docs and strings.",
+   "implementation_note": "Evidence manifest regenerated and guarded (e0aa0f7, bd825dc); claims bounded (267038b, ADR-0046); this pass (E2) corrects remaining docs and strings.",
    "verification_status": "source-review",
    "verified_boundary": "source-review",
    "verified_at_boundary": "doc-consistency gate plus this review",
@@ -2429,7 +2429,7 @@
      "note": "regression test"
     }
    ],
-   "remaining": "The ADR-0036 statement that the inventory carries the owner is now true; fakeroot-dependent paths are BLOCKED here.",
+   "remaining": "The ADR-0041 statement that the inventory carries the owner is now true; fakeroot-dependent paths are BLOCKED here.",
    "reviewer_disposition": "pending final review passes"
   },
   {

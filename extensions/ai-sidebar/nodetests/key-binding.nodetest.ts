@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Credential/endpoint binding (ADR-0035 follow-up: configuration identity).
+// Credential/endpoint binding (ADR-0040 follow-up: configuration identity).
 //
 // The credential is an IMMUTABLE record under its own revision; the committed
 // configuration REFERENCES that revision and the reference is honoured only when

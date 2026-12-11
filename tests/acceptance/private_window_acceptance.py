@@ -11,7 +11,7 @@ this file as evidence that private windows are protected.
 Why it exists. proxy-manager enforces fail-closed routing from webRequest/proxy
 listeners. Firefox runs an extension in a private window only if it has been
 GRANTED private-browsing access; `manifest.json` `incognito: "spanning"` alone does
-not grant it (ADR-0035 item 9), so `config/policies/policies.json` sets
+not grant it (ADR-0040 item 9), so `config/policies/policies.json` sets
 `ExtensionSettings -> proxy-manager@openbook.browser -> private_browsing: true`. That
 rests on documented behaviour and has only been checked statically. A flag is not
 protection, so this plan requires THREE independent legs, for BOTH access modes:

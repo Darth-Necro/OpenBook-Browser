@@ -4,8 +4,8 @@
 
 A reader's map of the design decisions behind this remediation round, written for a reviewer who needs
 to know **who owns what state and what each gate trusts**. It summarizes decisions already merged
-into `docs/DECISIONS.md` (ADR-0035 .. ADR-0042; wave 1 pending files A2, B2, C2, D2 and E are
-ADR-0037, 0038, 0039, 0040 and 0041) and points at decisions still pending in
+into `docs/DECISIONS.md` (ADR-0040 .. ADR-0047; wave 1 pending files A2, B2, C2, D2 and E are
+ADR-0042, 0043, 0044, 0045 and 0046) and points at decisions still pending in
 `docs/adr-pending/` (wave 2: G1, G2a, G2b, A3, B3, C3, D3). Status of each finding, separate for
 implementation and for verification, is `docs/remediation/ledger.json`; `docs/remediation/STATUS.md` is the
 short reading. It adds no behavior: every statement was checked against the source at the time of
@@ -18,7 +18,7 @@ files now exist.)
 
 ## 1. Proxy state ownership
 
-Source: ADR-0035 (extension state is round-trippable), `extensions/proxy-manager/src/background.ts`,
+Source: ADR-0040 (extension state is round-trippable), `extensions/proxy-manager/src/background.ts`,
 `src/statestore.ts`.
 
 - The background page is the single owner of the proxy state. Durable intent is written through one
@@ -36,7 +36,7 @@ Source: ADR-0035 (extension state is round-trippable), `extensions/proxy-manager
 
 ## 2. Credential identity
 
-Source: ADR-0035, `extensions/ai-sidebar/src/storage.ts`, `src/registry.ts`.
+Source: ADR-0040, `extensions/ai-sidebar/src/storage.ts`, `src/registry.ts`.
 
 - A credential, its egress acknowledgement and its endpoint are one identity, not three settings. The
   session key is stored as `{ key, origin }` and is handed to a provider only when the stored endpoint's
@@ -50,14 +50,14 @@ Source: ADR-0035, `extensions/ai-sidebar/src/storage.ts`, `src/registry.ts`.
 
 ## 3. Probe certification
 
-Source: ADR-0035 and `docs/PROTECTED-MODE.md` (OB6-04), `background.ts` (`configEpoch`).
+Source: ADR-0040 and `docs/PROTECTED-MODE.md` (OB6-04), `background.ts` (`configEpoch`).
 
 - A health probe certifies only the configuration it was aimed at. Both the enforcement result and the
   probe result carry a `configEpoch`, and the epoch is re-checked when a queued write executes, not only
   when it was enqueued.
 - A rollback re-requests enforcement and bumps `configEpoch` so a probe aimed at a pending proxy cannot
   certify the restored one. A failed health write is rolled back in memory rather than displayed.
-- Limits recorded in ADR-0035: any 2xx still counts as healthy; a redirecting check URL is never certified;
+- Limits recorded in ADR-0040: any 2xx still counts as healthy; a redirecting check URL is never certified;
   nothing here was observed in an installed browser.
 - Since this section was written: A3 (`docs/adr-pending/A3.md`) made the corrective WebRTC apply independent of
   the durable write, numbered probes so an older OK cannot re-certify after a newer FAIL, refused partial setters
@@ -65,7 +65,7 @@ Source: ADR-0035 and `docs/PROTECTED-MODE.md` (OB6-04), `background.ts` (`config
 
 ## 4. Final-payload authentication
 
-Source: ADR-0036 (release gates), `build/scripts/build_provenance.py`, `build/scripts/package.sh`.
+Source: ADR-0041 (release gates), `build/scripts/build_provenance.py`, `build/scripts/package.sh`.
 
 - The bytes that ship are authenticated, not the bytes that were built. After `mach package` transforms
   the tree, the packaging host emits a signed inventory of **every archive member** (hash, mode, type,
@@ -76,14 +76,14 @@ Source: ADR-0036 (release gates), `build/scripts/build_provenance.py`, `build/sc
 - `.deb` candidates are bound through staged-tree payload verification, not an inventory.
 - Residual limits (from the ADR): the inventory and attestation are signed by the same packaging host and
   key, so a compromised packaging host is not detected; `omni.ja` content with no loose sealed counterpart
-  is bound only by the signed inventory. Superseded since this paragraph was written: ADR-0039 makes
+  is bound only by the signed inventory. Superseded since this paragraph was written: ADR-0044 makes
   `build.sh` refuse an upstream digest that disagrees with the verified source chain, and stream G1 checked the
   layout assumptions against ONE real `mach package` archive (offline, disposable key; `docs/adr-pending/G1.md`).
   Still open: the attestation of that archive has no `source_chain`, and a rebuilt candidate has not been packaged.
 
 ## 5. Evidence-policy trust
 
-Source: ADR-0036, `build/scripts/promote_candidate.py`, `release/mandatory-gates.json` (owned by
+Source: ADR-0041, `build/scripts/promote_candidate.py`, `release/mandatory-gates.json` (owned by
 stream C2), `docs/PROMOTION.md`.
 
 - Promotion derives the required gate set (mandatory gates plus the acceptance gates of every INCLUDED
@@ -97,7 +97,7 @@ stream C2), `docs/PROMOTION.md`.
 - Limits: the update-rehearsal record is validated but self-attested; the egress observation still
   trusts names carried by the traffic unless the policy pins addresses; no installed-candidate evidence
   exists for the current pin, so promotion is correctly refused.
-- Policy and promotion semantics changes are in ADR-0039 (wave 1) and `docs/adr-pending/C3.md` (R3-01..R3-12: .deb
+- Policy and promotion semantics changes are in ADR-0044 (wave 1) and `docs/adr-pending/C3.md` (R3-01..R3-12: .deb
   binding, frozen inputs, no policy overrides, freshness at publication). The pending files are renumbered by the lead.
 
 ## Dependency review (scope and time)

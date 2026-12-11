@@ -24,7 +24,7 @@ locked-pref probe and the built-browser dead-pref sweep recorded under 156.0-1 b
 have not been repeated on an accepted build and are not carried forward as 162.0 evidence.
 
 Behaviour changes since the re-pin, all source and component-test level unless stated
-(details: `docs/DECISIONS.md` ADR-0034..0042, `docs/adr-pending/`):
+(details: `docs/DECISIONS.md` ADR-0039..0047, `docs/adr-pending/`):
 
 - **Proxy manager.** Explicit state contract (paused proxy, corrupt and unreadable
   records refuse partial setters and are never rewritten), route authorization and

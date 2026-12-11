@@ -1,4 +1,4 @@
-> Status update (stream E2): this text was merged into `docs/DECISIONS.md` as ADR-0041. The file is kept as the long-form record; where the two differ, `docs/DECISIONS.md` governs.
+> Status update (stream E2): this text was merged into `docs/DECISIONS.md` as ADR-0046. The file is kept as the long-form record; where the two differ, `docs/DECISIONS.md` governs.
 
 ## ADR-E (pending number) - Stream E: claims are bounded by the implementation, and the gap is tracked, not reworded (2026-12-11)
 
@@ -28,7 +28,7 @@ and the first capture was an invalid observation of a browser that never launche
 6. Vulnerability intake is a proposal marked OWNER-ACCEPTANCE-PENDING. No mailbox, maintainer or
    monitoring is invented; owner decisions are in `docs/remediation/owner-actions.md`. The upstream
    advisory / release-failure role is a placeholder.
-7. `docs/remediation/design-decisions.md` summarizes ADR-0035/0036 and links pending streams.
+7. `docs/remediation/design-decisions.md` summarizes ADR-0040/0041 and links pending streams.
 
 ### Limits
 

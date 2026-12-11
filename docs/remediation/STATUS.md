@@ -30,7 +30,7 @@ durable; sha256 of each file cited in the ledger):
 
 Not observed: packet-level DNS/WebRTC/IPv6/direct-bypass capture (`proxy-live-leak-capture` NOT_RUN),
 AI provider flow and per-action confirmation (`ai-provider-integration` NOT_RUN), session restore of real
-tabs, the independent egress capture gate (BLOCKED by design, ADR-0042), the signed N to N+1 upgrade
+tabs, the independent egress capture gate (BLOCKED by design, ADR-0047), the signed N to N+1 upgrade
 (BLOCKED), root ownership in a real package, private-window protection beyond one case.
 
 ## Wave-2 facts that docs and owners must keep

@@ -171,7 +171,7 @@ the rebuilt candidate. Nothing is carried forward as a pass.
 The egress gate's verdict is "every observed connection matches an allowed rule on all typed fields"
 (`release/egress-policy.json`), not "no connections". A first-run capture that shows approved
 security-service flows (revocation, Remote Settings, the DoH resolver) is judged flow by flow against
-the policy, but the GATE cannot reach PASS from a partial observation (ADR-0042): the scenarios that
+the policy, but the GATE cannot reach PASS from a partial observation (ADR-0047): the scenarios that
 need the browser driven (proxy failure and reconfiguration, WebRTC, resolver fallback, extension
 restart, a consented provider request) are not automated yet, so every capture today records the gate
 BLOCKED with the count of unrun scenarios. It can pass only when ALL scenarios are automated or
