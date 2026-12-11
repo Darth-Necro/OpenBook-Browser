@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: MPL-2.0
 """One machine-readable result contract for required controls.
 
-Every runner under tests/ speaks the same four outcomes and the same exit codes,
-so that a wrapper (shell, Python, CI, promotion) cannot turn "could not run" into
+The runners that EMIT this document today are listed in docs/ACCEPTANCE.md
+("Result contract adoption"); every other runner still speaks only the exit-code
+convention below (0 pass / 1 fail / 77 blocked) and is NOT claimed to emit it.
+The contract defines the four outcomes and exit codes so that a wrapper (shell, Python, CI, promotion) cannot turn "could not run" into
 "passed" by losing a distinction on the way:
 
   PASS     the control ran, asserted something (executed > 0), and held.
@@ -106,7 +108,11 @@ class Control:
 
 
 class ResultSet:
-    def __init__(self, *, identity: dict | None = None, env: dict | None = None):
+    def __init__(self, *, identity: dict | None = None, env: dict | None = None,
+                 expected: list | None = None):
+        # `expected`: ids of REQUIRED controls this set must report. One that never
+        # reports is not absent from the answer: it is BLOCKED (never ran).
+        self.expected = list(expected or [])
         self.controls: list = []
         self.identity = dict(identity or {})
         self.env = dict(env or environment())
@@ -116,23 +122,35 @@ class ResultSet:
         self.controls.append(c)
         return c
 
+    def _missing(self) -> list:
+        have = {c.id for c in self.controls}
+        return [i for i in self.expected if i not in have]
+
+    def _all(self) -> list:
+        extra = [Control(id=i, status=BLOCKED, required=True, command="(never reported)",
+                         missing=[i], reason=f"required control {i!r} never reported a result")
+                 for i in self._missing()]
+        return self.controls + extra
+
     def counts(self) -> dict:
-        n = lambda s: sum(1 for c in self.controls if c.status == s)  # noqa: E731
-        return {"executed": sum(1 for c in self.controls if c.status in (PASS, FAIL)),
+        n = lambda s: sum(1 for c in self._all() if c.status == s)  # noqa: E731
+        return {"executed": sum(1 for c in self._all() if c.status in (PASS, FAIL)),
                 "passed": n(PASS), "failed": n(FAIL), "blocked": n(BLOCKED), "skipped": n(SKIP),
-                "controls": len(self.controls)}
+                "controls": len(self._all())}
 
     def status(self) -> str:
-        code = exit_for(c.status for c in self.controls)
+        code = exit_for(c.status for c in self._all())
         return {EXIT_PASS: PASS, EXIT_FAIL: FAIL, EXIT_BLOCKED: BLOCKED}[code]
 
     def exit_code(self) -> int:
-        return exit_for(c.status for c in self.controls)
+        return exit_for(c.status for c in self._all())
 
     def to_dict(self) -> dict:
         doc = {"contract": CONTRACT, "status": self.status(), "exit_code": self.exit_code(),
                "counts": self.counts(), "environment": self.env, "identity": self.identity,
-               "controls": [c.to_dict() for c in self.controls]}
+               "controls": [c.to_dict() for c in self._all()]}
+        if self.expected:
+            doc["expected_required"] = list(self.expected)
         validate(doc)
         return doc
 
@@ -165,6 +183,14 @@ def validate(doc: dict) -> None:
                                     f"failed={a.get('failed')} executed={a.get('executed')}")
             if pre.get("missing"):
                 raise ContractError(f"{cid}: PASS with a missing prerequisite {pre['missing']}")
+            if c.get("evidence_kind") == "installed-candidate":
+                # An installed-candidate PASS must be bound to the candidate it saw and
+                # to a hashed log: otherwise it is a claim, not evidence.
+                refs = [r for r in (c.get("log_refs") or []) if isinstance(r, dict) and r.get("sha256")]
+                ident = c.get("identity") or {}
+                if not refs or not any(str(k).endswith(("sha256", "hash")) and ident[k] for k in ident):
+                    raise ContractError(f"{cid}: installed-candidate PASS needs a candidate hash in identity "
+                                        f"and at least one hashed log_ref")
         if st == FAIL and not a.get("failed") and not c.get("reason"):
             raise ContractError(f"{cid}: FAIL with neither a failed assertion nor a reason")
         if st in (BLOCKED, SKIP):
@@ -177,6 +203,10 @@ def validate(doc: dict) -> None:
         for ref in c.get("log_refs") or []:
             if not isinstance(ref, dict) or "path" not in ref:
                 raise ContractError(f"{cid}: malformed log_ref {ref!r}")
+    for want_id in doc.get("expected_required") or []:
+        got = next((c for c in controls if c.get("id") == want_id), None)
+        if got is None or not got.get("required"):
+            raise ContractError(f"expected required control {want_id!r} is absent or not marked required")
     counts = doc.get("counts") or {}
     derived = {"executed": sum(1 for c in controls if c["status"] in (PASS, FAIL)),
                "passed": sum(1 for c in controls if c["status"] == PASS),

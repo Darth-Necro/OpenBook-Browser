@@ -61,6 +61,8 @@ class Packet:
     # that names nothing is still a hello: it must not be named from elsewhere.
     hello: bool = False
     sni: tuple = ()
+    seq: int = 0            # TCP sequence number (stream reassembly of the first bytes)
+    quic_initial: bool = False   # UDP payload has the shape of a QUIC Initial (see _quic_initial_shape)
 
 
 @dataclass
@@ -101,6 +103,17 @@ class Connection:
     established: bool = False
     closed: bool = False
     fin_from: set = field(default_factory=set)
+    # What the RESPONDER side sent, kept so a connection can be re-oriented (swap)
+    # when the subject turns out to be the real initiator.
+    resp_payload: int = 0
+    resp_names: set = field(default_factory=set)
+    resp_hello: bool = False
+    init_segs: list = field(default_factory=list)   # [(seq, payload)] first bytes the initiator sent
+    resp_segs: list = field(default_factory=list)
+    quic_initial: bool = False     # initiator sent a datagram shaped like a QUIC Initial
+    resp_quic: bool = False
+    own_synack: bool = False       # the subject itself answered a SYN (a real inbound connection)
+    reoriented: bool = False
 
 
 # Bounds on everything a hostile datagram can make the DNS decoder do.
@@ -498,6 +511,93 @@ def _other_proto(proto_num: int) -> str:
     return _IP_PROTO_NAMES.get(proto_num, f"ip-{proto_num}")
 
 
+_TCP_OPTION_LENGTHS = {2: (4,), 3: (3,), 4: (2,), 5: (10, 18, 26, 34), 8: (10,), 19: (18,), 28: (4,),
+                       34: (2, 6, 10, 14, 18)}
+
+
+def _tcp_options_ok(opts: bytes) -> bool:
+    """True if `opts` is a well-formed TCP options area of KNOWN options with their
+    exact lengths (NOP/EOL padding allowed, EOL followed only by zero bytes). A
+    data offset that claims 40 option bytes but holds arbitrary bytes - or a
+    ClientHello - is not options, and must not make the payload vanish."""
+    i = 0
+    while i < len(opts):
+        kind = opts[i]
+        if kind == 0:
+            return not any(opts[i + 1:])
+        if kind == 1:
+            i += 1
+            continue
+        if i + 1 >= len(opts):
+            return False
+        ln = opts[i + 1]
+        if ln not in _TCP_OPTION_LENGTHS.get(kind, ()) or i + ln > len(opts):
+            return False
+        i += ln
+    return True
+
+
+def _quic_varint(b: bytes, o: int):
+    if o >= len(b):
+        return None, o
+    n = 1 << (b[o] >> 6)
+    if o + n > len(b):
+        return None, o
+    v = b[o] & 0x3F
+    for x in b[o + 1:o + n]:
+        v = (v << 8) | x
+    return v, o + n
+
+
+def _quic_initial_shape(payload: bytes) -> bool:
+    """Does this UDP payload look like a client QUIC Initial (RFC 9000 long header,
+    version 1 or 2, a datagram of at least 1200 bytes, consistent length fields)?
+    SHAPE ONLY: the packet is encrypted and is not decrypted here, so what is
+    inside a well-formed Initial to an allowed address is a documented limit
+    (release/egress-policy.json, docs/ACCEPTANCE.md). Junk, a version-negotiation
+    probe or a short-header datagram opening a flow is NOT an Initial."""
+    if len(payload) < 1200 or payload[0] & 0xC0 != 0xC0:
+        return False
+    ver = struct.unpack("!I", payload[1:5])[0]
+    if ver not in (1, 0x6B3343CF):
+        return False
+    if (payload[0] >> 4) & 3 != (0 if ver == 1 else 1):
+        return False
+    dcil = payload[5]
+    if dcil > 20 or 6 + dcil >= len(payload):
+        return False
+    off = 6 + dcil
+    scil = payload[off]
+    if scil > 20:
+        return False
+    off += 1 + scil
+    tok, off = _quic_varint(payload, off)
+    if tok is None or off + tok >= len(payload):
+        return False
+    ln, off = _quic_varint(payload, off + tok)
+    return ln is not None and ln >= 20 and off + ln <= len(payload)
+
+
+def _reassemble(segs: list):
+    """Contiguous prefix of a TCP byte stream from (seq, payload) segments, in
+    sequence order, tolerant of reordering and retransmission. Stops at the first
+    gap. Overlapping bytes keep the FIRST copy seen; the caller also judges each
+    segment on its own, so a conflicting overlap cannot hide a name."""
+    if not segs:
+        return b""
+    base = segs[0][0]
+    rel = sorted((((s - base + 2**31) & 0xFFFFFFFF) - 2**31, d) for s, d in segs)
+    pos = rel[0][0]
+    out = bytearray()
+    for r, d in rel:
+        if r > pos:
+            break
+        if r + len(d) > pos:
+            out += d[pos - r:]
+            pos = r + len(d)
+    return bytes(out)
+
+
 def _needed_data_cut(link: int, pkt: bytes, etype, l4: bytes, proto_num, sport, dport) -> bool:
     """Is a snaplen-truncated packet cut inside data classification needs: a
     protocol header, a DNS message, or the start of a TLS handshake (where the
@@ -569,11 +669,25 @@ def parse(data: bytes) -> Observation:
             sport, dport = sp, dp
             doff = (l4[12] >> 4) * 4
             flags = l4[13]
-            payload = l4[doff:] if doff <= len(l4) else b""
+            seq = struct.unpack("!I", l4[4:8])[0]
+            if doff < 20:
+                obs.note_undecoded("TCP data offset below the 20-byte minimum header")
+                continue
+            if doff > len(l4):
+                if not truncated:
+                    obs.note_undecoded("TCP data offset beyond the segment")
+                payload = b""
+            else:
+                payload = l4[doff:]
+                if doff > 20 and not _tcp_options_ok(l4[20:doff]):
+                    # A header that claims room for options but holds something else
+                    # can hide payload (a ClientHello) from every decoder below.
+                    obs.note_undecoded("TCP options are malformed or carry data (header may hide payload)")
             is_hello, names = _parse_client_hello(payload) if payload else (False, [])
             p = Packet(ts, "tcp", src, dst, sport, dport, ipv6, payload,
                        tcp_syn=bool(flags & 0x02) and not bool(flags & 0x10),
-                       flags=flags, caplen=caplen, origlen=origlen, hello=is_hello, sni=tuple(names))
+                       flags=flags, caplen=caplen, origlen=origlen, hello=is_hello, sni=tuple(names),
+                       seq=seq)
             obs.packets.append(p)
             if payload:
                 for host in names:
@@ -593,7 +707,8 @@ def parse(data: bytes) -> Observation:
             sport, dport = sp, dp
             payload = l4[8:]
             obs.packets.append(Packet(ts, "udp", src, dst, sport, dport, ipv6, payload,
-                                      caplen=caplen, origlen=origlen))
+                                      caplen=caplen, origlen=origlen,
+                                      quic_initial=_quic_initial_shape(payload)))
             if dport == 53 or sport == 53:
                 msg = _parse_dns_message(payload)
                 if msg is not None and msg.malformed:
@@ -621,15 +736,45 @@ def parse(data: bytes) -> Observation:
     return obs
 
 
-def build_connections(packets: list) -> list:
+_SEG_CAP = 64          # segments kept per direction for reassembly of the first bytes
+_BYTES_CAP = 65536
+
+
+def _swap(c: Connection) -> None:
+    """Make the other endpoint the initiator (the subject turned out to have
+    started this conversation): exchange everything recorded per side."""
+    c.init_addr, c.resp_addr = c.resp_addr, c.init_addr
+    c.init_port, c.resp_port = c.resp_port, c.init_port
+    c.init_packets, c.resp_packets = c.resp_packets, c.init_packets
+    c.init_payload, c.resp_payload = c.resp_payload, c.init_payload
+    c.names, c.resp_names = c.resp_names, c.names
+    c.hello_seen, c.resp_hello = c.resp_hello, c.hello_seen
+    c.init_segs, c.resp_segs = c.resp_segs, c.init_segs
+    c.quic_initial, c.resp_quic = c.resp_quic, c.quic_initial
+    c.reoriented = True
+
+
+def build_connections(packets: list, own=()) -> list:
     """Group packets into per-connection records. A connection is the 5-tuple
     (protocol, both endpoints) PLUS a lifecycle: a fresh SYN on a tuple whose
     previous connection was established or closed starts a NEW connection, as
     does a UDP tuple that was idle past UDP_IDLE_SECONDS. A new connection
     inherits nothing - not names, not direction - from the one before it.
 
-    Direction is set by the first packet of the connection (the SYN for TCP), so
-    a reply is never mistaken for a new outbound flow."""
+    Direction is NOT "whoever spoke first in the capture" (a lost SYN, a remote
+    probe or a reply-first datagram would turn every later subject packet into an
+    inbound reply and hide it). It is decided, in order, by:
+      1. TCP flags: a pure SYN's sender is the initiator, a SYN-ACK's sender is the
+         responder;
+      2. ownership (`own`, the subject's addresses): with no SYN seen, the subject
+         is taken to be the initiator - a remote-first ACK is not an inbound
+         connection, and the subject's data after it is judged;
+      3. evidence the subject acted as a client: if the subject sends a ClientHello
+         - or, for TCP, payload it never answered a SYN to produce, or, for UDP, a
+         datagram to a resolver/web port - on a connection the REMOTE appears to
+         have opened, the connection is re-oriented and judged outbound.
+    Without `own` (no subject addresses known) rule 1 and the first packet decide."""
+    own = {str(a) for a in own}
     conns: list = []
     cur: dict = {}
     for p in packets:
@@ -638,8 +783,8 @@ def build_connections(packets: list) -> list:
         else:
             key = (p.proto,) + tuple(sorted(((p.src, p.sport), (p.dst, p.dport))))
         c = cur.get(key)
-        fwd = c is not None and (p.src, p.sport) == (c.init_addr, c.init_port)
         pure_syn = p.proto == "tcp" and p.tcp_syn
+        synack = p.proto == "tcp" and (p.flags & 0x12) == 0x12
         if c is not None:
             if p.proto == "tcp":
                 if pure_syn and (c.established or c.closed):
@@ -647,12 +792,24 @@ def build_connections(packets: list) -> list:
             elif not p.other and p.ts - c.last_ts > UDP_IDLE_SECONDS:
                 c = None
         if c is None:
-            c = Connection(proto=p.proto, init_addr=p.src, init_port=p.sport, resp_addr=p.dst,
-                           resp_port=p.dport, ipv6=p.ipv6, first_ts=p.ts, last_ts=p.ts, other=p.other,
+            src_init = not synack
+            if own and p.proto == "tcp" and not pure_syn and not synack and p.dst in own and p.src not in own:
+                src_init = False        # no SYN seen: the subject is the client
+            a, ap, b, bp = (p.src, p.sport, p.dst, p.dport) if src_init else (p.dst, p.dport, p.src, p.sport)
+            c = Connection(proto=p.proto, init_addr=a, init_port=ap, resp_addr=b,
+                           resp_port=bp, ipv6=p.ipv6, first_ts=p.ts, last_ts=p.ts, other=p.other,
                            midstream=(p.proto == "tcp" and not pure_syn))
             cur[key] = c
             conns.append(c)
-            fwd = True
+        fwd = (p.src, p.sport) == (c.init_addr, c.init_port)
+        if (not fwd and own and p.src in own and not p.other and not c.reoriented and p.payload):
+            if p.proto == "tcp":
+                acted_client = p.hello or not c.own_synack
+            else:
+                acted_client = p.hello or p.dport in (53, 80, 443, 853)
+            if acted_client:
+                _swap(c)
+                fwd = True
         c.last_ts = max(c.last_ts, p.ts)
         c.packets += 1
         if fwd:
@@ -661,8 +818,22 @@ def build_connections(packets: list) -> list:
             if p.hello:
                 c.hello_seen = True
                 c.names.update(p.sni)
+            if p.quic_initial:
+                c.quic_initial = True
+            if p.proto == "tcp" and p.payload and len(c.init_segs) < _SEG_CAP:
+                c.init_segs.append((p.seq, p.payload))
         else:
             c.resp_packets += 1
+            c.resp_payload += len(p.payload)
+            if p.hello:
+                c.resp_hello = True
+                c.resp_names.update(p.sni)
+            if p.quic_initial:
+                c.resp_quic = True
+            if p.proto == "tcp" and p.payload and len(c.resp_segs) < _SEG_CAP:
+                c.resp_segs.append((p.seq, p.payload))
+            if synack and own and p.src in own:
+                c.own_synack = True
         if p.proto == "tcp":
             if (p.flags & 0x12) == 0x12 or (not pure_syn and not fwd) or (p.payload and fwd):
                 c.established = True
@@ -672,6 +843,12 @@ def build_connections(packets: list) -> list:
                 c.fin_from.add("i" if fwd else "r")
                 if len(c.fin_from) == 2:
                     c.closed = True
+    for c in conns:
+        if c.proto == "tcp" and c.init_segs:
+            hello, names = _parse_client_hello(_reassemble(c.init_segs))
+            if hello:
+                c.hello_seen = True
+                c.names.update(names)
     return conns
 
 
@@ -702,6 +879,26 @@ def _scope_of(addr: str) -> str:
     if ip.is_multicast and (ip.packed[1] & 0x0F) in (1, 2):
         return "link-local"
     return "routable"
+
+
+def _payload_class(c: Connection) -> str:
+    """What the initiator's own bytes on this connection were, as far as the
+    capture can read them. The policy allows a flow to a pinned address only when
+    this is one it can stand behind:
+      none          the initiator sent no payload (a SYN, a reset, an empty datagram);
+      tls-named     a ClientHello (reassembled across segments) that names a host;
+      tls-unnamed   a ClientHello with no server_name: names nothing, not allowed by address;
+      quic-initial  a UDP datagram shaped like a QUIC Initial (shape only, not decrypted);
+      opaque        anything else: non-TLS bytes, a hello cut by a gap, UDP junk."""
+    if c.other or not c.init_payload:
+        return "none"
+    if c.proto == "tcp":
+        if c.hello_seen:
+            return "tls-named" if c.names else "tls-unnamed"
+        return "opaque"
+    if c.proto == "udp" and c.quic_initial:
+        return "quic-initial"
+    return "opaque"
 
 
 def _conn_names(obs: Observation, c: Connection, remote: str, is_dns: bool) -> list:
@@ -767,7 +964,10 @@ def to_flows(obs: Observation, *, mode: str = "normal", exemptions=(),
     records are then de-duplicated per (remote endpoint, protocol, name) with a
     connection count and first-seen time.
 
-    Loopback is dropped (the capture shares the browser's namespace). Plaintext DNS
+    Loopback (127/8, ::1: a local relay, docker's embedded DNS at 127.0.0.11, an
+    in-container proxy) is not internet egress but is NEVER dropped: it is recorded
+    in the returned `local` list with scope "loopback", so a reviewer sees it and the
+    negative control can prove the collector sees it. Plaintext DNS
     is emitted as proto "dns" so the resolver rules apply. A connection with no
     name of its own stays unnamed, which the policy treats as unattributed.
 
@@ -805,7 +1005,7 @@ def to_flows(obs: Observation, *, mode: str = "normal", exemptions=(),
         except ValueError:
             return False
 
-    for c in build_connections(obs.packets):
+    for c in build_connections(obs.packets, own=[str(a) for a in own]):
         init_own, resp_own = _is_own(c.init_addr), _is_own(c.resp_addr)
         inbound = resp_own and not init_own
         if inbound:
@@ -813,8 +1013,6 @@ def to_flows(obs: Observation, *, mode: str = "normal", exemptions=(),
         else:
             remote, rport = c.resp_addr, c.resp_port
         scope = _scope_of(remote)
-        if scope == "loopback":
-            continue
         key = (remote, rport, c.proto)
         rule = _exempt(c, remote, rport, inbound)
         why = ("harness-exemption" if rule else
@@ -862,6 +1060,7 @@ def to_flows(obs: Observation, *, mode: str = "normal", exemptions=(),
                 "user_initiated": False,
                 "doh_down": False,
                 "direction": "outbound",
+                "payload_class": _payload_class(c),
                 "connections": 1,
                 "first_ts": c.first_ts,
             }

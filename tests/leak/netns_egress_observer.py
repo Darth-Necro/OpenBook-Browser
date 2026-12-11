@@ -108,13 +108,45 @@ def _trigger_ok(flow: dict, rule: dict) -> bool:
     return True
 
 
+# payload classes (pcap._payload_class) a flow may carry and still be allowed
+# by a rule: nothing sent, a ClientHello that names a host, or a QUIC Initial shape.
+_ALLOWED_PAYLOAD = ("none", "tls-named", "quic-initial")
+
+
 def _rule_allows(flow: dict, rule: dict) -> bool:
-    """A flow matches an allow rule ONLY if host/address AND protocol AND port
-    AND trigger all match. A hostname match alone is never sufficient."""
-    host = flow.get("host", "")
-    host_hit = _host_in(host, rule.get("hosts", [])) or _addr_matches(
-        flow.get("addr", flow.get("host", "")), rule.get("addresses", []))
-    if not host_hit:
+    """A flow matches an allow rule ONLY if the name AND the address AND protocol
+    AND port AND trigger all hold. The old host-OR-address test let any payload ride
+    an allowed address (a hello that named nothing, junk, a split hello) and let
+    any address ride an allowed name.
+
+    Name and address:
+      * a flow that carries a NAME (SNI, or a DNS answer for this connection) must
+        match one of the rule's hosts - and, when the rule ALSO pins addresses, the
+        address must match too (both, not either);
+      * a flow with NO observable name is allowed only by a rule that pins
+        addresses, and only when its payload is one a pinned address may carry.
+    Payload: a flow whose initiator bytes are opaque (non-TLS, split hello with a
+    gap, UDP junk) or a ClientHello naming nothing is never allowed, whatever the
+    address (`payload_class` from the capture; records without one, as in the
+    hand-built classifier fixtures, are judged on name/address alone).
+    KNOWN LIMIT (documented in release/egress-policy.json and docs/ACCEPTANCE.md):
+    for a rule that pins hosts only, the destination address is NOT checked against
+    the name - DoH hides the resolution, and a TLS 1.3 certificate is encrypted - so
+    an allowed SNI sent to an unrelated address is not distinguishable here."""
+    pc = flow.get("payload_class")
+    if pc is not None and pc not in _ALLOWED_PAYLOAD:
+        return False
+    host = flow.get("host", "") or ""
+    addr = flow.get("addr", flow.get("host", ""))
+    rhosts, raddrs = rule.get("hosts", []), rule.get("addresses", [])
+    if host:
+        if not _host_in(host, rhosts):
+            return False
+        # A record with no "addr" key (a hand-built policy fixture; every captured
+        # flow carries one) asserts no address, so only the name is checked.
+        if raddrs and "addr" in flow and not _addr_matches(addr, raddrs):
+            return False
+    elif not (raddrs and _addr_matches(addr, raddrs)):
         return False
     return _proto_ok(flow, rule) and _port_ok(flow, rule) and _trigger_ok(flow, rule)
 
@@ -148,6 +180,9 @@ def validate_flow(flow: dict) -> None:
     proto = flow.get("proto")
     if proto is not None and not isinstance(proto, str):
         raise FlowSchemaError(f"proto must be a string, got {type(proto).__name__}")
+    pcl = flow.get("payload_class")
+    if pcl is not None and not isinstance(pcl, str):
+        raise FlowSchemaError("'payload_class' must be a string")
     for k in ("host", "addr", "category", "mode"):
         if k in flow and flow[k] is not None and not isinstance(flow[k], str):
             raise FlowSchemaError(f"{k!r} must be a string")
