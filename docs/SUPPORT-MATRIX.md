@@ -3,10 +3,10 @@
 # Support matrix
 
 What OpenBook is tested on, and how each statement is known. Written
-2026-12-10 against `main` at `b660a8d`, which pins **Firefox 156.0**
-(`VERSION` = `156.0-1`). A rebase to a newer Firefox stable is in progress on a
-separate branch; when it lands, the dated records below that name 156.0 become
-history for the previous pin and must be re-earned for the new one
+2026-12-10 against `main` at `b660a8d`, which pinned **Firefox 156.0**
+(`VERSION` = `156.0-1`). **Update 2026-12-11:** `main` now pins **Firefox 162.0**
+(`VERSION` = `162.0-1`). The dated records below that name 156.0 are history
+for the previous pin and must be re-earned for 162.0
 (`docs/NEXT-MILESTONE.md`).
 
 **No build of OpenBook is published.** "Supported" here means "exercised by a
@@ -44,7 +44,7 @@ implementation to test; **unavailable** — deliberately absent from the preview
 | Source gates: Python 3.11, Node.js 22 | **current** | CI job `Privacy / leak / packaging / repro gates (Python)` and `Extension (<name>)` in `ci.yml` (`python-version: "3.11"`, `node-version: "22"`). |
 | Source gates: Python 3.13.18, Node.js 22.23.5, npm 10.9.9 on Ubuntu 24.04.5 x86-64 | **current** | Reproducible test: `build/scripts/release-gate.sh` from a clean clone ended `COMPONENT GATES: PASS` on 2026-12-10. |
 | Source gates on Python 3.9 / 3.10, Node.js other than 22, macOS or Windows hosts | **unverified** | `CONTRIBUTING.md` states Python 3.9 as the floor; no job or record exercises it. |
-| Browser build: Rust 1.90.0, rustup 1.27.1, in `build/docker/build.linux.Dockerfile` | **current for Firefox 156.0** | Dated record: the 2026-09-18 build (`environment` in `release/evidence-manifest.json`; it needed `OPENBOOK_BUILD_JOBS=4` and `--disable-debug-symbols` on a 16 GB host). A newer Firefox may raise the minimum Rust version. |
+| Browser build: Rust 1.90.0, rustup 1.27.1, in `build/docker/build.linux.Dockerfile` | **current for Firefox 156.0** | Dated record: the 2026-09-18 build (`environment` in `release/evidence-manifest.json`; it needed `OPENBOOK_BUILD_JOBS=4` and `--disable-debug-symbols` on a 16 GB host). The 162.0 pin raised the build image to Rust 1.95.0; no dated 162.0 build record is committed to `release/evidence-manifest.json` yet. |
 | Experimental native hosts: Rust 1.90.0 | **experimental** | CI job `<crate> (experimental Rust)` in `experimental.yml` (`cargo test` + `clippy -D warnings`), path-filtered. |
 
 ## Package formats and update path

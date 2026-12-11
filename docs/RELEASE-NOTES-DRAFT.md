@@ -5,8 +5,8 @@
 > **This is a draft. No artifact exists.** Nothing has been tagged, built for
 > release, signed or published, and there is nothing to download. The draft was
 > written 2026-12-10 against `main` at `b660a8d`, which pins Firefox 156.0
-> (`VERSION` = `156.0-1`). A rebase to the current Firefox stable is in
-> progress; the candidate will carry that newer version, and every place below
+> (`VERSION` = `156.0-1`). `main` has since been rebased to Firefox 162.0
+> (`VERSION` = `162.0-1`); the candidate will carry that version, and every place below
 > marked ⟨…⟩ is filled in from the real candidate, not before.
 > `CHANGELOG.md` remains the record of changes; the release workflow builds the
 > published notes from it. This page is the reader-facing summary that goes

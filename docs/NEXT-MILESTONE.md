@@ -9,7 +9,11 @@ mechanisms (`docs/RELEASE-CHECKLIST.md`, `docs/PROMOTION.md`,
 
 ## Where things stand
 
-- `main` pins **Firefox 156.0** (`VERSION` = `156.0-1`). Mozilla has shipped
+- **Update 2026-12-11:** `main` now pins **Firefox 162.0** (`VERSION` =
+  `162.0-1`); the rebase, the AI streaming work and several AI-settings and
+  localization changes merged on 2026-12-10. The next bullet describes `main`
+  before that merge and is kept as history.
+- `main` pinned **Firefox 156.0** (`VERSION` = `156.0-1`). Mozilla has shipped
   newer stable releases since, so the pin-currency gate
   (`ci/mfsa-track.sh --check-pin`) has made the weekly scheduled run of
   `ci.yml` red since 2026-09-28, and the Dependabot pull requests with it. In
@@ -55,9 +59,9 @@ this one.
 
 | # | Prerequisite | Who | State |
 |---|---|---|---|
-| 1 | Rebase the pin and patch series from 156.0 to the current stable | Branch `claude/happy-wright-x0lj5a-firefox-rebase` | In progress, not merged |
+| 1 | Rebase the pin and patch series from 156.0 to the current stable | Branch `claude/happy-wright-x0lj5a-firefox-rebase` | Merged 2026-12-10 (pin is 162.0) |
 | 2 | Release-enforcement fixes (acceptance, promotion, release gate) | Branch `claude/happy-wright-x0lj5a` | In progress, not merged |
-| 3 | AI sidebar streaming work | Branch `claude/happy-wright-x0lj5a-ai-streaming` | In progress, not merged; must land before the candidate is built or wait for the next one |
+| 3 | AI sidebar streaming work | Branch `claude/happy-wright-x0lj5a-ai-streaming` | Merged 2026-12-10 |
 | 4 | Maintenance: CI bounds, contributor docs, issue forms, this document | Branch `claude/happy-wright-x0lj5a-maintenance` | This change |
 | 5 | Decide the three open Dependabot pull requests (#64 ai-sidebar, #65 proxy-manager, #67 Actions) | Maintainer | Open; their CI is red only on pin-currency, so they become mergeable on evidence after 1 |
 | 6 | A build host with the pinned image and at least 16 GB RAM | Maintainer | Was available on 2026-09-18; not available to hosted CI |
