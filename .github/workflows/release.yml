@@ -42,6 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: VERSION format and upstream-pin agreement
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
@@ -82,6 +84,32 @@ jobs:
           esac
           echo "CHANGELOG heading for ${version} is finalized."
 
+  pin-currency:
+    name: Upstream pin is the CURRENT stable, checked now (fail hard)
+    needs: verify-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: "Fresh pin-currency verdict (release mode - a failed lookup is a FAILURE, never a skip)"
+        run: |
+          # A release may not ship a build that is missing the current stable's
+          # security fixes, and may not be cut on "we could not look". --release
+          # turns curl 6/7/28 and a missing curl into exit 5; --result-out records
+          # the verdict (pin, latest, UTC time, index hash); --verify-result then
+          # proves, offline, that the file we are about to publish is a PASS for
+          # EXACTLY the pin in this checkout and is minutes old.
+          ci/mfsa-track.sh --check-pin --release --result-out "$RUNNER_TEMP/pin-currency.json"
+          ci/mfsa-track.sh --verify-result "$RUNNER_TEMP/pin-currency.json" --max-age 3600
+          cp "$RUNNER_TEMP/pin-currency.json" pin-currency.json
+      - name: Keep the verdict with the release evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pin-currency
+          path: pin-currency.json
+          if-no-files-found: error
+
   scope:
     name: Shipping scope (release/scope-manifest.json)
     needs: verify-version
@@ -90,6 +118,8 @@ jobs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         name: Derive the extension matrix/loop from the scope manifest
         run: |
@@ -108,6 +138,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # tests/release/test_build_provenance.py replays the PRE-FIX
           # implementation from git to reproduce the original defects; a
           # shallow checkout does not contain it.
@@ -121,9 +152,11 @@ jobs:
       # OB6-07: the component-assembly gate needs a REAL JS parser. Install the
       # LOCKED one in the SAME job, BEFORE the gates, or the gate exits 77 (SKIP)
       # and takes the step red.
+      - name: Install fakeroot (tests/install-upgrade/test_deb_build.py needs it; without it the gate exits 77 and is NOT green)
+        run: sudo apt-get install -y --no-install-recommends fakeroot
       - name: Bootstrap the locked gate parser (tools/gate-deps)
         run: |
-          npm ci --prefix tools/gate-deps
+          npm ci --prefix tools/gate-deps --ignore-scripts
           node -e 'console.log("es-module-lexer", require("./tools/gate-deps/node_modules/es-module-lexer/package.json").version)'
       - name: Offline Python gates (component layer — NOT installed-browser acceptance)
         run: |
@@ -137,6 +170,9 @@ jobs:
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
           python3 tests/leak/test_egress_classifier.py
+          python3 tests/leak/test_capture_parser.py
+          python3 tests/leak/test_egress_observer_logic.py
+          python3 tests/leak/test_leak_assertions_values.py
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py
@@ -155,6 +191,8 @@ jobs:
         ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -171,6 +209,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -186,12 +226,18 @@ jobs:
     # failing regression MUST prevent release-artifact assembly, not run beside
     # it. The EXCLUDED experimental components are deliberately NOT here — see
     # .github/workflows/experimental.yml.
-    needs: [scope, python-gates, extension-tests, node-logic-tests]
+    needs: [scope, python-gates, extension-tests, node-logic-tests, pin-currency]
     runs-on: ubuntu-latest
+    # READ-ONLY. This job runs `npm ci` (dependency install scripts execute
+    # third-party code) and builds the artifacts; it must hold no write token.
+    # The draft release is created by the separate `draft-release` job below,
+    # which runs no package manager.
     permissions:
-      contents: write # draft-release creation only
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -203,7 +249,9 @@ jobs:
           # extension the assembler will not ship is dead work, and forgetting
           # one is a fail-closed error inside package-components.sh.
           for ext in $(printf '%s' "$INCLUDED_EXTS" | python3 -c 'import json,sys;print(" ".join(json.load(sys.stdin)))'); do
-            npm --prefix "extensions/$ext" ci
+            # --ignore-scripts: the build is `tsc`; no dependency lifecycle
+            # script is needed to produce the XPI, so none is allowed to run.
+            npm --prefix "extensions/$ext" ci --ignore-scripts
             npm --prefix "extensions/$ext" run build
           done
       - name: Assemble artifacts (deterministic) + strict SBOM + SHA256SUMS
@@ -231,8 +279,28 @@ jobs:
           name: openbook-components
           path: dist/release/
           if-no-files-found: error
-      - name: Create DRAFT release with verification notes (tag builds only)
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+
+  draft-release:
+    name: Create the DRAFT release (write token; runs no package manager)
+    needs: [verify-version, assemble]
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # draft-release creation only
+      actions: read   # download this run's artifact with the gh CLI
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the assembled artifacts and re-verify them before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The artifact crossed a job boundary; check it against the checksums
+          # the assembler wrote before it is attached to anything.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name openbook-components --dir dist/release
+          (cd dist/release && sha256sum -c SHA256SUMS)
+      - name: Create DRAFT release with verification notes
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
