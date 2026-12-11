@@ -59,14 +59,23 @@ These files under `tests/` are not listed in `tests/gate-manifest.json`:
 - `acceptance/ai-session-key-firefox.py` and `acceptance/l10n-render-firefox.py` are runtime probes. Run them by hand against an installed Firefox with `FIREFOX_BIN` and `GECKODRIVER` set. `candidate-acceptance.sh` does not invoke them.
 - `leak/test_first_run_egress.py` is a specification scaffold. It exits 77 unless `OPENBOOK_BIN` names a built browser. CI runs it with `OPENBOOK_BIN` empty and asserts the 77. `release-gate.sh` does not run it.
 
-### Caveat: `--clean` exports without history
+### Caveat: `--clean` and root
 
-`release-gate.sh --clean` re-runs the gates in a pristine export of `HEAD`, without `node_modules`. It proves that the gates install what they need instead of borrowing a developer's leftover files. If the working tree is dirty, the script copies the tree instead of exporting `HEAD`, and it reports which source it used. The export has no git history, and its directory comes from `mktemp -d`, which is mode 0700. Two gates FAIL in that run, and the release gate reports both as FAIL:
+`release-gate.sh --clean` re-runs the gates in a pristine export of `HEAD` (`git archive`, or a pruned copy when there is no `.git`), without `node_modules`. It proves the gates install what they need instead of silently borrowing a developer's leftover `node_modules`. If the working tree is dirty, the script copies the working tree instead and reports which source it used. The export has no git history, and its directory comes from `mktemp -d`, which is mode 0700.
 
-- `test_build_provenance.py`: the check `pre-fix implementation loadable from git` cannot find the pre-fix revision in an export without history (1 of 33 checks).
-- `test_desktop_and_launcher.py`: run as root, it drops to `nobody` to execute the launcher from the export, and `nobody` cannot traverse the 0700 directory (2 of 33 checks).
+Measured on the head of this branch, as root, with the CI packages installed (`fakeroot desktop-file-utils librsvg2-bin`):
 
-Fixing either one changes a gate or a test, so it is an owner decision. The working-tree run has neither FAIL, because the repository has history and its directories are traversable. Use the working-tree run for routine work.
+- `--clean` FAILs five suites.
+  - `test_build_provenance.py`: 1 of 40 checks. `pre-fix implementation loadable from git` needs commit `4dd1e17`, which an export without history does not contain.
+  - `test_release_gate_evidence.py`: 1 of 19 checks. `an all-PASS run whose revision/dirtiness cannot be determined is BLOCKED, not PASS` gets PASS. On an export of `origin/main`, the same test fails a different check (`all-pass with exit 0 is PASS`), so its result depends on where it runs.
+  - `test_evidence_manifest_guard.py`: 1 of 16 checks. In the export, the two gates above exit 1, so the committed PASS rows for `build-provenance-trust` and `desktop-and-launcher` are stale.
+  - `test_desktop_and_launcher.py`: 2 of 34 checks. As root, the test runs the launcher as `nobody` through `setpriv`. The export directory is 0700, so `nobody` cannot reach the launcher, and it exits 126 (`Permission denied`).
+  - `test_deb_build.py`: exit 77 as root (39 checks ran, 1 skipped). CI runs it without `sudo` (`ci.yml:143`), as a non-root user. Run that way on an export of `HEAD`, it passes (41 checks).
+- The working-tree run as root has two FAILs, both caused by running as root:
+  - `test_deb_build.py`, as above.
+  - `test_evidence_manifest_guard.py`: the committed row for `desktop-and-launcher` records 43 checks. An ordinary user gets 43 (`OK: desktop entry + launcher arg-safety — 43 checks passed.`). Root gets 35, because `main()` runs different functions for each uid (`tests/desktop-integration/test_desktop_and_launcher.py:487-506`).
+
+CI does not call `release-gate.sh`; it runs each suite directly. For CI parity, run the `.deb` and desktop suites as an ordinary user, and run `test_rehearse_update.py` under `sudo`, as `ci.yml` does at line 146. Set `OPENBOOK_REQUIRE_TOOLS=1` as CI does (`ci.yml:84-86`). Each `--clean` FAIL is an owner decision: fixing one changes a gate, a test, or a protected evidence record.
 
 ## Tier 2: installed-browser acceptance
 
