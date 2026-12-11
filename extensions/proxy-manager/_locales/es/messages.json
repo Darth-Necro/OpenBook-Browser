@@ -93,7 +93,7 @@
     "message": "https://example.org/ — obligatoria"
   },
   "popup_checkurl_help": {
-    "message": "OpenBook no incluye ningún endpoint de comprobación predeterminado (cero conexiones no solicitadas). Elige una URL de confianza; hasta que una comprobación tenga éxito a través del proxy, fail-closed mantiene el tráfico bloqueado."
+    "message": "OpenBook no incluye ningún endpoint de comprobación predeterminado, así que nunca contacta uno que no hayas elegido. Elige una URL de confianza; hasta que una comprobación tenga éxito a través del proxy, fail-closed mantiene el tráfico bloqueado."
   },
   "popup_enable": {
     "message": "Enrutar este perfil a través del proxy",
@@ -110,7 +110,7 @@
     "message": "Controles de fugas"
   },
   "popup_leak_note": {
-    "message": "El DNS a través del proxy y la desactivación de IPv6 dependen de las preferencias de política de OpenBook (<code>network.proxy.socks_remote_dns</code>, <code>network.dns.disableIPv6</code>), no de esta extensión."
+    "message": "El DNS a través del proxy es una preferencia bloqueada de OpenBook (<code>network.proxy.socks_remote_dns</code>); la desactivación de IPv6 es solo un valor predeterminado (<code>network.dns.disableIPv6</code>) que puedes cambiar en about:config. Esta extensión no impone ninguna de las dos."
   },
   "popup_probe": {
     "message": "Comprobar ahora"
@@ -125,13 +125,16 @@
     "message": "WebRTC: valor predeterminado"
   },
   "ctl_webrtc_off": {
-    "message": "WebRTC: conexiones entre pares desactivadas (sin fuga de IP)"
+    "message": "WebRTC: conexiones entre pares desactivadas (comprobado tras aplicar)"
+  },
+  "ctl_webrtc_unverified": {
+    "message": "WebRTC: las conexiones entre pares deberían estar desactivadas, pero NO está verificado (tráfico bloqueado)"
   },
   "ctl_dns_proxy": {
-    "message": "DNS: se resuelve en el proxy (proxyDNS)"
+    "message": "DNS: se solicita resolución en el proxy (proxyDNS); sin verificación independiente"
   },
   "ctl_dns_local": {
-    "message": "DNS: local (controlado por preferencia para SOCKS)"
+    "message": "DNS: esta extensión no solicita resolución en el proxy en esta configuración"
   },
   "ctl_ipv6_warn": {
     "message": "IPv6: puede eludir el proxy; desactívalo mediante la política"
@@ -140,7 +143,7 @@
     "message": "IPv6: correcto"
   },
   "ctl_ipv6_banner": {
-    "message": "Este proxy podría ser solo IPv4. El IPv6 nativo puede eludirlo y exponer tu dirección real. Desactiva IPv6 (network.dns.disableIPv6, definido mediante la política de OpenBook) si el proxy es solo IPv4."
+    "message": "Este proxy podría ser solo IPv4. El IPv6 nativo puede eludirlo y exponer tu dirección real. Mantén IPv6 desactivado (network.dns.disableIPv6 es un valor predeterminado de OpenBook que puedes cambiar) si el proxy es solo IPv4."
   },
   "ctl_failclosed": {
     "message": "Fail-closed: $STATE$; estado de salud: $HEALTH$",
@@ -171,5 +174,37 @@
   },
   "health_unknown": {
     "message": "desconocido"
+  },
+  "status_blocked_paused": {
+    "message": "Bloqueado (fail-closed): el proxy está desactivado. Actívalo de nuevo o elige la navegación normal más abajo.",
+    "description": "Estado observado: conexión bloqueada porque el proxy guardado está desactivado."
+  },
+  "popup_normal": {
+    "message": "Usar navegación normal (sin proxy)",
+    "description": "Botón: dejar el proxy y navegar directamente."
+  },
+  "popup_normal_help": {
+    "message": "La navegación normal envía el tráfico directamente por tu propia conexión. No es una VPN y no oculta tu dirección IP. Se conservan los ajustes de proxy guardados.",
+    "description": "Explica qué hace el botón de arriba."
+  },
+  "status_pending": {
+    "message": "Pendiente: se esperan los ajustes guardados o que se guarde un cambio. Mientras tanto el tráfico está bloqueado.",
+    "description": "Estado observado: conexión bloqueada mientras se carga o se guarda un cambio."
+  },
+  "status_unavailable": {
+    "message": "No disponible: no se pudieron leer tus ajustes guardados. El tráfico está bloqueado (fail-closed) hasta que elijas una conexión.",
+    "description": "Estado observado: conexión bloqueada porque no se pudo leer el almacenamiento."
+  },
+  "status_corrupt": {
+    "message": "Bloqueado: tus ajustes guardados no son válidos y se consideran inseguros. Vuelve a introducir tu proxy o elige la navegación normal.",
+    "description": "Estado observado: conexión bloqueada porque el estado guardado está dañado."
+  },
+  "status_unverified": {
+    "message": "Sin verificar: el proxy responde, pero el control de fugas de WebRTC no está confirmado. El tráfico está bloqueado hasta que lo esté.",
+    "description": "Estado observado: protegido sin verificar; conexión bloqueada."
+  },
+  "status_pending_note": {
+    "message": "Se está guardando un cambio. La ruta anterior sigue activa hasta que se confirme.",
+    "description": "Se muestra mientras un cambio espera su escritura duradera."
   }
 }

@@ -6,6 +6,8 @@ import {
   classifyEndpoint,
   networkAllowed,
   originsFor,
+  identityOf,
+  inferenceLocality,
   DEFAULT_SETTINGS,
   type AssistantSettings
 } from '../registry.js';
@@ -14,6 +16,19 @@ import { BringYourOwnKeyProvider } from '../providers/byok.js';
 
 function settings(o: Partial<AssistantSettings>): AssistantSettings {
   return { ...DEFAULT_SETTINGS, ...o };
+}
+
+/** The acknowledgement a person gives in the settings page, bound to THIS endpoint and locality. */
+function consented(s: AssistantSettings): AssistantSettings {
+  const p = s.provider;
+  if (!p) return s;
+  const id = identityOf(p.id, p.baseUrl);
+  return {
+    ...s,
+    acknowledgedEgress: true,
+    ...(id !== null ? { acknowledgedIdentity: id } : {}),
+    acknowledgedLocality: inferenceLocality(p.id, p.model)
+  };
 }
 
 describe('off-by-default invariant (§7)', () => {
@@ -48,15 +63,23 @@ describe('off-by-default invariant (§7)', () => {
 });
 
 describe('local Ollama activation', () => {
-  it('builds a local provider when enabled + configured (no egress)', () => {
+  // Contract change (locality): a loopback connection proves the TRANSPORT is
+  // local, not that the daemon runs the model here (an alias of a hosted model, a
+  // compatible daemon or a forwarder look identical), so an ordinary model is
+  // "unknown" locality and needs the acknowledgement like a hosted one.
+  it('builds a provider only after the acknowledgement, and never calls it local inference', () => {
     const s = settings({
       enabled: true,
       provider: { id: 'ollama', model: 'llama3.1' }
     });
-    const p = getActiveProvider(s, (() => {}) as unknown as typeof fetch);
+    expect(getActiveProvider(s)).toBeNull();
+    expect(networkAllowed(s)).toBe(false);
+    const ack = consented(s);
+    const p = getActiveProvider(ack, (() => {}) as unknown as typeof fetch);
     expect(p).toBeInstanceOf(LocalOllamaProvider);
     expect(p?.sendsDataOffDevice).toBe(false);
-    expect(networkAllowed(s)).toBe(true);
+    expect(p?.inferenceLocality).toBe('unknown');
+    expect(networkAllowed(ack)).toBe(true);
   });
 
   // "Local only" must be provably local: a remote baseUrl on the ollama
@@ -79,7 +102,7 @@ describe('local Ollama activation', () => {
       'http://localhost:11434',
       'http://127.0.0.1:11434'
     ]) {
-      const s = settings({ enabled: true, provider: { id: 'ollama', model: 'm', baseUrl } });
+      const s = consented(settings({ enabled: true, provider: { id: 'ollama', model: 'm', baseUrl } }));
       expect(getActiveProvider(s, (() => {}) as unknown as typeof fetch)).toBeInstanceOf(
         LocalOllamaProvider
       );
@@ -167,7 +190,10 @@ describe('BYOK activation requires explicit egress acknowledgement', () => {
   const baseCfg = {
     id: 'byok',
     model: 'gpt-4o-mini',
-    baseUrl: 'https://api.example.com/v1',
+    // Allowlisted host: getActiveProvider now enforces the declared-origin
+    // allowlist at runtime, so this fixture must name a declared provider for
+    // the egress-acknowledgement rule under test to be what decides the result.
+    baseUrl: 'https://api.openai.com/v1',
     apiKey: 'sk-test'
   };
 
@@ -177,7 +203,7 @@ describe('BYOK activation requires explicit egress acknowledgement', () => {
   });
 
   it('builds a BYOK provider only with the egress ack', () => {
-    const s = settings({ enabled: true, provider: baseCfg, acknowledgedEgress: true });
+    const s = consented(settings({ enabled: true, provider: baseCfg, acknowledgedEgress: true }));
     const p = getActiveProvider(s, (() => {}) as unknown as typeof fetch);
     expect(p).toBeInstanceOf(BringYourOwnKeyProvider);
     expect(p?.sendsDataOffDevice).toBe(true);
@@ -237,10 +263,14 @@ describe('originsFor (least-privilege host permissions)', () => {
     ]);
   });
 
-  it('byok strips the port from the match pattern', () => {
-    expect(originsFor('byok', 'https://api.example.com:8443/v1')).toEqual([
-      'https://api.example.com/*'
-    ]);
+  // Contract change (port policy): a match pattern has no port, so a host
+  // permission would cover :8443, but the shipped CSP names each provider host
+  // without a port (443 only). A non-default port is therefore refused up front
+  // (no prompt, no save) instead of being granted and then blocked at request time.
+  it('byok refuses a non-default port; the match pattern never carries one', () => {
+    expect(originsFor('byok', 'https://api.example.com:8443/v1')).toEqual([]);
+    expect(originsFor('byok', 'https://api.example.com:443/v1')).toEqual(['https://api.example.com/*']);
+    expect(originsFor('ollama', 'http://localhost:11434')).toEqual(['http://localhost/*']);
   });
 
   it('byok returns [] for an unparseable (scheme-less) URL — NEVER https://*/*', () => {

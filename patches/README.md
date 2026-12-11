@@ -42,7 +42,7 @@ auditable, reviewable, and rebaseable.
    being replaced), not on volatile surroundings.
 3. **Prefer no patch at all.** Bundled first-party extensions need no source
    patch: they ship as unsigned XPIs in Firefox's *application* add-on scope,
-   `<install root>/extensions/<addon_id>.xpi` (`XRE_ADDON_APP_DIR`, enabled by
+   `<install root>/browser/extensions/<addon_id>.xpi` (`XRE_ADDON_APP_DIR` is `<install root>/browser`, observed on the 162.0 candidate; enabled by
    `--with-unsigned-addon-scopes=app` in the mozconfig) and are allowlisted by
    `ExtensionSettings` in policies.json. They are **not** placed in the
    profile-scope `distribution/` auto-install directory, where
@@ -95,7 +95,7 @@ patch layer is the floor; the settings layer is enforced on top.
 
 - Re-verify every hunk against each new upstream pin; CI fails hard on
   conflict (§9). Update line numbers as upstream moves.
-- Stage the built XPIs into `dist/bin/<extension_dir>/` (`extensions/`, from
+- Stage the built XPIs into `dist/bin/<extension_dir>/` (`browser/extensions/`, from
   the scope manifest) on the build host before `mach package` — the manifest
   lines in `features/0002` expect them there, and `mach package` fails on a
   listed file that is absent.

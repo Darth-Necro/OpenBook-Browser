@@ -66,7 +66,7 @@ ac_add_options --disable-tests
 # build host on 2026-09-16 with symbols on).
 ac_add_options --disable-debug-symbols
 
-# Reproducibility (ADR-0052): keep the absolute build directory out of the
+# Reproducibility (ADR-0056): keep the absolute build directory out of the
 # compiled output. Without this, two builds of the same source in different
 # directories differ in every ELF file that carries a __FILE__ string or a Rust
 # panic location (1,071 such strings in libxul.so alone, measured 2026-12-11).

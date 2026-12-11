@@ -24,7 +24,7 @@
     "description": "Provider drop-down: no provider selected."
   },
   "settings_provider_ollama_option": {
-    "message": "Local model (Ollama, localhost — nothing leaves your device)",
+    "message": "Ollama (a service on this computer, localhost)",
     "description": "Provider drop-down option for the local model."
   },
   "settings_provider_byok_option": {
@@ -32,8 +32,8 @@
     "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
   },
   "settings_local_note": {
-    "message": "Local provider: requests go only to your Ollama daemon on this machine. Nothing is sent to any third party.",
-    "description": "Reassurance shown for the local provider."
+    "message": "This extension connects only to the Ollama service on this computer. OpenBook can verify that the connection stays on this computer, but not where Ollama runs the model: some Ollama setups can pass requests on to Ollama's online service, and a model with a cloud name (for example ending in -cloud) is run there. Ollama has a setting to turn its cloud features off; see Ollama's documentation. OpenBook cannot see or verify that setting. Every Ollama model therefore needs the acknowledgement below.",
+    "description": "Notice shown for the Ollama provider."
   },
   "settings_model_label": {
     "message": "Model",
@@ -48,7 +48,7 @@
     "description": "Label of the base URL input."
   },
   "settings_baseurl_help": {
-    "message": "Local model: <code>http://localhost:11434</code> or <code>http://127.0.0.1:11434</code> only — those are the only endpoints OpenBook can be granted access to, so anything else (including <code>https://localhost</code> and other 127.x addresses) is refused before the assistant is enabled. Bring-your-own-key: the <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs to <code><base URL>/chat/completions</code> with your key in an <code>Authorization: Bearer</code> header.",
+    "message": "Local model: <code>http://localhost:11434</code> or <code>http://127.0.0.1:11434</code> only — those are the only endpoints OpenBook can be granted access to, so anything else (including <code>https://localhost</code> and other 127.x addresses) is refused before the assistant is enabled. Bring-your-own-key: the <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs to <code><base URL>/chat/completions</code> with your key in an <code>Authorization: Bearer</code> header. Bring-your-own-key addresses use the standard HTTPS port only; a port number is refused.",
     "description": "Help under the base URL field. Keep the <code> segments exactly."
   },
   "settings_apikey_label": {
@@ -76,7 +76,7 @@
     "description": "Persisted key warning: plain text, not encrypted, survives restarts."
   },
   "settings_egress_warning": {
-    "message": "<strong>Data egress:</strong> with a bring-your-own-key provider, your question and any page/selection context you include are sent to the endpoint you configured, under that operator's terms. OpenBook ships no key and no provider; this leaves your device.",
+    "message": "<strong>Data egress:</strong> with a bring-your-own-key provider, or with an Ollama model that is run by a hosting service (a cloud-named model), your question and any page/selection context you include are sent to that operator, under its terms. OpenBook ships no key and no provider; this leaves your device.",
     "description": "Egress warning. 'Page/selection context you include' = the page content the user chooses to send."
   },
   "settings_allowlist": {
@@ -84,7 +84,7 @@
     "description": "Allowlist paragraph. Host names are not translated."
   },
   "settings_ack_label": {
-    "message": "I understand my data will be sent to this remote endpoint.",
+    "message": "I understand my data will leave this device (remote endpoint or hosted model).",
     "description": "Acknowledgement checkbox that gates enabling a remote provider."
   },
   "settings_save": {
@@ -120,17 +120,8 @@
       }
     }
   },
-  "status_on_local": {
-    "message": "Status: ON — $LABEL$ (local only).",
-    "description": "Observed runtime state: active local provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
   "provider_label_ollama": {
-    "message": "Local model (Ollama)",
+    "message": "Ollama (service on this computer)",
     "description": "Display name of the local provider."
   },
   "provider_label_byok": {
@@ -176,10 +167,10 @@
     "description": "BYOK = bring your own key."
   },
   "ack_required": {
-    "message": "Acknowledge that your data will be sent to that endpoint before enabling."
+    "message": "Acknowledge that your data will leave this device before enabling."
   },
   "host_not_allowlisted": {
-    "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama. Nothing was changed."
+    "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider. Nothing was changed."
   },
   "perm_request_failed": {
     "message": "Could not request host permission. Nothing was saved. $PREVIOUS$",
@@ -514,10 +505,6 @@
     "message": "Sending to remote provider…",
     "description": "Status while a remote request is in flight; data leaves the device."
   },
-  "sb_asking_local": {
-    "message": "Asking local model…",
-    "description": "Status while a local request is in flight."
-  },
   "sb_off_status": {
     "message": "Assistant is off. Enable it in settings to use it.",
     "description": "Shown if Ask is used while off."
@@ -529,15 +516,6 @@
   "sb_provider_remote": {
     "message": "$LABEL$ — data leaves this device",
     "description": "Active-provider line for a remote provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
-  "sb_provider_local": {
-    "message": "$LABEL$ — local only",
-    "description": "Active-provider line for a local provider.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -581,5 +559,114 @@
   "sb_cancel_changed": {
     "message": "Provider settings changed; the request was cancelled.",
     "description": "Status after provider settings change mid-request."
+  },
+  "endpoint_changed_reenter": {
+    "message": "You changed the endpoint, so the API key and the data-egress acknowledgement were cleared. Enter the key for the new endpoint and acknowledge again before saving.",
+    "description": "Shown when the base URL or provider changes to a different operator."
+  },
+  "settings_egress_unknown": {
+    "message": "<strong>Where the model runs is not verified:</strong> OpenBook can only confirm that the connection is to this computer. It cannot tell whether your Ollama runs this model here or passes your question and any page or selection context you include on to an online service; if it does, that service receives them under its own terms. Nothing is sent until you acknowledge this and enable the assistant.",
+    "description": "Warning for a loopback model whose inference location cannot be verified."
+  },
+  "settings_ack_label_unknown": {
+    "message": "I understand OpenBook cannot verify where this model runs, and that my data may leave this device if it does not run here.",
+    "description": "Acknowledgement checkbox for a model whose location is not verified."
+  },
+  "status_on_unverified": {
+    "message": "Status: ON — $LABEL$ (connects to this computer; where the model runs is not verified).",
+    "description": "Observed runtime state: active Ollama provider, inference location not verified.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_unverified": {
+    "message": "$LABEL$ — connects to this computer; where the model runs is not verified",
+    "description": "Active-provider line for Ollama.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_asking_unverified": {
+    "message": "Asking the service on this computer (where the model runs is not verified)…",
+    "description": "Status while an Ollama request is in flight."
+  },
+  "status_off_blocked": {
+    "message": "Status: OFF — the last save could not be completed cleanly, so the assistant is blocked. Save again or use “Forget saved settings”.",
+    "description": "Observed state: blocked after a failed rollback."
+  },
+  "blocked_status": {
+    "message": "A previous save could not be undone completely, so the assistant is blocked and makes no requests. Save your settings again, or use “Forget saved settings”.",
+    "description": "Shown on page open when the assistant is blocked."
+  },
+  "err_superseded": {
+    "message": "Nothing was saved: the assistant's settings were changed or cleared somewhere else while this was waiting. The form now shows the current settings; review it and save again if you still want this.",
+    "description": "A Save that was overtaken by a later change."
+  },
+  "err_perm_missing": {
+    "message": "host access is no longer granted for this address, so nothing was saved",
+    "description": "Reason fragment after 'Could not save settings:'."
+  },
+  "err_rollback_failed": {
+    "message": "the new settings could not be written and the temporary copy of the key could not be removed ($DETAIL$); the assistant is blocked until you save again or forget the saved settings",
+    "description": "Reason fragment: failed rollback.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unreachable": {
+    "message": "the settings service did not answer ($DETAIL$)",
+    "description": "Reason fragment: the background owner could not be reached.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unsupported_address": {
+    "message": "This address cannot be used by this extension: it is outside what the extension is allowed to connect to. Nothing was requested or saved.",
+    "description": "Refusal for an address that fails the endpoint/CSP contract."
+  },
+  "ep_port": {
+    "message": "Only the standard HTTPS port is supported for a bring-your-own-key address; remove the port number. Nothing was requested or saved.",
+    "description": "Refusal for a non-default port."
+  },
+  "changed_elsewhere": {
+    "message": "The settings were changed in another window; the form now shows the saved settings.",
+    "description": "Shown when another window changed the settings."
+  },
+  "locality_changed_reack": {
+    "message": "The kind of model changed, so the acknowledgement was cleared. Read the notice and acknowledge it again.",
+    "description": "Shown when the model change alters what must be acknowledged."
+  },
+  "warn_stale_credential": {
+    "message": "an earlier saved copy of the key could not be removed ($DETAIL$)",
+    "description": "Warning fragment.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_storage_error": {
+    "message": "The saved assistant settings could not be read, so the assistant is unavailable and nothing was sent. Reload the panel or try again later.",
+    "description": "Sidebar status when the stored configuration cannot be read (fails closed)."
+  },
+  "sb_cancel_storage": {
+    "message": "The saved assistant settings could not be read; the request was cancelled.",
+    "description": "Shown when an in-flight request is cancelled because the stored configuration became unreadable."
+  },
+  "legacy_consent_review": {
+    "message": "These settings were saved by an older version of OpenBook, which recorded one acknowledgement for every provider. The assistant stays off until you review the notice below and confirm it for this provider and model, then save.",
+    "description": "Shown after migration of a pre-v3 record that had enabled the assistant: the old acknowledgement is not carried over."
+  },
+  "err_restarted": {
+    "message": "The extension restarted or the permission prompt stayed open too long, so nothing was saved. Review the form and save again.",
+    "description": "A Save whose pending permission request the owner no longer knows about (background restart) or whose request expired."
   }
 }

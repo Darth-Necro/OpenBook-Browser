@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 """Assert the build configuration keeps the build directory out of the output.
 
-ADR-0052. Two builds of the same verified source in different directories
+ADR-0056. Two builds of the same verified source in different directories
 differed in every ELF file because the absolute source/object paths were
 compiled in (__FILE__ strings, Rust panic locations). The remedy is Firefox's
 own ``--enable-path-remapping`` configure option in the release mozconfig, a
@@ -12,7 +12,7 @@ always-exported MOZBUILD_STATE_PATH in build.sh so "variable set" versus
 
 This test only proves the configuration is PRESENT and not commented out. It
 does not prove a build is reproducible; that takes two real builds compared
-with tests/repro/repro_diff.py (docs/SECURITY.md and ADR-0052 record the
+with tests/repro/repro_diff.py (docs/SECURITY.md and ADR-0056 record the
 measured result).
 
 Run: python3 tests/repro/test_path_remapping_config.py

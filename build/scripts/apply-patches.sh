@@ -5,10 +5,14 @@ SOURCE_DIR=""
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PATCH_ROOT="${REPO_ROOT}/patches"
 ALLOW_EMPTY=0
+UPSTREAM_RECORD=""
+RECORD_OUT=""
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
   cat <<USAGE
 Usage: $0 --source DIR [--patch-root DIR] [--allow-empty]
+          [--upstream-record FILE] [--record-out FILE]
 
 Applies the ordered patch series declared in patches/SERIES when present
 (one path per line, relative to patches/; '#' comments and blank lines
@@ -19,6 +23,19 @@ privacy, then features — sorting within each phase under LC_ALL=C.
                   empty set is an ERROR (fail closed): the OpenBook series is
                   expected, so a misconfigured --patch-root or a lost series
                   must not silently produce an unpatched (unhardened) build.
+
+  --upstream-record FILE
+                  The record fetch-verify-upstream.sh wrote. The tree in --source
+                  must hash to the extraction recorded there, or nothing is
+                  applied. Default: <parent of --source>/.openbook-verified.json
+                  when present. Without any record a DEVELOPMENT run proceeds with a
+                  warning and its patch record names no upstream record (the result
+                  is not promotable); OPENBOOK_BUILD_MODE=release refuses.
+  --record-out FILE
+                  Where the patch-application record goes (default:
+                  <source>.patch-record.json, outside the tree). It lists the
+                  patches ACTUALLY applied, in order, each hashed from the exact
+                  bytes handed to patch(1), plus the tree hashes before and after.
 
 After patches apply, branding/openbook/ is staged into
 <source>/browser/branding/openbook/ by build/scripts/stage-branding.sh (copy +
@@ -50,6 +67,16 @@ while [[ $# -gt 0 ]]; do
     --allow-empty)
       ALLOW_EMPTY=1
       shift
+      ;;
+    --upstream-record)
+      require_value "$1" "$#" "${2:-}"
+      UPSTREAM_RECORD="$2"
+      shift 2
+      ;;
+    --record-out)
+      require_value "$1" "$#" "${2:-}"
+      RECORD_OUT="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -147,9 +174,54 @@ if [[ "${#patches[@]}" -eq 0 ]]; then
   exit 4
 fi
 
+SOURCE_DIR="$(cd "$SOURCE_DIR" && pwd)"
+[[ -n "$RECORD_OUT" ]] || RECORD_OUT="${SOURCE_DIR%/}.patch-record.json"
+
+# Link to the verified upstream extraction (build/scripts/source_chain.py).
+if [[ -z "$UPSTREAM_RECORD" && -f "$(dirname "$SOURCE_DIR")/.openbook-verified.json" ]]; then
+  UPSTREAM_RECORD="$(dirname "$SOURCE_DIR")/.openbook-verified.json"
+fi
+if [[ -n "$UPSTREAM_RECORD" ]]; then
+  [[ -f "$UPSTREAM_RECORD" ]] || { echo "Upstream record not found: $UPSTREAM_RECORD" >&2; exit 3; }
+  python3 -I "$SCRIPT_DIR/source_chain.py" verify-upstream-tree --record "$UPSTREAM_RECORD" --source "$SOURCE_DIR" \
+    || { echo "Refusing to patch: the tree is not the verified upstream extraction." >&2; exit 6; }
+elif [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then
+  echo "Refusing: release mode needs the upstream record fetch-verify-upstream.sh wrote (--upstream-record)." >&2
+  exit 6
+else
+  echo "WARNING: no upstream record: this tree is not linked to a verified archive. The result is a" >&2
+  echo "         DEVELOPMENT tree; its attestation will not be release-grade or promotable." >&2
+fi
+TREE_BEFORE="$(python3 -I "$SCRIPT_DIR/source_chain.py" tree-hash --root "$SOURCE_DIR")" \
+  || { echo "Could not hash the source tree." >&2; exit 6; }
+
+patch_has_content() {
+  [[ -s "$1" ]] || return 1
+  grep -q -e '^@@ ' -e '^GIT binary patch' -e '^rename from ' -e '^new mode ' -e '^Binary files ' "$1"
+}
+
+RECEIPTS="$(mktemp)"
+PATCH_COPY_DIR="$(mktemp -d)"
+trap 'rm -rf "$RECEIPTS" "$PATCH_COPY_DIR"' EXIT
+METHOD="patch"; [[ -d "$SOURCE_DIR/.git" ]] && METHOD="git-am"
 cd "$SOURCE_DIR"
+idx=0
 for patch_file in "${patches[@]}"; do
   echo "Applying ${patch_file}"
+  # Hash the exact bytes that get applied: copy to a private file, hash the COPY,
+  # apply the COPY. The receipt therefore describes what changed the tree, not
+  # whatever the file contains a moment later.
+  applied_copy="$PATCH_COPY_DIR/$(printf '%04d' "$idx").patch"
+  cp -- "$patch_file" "$applied_copy"
+  # R3-11: an empty (or hunk-less) patch exits 0 from patch(1) and git-am yet would be
+  # recorded as applied. A patch that changes nothing is a lost patch: refuse it.
+  if ! patch_has_content "$applied_copy"; then
+    echo "Refusing: patch has no hunks (empty or not a patch): ${patch_file}" >&2
+    exit 4
+  fi
+  printf '%s\t%s\t%s\n' "$idx" "${patch_file#"${PATCH_ROOT%/}/"}" "$(sha256sum -- "$applied_copy" | awk '{print $1}')" >> "$RECEIPTS"
+  idx=$((idx + 1))
+  patch_file="$applied_copy"
   if [[ -d .git ]]; then
     # EXACT context only. `git am --3way` falls back to a three-way merge when the
     # context has drifted, which can apply a privacy hunk at a place the patch never
@@ -174,3 +246,9 @@ echo "Applied ${#patches[@]} patches."
 # directory is not a patch; it is copied + its rasters rendered by
 # stage-branding.sh, which fails closed on a missing asset or rasterizer).
 "$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR"
+
+_up_args=(); [[ -n "$UPSTREAM_RECORD" ]] && _up_args=(--upstream-record "$UPSTREAM_RECORD")
+_series_args=(); [[ -f "${PATCH_ROOT}/SERIES" ]] && _series_args=(--series-file "${PATCH_ROOT}/SERIES")
+python3 -I "$SCRIPT_DIR/source_chain.py" patch-record --source "$SOURCE_DIR" "${_up_args[@]}" \
+  --tree-before "$TREE_BEFORE" --receipts "$RECEIPTS" --method "$METHOD" "${_series_args[@]}" \
+  --branding-staged 1 --out "$RECORD_OUT" || { echo "Could not write the patch record." >&2; exit 6; }

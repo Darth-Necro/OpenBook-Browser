@@ -3,7 +3,7 @@
 # OpenBook Browser changelog
 
 OpenBook releases are versioned `<upstream-firefox-version>-<openbook-build>`
-(ADR-0017), e.g. `145.0.2-1` is the first OpenBook build over Firefox 145.0.2.
+(ADR-0017), e.g. `162.0-1` is the first OpenBook build over Firefox 162.0.
 Release tags are `v<version>`. Bundled components (extensions, native hosts)
 carry their own semantic versions, listed per release.
 
@@ -16,11 +16,32 @@ major releases and twelve weeks behind; eleven Mozilla advisories were published
 the releases in between (MFSA 2026-97, -104, -106, -111, -118, -123, -125, -130, -131,
 -139 and -136), ten of them rated **high**.
 
-**This is a source-level re-pin. No OpenBook 162.0 build exists yet.** Nothing in this
-entry was observed on a running 162.0 browser. The first-run egress capture, the
-installed add-on activation probe, the locked-pref probe and the built-browser
-dead-pref sweep recorded under 156.0-1 below have not been repeated and are not
-carried forward as 162.0 evidence.
+**This is a source-level re-pin. No accepted OpenBook 162.0 build exists.** One 162.0
+linux-x64 candidate was compiled and driven during remediation (a pre-wave candidate,
+being rebuilt; observations are listed in `docs/remediation/STATUS.md` with evidence
+paths). The first-run egress capture, the installed add-on activation probe, the
+locked-pref probe and the built-browser dead-pref sweep recorded under 156.0-1 below
+have not been repeated on an accepted build and are not carried forward as 162.0 evidence.
+
+Behaviour changes since the re-pin, all source and component-test level unless stated
+(details: `docs/DECISIONS.md` ADR-0039..0047, `docs/adr-pending/`):
+
+- **Proxy manager.** Explicit state contract (paused proxy, corrupt and unreadable
+  records refuse partial setters and are never rewritten), route authorization and
+  identity-keyed certification, WebRTC enforcement no longer livelocks (observed in the
+  real browser), a clean build plus `npm run verify-dist` so stale compiled output cannot
+  be packaged (the cause of a lost kill switch after restart in the candidate).
+- **AI sidebar.** Settings schema v3, one owner for credential identity and ordering,
+  every provider needs an explicit acknowledgement (provider location is not verified),
+  fail-closed on unreadable storage, legacy consent is never carried over.
+- **Settings layer.** DoH-only (`network.trr.mode` 3, owner confirmation pending), background
+  add-on update checks off (owner confirmation pending), Safe Browsing prefs locked off
+  (Safe Browsing is UNAVAILABLE), further telemetry-adjacent prefs locked.
+- **Release and acceptance.** Promotion trust model (pinned policy, endorsed fresh evidence,
+  signed pin-currency), `.deb` bound to a signed inventory, source chain recorded in the
+  attestation, per-connection egress attribution, a partial egress run is BLOCKED, and
+  `candidate-acceptance.sh` exits 0 only if every gate PASSED, 1 on FAIL, 77 when only
+  BLOCKED.
 
 - **Source verification.** `firefox-162.0.source.tar.xz` (822,339,352 bytes, SHA-256
   `a153aa09209517df35a7adf2c74a2b91d10f0a7f39603387e6cd926c3074d635`) was fetched and
@@ -46,7 +67,7 @@ carried forward as 162.0 evidence.
   `blocked` precisely so that a future upstream AI feature would arrive off.
 - **Policies.** Every key in `policies.json` is still in the 162.0 policy schema and
   still has a handler. No policy change was needed.
-- **Reproducibility (ADR-0052).** The Linux mozconfig now enables Firefox's own
+- **Reproducibility (ADR-0056).** The Linux mozconfig now enables Firefox's own
   `--enable-path-remapping` and links with `-Wl,--discard-all`, and `build.sh` always
   exports `MOZBUILD_STATE_PATH`. Two builds in different directories went from 8,142 of
   8,163 identical `dist/bin` files to **8,159 of 8,162**, with `libxul.so` identical. The
@@ -99,6 +120,13 @@ wrapper still exited 0. Re-running the same observation with the hardening layer
 removed produced the same silence, which no real browser would, and that is what
 exposed it. The harness now fails any scenario whose subject did not stay alive
 and write a profile.
+
+*Correction recorded later (documentation pass):* any summary that says this capture showed
+"zero routable flows" is wrong. The original zero was the invalid observation above; the valid
+run saw the five security-service connections described here. The raw captures were not
+retained (see ADR-0030 below), so only this narrative and `release/tester6-ledger.json`
+survive; the result is historical, tied to the previous-pin candidate, and is not evidence for
+162.0.
 
 The corrected capture then found two real defects. Before DoH could start, the
 browser resolved the resolver's own name through the system resolver **in

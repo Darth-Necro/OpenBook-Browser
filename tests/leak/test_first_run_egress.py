@@ -6,6 +6,14 @@ include first-run egress tests"). Launches the OpenBook binary in a clean
 profile pointed at a loopback HTTP sink and asserts that no outbound
 connection is attempted in a fixed window after first launch.
 
+RESULT SEMANTICS (corrected by stream D2): this scaffold can PROVE egress (a hit on
+the sink is a hard FAIL, exit 1) but it can never prove the ABSENCE of egress: the
+proxy environment variables it sets are ignored by a browser whose proxy prefs are
+locked, so "zero hits" is what a leaking browser also produces. Zero hits therefore
+exits 77 (BLOCKED: no conclusion), never 0, and the sink is first shown to record a
+request (a positive control) so a dead sink cannot read as silence. The result that
+counts is tests/leak/netns_egress_observer.py.
+
 Skip semantics: this test exits with code 77 (TAP "SKIP") when
 OPENBOOK_BIN is unset, so CI can wire it up before a build pipeline exists
 without failing the workflow. When OPENBOOK_BIN is set, the test runs and
@@ -36,7 +44,7 @@ import threading
 import time
 from pathlib import Path
 
-WINDOW_SECONDS = 30
+WINDOW_SECONDS = int(os.environ.get("OPENBOOK_EGRESS_WINDOW", "30"))
 SKIP_EXIT = 77
 
 
@@ -123,6 +131,21 @@ def main() -> int:
     server = _serve_in_background(port)
     proxy_addr = f"127.0.0.1:{port}"
 
+    # Positive control: the sink must record a request made to it, or "no hits"
+    # below would be indistinguishable from a sink that cannot hear anything.
+    import urllib.request
+    try:
+        urllib.request.urlopen(f"http://{proxy_addr}/sink-self-test", timeout=5).read()
+    except OSError as exc:
+        print(f"the sink did not answer its own self-test ({exc}): nothing it reports can be trusted", file=sys.stderr)
+        server.shutdown()
+        return 2
+    if ("GET", "/sink-self-test") not in CountingHandler.hits:
+        print("the sink answered but did not record the self-test request: it cannot count egress", file=sys.stderr)
+        server.shutdown()
+        return 2
+    CountingHandler.hits.clear()
+
     with tempfile.TemporaryDirectory(prefix="openbook-egress-") as profile_dir:
         env = os.environ.copy()
         env.update(
@@ -190,8 +213,11 @@ def main() -> int:
         for method, path in CountingHandler.hits:
             print(f"  {method} {path}", file=sys.stderr)
         return 1
-    print("First-run egress test passed: no outbound requests in window.")
-    return 0
+    print("BLOCKED: no request reached the loopback sink in the window. That is NOT evidence of zero egress: "
+          "this scaffold only sees traffic the proxy environment variables route to it, and a browser with "
+          "locked proxy prefs ignores them. The authoritative result is tests/leak/netns_egress_observer.py "
+          "(exit 77: not a pass).")
+    return SKIP_EXIT
 
 
 if __name__ == "__main__":

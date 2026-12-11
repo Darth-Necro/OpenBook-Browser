@@ -42,9 +42,10 @@ on:
         required: false
         default: "false"
   schedule:
-    # Weekly: the upstream pin-currency gate must notice a new Firefox stable
-    # even during a quiet week (the CVE-coverage SLA is ~1-2 days).
-    - cron: "17 6 * * 1"
+    # DAILY: the upstream pin-currency gate must notice a new Firefox stable
+    # inside the CVE-coverage SLA (~1-2 days). A weekly run could not: a stable
+    # released just after a Monday run went unseen for six days.
+    - cron: "17 6 * * *"
 
 permissions:
   contents: read
@@ -63,6 +64,8 @@ jobs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         name: Derive the extension matrix from the scope manifest
         run: |
@@ -84,6 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # tests/release/test_build_provenance.py replays the PRE-FIX
           # implementation from git to reproduce the original defects; a
           # shallow checkout does not contain it.
@@ -94,8 +98,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
-      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb)
-        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev
+      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb, desktop-file-validate, rsvg-convert)
+        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev desktop-file-utils librsvg2-bin
       # OB6-07: tests/install-upgrade/test_component_assembly.py needs a REAL JS
       # parser (es-module-lexer) to prove the dependency closure. This job never
       # ran `npm ci`, so the parser was absent and the gate exited 77 — a SKIP
@@ -131,22 +135,39 @@ jobs:
           for t in tests/release/test_*.py; do
             echo "== $t"; python3 "$t"
           done
+      - name: Install fakeroot (the .deb build gate needs it; without it test_deb_build.py exits 77 and is NOT green)
+        run: sudo apt-get install -y --no-install-recommends fakeroot desktop-file-utils
       - name: Desktop-integration + Linux packaging gates
         run: |
           python3 tests/desktop-integration/test_desktop_and_launcher.py
           python3 tests/install-upgrade/test_deb_build.py
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
+          sudo -E env "PATH=$PATH" python3 tests/install-upgrade/test_rehearse_update.py
+          python3 tests/install-upgrade/test_ext_dist_fresh.py
       - name: Leak gates (fail-closed simulation + four-control assertions)
         run: |
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/leak/test_egress_classifier.py
+          python3 tests/leak/test_capture_parser.py
+          python3 tests/leak/test_egress_observer_logic.py
+          python3 tests/leak/test_capture_validity.py
+          python3 tests/leak/test_detector_mutations.py
+          python3 tests/leak/test_first_run_scaffold.py
+          python3 tests/leak/test_capture_hardening.py
+          python3 tests/leak/test_leak_assertions_values.py
+          python3 tests/acceptance/test_expectations_are_real_prefs.py
+          python3 tests/acceptance/test_marionette_probe.py
+          python3 tests/acceptance/test_marionette_probe_mutations.py
+          python3 tests/acceptance/test_private_window_plan.py
       - name: Reproducible-build diff self-test
-        run: python3 tests/repro/test_repro_diff.py
+        run: |
+          python3 tests/repro/test_repro_diff.py
+          python3 tests/repro/test_repro_build.py
       - name: Docker base images are digest-pinned
         run: python3 tests/repro/test_docker_base_pinned.py
-      - name: Release mozconfig remaps build paths (ADR-0052)
+      - name: Release mozconfig remaps build paths (ADR-0056)
         run: python3 tests/repro/test_path_remapping_config.py
       - name: First-run egress scaffold parses and SKIPs cleanly (folded from phase1.yml)
         run: |
@@ -172,6 +193,8 @@ jobs:
         ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -191,6 +214,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -205,16 +230,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: LATEST_FIREFOX_VERSION must equal the pin
         run: |
           # HARD gate: if Mozilla has shipped a newer stable, this build is
           # missing that release's security fixes (§9, ~1-2 day rebase SLA).
           # It skips ONLY on a genuine network failure (curl 6/7/28) and FAILS
           # on a mismatch — never the other way round.
-          ci/mfsa-track.sh --check-pin
+          #
+          # The scheduled run is the only thing watching a QUIET repository, so
+          # it runs in release mode: a lookup it could not make is a red run,
+          # not a green skip that hides a stale pin for another day.
+          if [[ "${{ github.event_name }}" == "schedule" ]]; then
+            ci/mfsa-track.sh --check-pin --release
+          else
+            ci/mfsa-track.sh --check-pin
+          fi
       - name: Advisories fixed AFTER the pin (report)
         # Informational, and it downloads ~200 advisory files, so it runs on the
-        # weekly schedule and on demand rather than on every pull request. The
+        # scheduled run and on demand rather than on every pull request. The
         # BLOCKING half of this job is the --check-pin step above, which runs
         # every time. GITHUB_TOKEN lifts the anonymous api.github.com rate limit.
         if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
@@ -235,6 +270,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Materialize the Mozilla release signing keyring
         env:
           MOZILLA_RELEASE_KEYRING_B64: ${{ secrets.OPENBOOK_UPSTREAM_GPG_KEYRING_B64 }}

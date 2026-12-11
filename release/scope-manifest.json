@@ -25,7 +25,7 @@
         "distribution/policies.json"
       ],
       "extension_dir": "browser/extensions",
-      "extension_dir_note": "Firefox's APPLICATION add-on scope. Verified against the running 156.0 build on 2026-09-18 by asking the browser itself: Services.dirsvc.get('XREAddonAppDir') resolves to <install>/browser (the XUL app directory, NOT the directory holding application.ini), so the add-on manager scans <install>/browser/extensions/<addon_id>.xpi. Evidence: release/evidence/tester6/OB6-14-addon-scope-after.log.",
+      "extension_dir_note": "Firefox's APPLICATION add-on scope. HISTORICAL observation on the previous-pin build (2026-09-18), not repeated on the current pin: asking the browser itself: Services.dirsvc.get('XREAddonAppDir') resolves to <install>/browser (the XUL app directory, NOT the directory holding application.ini), so the add-on manager scans <install>/browser/extensions/<addon_id>.xpi. The raw log was not retained; the narrative survives in release/tester6-ledger.json and CHANGELOG.md.",
       "privileged_pref_glob": "defaults/pref/*.js",
       "native_hosts": []
     },
@@ -104,7 +104,7 @@
       "zero_telemetry": {
         "status": "enforced-by-config",
         "runtime_proof": "BLOCKED",
-        "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required and not yet run."
+        "note": "AutoConfig + policy controls. Contract: no telemetry and no connection outside the typed allowlist in release/egress-policy.json; approved security services (revocation, Remote Settings, DoH resolver) may connect, so this is NOT network silence. A live first-run egress capture of a built current-pin browser is required and has not been run; the only recorded capture is historical (previous pin, raw captures not retained)."
       },
       "browser_local_proxy_failclosed": {
         "status": "retained",
@@ -130,13 +130,13 @@
       },
       "safe_browsing": {
         "status": "UNAVAILABLE",
-        "note": "No Google Safe Browsing API key is configured, so the browser disables malware/phishing protection at runtime. Do not advertise Safe Browsing protection for this preview."
+        "note": "No Google Safe Browsing API key is configured, so Safe Browsing is UNAVAILABLE: the Google providers have no update/gethash URLs, and the prefs are locked off in openbook.cfg. Do not advertise Safe Browsing protection for this preview."
       }
     },
     "allowed_background_services": [
       {
         "name": "safe-browsing-updates",
-        "why": "security block-list updates, not telemetry \u2014 but NON-FUNCTIONAL in any build produced by this repository: Firefox disables Safe Browsing when the build has no Google Safe Browsing API key, which OpenBook does not ship. Runtime-verified 2026-09-18. A maintainer build with --with-google-safebrowsing-api-keyfile=<file> re-enables it with no config change.",
+        "why": "security block-list updates, not telemetry \u2014 but NON-FUNCTIONAL in any build produced by this repository: the build has no Google Safe Browsing API key, so the Google providers carry no update/gethash URLs (observed on the 162.0 build); the prefs are locked off. NOTE: an earlier statement that Firefox disables Safe Browsing by itself came from a Marionette-contaminated probe and was wrong: the shipped defaults are ON, hence the explicit locks. A maintainer build with --with-google-safebrowsing-api-keyfile=<file> re-enables it with no config change.",
         "status": "UNAVAILABLE-in-this-build"
       },
       {
@@ -149,7 +149,7 @@
       },
       {
         "name": "doh-resolver",
-        "why": "encrypted DNS to the pinned Quad9 resolver"
+        "why": "encrypted DNS to the default Quad9 resolver (user-editable, DNSOverHTTPS.Locked false; trr.mode 3 with DNSOverHTTPS.Fallback false: no plaintext fallback; owner confirmation pending)"
       }
     ]
   }

@@ -28,7 +28,7 @@
       <option value="byok" data-i18n="settings_provider_byok_option"></option>
     </select>
 
-    <p id="local-note" class="banner banner-ok" data-i18n="settings_local_note" hidden></p>
+    <p id="local-note" class="banner banner-warn" data-i18n="settings_local_note" hidden></p>
 
     <label for="model" data-i18n="settings_model_label">Model</label>
     <input id="model" type="text" data-i18n-attr="placeholder:settings_model_placeholder" />
@@ -57,11 +57,11 @@
     </div>
 
     <div id="egress-warning" class="banner banner-warn" hidden>
-      <span data-i18n="settings_egress_warning"></span>
+      <span id="egress-text" data-i18n="settings_egress_warning"></span>
       <p data-i18n="settings_allowlist"></p>
       <div class="check">
         <input id="ack-egress" type="checkbox" />
-        <label for="ack-egress" data-i18n="settings_ack_label"></label>
+        <label id="ack-label" for="ack-egress" data-i18n="settings_ack_label"></label>
       </div>
     </div>
 

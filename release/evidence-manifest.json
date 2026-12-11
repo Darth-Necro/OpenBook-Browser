@@ -2,13 +2,13 @@
   "manifest_kind": "openbook-evidence-manifest",
   "schema_version": 2,
   "generated_for": "tester6 (OB6-01..16) remediation",
-  "source_revision": "ec389e420014e5ef82553d3691b5ca780f1c76f4",
+  "source_revision": "c3631cd9109a61372aace2f59c34fa6a8881b6e1",
   "production_ready": false,
   "how_to_read_this": "Every row is ONE gate with ONE status and a KIND that says what sort of evidence it is. tester6 OB6-16 found the previous manifest overstated its guarantees by mixing these: an offline assertion over repository sources and an observation of a running browser were both just 'PASS'. They are not the same claim and are no longer written the same way. Rows are not duplicated per finding id; the per-finding disposition lives in release/tester6-ledger.json.",
   "kinds": {
     "unit": "an offline assertion over repository sources; no artifact is produced or inspected",
     "fixture-integration": "a REAL tool run over a REAL fixture (dpkg-deb, gpg/gpgv, tar/xz, a real JS parser, an assembled XPI, locked tsc+jest)",
-    "installed-candidate": "observed on a browser that was built, packaged and launched \u2014 the only kind that says anything about a running browser",
+    "installed-candidate": "observed on a browser that was built, packaged and launched — the only kind that says anything about a running browser",
     "native": "cargo test / clippy over the Rust hosts, which are EXCLUDED from the preview artifact",
     "reproducibility": "two independent builds of the same input compared byte-for-byte",
     "signing": "detached OpenPGP signatures; keys live on maintainer hardware only"
@@ -16,16 +16,17 @@
   "statuses": {
     "PASS": "ran and met its expectation",
     "FAIL": "ran and did not",
-    "BLOCKED": "could NOT run; the prerequisite is named. Never a pass \u2014 build/scripts/promote.sh refuses a BLOCKED mandatory gate exactly as it refuses a FAIL"
+    "BLOCKED": "could NOT run; the prerequisite is named. Never a pass — build/scripts/promote.sh refuses a BLOCKED mandatory gate exactly as it refuses a FAIL",
+    "NOT_RUN": "has not been run against the current pin or candidate; never a pass, refused by promotion exactly like FAIL"
   },
-  "what_changed_this_round": "A real Firefox 156.0 browser was built, packaged and OBSERVED for the first time. Claims that had only ever been checked against configuration files are now checked against the running process (tests/acceptance/marionette_probe.py) and against packets captured from outside it (tests/leak/netns_egress_observer.py with a deliberately-leaking negative control). Three things that looked fine statically were false at runtime: the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, and the DisablePocket policy no longer exists in Firefox 156.",
+  "what_changed_this_round": "Historical (Firefox 156.0 candidate, retained for context only): a real 156.0 browser was built, packaged and observed once; three things that looked fine statically were false at runtime (the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, the DisablePocket policy no longer exists). None of that is evidence for the current pin (162.0): every installed-candidate row below is NOT_RUN or BLOCKED for 162.0.",
   "environment": {
     "python": "3.12",
     "node": "22.22.2",
-    "rust": "1.90.0 (Firefox 156 minimum)",
-    "docker": "available \u2014 used for the pinned build image, the packaging run and the egress capture",
+    "rust": "1.90.0 (the version recorded on the historical 156.0 build; the 162.0 toolchain is recorded by its own attestation)",
+    "docker": "available — used for the pinned build image, the packaging run and the egress capture",
     "firefox_build_host": "this machine, via build/docker/build.linux.Dockerfile",
-    "signing_keys": "absent \u2014 only disposable, ephemeral keys were used; no verified release is reachable here",
+    "signing_keys": "absent — only disposable, ephemeral keys were used; no verified release is reachable here",
     "build_note": "the full build needs OPENBOOK_BUILD_JOBS=4 and --disable-debug-symbols on a 16 GB host; the default parallelism with symbols was OOM-killed at the gkrust LTO link"
   },
   "gates": [
@@ -47,7 +48,7 @@
       "exit_code": 0,
       "why_it_matters": "the AutoConfig/policy/branding/patch layer exists and is wired as documented",
       "result": "Phase 1 config checks passed.",
-      "seconds": 0.1
+      "seconds": 0.0
     },
     {
       "id": "autoconfig-hardening",
@@ -56,8 +57,8 @@
       "command": "python3 tests/privacy-regression/test_autoconfig_hardening.py",
       "exit_code": 0,
       "why_it_matters": "openbook.cfg locks the privacy baseline",
-      "result": "OK: openbook.cfg hardening verified (158 prefs parsed, 19 checks).",
-      "seconds": 0.1
+      "result": "OK: openbook.cfg hardening verified (173 prefs parsed, 37 checks).",
+      "seconds": 0.0
     },
     {
       "id": "autoconfig-loader",
@@ -75,7 +76,7 @@
       "status": "PASS",
       "command": "python3 tests/privacy-regression/test_branding_assets.py",
       "exit_code": 0,
-      "why_it_matters": "the Firefox-156 branding directory is complete and staged, and carries no Mozilla mark",
+      "why_it_matters": "the branding directory is complete and staged, and carries no Mozilla mark",
       "result": "OK branding assets + staging",
       "seconds": 0.0
     },
@@ -106,8 +107,8 @@
       "command": "python3 tests/privacy-regression/test_no_telemetry_endpoints.py",
       "exit_code": 0,
       "why_it_matters": "no enabled telemetry endpoint survives in the settings layer",
-      "result": "OK: no telemetry endpoints enabled in shipped config (4 checks). Live first-run egress test runs in CI (see FIRST_RUN_EGRESS.md).",
-      "seconds": 0.1
+      "result": "OK: no telemetry endpoints enabled in shipped config (4 checks). This is a STATIC check: the live first-run egress capture is NOT run in CI; it runs only against an installed candidate (build/scripts/candidate-acceptance.sh; see FIRST_RUN_E",
+      "seconds": 0.0
     },
     {
       "id": "policies-json",
@@ -116,8 +117,8 @@
       "command": "python3 tests/privacy-regression/test_policies_json.py",
       "exit_code": 0,
       "why_it_matters": "the enterprise policy file is valid and hardened",
-      "result": "OK: policies.json valid; 34 policies; 13 checks.",
-      "seconds": 0.1
+      "result": "OK: policies.json valid; 35 policies; 18 checks.",
+      "seconds": 0.0
     },
     {
       "id": "policy-cfg-agreement",
@@ -126,8 +127,8 @@
       "command": "python3 tests/privacy-regression/test_policy_cfg_agreement.py",
       "exit_code": 0,
       "why_it_matters": "the AutoConfig and policy layers agree",
-      "result": "OK policy/cfg agreement",
-      "seconds": 0.1
+      "result": "OK policy/cfg agreement (8 checks)",
+      "seconds": 0.0
     },
     {
       "id": "egress-policy-classifier",
@@ -136,8 +137,8 @@
       "command": "python3 tests/leak/test_egress_classifier.py",
       "exit_code": 0,
       "why_it_matters": "the typed egress policy denies by default and cannot be coerced by a malformed record",
-      "result": "OK: egress classifier \u2014 32 checks passed.",
-      "seconds": 0.1
+      "result": "OK: egress classifier — 32 checks passed.",
+      "seconds": 0.0
     },
     {
       "id": "egress-capture-attribution",
@@ -146,8 +147,8 @@
       "command": "python3 tests/leak/test_capture_parser.py",
       "exit_code": 0,
       "why_it_matters": "the capture pipeline attributes real packets (DNS, SNI, IPv6, QUIC) and rejects malformed captures",
-      "result": "18 checks, 0 failures",
-      "seconds": 0.1
+      "result": "54 checks, 0 failures",
+      "seconds": 0.0
     },
     {
       "id": "failclosed-simulation",
@@ -157,7 +158,7 @@
       "exit_code": 0,
       "why_it_matters": "the fail-closed state machine never yields direct routing",
       "result": "FAIL-CLOSED SIMULATION: all assertions passed.",
-      "seconds": 0.6
+      "seconds": 0.5
     },
     {
       "id": "leak-control-coverage",
@@ -167,7 +168,7 @@
       "exit_code": 0,
       "why_it_matters": "every documented leak control is implemented by code that runs",
       "result": "OK: all checkable leak controls satisfied.",
-      "seconds": 0.1
+      "seconds": 0.0
     },
     {
       "id": "repro-diff-selftest",
@@ -177,7 +178,7 @@
       "exit_code": 0,
       "why_it_matters": "the reproducibility diff harness itself works",
       "result": "REPRO DIFF TESTS: all assertions passed.",
-      "seconds": 0.2
+      "seconds": 0.1
     },
     {
       "id": "docker-base-pinned",
@@ -186,7 +187,7 @@
       "command": "python3 tests/repro/test_docker_base_pinned.py",
       "exit_code": 0,
       "why_it_matters": "build images are digest-pinned, not floating tags",
-      "result": "OK: Docker base images are digest-pinned (build.linux + repro).",
+      "result": "OK: Docker base images are digest-pinned (build.linux + repro + vault-harness).",
       "seconds": 0.0
     },
     {
@@ -196,8 +197,8 @@
       "command": "python3 tests/release/test_scope_manifest.py",
       "exit_code": 0,
       "why_it_matters": "the scope manifest agrees with VERSION, policies, packaging and docs",
-      "result": "OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (23 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@",
-      "seconds": 0.1
+      "result": "OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (77 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@openbook.browser'] included-native=[]",
+      "seconds": 0.0
     },
     {
       "id": "release-layer-consistency",
@@ -206,8 +207,8 @@
       "command": "python3 tests/release/test_release_layer.py",
       "exit_code": 0,
       "why_it_matters": "VERSION, changelog and workflow agree",
-      "result": "OK: release layer verified (version 156.0-1, 26 checks).",
-      "seconds": 0.1
+      "result": "OK: release layer verified (version 162.0-1, 26 checks).",
+      "seconds": 0.0
     },
     {
       "id": "packaging-patch-scope",
@@ -216,8 +217,8 @@
       "command": "python3 tests/release/test_patch_scope.py",
       "exit_code": 0,
       "why_it_matters": "the upstream packaging patch lists exactly the scope-included payload",
-      "result": "OK: packaging patch patches/features/0002-package-openbook-hardening-layer.patch lists exactly the scope (hardening layer + 2 app-scope XPIs under browser/extensions/), apply-patches.sh fails closed o",
-      "seconds": 0.1
+      "result": "OK: packaging patch patches/features/0002-package-openbook-hardening-layer.patch lists exactly the scope (hardening layer + 2 app-scope XPIs under browser/extensions/), apply-patches.sh fails closed on a missing target (38 checks)",
+      "seconds": 0.0
     },
     {
       "id": "upstream-signer-pinning",
@@ -226,8 +227,8 @@
       "command": "python3 tests/release/test_pin_signer.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: only the approved key (or its bound primary) authenticates; decoy UIDs, short ids, expired and revoked keys refuse",
-      "result": "34 checks, 0 failures",
-      "seconds": 0.5
+      "result": "36 checks, 0 failures",
+      "seconds": 0.3
     },
     {
       "id": "build-provenance-trust",
@@ -236,8 +237,8 @@
       "command": "python3 tests/release/test_build_provenance.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: the attestation is authenticated against an isolated keyring, and the whole-tree seal detects every mutation",
-      "result": "37 checks, 0 failures",
-      "seconds": 0.5
+      "result": "45 checks, 0 failures",
+      "seconds": 0.8
     },
     {
       "id": "candidate-promotion",
@@ -246,8 +247,8 @@
       "command": "python3 tests/release/test_promotion.py",
       "exit_code": 0,
       "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
-      "result": "25 checks, 0 failures",
-      "seconds": 1.4
+      "result": "122 checks, 0 failures",
+      "seconds": 0.7
     },
     {
       "id": "package-identity",
@@ -256,8 +257,8 @@
       "command": "python3 tests/release/test_package_identity.py",
       "exit_code": 0,
       "why_it_matters": "real tar/xz/gpg fixtures: product identity, the seal, and the release path's refusal of an unauthenticated attestation",
-      "result": "OK: package identity \u2014 69 checks across 53 tests passed.",
-      "seconds": 1.6
+      "result": "OK: package identity — 126 checks across 73 tests passed.",
+      "seconds": 1.2
     },
     {
       "id": "privileged-file-permissions",
@@ -266,18 +267,18 @@
       "command": "python3 tests/release/test_verify_permissions.py",
       "exit_code": 0,
       "why_it_matters": "the archive/tree permission validator, including containerised required files",
-      "result": "OK: verify_release_permissions \u2014 50 checks across 28 tests passed.",
-      "seconds": 0.2
+      "result": "OK: verify_release_permissions — 67 checks across 38 tests passed.",
+      "seconds": 0.1
     },
     {
       "id": "deb-recipe",
       "kind": "fixture-integration",
-      "status": "PASS",
+      "status": "BLOCKED",
       "command": "python3 tests/install-upgrade/test_deb_build.py",
-      "exit_code": 0,
+      "exit_code": 77,
       "why_it_matters": "real dpkg-deb under fakeroot: payload identity, scope and root ownership",
-      "result": "OK: .deb packaging recipe \u2014 23 checks passed.",
-      "seconds": 4.3
+      "result": "BLOCKED: .deb packaging recipe — 0 checks executed, 8 skipped (fakeroot/dpkg-deb unavailable or running as root); not a pass",
+      "seconds": 0.0
     },
     {
       "id": "component-assembly",
@@ -286,8 +287,8 @@
       "command": "python3 tests/install-upgrade/test_component_assembly.py",
       "exit_code": 0,
       "why_it_matters": "real JS parser: the XPI ship set is exactly the module closure",
-      "result": "OK: component assembly \u2014 19 checks passed.",
-      "seconds": 17.0
+      "result": "OK: component assembly — 21 checks passed.",
+      "seconds": 2.6
     },
     {
       "id": "apt-publication",
@@ -296,8 +297,8 @@
       "command": "python3 tests/install-upgrade/test_apt_repo.py",
       "exit_code": 0,
       "why_it_matters": "real dpkg-scanpackages and gpg: newest-only indexing with retained pool objects, approval-gated consumer publication, atomic swap",
-      "result": "OK: apt repo publisher \u2014 162 checks passed.",
-      "seconds": 10.4
+      "result": "OK: apt repo publisher — 206 checks passed (208 checks when run as root: two uid-drop checks run only as root).",
+      "seconds": 8.3
     },
     {
       "id": "desktop-and-launcher",
@@ -306,33 +307,35 @@
       "command": "python3 tests/desktop-integration/test_desktop_and_launcher.py",
       "exit_code": 0,
       "why_it_matters": "the launcher passes arguments verbatim, refuses root, and the desktop entry is valid",
-      "result": "OK: desktop entry + launcher arg-safety \u2014 16 checks passed.",
+      "result": "OK: desktop entry + launcher arg-safety — 43 checks passed (with desktop-file-validate installed; without it the test exits 77).",
       "seconds": 0.1
     },
     {
       "id": "native-vault-host",
       "kind": "native",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "cargo test --locked && cargo clippy --locked --all-targets -- -D warnings (native/vault-host)",
-      "exit_code": 0,
-      "why_it_matters": "EXCLUDED from the preview artifact \u2014 nothing ships it \u2014 but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
-      "result": "tests and clippy clean"
+      "exit_code": null,
+      "why_it_matters": "EXCLUDED from the preview artifact — nothing ships it — but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
+      "result": "Not run for this evidence pass; native hosts are EXCLUDED from the preview artifact and nothing that ships depends on them.",
+      "seconds": null
     },
     {
       "id": "native-vpn-helper",
       "kind": "native",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "cargo test --locked && cargo clippy --locked --all-targets -- -D warnings (native/vpn-helper)",
-      "exit_code": 0,
-      "why_it_matters": "EXCLUDED from the preview artifact \u2014 nothing ships it \u2014 but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
-      "result": "tests and clippy clean"
+      "exit_code": null,
+      "why_it_matters": "EXCLUDED from the preview artifact — nothing ships it — but it must not be red in CI. vpn-helper's clippy failed on every run from 2026-09-11 until this round, which blocked the release workflow's assemble job.",
+      "result": "Not run for this evidence pass; native hosts are EXCLUDED from the preview artifact and nothing that ships depends on them.",
+      "seconds": null
     },
     {
       "id": "component-gates",
       "kind": "fixture-integration",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "build/scripts/release-gate.sh",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "the offline component suite as one row, so promotion can require it. Bound to the candidate hash because the sources that produced this artifact are the sources these gates ran against.",
       "covers": [
@@ -366,61 +369,75 @@
         "desktop-and-launcher",
         "release-permissions-invariant",
         "package-identity-and-seal"
-      ]
+      ],
+      "seconds": null,
+      "result": "No script produces this row; it was previously hand-written against the 156.0 candidate. NOT_RUN until a producer emits it for the exact candidate hash."
     },
     {
       "id": "release-permissions-invariant",
       "kind": "fixture-integration",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "verify-release-permissions.sh --archive <candidate> --full",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "privileged files in the shipped archive are root-owned and not user-writable"
+      "why_it_matters": "privileged files in the shipped archive are root-owned and not user-writable",
+      "seconds": null,
+      "result": "No script produces this row; it was previously hand-written against the 156.0 candidate. NOT_RUN until a producer emits it for the exact candidate hash."
     },
     {
       "id": "package-identity-and-seal",
       "kind": "fixture-integration",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "verify_payload.py + descriptor bound to an authenticated attestation",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "the artifact is the product it claims to be, and its descriptor binds it to an AUTHENTICATED build attestation"
+      "why_it_matters": "the artifact is the product it claims to be, and its descriptor binds it to an AUTHENTICATED build attestation",
+      "seconds": null,
+      "result": "No script produces this row; it was previously hand-written against the 156.0 candidate. NOT_RUN until a producer emits it for the exact candidate hash."
     },
     {
       "id": "installed-candidate-launch",
       "kind": "installed-candidate",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written)",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "the browser starts as an ordinary user and writes a profile"
+      "why_it_matters": "the browser starts as an ordinary user and writes a profile",
+      "seconds": null,
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
     },
     {
       "id": "runtime-hardening-effective",
       "kind": "installed-candidate",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "marionette_probe.py --binary <install>/openbook --expect expect-preview.json",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "the locked prefs are IN FORCE in the running browser, asked of the process rather than read from files"
+      "why_it_matters": "the locked prefs are IN FORCE in the running browser, asked of the process rather than read from files",
+      "seconds": null,
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
     },
     {
       "id": "installed-extension-activation",
       "kind": "installed-candidate",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "marionette_probe.py (addons_enabled expectations)",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "the first-party add-ons are ACTIVE, not merely present on disk"
+      "why_it_matters": "the first-party add-ons are ACTIVE, not merely present on disk",
+      "seconds": null,
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
     },
     {
       "id": "independent-egress-capture",
       "kind": "installed-candidate",
-      "status": "PASS",
+      "status": "NOT_RUN",
       "command": "netns_egress_observer.py (negative control + browser scenarios)",
-      "exit_code": 0,
+      "exit_code": null,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-      "why_it_matters": "what the browser actually sends, observed from outside it, with a negative control and a liveness assertion"
+      "why_it_matters": "what the browser actually sends, observed from outside it, with a negative control and a liveness assertion",
+      "seconds": null,
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
     },
     {
       "id": "signed-update-n-to-n1",
@@ -430,19 +447,41 @@
       "exit_code": 77,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "an older installed version really upgrades over the signed channel"
+    },
+    {
+      "id": "ai-provider-integration",
+      "kind": "installed-candidate",
+      "status": "NOT_RUN",
+      "command": "needs an installed candidate and a provider fixture; not automated yet",
+      "exit_code": null,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "the retained ai-sidebar's installed-browser provider and permission integration (off by default); required because release/scope-manifest.json ships the component and names this as its acceptance gate"
+    },
+    {
+      "id": "proxy-live-leak-capture",
+      "kind": "installed-candidate",
+      "status": "NOT_RUN",
+      "command": "needs an installed candidate, a VM/netns with docker and the independent capture harness (tests/leak/netns_egress_observer.py) plus the proxy scenarios; no scenario for it exists yet",
+      "exit_code": null,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "the retained proxy-manager's live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture; required because release/scope-manifest.json ships the component and names this as its acceptance gate"
     }
   ],
   "candidate": {
     "archive": "openbook-156.0.en-US.linux-x86_64.tar.xz",
     "sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
-    "note": "A REAL built, release-mode-packaged OpenBook 156.0. Its build attestation was signed with a DISPOSABLE key and authenticated by the packager against an isolated keyring. This candidate was REPACKAGED after the packager began binding the STRIPPED members (the launcher and libxul.so) by GNU build-id; the previous candidate's attestation recorded no build-ids and is therefore refused by the current packager, which is the intended behaviour.",
-    "disposable_key_warning": "The signing key is a throwaway generated for this session. It proves the CHAIN works; it is not a release key and this artifact is not a release."
+    "note": "HISTORICAL (Firefox 156.0). A REAL built, release-mode-packaged OpenBook 156.0. Its build attestation was signed with a DISPOSABLE key and authenticated by the packager against an isolated keyring. This candidate was REPACKAGED after the packager began binding the STRIPPED members (the launcher and libxul.so) by GNU build-id; the previous candidate's attestation recorded no build-ids and is therefore refused by the current packager, which is the intended behaviour.",
+    "disposable_key_warning": "The signing key is a throwaway generated for this session. It proves the CHAIN works; it is not a release key and this artifact is not a release.",
+    "stale_for_current_pin": true
   },
   "candidate_acceptance_summary": {
-    "pass": 6,
+    "pass": 0,
     "fail": 0,
     "blocked": 1,
-    "blocked_reason": "signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure \u2014 demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone."
+    "blocked_reason": "All installed-candidate evidence is from the 156.0 candidate and was reset to NOT_RUN for the 162.0 pin. signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure — demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone.",
+    "not_run": 5
   },
-  "currency": "STALE for the current candidate: this records the Firefox 156.0 candidate at the source revision above. Nothing here is evidence about a 162.0 build, none exists yet, and promote_candidate.py refuses it for any other revision. Regenerate it from candidate-acceptance.sh output against the final release hash (docs/RELEASE-CHECKLIST.md)."
+  "currency": "STALE for the current candidate: this records the Firefox 156.0 candidate at the source revision above. Nothing here is evidence about a 162.0 build, none exists yet, and promote_candidate.py refuses it for any other revision. Regenerate it from candidate-acceptance.sh output against the final release hash (docs/RELEASE-CHECKLIST.md).",
+  "source_revision_note": "Base commit the offline rows below were re-run against (before this manifest edit). The earlier value ec389e42 is not in this repository's history.",
+  "evidence_pin": "162.0 (offline rows re-run); installed-candidate rows are NOT_RUN: no 162.0 build exists"
 }

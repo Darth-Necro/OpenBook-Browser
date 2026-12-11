@@ -149,6 +149,31 @@ def _run() -> int:
         )
         _check(cp.returncode == 2, "CLI returns 2 on a nonexistent input path", failures)
 
+    # 7. Regressions from the c3631cd review: an empty tree, a mode-only change
+    #    (including setuid) and a missing empty directory must NOT report MATCH.
+    with tempfile.TemporaryDirectory() as tmp:
+        e1 = os.path.join(tmp, "e1"); e2 = os.path.join(tmp, "e2")
+        os.makedirs(e1); os.makedirs(e2)
+        cp = subprocess.run([sys.executable, REPRO_DIFF, e1, e2], capture_output=True, text=True)
+        _check(cp.returncode == 2 and "MATCH" not in cp.stdout,
+               "two EMPTY trees are refused (exit 2), not reported as MATCH", failures)
+
+        m1 = os.path.join(tmp, "m1"); m2 = os.path.join(tmp, "m2")
+        os.makedirs(m1); os.makedirs(m2)
+        _make_tree(m1, FIXTURE); _make_tree(m2, FIXTURE)
+        os.chmod(os.path.join(m2, "firefox/openbook"), 0o4755)
+        matched, diffs = repro_diff.compare(m1, m2)
+        _check(not matched and any("mode differs" in d and "openbook" in d for d in diffs),
+               "a mode-only difference (setuid) reports MISMATCH", failures)
+        os.chmod(os.path.join(m2, "firefox/openbook"), os.stat(os.path.join(m1, "firefox/openbook")).st_mode & 0o7777)
+        matched, _ = repro_diff.compare(m1, m2)
+        _check(matched, "restoring the mode returns the trees to MATCH", failures)
+
+        os.makedirs(os.path.join(m2, "firefox/empty-dir"))
+        matched, diffs = repro_diff.compare(m1, m2)
+        _check(not matched and any("empty-dir" in d for d in diffs),
+               "an extra empty directory reports MISMATCH", failures)
+
     print()
     if failures:
         print(f"REPRO DIFF TESTS: {len(failures)} assertion(s) failed.")

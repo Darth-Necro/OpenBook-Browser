@@ -24,21 +24,32 @@
 #   * the pin is READ from build/scripts/fetch-verify-upstream.sh — the single
 #     source of truth. There is no FIREFOX_PIN variable in this file.
 #
-# NETWORK POSTURE. A genuine connectivity failure (curl 6 DNS, 7 connect,
-# 28 timeout) is a SKIP, not a verdict: the script says so and exits 0. Anything
-# else — an HTTP error, unparseable data, or a pin that is behind — is a real
-# finding and exits nonzero. The gate never converts "we could not look" into
-# "everything is fine".
+# NETWORK POSTURE. In the default (advisory) mode a genuine connectivity failure
+# (curl 6 DNS, 7 connect, 28 timeout, or no curl at all) is a SKIP: the script
+# says so and exits 0, so a pull request is not blocked by a flaky network.
+# Anything else — an HTTP error, unparseable data, or a pin that is behind — is a
+# real finding and exits nonzero.
+#
+# RELEASE MODE (--release, or OPENBOOK_MFSA_RELEASE=1) NEVER skips. A release may
+# only be cut on a verdict, so "we could not look" (curl 6/7/28, or curl missing)
+# exits 5 instead of 0: a skip that reads as green is how a stale pin ships. The
+# release workflow also requires a FRESH result bound to the pin:
+#
+#   ci/mfsa-track.sh --check-pin --release --result-out FILE   writes the verdict
+#   ci/mfsa-track.sh --verify-result FILE [--max-age SECONDS]  offline: the file
+#       must say PASS, name the pin this checkout carries, and be recent.
 #
 # Usage:
 #   ci/mfsa-track.sh [--pin VERSION] [--years N] [--json]
 #   ci/mfsa-track.sh --check-pin [--pin VERSION]
 #   ci/mfsa-track.sh -h
 #
-# Exit codes: 0 OK (incl. a graceful no-network skip); 1 --check-pin MISMATCH
-# (the pin is not current — rebase, §9 ~1-2 day SLA); 2 usage error; 3 data was
-# retrieved but could not be parsed (schema drift — fail closed, never a clean
-# all-clear); 4 the feed answered with an HTTP error (wrong/moved endpoint).
+# Exit codes: 0 OK (incl. a graceful no-network skip OUTSIDE release mode); 1
+# --check-pin MISMATCH (the pin is not current — rebase, §9 ~1-2 day SLA) or a
+# --verify-result that does not hold; 2 usage error; 3 data was retrieved but
+# could not be parsed (schema drift — fail closed, never a clean all-clear); 4
+# the feed answered with an HTTP error (wrong/moved endpoint); 5 release mode and
+# the lookup could not be made (no network / no curl): no verdict, so no release.
 #
 # Regression: tests/release/test_mfsa_track.py (curl stub, offline). The fetch
 # helper writes to a FILE and must be called directly, never through $(...):
@@ -60,6 +71,10 @@ MODE="report"
 PIN_OVERRIDE=""
 YEARS=2
 OUTPUT_JSON=0
+RELEASE="${OPENBOOK_MFSA_RELEASE:-0}"
+RESULT_OUT=""
+VERIFY_FILE=""
+MAX_AGE=86400
 
 usage() {
   cat <<USAGE
@@ -67,13 +82,23 @@ $PROG — upstream Firefox security tracking for the OpenBook pin.
 
 Usage:
   $PROG [--pin VERSION] [--years N] [--json]   report advisories fixed AFTER the pin
-  $PROG --check-pin [--pin VERSION]            HARD gate: pin must be current stable
+  $PROG --check-pin [--pin VERSION] [--release] [--result-out FILE]
+                                              HARD gate: pin must be current stable
+  $PROG --verify-result FILE [--max-age SECONDS] [--pin VERSION]
+                                              offline: FILE is a fresh PASS for this pin
   $PROG -h | --help
 
 Options:
   --check-pin    Compare the pin against LATEST_FIREFOX_VERSION from
                  $PRODUCT_DETAILS_URL.
                  Exit 0 when they match, 1 when the pin is not current.
+  --release      Never skip: a lookup failure (no network, no curl) exits 5.
+  --result-out FILE
+                 With --check-pin, write the verdict (pin, latest, status, UTC
+                 time, sha256 of the index) as JSON, for --verify-result.
+  --verify-result FILE
+                 Check a result file offline: PASS, same pin, not older than
+                 --max-age seconds (default 86400), not from the future.
   --pin VERSION  Override the pin (default: read from
                  build/scripts/fetch-verify-upstream.sh).
   --years N      How many calendar years of announce/ to scan (default: $YEARS,
@@ -97,12 +122,36 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { echo "$PROG: --years requires a count" >&2; exit 2; }
       YEARS="$2"; shift 2 ;;
     --json) OUTPUT_JSON=1; shift ;;
+    --release) RELEASE=1; shift ;;
+    --result-out)
+      [[ $# -ge 2 ]] || { echo "$PROG: --result-out requires a file" >&2; exit 2; }
+      RESULT_OUT="$2"; shift 2 ;;
+    --verify-result)
+      [[ $# -ge 2 ]] || { echo "$PROG: --verify-result requires a file" >&2; exit 2; }
+      MODE="verify-result"; VERIFY_FILE="$2"; shift 2 ;;
+    --max-age)
+      [[ $# -ge 2 ]] || { echo "$PROG: --max-age requires seconds" >&2; exit 2; }
+      MAX_AGE="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "$PROG: unknown argument: $1 (try -h)" >&2; exit 2 ;;
   esac
 done
 
 [[ "$YEARS" =~ ^[1-9][0-9]*$ ]] || { echo "$PROG: --years must be a positive integer" >&2; exit 2; }
+[[ "$MAX_AGE" =~ ^[1-9][0-9]*$ ]] || { echo "$PROG: --max-age must be a positive integer" >&2; exit 2; }
+case "$RELEASE" in 0|1) ;; *) echo "$PROG: OPENBOOK_MFSA_RELEASE must be 0 or 1" >&2; exit 2 ;; esac
+
+# no_verdict RC-LABEL — "we could not look". Advisory mode: SKIP, exit 0. Release
+# mode: there is no verdict, so there is no release: exit 5.
+no_verdict() {
+  if [[ "$RELEASE" == 1 ]]; then
+    echo "::error::release mode: the pin-currency lookup could not be made ($1). A release needs a verdict; a skipped check is not one." >&2
+    warn "RELEASE MODE: no verdict ($1). (exit 5)"
+    exit 5
+  fi
+  info "SKIP: no verdict. (exit 0)"
+  exit 0
+}
 
 # --- the pin: READ, never duplicated -----------------------------------------
 read_pin() {
@@ -115,11 +164,12 @@ read_pin() {
 PIN="${PIN_OVERRIDE:-$(read_pin)}"
 info "pinned Firefox version: $PIN (from build/scripts/fetch-verify-upstream.sh)"
 
-command -v curl >/dev/null 2>&1 || {
-  warn "curl not found — cannot reach the network."
-  info "SKIP: no verdict was produced. Run this in CI with network. (exit 0)"
-  exit 0
-}
+if [[ "$MODE" != "verify-result" ]]; then
+  command -v curl >/dev/null 2>&1 || {
+    warn "curl not found — cannot reach the network."
+    no_verdict "curl is not installed"
+  }
+fi
 
 # Scratch space (also used by the fetch helper below).
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/openbook-mfsa.XXXXXX")"
@@ -152,6 +202,37 @@ fetch() {
 # mean "we could not look"; every other code is a finding.
 is_network_failure() { [[ "$1" == 6 || "$1" == 7 || "$1" == 28 ]]; }
 
+# --- mode: --verify-result (offline) -------------------------------------------
+if [[ "$MODE" == "verify-result" ]]; then
+  PIN="$PIN" MAX_AGE="$MAX_AGE" python3 - "$VERIFY_FILE" <<'PY' || exit 1
+import datetime, json, os, sys
+fail = lambda m: (print(f"mfsa-track.sh: VERIFY FAILED: {m}", file=sys.stderr), sys.exit(1))
+try:
+    rec = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as exc:
+    fail(f"cannot read the result file: {exc}")
+if not isinstance(rec, dict) or rec.get("manifest_kind") != "openbook-pin-currency":
+    fail("not an openbook-pin-currency result")
+pin = os.environ["PIN"]
+if rec.get("status") != "PASS":
+    fail(f"status is {rec.get('status')!r}, not PASS")
+if rec.get("pin") != pin or rec.get("latest") != pin:
+    fail(f"the result is for pin {rec.get('pin')!r} / latest {rec.get('latest')!r}, "
+         f"but this checkout pins {pin!r}")
+try:
+    when = datetime.datetime.strptime(rec["checked_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+except Exception:
+    fail("checked_at is missing or malformed")
+age = (datetime.datetime.now(datetime.timezone.utc) - when).total_seconds()
+if age < -300:
+    fail(f"checked_at is {-age:.0f}s in the future")
+if age > int(os.environ["MAX_AGE"]):
+    fail(f"the result is {age:.0f}s old; the limit is {os.environ['MAX_AGE']}s")
+print(f"mfsa-track.sh: verified: a PASS for pin {pin}, {age:.0f}s old.")
+PY
+  exit 0
+fi
+
 # --- mode: --check-pin (HARD gate) -------------------------------------------
 if [[ "$MODE" == "check-pin" ]]; then
   info "pin-currency gate: $PRODUCT_DETAILS_URL"
@@ -159,8 +240,7 @@ if [[ "$MODE" == "check-pin" ]]; then
   if [[ "$FETCH_RC" -ne 0 ]]; then
     if is_network_failure "$FETCH_RC"; then
       warn "network unavailable (curl exit $FETCH_RC) — the pin was NOT checked."
-      info "SKIP: no verdict. (exit 0)"
-      exit 0
+      no_verdict "curl exit $FETCH_RC"
     fi
     warn "product-details answered with an error (curl exit $FETCH_RC) for $PRODUCT_DETAILS_URL."
     exit 4
@@ -193,6 +273,19 @@ PY
     exit 3
   }
   info "LATEST_FIREFOX_VERSION = $latest"
+  if [[ -n "$RESULT_OUT" ]]; then
+    PIN="$PIN" LATEST="$latest" URL="$PRODUCT_DETAILS_URL" python3 - "$WORK/firefox_versions.json" "$RESULT_OUT" <<'PY'
+import datetime, hashlib, json, os, sys
+raw = open(sys.argv[1], "rb").read()
+pin, latest = os.environ["PIN"], os.environ["LATEST"]
+rec = {"manifest_kind": "openbook-pin-currency", "schema": 1,
+       "pin": pin, "latest": latest, "status": "PASS" if pin == latest else "FAIL",
+       "checked_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "source": os.environ["URL"], "index_sha256": hashlib.sha256(raw).hexdigest()}
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    json.dump(rec, fh, indent=2, sort_keys=True); fh.write("\n")
+PY
+  fi
   if [[ "$latest" == "$PIN" ]]; then
     info "PASS: the pin ($PIN) IS the current Firefox stable."
     exit 0
@@ -214,8 +307,7 @@ for y in "${scan_years[@]}"; do
   if [[ "$FETCH_RC" -ne 0 ]]; then
     if is_network_failure "$FETCH_RC"; then
       warn "network unavailable (curl exit $FETCH_RC) — no advisory report was produced."
-      info "SKIP: no verdict. (exit 0)"
-      exit 0
+      no_verdict "curl exit $FETCH_RC"
     fi
     # A missing year directory early in January is normal; anything else is not.
     warn "listing announce/$y failed (curl exit $FETCH_RC) — skipping that year."
@@ -260,7 +352,7 @@ curl --fail --silent --show-error --location --proto '=https' --max-time 300 \
   rc=$?
   if is_network_failure "$rc"; then
     warn "network dropped while fetching advisory bodies (curl exit $rc)."
-    info "SKIP: no verdict. (exit 0)"; exit 0
+    no_verdict "curl exit $rc"
   fi
   warn "fetching advisory bodies failed (curl exit $rc) — reporting on what arrived."
 }

@@ -1,0 +1,13 @@
+content activity-stream browser/content/activity-stream/
+content branding browser/content/branding/ contentaccessible=yes
+content browser browser/content/browser/ contentaccessible=yes
+content nimbus browser/content/nimbus/ contentaccessible=yes
+content screenshots-overlay browser/overlay/
+override chrome://browser/skin/canvas.svg chrome://global/skin/icons/canvas.svg
+override chrome://global/content/license.html chrome://browser/content/license.html
+override chrome://global/locale/appstrings.properties chrome://browser/locale/appstrings.properties
+resource activity-stream browser/res/activity-stream/
+resource builtin-addons browser/builtin-addons/
+resource builtin-themes browser/content/builtin-themes/
+resource usercontext-content browser/content/usercontext/ contentaccessible=yes
+skin browser classic/1.0 browser/skin/classic/browser/

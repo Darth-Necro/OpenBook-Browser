@@ -11,45 +11,98 @@ a scenario that passed.
 from __future__ import annotations
 
 
-def _launch(profile_suffix: str, seconds: int, extra: list | None = None, *,
-            runs: int = 1, urls: list | None = None):
-    """Run the browser and FAIL if it was not alive throughout.
+import shlex
 
-    `runs` launches the browser that many times in SEQUENCE against ONE profile
-    directory, each for `seconds`. The first version made a fresh `mktemp -d` per
-    scenario, so "returning-profile" was a second NEW profile and the background
-    services that only start after a first run (blocklist / remote-settings
-    refresh, update checks) were never observed. `urls` are opened as tabs; the
-    default `about:blank` never touches the new-tab page or about:preferences, the
-    two surfaces that carry the sponsored/remote-content code paths.
+_AI_LOCKS = ('lockPref("browser.ml.enable", false)',
+             'lockPref("browser.ai.control.default", "blocked")',
+             'lockPref("browser.ai.control.sidebarChatbot", "blocked")')
 
-    An observation of a browser that never started is indistinguishable from a
-    browser that sent nothing — and the first version of this harness made
-    exactly that mistake: the subject image had no GTK, the browser exited
-    immediately with "XPCOMGlueLoad error ... libgtk-3.so.0", and every scenario
-    reported PASS with zero flows because the wrapper shell exited 0. The
-    wrapper now polls the process for the whole window and exits non-zero the
-    moment it is gone, so a dead subject can never look like a clean run.
+# A hostile profile: user.js asks for every AI surface the install locks off. A
+# default install must neutralise it, which is what makes the AI scenario a
+# different experiment from a plain first launch.
+_HOSTILE_USER_JS = (
+    'user_pref("browser.ml.enable", true);\n'
+    'user_pref("browser.ai.control.default", "available");\n'
+    'user_pref("browser.ai.control.sidebarChatbot", "available");\n')
+
+
+def _script(scenario_id: str, browser_root: str, *, launches: int, seconds: int,
+            ai_check: bool = False, urls: tuple = ("about:blank",)) -> list:
+    """The in-subject workload as a bash program.
+
+    The wrapper polls the browser for the whole window and exits non-zero the
+    moment it is gone (exit 20), because an observation of a browser that never
+    started is indistinguishable from a browser that sent nothing - the first
+    version of this harness reported PASS with zero flows for a browser that died
+    on a missing libgtk.
+
+    With launches > 1 the SAME profile directory is reused: it is created once,
+    the browser is stopped (SIGTERM, must exit 0 within 30s - a hard kill is a
+    failure, not a shutdown), a marker written into the profile before launch 1
+    must have been persisted BY THE BROWSER into prefs.js, and launch 2 is
+    started on that very directory. A returning-profile scenario that quietly
+    built a fresh profile for each launch would measure first launch twice.
+
+    `urls` are opened as tabs. The default about:blank never touches the new-tab
+    page or about:preferences, the surfaces that carry the sponsored/remote-content
+    code paths, so scenarios aimed at those pass them explicitly (review A5-5).
     """
-    page_args = " ".join(urls or ["about:blank"])
+    pages = " ".join(shlex.quote(u) for u in urls)
+    root = shlex.quote(browser_root)
+    mark = f"ob-marker-{scenario_id}"
+    user_js = f'user_pref("openbook.harness.marker", "{mark}");\n'
+    pre = []
+    if ai_check:
+        pre.append(f'[ -f {root}/openbook.cfg ] || {{ echo "SCENARIO FAILED: {browser_root}/openbook.cfg is missing" >&2; exit 23; }}')
+        for lock in _AI_LOCKS:
+            pre.append(f"grep -qF {shlex.quote(lock)} {root}/openbook.cfg || "
+                       f"{{ echo 'SCENARIO FAILED: the install does not lock {lock}' >&2; exit 23; }}")
+        user_js = _HOSTILE_USER_JS + user_js
+    pre.append(f'printf %s {shlex.quote(mark)} > "$P/openbook-harness-marker"')
+    pre.append(f'printf %s {shlex.quote(user_js)} > "$P/user.js"')
+    lines = [
+        "set -u",
+        'P=$(mktemp -d); chmod 777 "$P"',
+        'echo "profile-dir=$P"',
+        *pre,
+        'BP=""',
+        "launch() {",
+        f'  {root}/openbook -headless -no-remote -profile "$P" {pages} > /tmp/browser-$1.log 2>&1 &',
+        "  BP=$!",
+        f"  for i in $(seq 1 {seconds}); do sleep 1;",
+        '    if ! kill -0 $BP 2>/dev/null; then',
+        '      echo "SCENARIO FAILED: the browser exited after ${i}s (launch $1)" >&2;',
+        '      tail -20 /tmp/browser-$1.log >&2; exit 20; fi; done',
+        "}",
+        "stop_clean() {",
+        "  kill -TERM $BP 2>/dev/null",
+        "  for i in $(seq 1 30); do",
+        '    if ! kill -0 $BP 2>/dev/null; then wait $BP; rc=$?;',
+        '      [ $rc -eq 0 ] || { echo "SCENARIO FAILED: unclean shutdown, exit $rc (launch $1)" >&2; exit 22; };',
+        "      return 0; fi; sleep 1; done",
+        '  kill -KILL $BP 2>/dev/null; echo "SCENARIO FAILED: the browser did not shut down within 30s (launch $1)" >&2; exit 22',
+        "}",
+        'persisted() {',
+        f'  [ -s "$P/prefs.js" ] && grep -qF {shlex.quote(mark)} "$P/prefs.js" && '
+        f'[ "$(cat "$P/openbook-harness-marker" 2>/dev/null)" = {shlex.quote(mark)} ] || '
+        '{ echo "SCENARIO FAILED: the profile did not persist the marker after launch $1 - the browser did not really run on it" >&2; exit 21; }',
+        "}",
+    ]
+    for n in range(1, launches + 1):
+        lines.append(f"launch {n}")
+        lines.append(f"stop_clean {n}")
+        lines.append(f"persisted {n}")
+        if ai_check:
+            lines.append('if grep -E \'"browser.ml.enable", true|"available"\' "$P/prefs.js" >/dev/null; then '
+                         'echo "SCENARIO FAILED: a profile could switch an AI feature on" >&2; exit 24; fi')
+    lines.append(f'echo "SCENARIO-OK {scenario_id} launches={launches} profile=$P"')
+    return ["bash", "-c", "\n".join(lines)]
 
+
+def _launch(scenario_id: str, seconds: int, *, launches: int = 1, ai_check: bool = False,
+            urls: tuple = ("about:blank",)):
     def build(browser_root: str) -> list:
-        return ["bash", "-lc",
-                f"set -u; P=$(mktemp -d); chmod 777 \"$P\"; "
-                f"for run in $(seq 1 {runs}); do "
-                f"  {browser_root}/openbook -headless -no-remote -profile \"$P\" "
-                f"  {' '.join(extra or [])} {page_args} > /tmp/browser.log 2>&1 & "
-                f"  BP=$!; "
-                f"  for i in $(seq 1 {seconds}); do sleep 1; "
-                f"    if ! kill -0 $BP 2>/dev/null; then "
-                f"      echo \"SCENARIO FAILED: the browser exited after ${{i}}s (run $run)\" >&2; "
-                f"      tail -20 /tmp/browser.log >&2; exit 20; fi; done; "
-                f"  if [ ! -s \"$P/prefs.js\" ] && [ ! -d \"$P/cache2\" ]; then "
-                f"    echo 'SCENARIO FAILED: the browser wrote no profile — it did not really start' >&2; "
-                f"    tail -20 /tmp/browser.log >&2; exit 21; fi; "
-                f"  kill $BP 2>/dev/null; sleep 2; "
-                f"done; "
-                f"echo scenario-{profile_suffix}-ok"]
+        return _script(scenario_id, browser_root, launches=launches, seconds=seconds, ai_check=ai_check, urls=urls)
     return build
 
 
@@ -58,31 +111,36 @@ BROWSER_SCENARIOS = [
         "id": "first-launch-idle",
         "why": ("a brand-new profile, left idle: this is the run the zero-telemetry claim is "
                 "about, and the one where onboarding/experiment/telemetry traffic would appear"),
-        "seconds": 60,
-        "command": _launch("first-launch", 60),
+        "seconds": 90,
+        "launches": 1,
+        "command": _launch("first-launch-idle", 60),
     },
     {
         "id": "returning-profile",
-        "why": ("the SAME profile launched twice in sequence: background services that only "
-                "start after first run (blocklist/remote-settings refresh, update checks) "
+        "why": ("the SAME profile directory launched twice with a clean shutdown between: background "
+                "services that only start once a profile exists (blocklist/remote-settings refresh) "
                 "appear on the second launch, not the first"),
-        "seconds": 45 * 2 + 20,  # two sequential runs of 45s plus the 2s stop each, with margin
-        "command": _launch("returning", 45, runs=2),
+        "seconds": 130,
+        "launches": 2,
+        "command": _launch("returning-profile", 45, launches=2),
     },
     {
         "id": "newtab-and-preferences",
-        "why": ("the new-tab page and about:preferences opened on a fresh profile: sponsored "
-                "tiles, Merino/weather, discovery-stream and remote-content fetches start only "
-                "when these pages load, so an about:blank launch cannot see them"),
-        "seconds": 60,
-        "command": _launch("newtab-prefs", 60, urls=["about:newtab", "about:preferences"]),
+        "why": ("the new-tab page and about:preferences opened on a fresh profile: sponsored tiles, "
+                "Merino/weather, discovery-stream and remote-content fetches start only when these "
+                "pages load, so an about:blank launch cannot see them"),
+        "seconds": 90,
+        "launches": 1,
+        "command": _launch("newtab-and-preferences", 60, urls=("about:newtab", "about:preferences")),
     },
     {
         "id": "ai-disabled-default",
-        "why": ("the assistant is off by default; a default launch with its sidebar page open "
-                "proves no provider endpoint is contacted before opt-in"),
-        "seconds": 45,
-        "command": _launch("ai-off", 45, urls=["about:addons"]),
+        "why": ("the assistant is off by default and a hostile profile (user.js enabling every AI "
+                "surface) must not change that: the install must lock the AI prefs, the profile must "
+                "not be able to override them, and no provider endpoint may be contacted"),
+        "seconds": 90,
+        "launches": 1,
+        "command": _launch("ai-disabled-default", 45, ai_check=True, urls=("about:addons",)),
     },
 ]
 

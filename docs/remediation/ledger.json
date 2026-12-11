@@ -1,0 +1,3000 @@
+{
+ "schema": 2,
+ "source_head": "9d008f9",
+ "reviewed_snapshot": "c3631cd9109a61372aace2f59c34fa6a8881b6e1",
+ "reviewed_upload_sha256": "6e8a2bbf11a8892997e9e17b7622eb6890e317a3b570bcac23ad065cc0652f56",
+ "upstream_pin": "firefox 162.0 (signature verified, key 14F26682D0916CDD81E37B6D61B7B526D98F0353)",
+ "candidate": {
+  "accepted": null,
+  "note": "No accepted candidate exists. The REBUILT candidate (one build at e91744c, disposable builder, DISPOSABLE-TEST-KEY, NOT a release) was re-observed in a real browser for F01, F7, F9, G2A-1, OBS-01 and OBS-02; the pre-wave candidate observations are kept as history. The rebuilt candidate predates the merge with main (PR #80, merged here at 9d008f9) and some wording/comment changes in the current tree, so it must be rebuilt before any acceptance.",
+  "pre_wave_candidate": {
+   "archive_sha256": "8159ef0725707c436f8f7d2e3c2253f3cc82548a5f39495db650524e33ef83b7",
+   "built_from": "704446c",
+   "evidence_root": "/tmp/claude-0/s/271080201924/scratchpad/candidate",
+   "signing": "DISPOSABLE-TEST-KEY only; not a release",
+   "stale_relative_to_source_head": "its extension XPIs and some preferences predate the sources; real-browser proxy observations substituted XPIs rebuilt from lead-base2 (G2b) or the A3 branch (A3) sources"
+  },
+  "rebuilt_candidate": {
+   "archive_sha256": "6303fdaf90beaaa392655b31bcb43c18d7ddac37b5c6c4427b487050d786d48c",
+   "mach_archive_sha256_same_content": "15ba79418c9613e10e98681cde36d6c96b6d4d61014e7b8eee9035c3934e2d22",
+   "built_from": "e91744cac22c31b868b0dd519205717cf3b30f69",
+   "evidence_root": "/tmp/claude-0/s/271080201924/scratchpad/candidate2",
+   "signing": "DISPOSABLE-TEST-KEY only (fingerprint 61291AE004CFE9EB73FDD37A7AD6140FA21B8A18); disposable builder; not a release",
+   "observed": "probe 49/49; kill-switch persistence; healthy SOCKS5 path (normal + private); proxy killed -> blocked, 0 canary hits; recovery; kill -9 recovery; WebRTC applyCount==verifiedCount; ai-sidebar default off",
+   "not_run": "independent-egress-capture harness, proxy-live-leak-capture, AI provider flow, update N->N+1, session-restore first-instant race, real internet, IPv6"
+  }
+ },
+ "vocabulary": {
+  "implementation_status": [
+   "implemented",
+   "partial",
+   "open",
+   "owner-action"
+  ],
+  "verification_status": [
+   "none",
+   "source-review",
+   "component-test",
+   "integration-fixture",
+   "installed-candidate-observed",
+   "blocked"
+  ],
+  "verified_boundary": [
+   "none",
+   "source-review",
+   "component-test",
+   "integration-fixture",
+   "installed-candidate"
+  ],
+  "rules": [
+   "implementation_status says what the merged code does; verification_status says the highest boundary at which it was actually exercised. They are never merged.",
+   "installed-candidate-observed means observed in a real running browser built from this project; it is not a release, not a gate PASS, and applies only to the candidate named in evidence.",
+   "Every entry with a verified_boundary other than none lists evidence; installed-candidate evidence is external (outside the repository, with sha256) and records which candidate.",
+   "regression_tests are repository paths and must exist; regression_ids are the short names the findings used."
+  ]
+ },
+ "findings": [
+  {
+   "id": "F01",
+   "subject": "Saved kill switch lost after restart",
+   "baseline_claim": "Saved kill switch lost after restart",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "A/A2/G2b",
+   "implementation_status": "implemented",
+   "implementation_note": "Loader and handler fix (c7edb9d, fe37aba), route authorization and identity-keyed state (873662a, be6ff30). Real-browser root cause of the F7 observation was a STALE compiled dist/ shipped in the candidate XPI, not the loader (5109e49: clean build + verify-dist).",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "Observed on the PRE-WAVE candidate browser (archive sha256 8159ef07..., built from 704446c) with the proxy-manager XPI rebuilt from lead-base2 sources and substituted into the install copy: after restart connectionChoice normal, killSwitch true, mode blocked. NOT the packaged candidate XPI, and the tree has changed since (A3, B3, G2a).",
+   "changed_in": [
+    "c7edb9d",
+    "fe37aba",
+    "873662a",
+    "be6ff30",
+    "5109e49"
+   ],
+   "regression_ids": [
+    "loaderkill.nodetest",
+    "statestore.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/loaderkill.nodetest.ts",
+    "extensions/proxy-manager/nodetests/statestore.nodetest.ts",
+    "extensions/proxy-manager/nodetests/unloadable.nodetest.ts",
+    "tests/install-upgrade/test_ext_dist_fresh.py"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/before-proxy1.json",
+     "sha256": "9f836c64b4698b123cbe02eb89c2806bb668515e8f3e0dc9a9253a22fbbaa5ae",
+     "candidate": "pre-wave",
+     "note": "candidate XPI (sha256 87c05b9e...), normal + kill switch: reply mode config-error"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/before-proxy2.json",
+     "sha256": "cdb5355c9c8b6343d15930c0b1090a4446023c2244a086ef9d12daa3044f582c",
+     "candidate": "pre-wave",
+     "note": "candidate XPI after restart: killSwitch false (defect reproduced)"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/after-proxy1.json",
+     "sha256": "5f60b3ff80cea07609629740a4de6017b65ac3d79358568ee4a78f14fc728f82",
+     "candidate": "pre-wave",
+     "note": "XPI rebuilt from lead-base2 sources (sha256 15e7c86e...): setKillSwitch ok, mode blocked"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/after-proxy2.json",
+     "sha256": "84fe7e33a36316e5cbe753b9b0f4e1952d0549c13a0096a068c25d95a4064629",
+     "candidate": "pre-wave",
+     "note": "rebuilt XPI after restart: connectionChoice normal, killSwitch true, mode blocked"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/loaderkill.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/statestore.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/unloadable.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_ext_dist_fresh.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-proxy2.json",
+     "sha256": "b048e89dcc4330ef1d261f63b9ba9078e840ebdc510ae66c34069d528f94bd52",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: restart reads killSwitch true, mode blocked"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-fc-restart3.json",
+     "sha256": "b06300cdcfb3498898f6817d9ca3f02a7804670a60992abba511dffa903d7569",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 0 canary hits while blocked"
+    }
+   ],
+   "remaining": "Re-observe on the rebuilt candidate with the packaged XPI. package-components.sh --release now runs npm run verify-dist (or verify_ext_dist.py) and refuses a stale dist, but that path has not been exercised on a real mach build.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F02",
+   "subject": "Session API key paired with wrong provider",
+   "baseline_claim": "Session API key paired with wrong provider",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B2",
+   "implementation_status": "implemented",
+   "implementation_note": "Credential is a separate immutable record bound to the normalised endpoint identity (962aa06, 28720d4, 814e9cd, a449895); a key is used only when revision and identity match.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production provider + fake fetch/storage; node:test",
+   "changed_in": [
+    "962aa06",
+    "28720d4",
+    "814e9cd",
+    "a449895"
+   ],
+   "regression_ids": [
+    "key-binding.nodetest",
+    "credential-identity.nodetest",
+    "ordering.nodetest",
+    "permission-transaction.nodetest",
+    "runtime-allowlist.nodetest",
+    "owner-protocol.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/key-binding.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/credential-identity.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/ordering.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/permission-transaction.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/runtime-allowlist.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/key-binding.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/credential-identity.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/ordering.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/permission-transaction.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/runtime-allowlist.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No installed Firefox run of the AI sidebar with the current sources. tests/acceptance/ai-session-key-firefox.py was last run on stock Firefox before the credential-shape change and has NOT been re-run.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F03",
+   "subject": "Final package provenance relies on build IDs/subset",
+   "baseline_claim": "Final package provenance relies on build IDs/subset",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C2/G1",
+   "implementation_status": "implemented",
+   "implementation_note": "Signed whole-archive inventory with exact two-way diff (27c56f7), source chain and package binding (b2b433f, 76b71b1), real mach package shape: omni manifest flattening, dereferenced symlinks, purge marker (f3dab2b), deb staged from the archive (6570855), seal consistency (da512f4).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production validators over real dpkg-deb/gpg/tar fixtures and captured real 162.0 manifests (tests/release/fixtures/real162-manifests)",
+   "changed_in": [
+    "27c56f7",
+    "b2b433f",
+    "76b71b1",
+    "f3dab2b",
+    "6570855",
+    "da512f4"
+   ],
+   "regression_ids": [
+    "test_package_identity",
+    "test_build_provenance",
+    "test_package_binding",
+    "test_source_chain",
+    "test_real_archive_shape"
+   ],
+   "regression_tests": [
+    "tests/release/test_package_identity.py",
+    "tests/release/test_build_provenance.py",
+    "tests/release/test_package_binding.py",
+    "tests/release/test_source_chain.py",
+    "tests/release/test_real_archive_shape.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_identity.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_build_provenance.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_source_chain.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_real_archive_shape.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Stream G1 ran the validators against the real 162.0 archive with a DISPOSABLE-TEST-KEY (offline packaging, not a launch, not a release). The attestation of that candidate carries no source_chain; a rebuilt candidate has not been packaged. Equal build-ids with different bytes remain bound only by the signed inventory.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F04",
+   "subject": "Promotion omits live checks required by shipping extensions",
+   "baseline_claim": "Promotion omits live checks required by shipping extensions",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C2/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "Required gate set derived from mandatory-gates.json plus component acceptance gates; pinned policy, endorsed fresh evidence, signed pin-currency (286020b); frozen candidate; .deb bound to a signed inventory; no policy overrides on the production path (b01d28e).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production evaluator over synthetic and real-tool fixtures",
+   "changed_in": [
+    "4ee8eb2",
+    "286020b",
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_promotion",
+    "test_release_layer",
+    "test_promote_handoff",
+    "test_scope_manifest"
+   ],
+   "regression_tests": [
+    "tests/release/test_promotion.py",
+    "tests/release/test_release_layer.py",
+    "tests/release/test_promote_handoff.py",
+    "tests/release/test_scope_manifest.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_release_layer.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promote_handoff.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_scope_manifest.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Every installed-candidate evidence row is NOT_RUN or BLOCKED, so promotion is correctly refused. Nothing was promoted.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F05",
+   "subject": "Missing capture can become egress PASS",
+   "baseline_claim": "Missing capture can become egress PASS",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "D/D2/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "Observer fails on vacuous captures, judges every connection, and a partial run is BLOCKED (ce49ffd, 75ad641, ADR-0045, ADR-0047); D3 hardened direction, name+address allow, loopback and loss accounting (47424ad, fbf1f1b).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production observer/parser over synthetic pcaps and a scripted fake browser; mutation run 34/34 killed on the D2 detector set",
+   "changed_in": [
+    "ce49ffd",
+    "75ad641",
+    "47424ad",
+    "fbf1f1b"
+   ],
+   "regression_ids": [
+    "test_capture_parser",
+    "test_egress_observer_logic",
+    "test_capture_validity",
+    "test_capture_hardening",
+    "test_detector_mutations"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_egress_observer_logic.py",
+    "tests/leak/test_capture_validity.py",
+    "tests/leak/test_capture_hardening.py",
+    "tests/leak/test_detector_mutations.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_parser.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_egress_observer_logic.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_validity.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_hardening.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_detector_mutations.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No gate-grade live capture exists. Per ADR-0047 the six driven scenarios are not automated, so independent-egress-capture is BLOCKED by design and cannot reach PASS until all are automated or evidenced. Exploratory no-route captures by Streams F and G2a are not the gate. Host-only allow rules cannot bind address to name.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F06",
+   "subject": "Local-only Ollama permits conditional cloud inference",
+   "baseline_claim": "Local-only Ollama permits conditional cloud inference",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B2/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "Locality contract: acknowledgement bound to destination and locality; inferenceLocality is cloud or unknown, never local; every provider needs the acknowledgement (28720d4, 814e9cd); copy honesty and removal of unreachable 'local' strings (ba053e8, 20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production registry and settings; node:test",
+   "changed_in": [
+    "962aa06",
+    "28720d4",
+    "814e9cd",
+    "20d4c64",
+    "ba053e8"
+   ],
+   "regression_ids": [
+    "locality-contract.nodetest",
+    "ollama-honesty.nodetest",
+    "l10n.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/locality-contract.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/ollama-honesty.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/l10n.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/locality-contract.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/ollama-honesty.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/l10n.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Locality is not verified: /api/show is not probed and the -cloud name heuristic could not be checked against Ollama's documentation (unreachable). Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F07",
+   "subject": "Disabling proxy persists state the loader rejects",
+   "baseline_claim": "Disabling proxy persists state the loader rejects",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "A/A2/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "Paused-proxy state (c7edb9d); A3 migrates a legacy saved-but-disabled record to the explicit paused state instead of dropping the proxy (c7f5efb).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler+loader, fake storage",
+   "changed_in": [
+    "c7edb9d",
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "writeguard.nodetest",
+    "unloadable.nodetest",
+    "corruptrecord.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/writeguard.nodetest.ts",
+    "extensions/proxy-manager/nodetests/unloadable.nodetest.ts",
+    "extensions/proxy-manager/nodetests/corruptrecord.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/writeguard.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/unloadable.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/corruptrecord.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Installed popup/options flow not run with the current XPI.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F08",
+   "subject": "Streaming discards content before reporting completion",
+   "baseline_claim": "Streaming discards content before reporting completion",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B2",
+   "implementation_status": "implemented",
+   "implementation_note": "Framing independent of read boundaries; finished only when the provider says so (962aa06, B2 stream contract, lifecycle, outcome tests).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production framers and providers over split-chunk fixtures",
+   "changed_in": [
+    "962aa06"
+   ],
+   "regression_ids": [
+    "stream-protocol.nodetest",
+    "stream-contract.nodetest",
+    "stream-lifecycle.nodetest",
+    "stream-outcome.nodetest",
+    "streaming.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/stream-protocol.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/stream-contract.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/stream-outcome.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/streaming.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/stream-protocol.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/stream-contract.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/stream-lifecycle.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/stream-outcome.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/streaming.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Never run against a real provider or an installed browser.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F09",
+   "subject": "Returning-profile scenario uses a fresh profile",
+   "baseline_claim": "Returning-profile scenario uses a fresh profile",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "D/D2",
+   "implementation_status": "implemented",
+   "implementation_note": "Same-profile-directory relaunch (ce49ffd).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "scripted fake browser",
+   "changed_in": [
+    "ce49ffd"
+   ],
+   "regression_ids": [
+    "test_egress_observer_logic"
+   ],
+   "regression_tests": [
+    "tests/leak/test_egress_observer_logic.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_egress_observer_logic.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Never run as a gate against a real browser. The exploratory real-browser run by Stream F (SIGTERM, same profile) exited 143, not 0; whether the observer's exit assumption matches that was not re-checked here (UNVERIFIED).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F10",
+   "subject": "Harness exempts all 172.16.0.0/12",
+   "baseline_claim": "Harness exempts all 172.16.0.0/12",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "D/D2",
+   "implementation_status": "implemented",
+   "implementation_note": "harness_networks removed; allow rules are exact (address, direction, protocol, port) (ce49ffd, 75ad641).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production observer",
+   "changed_in": [
+    "ce49ffd",
+    "75ad641"
+   ],
+   "regression_ids": [
+    "test_capture_parser",
+    "test_egress_classifier"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_egress_classifier.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_parser.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_egress_classifier.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No live capture.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F11",
+   "subject": "Signing-dependent tests skip while outer runner reports PASS",
+   "baseline_claim": "Signing-dependent tests skip while outer runner reports PASS",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/D3",
+   "implementation_status": "partial",
+   "implementation_note": "Exit 77 is BLOCKED everywhere it is wrapped (e0aa0f7); acceptance exit contract 0 only if all PASS, 1 FAIL, 77 BLOCKED-only; gate manifest proves every test is wired; evidence-row guard (bd825dc).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "gate runners with stubs; behavioural exit-code tests",
+   "changed_in": [
+    "e0aa0f7",
+    "bd825dc",
+    "6dc8998"
+   ],
+   "regression_ids": [
+    "test_gate_manifest",
+    "test_release_gate_behavior",
+    "test_candidate_acceptance_exit",
+    "test_evidence_manifest_guard"
+   ],
+   "regression_tests": [
+    "tests/release/test_gate_manifest.py",
+    "tests/release/test_release_gate_behavior.py",
+    "tests/release/test_candidate_acceptance_exit.py",
+    "tests/release/test_evidence_manifest_guard.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_gate_manifest.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_release_gate_behavior.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_candidate_acceptance_exit.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_evidence_manifest_guard.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "tests/lib/result_contract.py is emitted ONLY by tests/leak/netns_egress_observer.py; release-gate.sh, candidate-acceptance.sh and the Python runners speak only the exit-code convention. Not unified.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F12",
+   "subject": "Signed-upgrade procedure circular, mismatched gate ID",
+   "baseline_claim": "Signed-upgrade procedure circular, mismatched gate ID",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C2/C3",
+   "implementation_status": "partial",
+   "implementation_note": "Gate ID fixed; staged N to N+1 rehearsal tool (f990b94) with strict acceptance of its record; R3-04 labels it NOT-ISOLATED and requires an endorsed signature; bootstrap policy is documentation only.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "rehearsal tool over fixtures",
+   "changed_in": [
+    "f990b94",
+    "5e7e8bf",
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_rehearse_update",
+    "test_candidate_acceptance"
+   ],
+   "regression_tests": [
+    "tests/install-upgrade/test_rehearse_update.py",
+    "tests/release/test_candidate_acceptance.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_rehearse_update.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_candidate_acceptance.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Real-browser rehearsal NOT run. The first release stays BLOCKED (no prior published build, no approved key).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F13",
+   "subject": "Release decisions do not enforce fresh upstream check",
+   "baseline_claim": "Release decisions do not enforce fresh upstream check",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C2/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "mfsa-track --release (d26bb66); promotion requires a signed pin-currency PASS (286020b); release.yml scheduled-pin-check-fresh refuses a release when the last successful scheduled run is older than 48 h (89fbb3f).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production script over curl-failure fixtures",
+   "changed_in": [
+    "d26bb66",
+    "286020b",
+    "89fbb3f"
+   ],
+   "regression_ids": [
+    "test_mfsa_track",
+    "test_promotion",
+    "test_workflow_hardening"
+   ],
+   "regression_tests": [
+    "tests/release/test_mfsa_track.py",
+    "tests/release/test_promotion.py",
+    "tests/release/test_workflow_hardening.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_mfsa_track.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_workflow_hardening.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No alert owner or route exists: a failed scheduled pin-currency job is only a red check on the Actions page; on main it failed every week from 2026-10-19 to 2026-12-07 (8 runs) unacted (read-only gh api, review 5).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F14",
+   "subject": "Independent rebuild instructions do not execute a browser build",
+   "baseline_claim": "Independent rebuild instructions do not execute a browser build",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "C/C2",
+   "implementation_status": "partial",
+   "implementation_note": "repro-build.sh is one runnable independent-rebuild entry point (e65860a).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "offline checks of the entry point",
+   "changed_in": [
+    "e65860a"
+   ],
+   "regression_ids": [
+    "test_repro_build"
+   ],
+   "regression_tests": [
+    "tests/repro/test_repro_build.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/repro/test_repro_build.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A full independent build was NOT run. apt build inputs are recorded, not pinned. The Docker image was not rebuilt.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F15",
+   "subject": "Vulnerability contact unmonitored",
+   "baseline_claim": "Vulnerability contact unmonitored",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "E",
+   "implementation_status": "owner-action",
+   "implementation_note": "Text prepared (c58320f, 267038b). Private vulnerability reporting was DISABLED as of 2026-12-11 (read-only gh api). security.txt Contact is UNVERIFIED (unchanged; no mailbox invented).",
+   "verification_status": "blocked",
+   "verified_boundary": "none",
+   "verified_at_boundary": "owner action",
+   "changed_in": [
+    "c58320f",
+    "267038b"
+   ],
+   "regression_ids": [],
+   "regression_tests": [],
+   "evidence": [],
+   "remaining": "Owner must enable private reporting and name a monitored channel (docs/remediation/owner-actions.md A1-A5).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N01",
+   "subject": "Speculative normal relaxes routing/control before persistence; rollback leaves WebRTC inconsistent",
+   "baseline_claim": "Speculative normal relaxes routing/control before persistence; rollback leaves WebRTC inconsistent",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "A/A2/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "Route stays closed until the new state is durable; rollback re-requests enforcement (873662a); A3 makes drift re-assertion independent of storage (c7f5efb, see P1).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler, faithful privacy-API fake",
+   "changed_in": [
+    "873662a",
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "rollback.nodetest",
+    "speculation.nodetest",
+    "lifecycle.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/rollback.nodetest.ts",
+    "extensions/proxy-manager/nodetests/speculation.nodetest.ts",
+    "extensions/proxy-manager/nodetests/lifecycle.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/rollback.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/speculation.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/lifecycle.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Installed behaviour not run for these orderings.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N02",
+   "subject": "Probe of A certifies queued B / unprobed A",
+   "baseline_claim": "Probe of A certifies queued B / unprobed A",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "A/A2/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "Identity-keyed certification (873662a); A3 probe sequence: an older OK cannot re-certify after a newer FAIL (c7f5efb, see P2).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler",
+   "changed_in": [
+    "873662a",
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "certification.nodetest",
+    "probesequence.nodetest",
+    "proberace.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/certification.nodetest.ts",
+    "extensions/proxy-manager/nodetests/probesequence.nodetest.ts",
+    "extensions/proxy-manager/nodetests/proberace.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/certification.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/probesequence.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/proberace.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Healthy-proxy probe was observed in the real browser for the happy path only (see OBS-02); the race orderings are component-tested only.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N03",
+   "subject": "Partial commands during initial load overwrite unread config",
+   "baseline_claim": "Partial commands during initial load overwrite unread config",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "A/A2",
+   "implementation_status": "implemented",
+   "implementation_note": "Not-ready gating (c7edb9d); regression #5 schedule reviewed under A2.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler",
+   "changed_in": [
+    "c7edb9d",
+    "873662a"
+   ],
+   "regression_ids": [
+    "initgate.nodetest",
+    "startupgate.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/initgate.nodetest.ts",
+    "extensions/proxy-manager/nodetests/startupgate.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/initgate.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/startupgate.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Session restore versus the startup gate was NOT exercised in a real browser (restored tabs did not load in the headless setup, G2b).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N04",
+   "subject": "Stale settings pages/older saves restore forgotten credentials or revoke grants",
+   "baseline_claim": "Stale settings pages/older saves restore forgotten credentials or revoke grants",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B2/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "Single owner, base-revision stale-save refusal (B2); B3 closes the Forget window and makes an unreadable store 'off' (20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production owner and settings page, fake storage",
+   "changed_in": [
+    "28720d4",
+    "814e9cd",
+    "20d4c64"
+   ],
+   "regression_ids": [
+    "settings-stale-rev.nodetest",
+    "settings-stale-read.nodetest",
+    "storage-failclosed.nodetest",
+    "owner-protocol.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/settings-stale-rev.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/settings-stale-read.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/storage-failclosed.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/settings-stale-rev.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/settings-stale-read.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/storage-failclosed.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Cross-process gap between an Ask's read and the owner's commit is inherent (no compare-and-set in WebExtension storage). Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N05",
+   "subject": "Older sidebar load restores enabled state after disable",
+   "baseline_claim": "Older sidebar load restores enabled state after disable",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "B/B2/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "Load-generation counter (962aa06), ordering and sidebar owner (B2).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production sidebar",
+   "changed_in": [
+    "962aa06",
+    "28720d4"
+   ],
+   "regression_ids": [
+    "sidebar-loadgen.nodetest",
+    "sidebar-stale-rev.nodetest",
+    "sidebar-stale-read.nodetest",
+    "sidebar-stale-samerev.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/sidebar-loadgen.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/sidebar-stale-rev.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/sidebar-stale-read.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/sidebar-stale-samerev.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/sidebar-loadgen.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/sidebar-stale-rev.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/sidebar-stale-read.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/sidebar-stale-samerev.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N06",
+   "subject": "Packet metadata collapses separate connections, can erase prohibited verdict",
+   "baseline_claim": "Packet metadata collapses separate connections, can erase prohibited verdict",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "D/D2/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "Per-connection judgment (ce49ffd, 75ad641); independent D2 review (ADR-0045): 34 detector mutations, 0 survived; D3 hardening (47424ad, fbf1f1b).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production parser/judge over synthetic captures",
+   "changed_in": [
+    "ce49ffd",
+    "75ad641",
+    "47424ad",
+    "fbf1f1b"
+   ],
+   "regression_ids": [
+    "test_capture_parser",
+    "test_capture_validity",
+    "test_detector_mutations"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_capture_validity.py",
+    "tests/leak/test_detector_mutations.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_parser.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_validity.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_detector_mutations.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Synthetic fixtures only; no real capture was judged by this code at gate level.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N07",
+   "subject": ".deb acceptance invokes a tar-only validator",
+   "baseline_claim": ".deb acceptance invokes a tar-only validator",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": ".deb reader (6424521); .deb bound to a signed inventory at promotion and acceptance, including control scripts and non-usr paths (b01d28e).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "real dpkg-deb fixtures",
+   "changed_in": [
+    "6424521",
+    "b01d28e",
+    "6570855"
+   ],
+   "regression_ids": [
+    "test_verify_permissions",
+    "test_deb_build",
+    "test_package_binding"
+   ],
+   "regression_tests": [
+    "tests/release/test_verify_permissions.py",
+    "tests/install-upgrade/test_deb_build.py",
+    "tests/release/test_package_binding.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_verify_permissions.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_deb_build.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "test_deb_build needs fakeroot (BLOCKED here). No installed .deb. The signed inventories use the same packaging key (a compromised packaging host is not detected).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N08",
+   "subject": "Reused extraction and optional strict provenance leave gaps",
+   "baseline_claim": "Reused extraction and optional strict provenance leave gaps",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "C/C2/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "Fresh-dir extraction, strict everywhere (849ef17, 7471e02); upstream digest and patch application linked in the attestation (b2b433f); source chain: one verified-and-extracted copy, post-build drift check, empty patches refused (db2aa3c).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "fixtures",
+   "changed_in": [
+    "849ef17",
+    "7471e02",
+    "b2b433f",
+    "db2aa3c"
+   ],
+   "regression_ids": [
+    "test_fetch_verify_upstream",
+    "test_source_chain"
+   ],
+   "regression_tests": [
+    "tests/release/test_fetch_verify_upstream.py",
+    "tests/release/test_source_chain.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_fetch_verify_upstream.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_source_chain.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "The post-build drift check has not run against a real mach build (mach may legitimately write other files; the exclusion list may need a reviewed change). omni.ja content with no sealed loose counterpart and same-host trust remain limits.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "N09",
+   "subject": "Historical evidence, scope and private-window acceptance claims contradict their basis",
+   "baseline_claim": "Historical evidence, scope and private-window acceptance claims contradict their basis",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "E/E2",
+   "implementation_status": "partial",
+   "implementation_note": "Evidence manifest regenerated and guarded (e0aa0f7, bd825dc); claims bounded (267038b, ADR-0046); this pass (E2) corrects remaining docs and strings.",
+   "verification_status": "source-review",
+   "verified_boundary": "source-review",
+   "verified_at_boundary": "doc-consistency gate plus this review",
+   "changed_in": [
+    "e0aa0f7",
+    "267038b"
+   ],
+   "regression_ids": [
+    "test_doc_consistency",
+    "test_ledger"
+   ],
+   "regression_tests": [
+    "tests/release/test_doc_consistency.py",
+    "tests/release/test_ledger.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_doc_consistency.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_ledger.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "release/evidence-manifest.json prose still carries stale text that only its guard may rewrite (generated_for 'tester6', a blocked_reason that says promote.sh refuses 'on that gate alone', the 156.0 candidate hash on NOT_RUN rows); see docs/remediation/STATUS.md. test_doc_consistency does not scan most non-owned docs.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X01",
+   "subject": "Unsupported/truncated capture and DNS compression cycles",
+   "baseline_claim": "Unsupported/truncated capture and DNS compression cycles",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "D/D2",
+   "implementation_status": "implemented",
+   "implementation_note": "Bounded iterative DNS decode; truncation is BLOCKED (D2, 75ad641).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "parser tests",
+   "changed_in": [
+    "75ad641"
+   ],
+   "regression_ids": [
+    "test_capture_parser",
+    "test_capture_hardening"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_capture_hardening.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_parser.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_hardening.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Synthetic only.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X02",
+   "subject": "BYOK port/CSP mismatch",
+   "baseline_claim": "BYOK port/CSP mismatch",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "B/B2",
+   "implementation_status": "implemented",
+   "implementation_note": "BYOK accepts the standard HTTPS port only; endpoint contract check before any permission prompt (B2).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production registry",
+   "changed_in": [
+    "28720d4",
+    "814e9cd"
+   ],
+   "regression_ids": [
+    "endpoint-model.nodetest",
+    "locality-contract.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/endpoint-model.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/locality-contract.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/endpoint-model.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/locality-contract.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X03",
+   "subject": "Temporary evidence deletion",
+   "baseline_claim": "Temporary evidence deletion",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "normal",
+   "owner": "D/D2",
+   "implementation_status": "partial",
+   "implementation_note": "D2 evidence is preserved beside the capture; other runners were not audited for temporary-directory deletion.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "observer tests",
+   "changed_in": [
+    "75ad641"
+   ],
+   "regression_ids": [
+    "test_egress_observer_logic"
+   ],
+   "regression_tests": [
+    "tests/leak/test_egress_observer_logic.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_egress_observer_logic.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Only the egress observer was changed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X04",
+   "subject": "Promotion schema weakness",
+   "baseline_claim": "Promotion schema weakness",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "C/C2",
+   "implementation_status": "implemented",
+   "implementation_note": "Schema rules enforced by promote_candidate.py (286020b).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production evaluator",
+   "changed_in": [
+    "286020b"
+   ],
+   "regression_ids": [
+    "test_promotion"
+   ],
+   "regression_tests": [
+    "tests/release/test_promotion.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Synthetic evidence only.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X05",
+   "subject": "Overprivileged assembly job",
+   "baseline_claim": "Overprivileged assembly job",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "C/C2/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "Least-privilege jobs and persist-credentials false on every checkout (d26bb66, 89fbb3f).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "workflow lint tests",
+   "changed_in": [
+    "d26bb66",
+    "89fbb3f"
+   ],
+   "regression_ids": [
+    "test_workflow_hardening",
+    "test_ci_workflows"
+   ],
+   "regression_tests": [
+    "tests/release/test_workflow_hardening.py",
+    "tests/release/test_ci_workflows.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_workflow_hardening.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_ci_workflows.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Workflows have not run on GitHub in this form.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X06",
+   "subject": "Mutable-path signing",
+   "baseline_claim": "Mutable-path signing",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C2",
+   "implementation_status": "implemented",
+   "implementation_note": "promote.sh signs a frozen private copy; sign.sh --expect-sha256 re-hashes the staged copy (76b71b1, 4c49c84).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "fixtures",
+   "changed_in": [
+    "76b71b1",
+    "4c49c84"
+   ],
+   "regression_ids": [
+    "test_promote_handoff"
+   ],
+   "regression_tests": [
+    "tests/release/test_promote_handoff.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promote_handoff.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No real key.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X07",
+   "subject": "Reproducibility inputs unpinned",
+   "baseline_claim": "Reproducibility inputs unpinned",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "C/C2",
+   "implementation_status": "open",
+   "implementation_note": "apt build inputs are recorded in the attestation, not pinned.",
+   "verification_status": "blocked",
+   "verified_boundary": "none",
+   "verified_at_boundary": "not addressed",
+   "changed_in": [],
+   "regression_ids": [],
+   "regression_tests": [],
+   "evidence": [],
+   "remaining": "Pin apt inputs or record the limitation permanently (C8).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "X08",
+   "subject": "Scope/documentation drift",
+   "baseline_claim": "Scope/documentation drift",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "E/E2",
+   "implementation_status": "partial",
+   "implementation_note": "Doc-consistency gate (589 checks) plus this documentation pass.",
+   "verification_status": "source-review",
+   "verified_boundary": "source-review",
+   "verified_at_boundary": "doc gate",
+   "changed_in": [
+    "267038b"
+   ],
+   "regression_ids": [
+    "test_doc_consistency",
+    "test_scope_manifest"
+   ],
+   "regression_tests": [
+    "tests/release/test_doc_consistency.py",
+    "tests/release/test_scope_manifest.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_doc_consistency.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_scope_manifest.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Gate does not scan most non-owned docs, locale files or release JSON prose.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "P1",
+   "subject": "Corrective WebRTC apply waited behind a durable write",
+   "baseline_claim": "Corrective WebRTC apply waited behind a durable write",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "A/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "onDrift latches the gate synchronously and requests the corrective apply without chaining behind the durable mirror write (c7f5efb).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production enforcement with faithful privacy fake",
+   "changed_in": [
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "driftreassert.nodetest",
+    "enforcement.nodetest",
+    "applywebrtc.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/driftreassert.nodetest.ts",
+    "extensions/proxy-manager/nodetests/enforcement.nodetest.ts",
+    "extensions/proxy-manager/nodetests/applywebrtc.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/driftreassert.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/enforcement.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/applywebrtc.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "request() can now resolve before the mirror write; a correction can still fail against a higher-precedence competing controller (latch stays closed). Mutation proof is in the stream hand-back, not in the repository.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "P2",
+   "subject": "Older probe result re-certifies after a newer probe",
+   "baseline_claim": "Older probe result re-certifies after a newer probe",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "A/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "Each probe takes a number; a result applies only if no newer probe started; a negative result revokes immediately (c7f5efb).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler",
+   "changed_in": [
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "probesequence.nodetest",
+    "proberace.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/probesequence.nodetest.ts",
+    "extensions/proxy-manager/nodetests/proberace.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/probesequence.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/proberace.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Race ordering is not observable in a real browser here.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "P3",
+   "subject": "Partial setters on a corrupt record; legacy disabled-proxy loss",
+   "baseline_claim": "Partial setters on a corrupt record; legacy disabled-proxy loss",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "A/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "setKillSwitch is refused with state-corrupt while the record is corrupt; setProxy clears both stateCorrupt and loadFailed; legacy v1 saved-but-disabled proxy migrates to paused (c7f5efb); popup/options replies painted in command order, leak-control lines state only what is verified (b3a3c1d).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production handler and popup",
+   "changed_in": [
+    "c7f5efb",
+    "b3a3c1d"
+   ],
+   "regression_ids": [
+    "corruptrecord.nodetest",
+    "popupreport.nodetest",
+    "popup.nodetest",
+    "options.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/corruptrecord.nodetest.ts",
+    "extensions/proxy-manager/nodetests/popupreport.nodetest.ts",
+    "extensions/proxy-manager/nodetests/popup.nodetest.ts",
+    "extensions/proxy-manager/nodetests/options.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/corruptrecord.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/popupreport.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/popup.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/options.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No installed popup run with these changes.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F7",
+   "subject": "Kill switch lost after restart under 'normal' (stale compiled output shipped)",
+   "baseline_claim": "Kill switch lost after restart under 'normal' (stale compiled output shipped)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "G2b",
+   "implementation_status": "implemented",
+   "implementation_note": "Extension build removes dist/ before compiling; npm run verify-dist recompiles src/ and fails on any difference (exit 77 without tsc); package-components.sh --release runs it per extension (5109e49, C3 addendum).",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "as F01: observed on the pre-wave candidate with an XPI rebuilt from lead-base2 sources",
+   "changed_in": [
+    "5109e49",
+    "af199f5"
+   ],
+   "regression_ids": [
+    "test_ext_dist_fresh"
+   ],
+   "regression_tests": [
+    "tests/install-upgrade/test_ext_dist_fresh.py"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/before-proxy1.json",
+     "sha256": "9f836c64b4698b123cbe02eb89c2806bb668515e8f3e0dc9a9253a22fbbaa5ae",
+     "candidate": "pre-wave",
+     "note": "candidate XPI (sha256 87c05b9e...), normal + kill switch: reply mode config-error"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/before-proxy2.json",
+     "sha256": "cdb5355c9c8b6343d15930c0b1090a4446023c2244a086ef9d12daa3044f582c",
+     "candidate": "pre-wave",
+     "note": "candidate XPI after restart: killSwitch false (defect reproduced)"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/after-proxy1.json",
+     "sha256": "5f60b3ff80cea07609629740a4de6017b65ac3d79358568ee4a78f14fc728f82",
+     "candidate": "pre-wave",
+     "note": "XPI rebuilt from lead-base2 sources (sha256 15e7c86e...): setKillSwitch ok, mode blocked"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/after-proxy2.json",
+     "sha256": "84fe7e33a36316e5cbe753b9b0f4e1952d0549c13a0096a068c25d95a4064629",
+     "candidate": "pre-wave",
+     "note": "rebuilt XPI after restart: connectionChoice normal, killSwitch true, mode blocked"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_ext_dist_fresh.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-proxy1.json",
+     "sha256": "0435f1fbe643124c9b282be18da0929b09371883c8b32f5bc02ba76a336af661",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: setKillSwitch(true) returns ok mode blocked; shipped dist equals fresh compile (RESULTS.md 3.1)"
+    }
+   ],
+   "remaining": "The pre-wave candidate shipped a stale dist/ (14 files differ); the candidate under test is being rebuilt and the packaged XPI must be re-observed. ai-sidebar and vault-ui have the same gitignored-dist hole and rely on the same release check.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "F9",
+   "subject": "webRtcControlFailed stuck true in proxy mode (enforcement livelock)",
+   "baseline_claim": "webRtcControlFailed stuck true in proxy mode (enforcement livelock)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "G2b",
+   "implementation_status": "implemented",
+   "implementation_note": "A matching onChange needs no new apply when a verified result holds or a request is pending (79be5d5); getState carries enforcement diagnostics.",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "Observed on the PRE-WAVE candidate browser with the fixed XPI: webRtcControlFailed false from poll 0 (before: true for all 14 polls, applyCount 19033). Not the packaged XPI.",
+   "changed_in": [
+    "79be5d5",
+    "af199f5"
+   ],
+   "regression_ids": [
+    "webrtcloop.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/webrtcloop.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/dbg-diag-proxy.json",
+     "sha256": "e4c34b45cd4645784a57d49a3e320783f8deabbe70b454b386b4e4aba7feae47",
+     "candidate": "pre-wave",
+     "note": "instrumented old code: applyCount 19033, verifiedCount 0, webRtcControlFailed true"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/fix-diag-proxy.json",
+     "sha256": "02a3cebc65fd4aeac62b9ba7d6b332acc49548ca0d63b885d4f00ede9b4b4b67",
+     "candidate": "pre-wave",
+     "note": "XPI with the fix: webRtcControlFailed false from poll 0, applyCount 2, verifiedCount 2"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate/runtime/37-diag-proxy.json",
+     "sha256": "8dc6a8f5e9cf2e1bd1e888a3d8724a7a57d4dce39e777992f1c992d8b30453f6",
+     "candidate": "pre-wave",
+     "note": "Stream F: webRtcControlFailed stuck true for 14 polls on the unmodified candidate"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/webrtcloop.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/hp-scenario.json",
+     "sha256": "0fd8c28f536d3d75551ca96f9491b1673dde43e90a2ed8b8fe53d2fc3917724f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: applyCount==verifiedCount with healthy proxy, no livelock"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/diag-proxy.json",
+     "sha256": "c51b07d56c08efdeb14b4dc518a31a94d1c5fe593b724a0caf71093ffa81ab67",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 14 s dead-proxy polling, webRtcControlFailed false, apply 2 / verified 2"
+    }
+   ],
+   "remaining": "Re-observe on the rebuilt candidate. nodetests/faithful.ts is the reference privacy-API fake.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "OBS-01",
+   "subject": "Runtime hardening probe on the candidate (locked prefs, policies, add-on activation)",
+   "baseline_claim": "Runtime hardening probe on the candidate (locked prefs, policies, add-on activation)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "F/G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "Probe reads the product, not Marionette: remote.prefs.recommended=false, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1, flags dropped (cc359e4). G2a locked prefs found ON in the real browser (9003e9b).",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "PRE-WAVE candidate only: Stream F probe 37 ok / 0 failed (with Marionette's recommended prefs ON, so partly the automation's values); G2a re-ran with recommended prefs off and with the new openbook.cfg overlaid on the candidate binary. Configuration state, not packet evidence.",
+   "changed_in": [
+    "cc359e4",
+    "9003e9b",
+    "c185065"
+   ],
+   "regression_ids": [
+    "test_marionette_probe",
+    "test_marionette_probe_mutations",
+    "test_expectations_are_real_prefs",
+    "test_policy_cfg_agreement"
+   ],
+   "regression_tests": [
+    "tests/acceptance/test_marionette_probe.py",
+    "tests/acceptance/test_marionette_probe_mutations.py",
+    "tests/acceptance/test_expectations_are_real_prefs.py",
+    "tests/privacy-regression/test_policy_cfg_agreement.py"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate/logs/20-probe.json",
+     "sha256": "e64276238e64b84cb4088da023f98fed345b05e6614cdca3f9940dae2d303a41",
+     "candidate": "pre-wave",
+     "note": "Stream F: unmodified repo probe, 37 ok / 0 failed (Marionette recommended prefs were ON, see G2A-1)"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2a/after.json",
+     "sha256": "87f6b10646f0d5795c92d0013951a20873e18030707ab1fc63d626fde219e936",
+     "candidate": "pre-wave",
+     "note": "G2a: probe with remote.prefs.recommended=false on the candidate binary with the new openbook.cfg"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/acceptance/test_marionette_probe.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/acceptance/test_marionette_probe_mutations.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/acceptance/test_expectations_are_real_prefs.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_policy_cfg_agreement.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/hp-scenario.json",
+     "sha256": "0fd8c28f536d3d75551ca96f9491b1673dde43e90a2ed8b8fe53d2fc3917724f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: healthy proxy path, proxy killed blocked, recovery"
+    }
+   ],
+   "remaining": "Marionette must be on to read anything, so the browser is not in its byte-for-byte shipped state. Repeat on the rebuilt candidate. runtime-hardening-effective remains NOT_RUN in the evidence manifest.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "OBS-02",
+   "subject": "Healthy proxy path and fail-closed with the proxy dead (real browser)",
+   "baseline_claim": "Healthy proxy path and fail-closed with the proxy dead (real browser)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "F/G2b/A3",
+   "implementation_status": "implemented",
+   "implementation_note": "Loopback SOCKS5 + TLS canary, same netns, kill switch on: healthy proxy reaches the canary through the proxy in normal and private windows and persists across restart; proxy killed gives health failing, route blocked, 0 direct canary hits, also in a private window and with the kill switch off; restart of the proxy and probeNow restore traffic.",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "PRE-WAVE candidate browser with rebuilt XPIs substituted (G2b: lead-base2 sources; A3: A3 sources). One proxy, one canary, headless, loopback only. Firefox does not route loopback destinations through a proxy (allow_hijacking_localhost=false), so a direct-IP request to 127.0.0.1 goes direct by design. Session restore of real tabs was NOT exercised.",
+   "changed_in": [
+    "79be5d5",
+    "5109e49",
+    "c7f5efb"
+   ],
+   "regression_ids": [
+    "webrtcloop.nodetest",
+    "routingdecision.nodetest",
+    "privatewindow.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/proxy-manager/nodetests/webrtcloop.nodetest.ts",
+    "extensions/proxy-manager/nodetests/routingdecision.nodetest.ts",
+    "extensions/proxy-manager/nodetests/privatewindow.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/hp-1.json",
+     "sha256": "aed9e322e5b1f0cdb155148a82e6607e6564eff0edbc1ed07a4ea32e5d4162dc",
+     "candidate": "pre-wave",
+     "note": "G2b: loopback SOCKS5 + TLS canary; healthy proxy, normal and private window, restart persistence, proxy killed -> blocked"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/obrun-a3/out/a3-hp.json",
+     "sha256": "2bffccf3632d60c7931f313bd6edf1b7f81cbd1508bf14ffa529ad20302385f2",
+     "candidate": "pre-wave",
+     "note": "A3: same healthy-proxy driver rerun with the A3 XPI (pm-A3.xpi sha256 43cb3480...) on the pre-wave candidate"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/obrun-a3/out/a3-proxy1.json",
+     "sha256": "54003cd6c1fdcd22f4be13ccfd64c3be833fc970b754ca4fa03d8e5c6f115507",
+     "candidate": "pre-wave",
+     "note": "A3: proxy1 phase (fresh profile) with the A3 XPI"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/obrun-a3/out/a3-proxy2.json",
+     "sha256": "6f36292e04782b7b7216bd311e0ee88e43eeb734f78b3a978c7255d037e8b8c2",
+     "candidate": "pre-wave",
+     "note": "A3: proxy2 phase (restart) with the A3 XPI"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate/runtime/35-fc-proxy-launch1.json",
+     "sha256": "fcd1532058172fda304061a66db7dd4a56f1df3027e355886c4f98eaf29ff7fa",
+     "candidate": "pre-wave",
+     "note": "Stream F: dead SOCKS proxy 127.0.0.1:1, kill switch on and off: 0 canary hits"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate/runtime/36-fc-proxy-launch2-restart.json",
+     "sha256": "020c82c254c2f53e32e0b25f47c32c9cab98aba23abc237decd37dda0b042167",
+     "candidate": "pre-wave",
+     "note": "Stream F: restart with the same profile, 0 canary hits"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2b/evidence/hp-1.json",
+     "sha256": "aed9e322e5b1f0cdb155148a82e6607e6564eff0edbc1ed07a4ea32e5d4162dc",
+     "candidate": "pre-wave",
+     "note": "G2b: healthy proxy then killed; restart gives health failing, route blocked, 0 direct canary hits (also private window)"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate/runtime/30-extras.json",
+     "sha256": "81bb3b8c795d1d84f3bafb970ec48e19a30f3f60a6705ee6df4b078ce998dde4",
+     "candidate": "pre-wave",
+     "note": "Stream F: WebExtensionPolicy privateBrowsingAllowed true for proxy-manager, false for ai-sidebar"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/webrtcloop.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/routingdecision.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/proxy-manager/nodetests/privatewindow.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/t5.json",
+     "sha256": "34f3d04f4808a0f569c0e4b347a117c71ae561591f93596fdc213add4a7b742f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: ai-sidebar default off, storage empty; isAllowedIncognitoAccess observed"
+    }
+   ],
+   "remaining": "This is not proxy-live-leak-capture (no packet capture of DNS/WebRTC/IPv6/direct-bypass): that gate is NOT_RUN. Private-window protection (C4) was observed for one case only and the policy private_browsing grant is observed true for proxy-manager only. Repeat on the rebuilt candidate with the packaged XPI.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "D1",
+   "subject": "AI: unreadable storage left the cached enabled copy (and key) in force",
+   "baseline_claim": "AI: unreadable storage left the cached enabled copy (and key) in force",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "A load with problem storage-error is adopted as the off baseline and never moves the applied revision; Ask sends nothing; status says the settings could not be read (20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production sidebar and settings page, failing fake storage",
+   "changed_in": [
+    "20d4c64"
+   ],
+   "regression_ids": [
+    "storage-failclosed.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/storage-failclosed.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/storage-failclosed.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A late failed read can transiently hide the composer; accepted cost of failing closed. Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "D2",
+   "subject": "AI: a pre-v3 acknowledgement was treated as consent",
+   "baseline_claim": "AI: a pre-v3 acknowledgement was treated as consent",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "B/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "parseSettings drops the acknowledgement of every record with v<3 for every provider and sets consentReview; the assistant stays off until the person confirms again (20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production parser",
+   "changed_in": [
+    "20d4c64"
+   ],
+   "regression_ids": [
+    "legacy-consent.nodetest",
+    "settings-schema.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/legacy-consent.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/legacy-consent.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/settings-schema.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Every upgraded profile that had the assistant on must confirm once more. No import feature exists.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "S1",
+   "subject": "AI: Forget could be resurrected by a read taken inside it",
+   "baseline_claim": "AI: Forget could be resurrected by a read taken inside it",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "B/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "Forget refuses when the store cannot be read, bumps the counter, removes the record and bumps again; a record behind the counter is superseded on read (20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production owner",
+   "changed_in": [
+    "20d4c64",
+    "ba053e8"
+   ],
+   "regression_ids": [
+    "owner-protocol.nodetest",
+    "settings-stale-read.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/settings-stale-read.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/settings-stale-read.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A failed second counter bump is reported but leaves the intermediate counter; one equivalent mutant (S2a) is documented in the ADR.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "S2",
+   "subject": "AI: a Save the owner no longer knew about was reported inaccurately",
+   "baseline_claim": "AI: a Save the owner no longer knew about was reported inaccurately",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "normal",
+   "owner": "B/B3",
+   "implementation_status": "implemented",
+   "implementation_note": "New owner failure codes restarted and expired; TTL enforced at commit; cancelled means only overtaken by Disable/Forget (20d4c64).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "production owner",
+   "changed_in": [
+    "20d4c64",
+    "ba053e8"
+   ],
+   "regression_ids": [
+    "permission-transaction.nodetest",
+    "owner-protocol.nodetest"
+   ],
+   "regression_tests": [
+    "extensions/ai-sidebar/nodetests/permission-transaction.nodetest.ts",
+    "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/permission-transaction.nodetest.ts",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "extensions/ai-sidebar/nodetests/owner-protocol.nodetest.ts",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Nothing installed.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-01",
+   "subject": ".deb is bound at promotion and acceptance",
+   "baseline_claim": ".deb is bound at promotion and acceptance",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-01.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_package_binding",
+    "test_promotion"
+   ],
+   "regression_tests": [
+    "tests/release/test_package_binding.py",
+    "tests/release/test_promotion.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Inventories are signed by the packaging key; dpkg-deb cross-check needs dpkg-deb.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-02",
+   "subject": "No policy overrides on the production approval path",
+   "baseline_claim": "No policy overrides on the production approval path",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-02.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_promotion",
+    "test_promote_handoff"
+   ],
+   "regression_tests": [
+    "tests/release/test_promotion.py",
+    "tests/release/test_promote_handoff.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promote_handoff.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "--dev-override-inputs is dry-run only and recorded.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-03",
+   "subject": "release-gate --clean records the real source revision, dirtiness and exported tree hash",
+   "baseline_claim": "release-gate --clean records the real source revision, dirtiness and exported tree hash",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-03.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "56f49fe"
+   ],
+   "regression_ids": [
+    "test_release_gate_evidence"
+   ],
+   "regression_tests": [
+    "tests/release/test_release_gate_evidence.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_release_gate_evidence.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Unknown revision gives null fields and BLOCKED.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-04",
+   "subject": "rehearse-update.py makes no isolation claim",
+   "baseline_claim": "rehearse-update.py makes no isolation claim",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-04.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_rehearse_update"
+   ],
+   "regression_tests": [
+    "tests/install-upgrade/test_rehearse_update.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_rehearse_update.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A chroot over host mounts is not a boundary; a pivot_root/userns rehearsal was rejected as unverifiable here.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-05",
+   "subject": "make-apt-repo.sh enforces freshness and promotable at publish",
+   "baseline_claim": "make-apt-repo.sh enforces freshness and promotable at publish",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-05.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_apt_repo"
+   ],
+   "regression_tests": [
+    "tests/install-upgrade/test_apt_repo.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_apt_repo.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Needs signing tools; BLOCKED where gpg is hidden.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-06",
+   "subject": "Promotion inputs frozen into a private directory, hashed then parsed from the same bytes",
+   "baseline_claim": "Promotion inputs frozen into a private directory, hashed then parsed from the same bytes",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-06.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_promote_handoff"
+   ],
+   "regression_tests": [
+    "tests/release/test_promote_handoff.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promote_handoff.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Single host.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-07",
+   "subject": "Evidence documents that disagree about a gate are refused regardless of order",
+   "baseline_claim": "Evidence documents that disagree about a gate are refused regardless of order",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-07.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "b01d28e"
+   ],
+   "regression_ids": [
+    "test_promotion"
+   ],
+   "regression_tests": [
+    "tests/release/test_promotion.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_promotion.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Synthetic evidence.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-08",
+   "subject": "Sealed non-ELF files may not change; sealed ELF must stay ELF with matching build-id",
+   "baseline_claim": "Sealed non-ELF files may not change; sealed ELF must stay ELF with matching build-id",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-08.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "da512f4"
+   ],
+   "regression_ids": [
+    "test_build_provenance",
+    "test_package_binding"
+   ],
+   "regression_tests": [
+    "tests/release/test_build_provenance.py",
+    "tests/release/test_package_binding.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_build_provenance.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Equal build-ids with different bytes remain bound only by the signed inventory.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-09",
+   "subject": "Top-level archive member judged (type, writable bits, setuid/setgid/sticky)",
+   "baseline_claim": "Top-level archive member judged (type, writable bits, setuid/setgid/sticky)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-09.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "da512f4"
+   ],
+   "regression_ids": [
+    "test_package_binding",
+    "test_verify_permissions"
+   ],
+   "regression_tests": [
+    "tests/release/test_package_binding.py",
+    "tests/release/test_verify_permissions.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_verify_permissions.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Tar fixtures only.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-10",
+   "subject": "Ownership recorded per member and compared with the signed inventory",
+   "baseline_claim": "Ownership recorded per member and compared with the signed inventory",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-10.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "da512f4"
+   ],
+   "regression_ids": [
+    "test_package_binding"
+   ],
+   "regression_tests": [
+    "tests/release/test_package_binding.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_package_binding.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "The ADR-0041 statement that the inventory carries the owner is now true; fakeroot-dependent paths are BLOCKED here.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-11",
+   "subject": "Source chain: documented tree-hash exclusions, post-build drift check, empty patches refused",
+   "baseline_claim": "Source chain: documented tree-hash exclusions, post-build drift check, empty patches refused",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-11.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "db2aa3c"
+   ],
+   "regression_ids": [
+    "test_source_chain",
+    "test_fetch_verify_upstream"
+   ],
+   "regression_tests": [
+    "tests/release/test_source_chain.py",
+    "tests/release/test_fetch_verify_upstream.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_source_chain.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_fetch_verify_upstream.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Drift check not run against a real mach build.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "R3-12",
+   "subject": "Workflows: persist-credentials false, SHA256SUMS bound to a job output, scheduled-run freshness assertion",
+   "baseline_claim": "Workflows: persist-credentials false, SHA256SUMS bound to a job output, scheduled-run freshness assertion",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "C/C3",
+   "implementation_status": "implemented",
+   "implementation_note": "See docs/adr-pending/C3.md section R3-12.",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "production code over fixtures",
+   "changed_in": [
+    "89fbb3f"
+   ],
+   "regression_ids": [
+    "test_workflow_hardening",
+    "test_ci_workflows"
+   ],
+   "regression_tests": [
+    "tests/release/test_workflow_hardening.py",
+    "tests/release/test_ci_workflows.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_workflow_hardening.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/release/test_ci_workflows.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "No owner or alert route; GitHub disables scheduled workflows after 60 days of inactivity (documentation could not be fetched; background knowledge only).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "V1",
+   "subject": "Capture direction decided by SYN/ownership evidence, not first speaker",
+   "baseline_claim": "Capture direction decided by SYN/ownership evidence, not first speaker",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "D/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "pcap.build_connections orients by SYN/SYN-ACK; remote-opened tuples are re-oriented when the subject sends payload; stray remote-only tuples are set aside (47424ad, fbf1f1b).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "synthetic pcaps",
+   "changed_in": [
+    "47424ad",
+    "fbf1f1b"
+   ],
+   "regression_ids": [
+    "test_capture_validity",
+    "test_capture_hardening"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_validity.py",
+    "tests/leak/test_capture_hardening.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_validity.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_hardening.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A UDP datagram first seen from the remote stays remote-initiated unless answered; direction for TCP with no SYN captured is 'subject opened it' (fail closed).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "V2",
+   "subject": "Allow needs name AND address AND a readable payload",
+   "baseline_claim": "Allow needs name AND address AND a readable payload",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "D/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "_rule_allows requires host and (when pinned) address match; nameless flows only through address-pinning rules; opaque or unreadable first bytes are never allowed by address; TCP first bytes reassembled by sequence number (47424ad).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "synthetic pcaps",
+   "changed_in": [
+    "47424ad"
+   ],
+   "regression_ids": [
+    "test_capture_parser",
+    "test_egress_classifier",
+    "test_capture_hardening"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_egress_classifier.py",
+    "tests/leak/test_capture_hardening.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_parser.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_egress_classifier.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_hardening.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Host-only rules (remote-settings, safe-browsing) cannot bind address to name; QUIC Initial is shape-checked not decrypted; bytes after a ClientHello are not inspected. 'Allowed SNI to unrelated IP must not PASS' is NOT closed for host-only rules.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "V3",
+   "subject": "Loopback flows are recorded, not dropped",
+   "baseline_claim": "Loopback flows are recorded, not dropped",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "D/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "to_flows keeps loopback in local-flows.json with scope loopback; the negative control emits UDP to 127.0.0.1:9 and a blind collector fails (47424ad).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "synthetic pcaps",
+   "changed_in": [
+    "47424ad"
+   ],
+   "regression_ids": [
+    "test_capture_validity"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_validity.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_validity.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Loopback is not judged as internet egress.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "V4",
+   "subject": "received > captured + dropped is loss",
+   "baseline_claim": "received > captured + dropped is loss",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "D/D3",
+   "implementation_status": "implemented",
+   "implementation_note": "A surplus with dropped=0 is a soft BLOCKED received-exceeds-captured (47424ad).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "synthetic tcpdump counters",
+   "changed_in": [
+    "47424ad"
+   ],
+   "regression_ids": [
+    "test_capture_validity"
+   ],
+   "regression_tests": [
+    "tests/leak/test_capture_validity.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_capture_validity.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A dropped middle with honest kernel counters is undetectable (the end canary bounds the tail only).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "MV",
+   "subject": "Mutation-gap survivors across the new code (probe, observer, result contract, sign.sh, ai-sidebar, proxy-manager)",
+   "baseline_claim": "Mutation-gap survivors across the new code (probe, observer, result contract, sign.sh, ai-sidebar, proxy-manager)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "normal",
+   "owner": "D3/B3/A3/C3",
+   "implementation_status": "partial",
+   "implementation_note": "Targeted tests added for the surviving mutants each stream listed: 8 probe mutants, decoder/lifecycle survivors, 44+6 ai-sidebar mutants (one equivalent), proxy-manager M2-M15, sign.sh M23/M24.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "mutation runs by each stream; the runners and per-mutant results live in the stream hand-backs, NOT in the repository except tests/leak/test_detector_mutations.py and tests/acceptance/test_marionette_probe_mutations.py",
+   "changed_in": [
+    "ba053e8",
+    "4c49c84",
+    "c7f5efb",
+    "fbf1f1b"
+   ],
+   "regression_ids": [
+    "test_detector_mutations",
+    "test_marionette_probe_mutations"
+   ],
+   "regression_tests": [
+    "tests/leak/test_detector_mutations.py",
+    "tests/acceptance/test_marionette_probe_mutations.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/leak/test_detector_mutations.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/acceptance/test_marionette_probe_mutations.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Equivalent mutants (A3 M13/M18/M21, B3 S2a, D3 _swap counters) are classified in the ADRs with a one-line proof, not machine-checked. Some listed survivors are left open (docs/adr-pending/D3.md).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G1",
+   "subject": "Real mach package archive: omni manifest flattening, symlinks, purge marker, deb staging (F1-F4)",
+   "baseline_claim": "Real mach package archive: omni manifest flattening, symlinks, purge marker, deb staging (F1-F4)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "blocker",
+   "owner": "G1",
+   "implementation_status": "implemented",
+   "implementation_note": "Declared and verified transformations instead of exemptions (f3dab2b); .deb staged from the mach-packaged archive and source_revision from the attestation (6570855).",
+   "verification_status": "integration-fixture",
+   "verified_boundary": "integration-fixture",
+   "verified_at_boundary": "validators over captured real 162.0 manifests; Stream G1 run against the real archive with a DISPOSABLE-TEST-KEY",
+   "changed_in": [
+    "f3dab2b",
+    "6570855"
+   ],
+   "regression_ids": [
+    "test_real_archive_shape",
+    "test_deb_build"
+   ],
+   "regression_tests": [
+    "tests/release/test_real_archive_shape.py",
+    "tests/install-upgrade/test_deb_build.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/release/test_real_archive_shape.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/install-upgrade/test_deb_build.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Offline packaging only; no release, no approved key, the candidate is being rebuilt. Not solved: see docs/adr-pending/G1.md 'Not solved here'.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G2A-1",
+   "subject": "Probe measured Marionette's recommended prefs, not the product",
+   "baseline_claim": "Probe measured Marionette's recommended prefs, not the product",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "high",
+   "release_priority": "high",
+   "owner": "G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "See OBS-01 (cc359e4).",
+   "verification_status": "installed-candidate-observed",
+   "verified_boundary": "installed-candidate",
+   "verified_at_boundary": "PRE-WAVE candidate: before.json (recommended prefs ON) versus before-recommended-off.json (OFF) differ; see ADR G2a-1",
+   "changed_in": [
+    "cc359e4"
+   ],
+   "regression_ids": [
+    "test_marionette_probe"
+   ],
+   "regression_tests": [
+    "tests/acceptance/test_marionette_probe.py"
+   ],
+   "evidence": [
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/g2a/after.json",
+     "sha256": "87f6b10646f0d5795c92d0013951a20873e18030707ab1fc63d626fde219e936",
+     "candidate": "pre-wave",
+     "note": "G2a: probe with remote.prefs.recommended=false"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/acceptance/test_marionette_probe.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/probe.json",
+     "sha256": "a69bb52d6404014a8898b6d2c7fcc3d3ff25a9b7416e3f8e3fabb6bda63e418b",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 49 ok, 0 failed with remote.prefs.recommended=false"
+    }
+   ],
+   "remaining": "Two earlier claims were consequences of the contamination and were corrected: 'Firefox disables Safe Browsing itself' and Stream F's 'extensions.update.enabled=false' (shipped value was TRUE).",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G2A-2",
+   "subject": "Telemetry-adjacent prefs found ON and unlocked are locked off",
+   "baseline_claim": "Telemetry-adjacent prefs found ON and unlocked are locked off",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "Prefs locked in openbook.cfg (9003e9b); policy/cfg agreement test.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "static config tests; values were read from the real browser during G2a",
+   "changed_in": [
+    "9003e9b"
+   ],
+   "regression_ids": [
+    "test_policy_cfg_agreement",
+    "test_autoconfig_hardening"
+   ],
+   "regression_tests": [
+    "tests/privacy-regression/test_policy_cfg_agreement.py",
+    "tests/privacy-regression/test_autoconfig_hardening.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_policy_cfg_agreement.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_autoconfig_hardening.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Lock effect observed by G2a on the candidate binary with the new cfg (OBS-01); not repeated on a packaged rebuild.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G2A-3",
+   "subject": "DNS is DoH-only (network.trr.mode 3, Fallback false)",
+   "baseline_claim": "DNS is DoH-only (network.trr.mode 3, Fallback false)",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "Recommended choice implemented ahead of owner confirmation; owner decision B1 pending (docs/remediation/owner-actions.md).",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "static config tests; exploratory no-route capture showed 0 DNS packets with the resolver unreachable (G2a, one run, 45 s)",
+   "changed_in": [
+    "9003e9b",
+    "c185065"
+   ],
+   "regression_ids": [
+    "test_policy_cfg_agreement",
+    "test_policies_json"
+   ],
+   "regression_tests": [
+    "tests/privacy-regression/test_policy_cfg_agreement.py",
+    "tests/privacy-regression/test_policies_json.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_policy_cfg_agreement.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_policies_json.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Never exercised through a reachable resolver in a built browser. Names do not resolve while the resolver is unreachable (captive portals). Remote Settings plaintext lookup attribution is in release/egress-policy.json.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G2A-4",
+   "subject": "Safe Browsing is UNAVAILABLE and locked off",
+   "baseline_claim": "Safe Browsing is UNAVAILABLE and locked off",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "high",
+   "owner": "G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "No Google API key is compiled in; google* provider URLs are cleared by SafeBrowsing.sys.mjs; the enabled prefs were TRUE and unlocked in the shipped browser, now locked off (9003e9b). A keyed build must flip the locks.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "static config tests; provider URL state read from the real browser by G2a",
+   "changed_in": [
+    "9003e9b"
+   ],
+   "regression_ids": [
+    "test_autoconfig_hardening",
+    "test_no_telemetry_endpoints"
+   ],
+   "regression_tests": [
+    "tests/privacy-regression/test_autoconfig_hardening.py",
+    "tests/privacy-regression/test_no_telemetry_endpoints.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_autoconfig_hardening.py",
+     "note": "regression test"
+    },
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_no_telemetry_endpoints.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "Packet-level silence is part of C1 (egress capture). Owner decision B2 pending.",
+   "reviewer_disposition": "pending final review passes"
+  },
+  {
+   "id": "G2A-5",
+   "subject": "Background add-on update checks are off",
+   "baseline_claim": "Background add-on update checks are off",
+   "current_applicability": "confirmed on c3631cd; see implementation_note for the current state",
+   "severity": "medium",
+   "release_priority": "normal",
+   "owner": "G2a",
+   "implementation_status": "implemented",
+   "implementation_note": "extensions.update.enabled locked false and policy ExtensionUpdate false (9003e9b). Owner confirmation pending (B1a). The finding is from source plus the observed pref value; the daily timer was NOT observed on the wire.",
+   "verification_status": "component-test",
+   "verified_boundary": "component-test",
+   "verified_at_boundary": "static config tests",
+   "changed_in": [
+    "9003e9b"
+   ],
+   "regression_ids": [
+    "test_policy_cfg_agreement"
+   ],
+   "regression_tests": [
+    "tests/privacy-regression/test_policy_cfg_agreement.py"
+   ],
+   "evidence": [
+    {
+     "scope": "repo",
+     "path": "tests/privacy-regression/test_policy_cfg_agreement.py",
+     "note": "regression test"
+    }
+   ],
+   "remaining": "A user's own add-ons no longer update in the background.",
+   "reviewer_disposition": "pending final review passes"
+  }
+ ]
+}
