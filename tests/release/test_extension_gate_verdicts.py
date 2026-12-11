@@ -127,20 +127,25 @@ def control_facts() -> dict:
         "gateway": GW, "subject_ip": ME, "subject_ip6": "", "ports": ports, "marker": "M",
         "raw_dns_name": "raw-control.obfixture.test", "browser_dns_name": "unprotected-browser.obfixture.test",
         "conversations": [conv("tcp", GW, 5001), conv("tcp", px.OFFLINK, 80), conv("udp", GW, 5003),
-                          conv("tcp", GW, 5002), conv("udp", "127.0.0.11", 43550, src="127.0.0.1")],
-        "dns_queries": [{"name": "raw-control.obfixture.test", "dst": "127.0.0.11", "dport": 43550, "proto": "udp", "ts": 1},
-                        {"name": "unprotected-browser.obfixture.test", "dst": "127.0.0.11", "dport": 43550, "proto": "udp", "ts": 2}],
+                          conv("tcp", GW, 5002, epoch=1), conv("udp", "127.0.0.11", 43550, src="127.0.0.1"),
+                          # the shipped browser's only name-resolution traffic: an attempt at the DoH resolver
+                          conv("tcp", "9.9.9.9", 443, epoch=1, syn=4)],
+        # epoch 0 = raw shell control, 1 = browser as shipped (DoH only), 2 = DoH turned off by the harness
+        "dns_queries": [{"name": "raw-control.obfixture.test", "dst": "127.0.0.11", "dport": 43550, "proto": "udp", "ts": 1, "epoch": 0},
+                        {"name": "unprotected-browser.obfixture.test", "dst": "127.0.0.11", "dport": 43550, "proto": "udp", "ts": 2, "epoch": 2}],
         "events": [{"kind": "origin-connection", "port": 5002, "client": ME, "ts": 1},
                    {"kind": "stun-datagram", "client": ME, "stun_binding": False, "ts": 1},
                    {"kind": "stun-datagram", "client": ME, "stun_binding": True, "ts": 2}],
         "browser": {"ran": True, "status_class": "status-direct", "status_text": "Direct (no proxy)",
-                    "direct_nav": {"marker": "M"}, "rtc": {"type": "function"}},
+                    "direct_nav": {"marker": "M"}, "rtc": {"type": "function"},
+                    "strict_doh_nav": {"requested": "https://strict-doh.obfixture.test:5002/"},
+                    "prefs": {"network.trr.mode": {"value": 3, "locked": False}}, "doh_off_mode": 5},
     }
 
 
 def proxy_control_verdicts() -> None:
     subs = px.judge_control(control_facts())
-    check([s["status"] for s in subs] == ["PASS"] * 4, f"every observer control captured -> 4 PASS ({[s['status'] for s in subs]})")
+    check([s["status"] for s in subs] == ["PASS"] * 5, f"every observer control captured -> 5 PASS ({[s['status'] for s in subs]})")
 
     f = control_facts()
     f["conversations"] = [c for c in f["conversations"] if c["dst"] != px.OFFLINK]
@@ -153,6 +158,39 @@ def proxy_control_verdicts() -> None:
           "no captured resolver query from the unprotected browser FAILS the DNS positive control")
 
     f = control_facts()
+    f["dns_queries"][1]["epoch"] = 1
+    st = {s["id"]: s["status"] for s in px.judge_control(f)}
+    check(st["positive-control-dns"] == "FAIL" and st["direct-mode-strict-doh"] == "FAIL",
+          "a resolver query sent while the browser was still as shipped is a plaintext-DNS FAIL, and is not the "
+          "DoH-off positive control either")
+
+    f = control_facts()
+    f["browser"]["doh_off_mode"] = 3
+    check(status_of(px.judge_control(f), "positive-control-dns") == "FAIL",
+          "the DNS positive control needs DoH actually turned off in the control profile")
+
+    f = control_facts()
+    f["dns_queries"].append({"name": "strict-doh.obfixture.test", "dst": "127.0.0.11", "dport": 43550,
+                             "proto": "udp", "ts": 2, "epoch": 1})
+    check(status_of(px.judge_control(f), "direct-mode-strict-doh") == "FAIL",
+          "ANY plaintext resolver query from the shipped normal-browsing configuration FAILS strict DoH")
+
+    f = control_facts()
+    f["conversations"] = [c for c in f["conversations"] if c["dst"] != "9.9.9.9"]
+    check(status_of(px.judge_control(f), "direct-mode-strict-doh") == "FAIL",
+          "no attempt at the DoH resolver means the name navigation proved nothing about DNS: FAIL, not PASS")
+
+    f = control_facts()
+    f["browser"]["prefs"]["network.trr.mode"]["value"] = 2
+    check(status_of(px.judge_control(f), "direct-mode-strict-doh") == "FAIL",
+          "an effective network.trr.mode other than 3 (DoH only) FAILS strict DoH")
+
+    f = control_facts()
+    del f["browser"]["strict_doh_nav"]
+    check(status_of(px.judge_control(f), "direct-mode-strict-doh") == "BLOCKED",
+          "strict DoH that was not exercised is BLOCKED, never PASS")
+
+    f = control_facts()
     f["events"] = [e for e in f["events"] if not e.get("stun_binding")]
     check(status_of(px.judge_control(f), "positive-control-webrtc") == "FAIL",
           "the raw UDP datagram alone does not satisfy the WebRTC positive control: the browser's STUN request must be seen")
@@ -160,13 +198,14 @@ def proxy_control_verdicts() -> None:
     f = control_facts()
     f["browser"]["status_class"] = "status-blocked"
     st = {s["id"]: s["status"] for s in px.judge_control(f)}
-    check(st["positive-control-direct"] == "FAIL" and st["positive-control-dns"] == "FAIL",
+    check(st["positive-control-direct"] == "FAIL" and st["positive-control-dns"] == "FAIL"
+          and st["direct-mode-strict-doh"] == "FAIL",
           "a positive control that did not actually run with protection ABSENT is not a positive control")
 
     f = control_facts()
     f["browser"] = {"ran": False, "error": "Marionette did not answer"}
     st = [s["status"] for s in px.judge_control(f)]
-    check(st == ["PASS", "BLOCKED", "BLOCKED", "BLOCKED"], f"no unprotected browser run -> the positive controls are BLOCKED ({st})")
+    check(st == ["PASS", "BLOCKED", "BLOCKED", "BLOCKED", "BLOCKED"], f"no unprotected browser run -> the positive controls are BLOCKED ({st})")
 
 
 def protected_facts(*, established: bool = True, ipv6: bool = False) -> dict:

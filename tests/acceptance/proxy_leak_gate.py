@@ -16,6 +16,13 @@ Two watched namespaces are used, each with its own capture:
              kinds of traffic the protected run asks for — and the direct
              connection, the DNS query and the STUN packet must all be captured.
              A capture that cannot see those cannot vouch for their absence.
+             Since ADR-0048 the shipped browser resolves names over DoH ONLY, in
+             normal browsing too, so it never sends a resolver query by itself:
+             the control first shows exactly that (direct-mode-strict-doh: an
+             attempt to reach the pinned DoH resolver, and no plaintext query),
+             and only then turns DoH off in the throwaway control profile — the
+             protection-absent case for DNS — to prove a browser resolver query
+             IS captured when one is sent.
 
   protected  a fresh profile, never taken out of protection. Start-up (nothing
              configured), a SOCKS proxy configured through the popup, the proxy
@@ -57,6 +64,12 @@ GATE = "proxy-live-leak-capture"
 ADDON = "proxy-manager@openbook.browser"
 SUFFIX = "obfixture.test"           # reserved TLD: resolvable only by the SOCKS fixture
 OFFLINK = "192.0.2.1"               # TEST-NET-1: never routable; dropped at the host
+# The pinned DoH resolver (release/egress-policy.json dns_policy.doh_resolver).
+DOH_ADDRS = ("9.9.9.9", "149.112.112.112")
+DOH_PORT = 443
+# Epochs of the CONTROL capture: 0 = raw shell traffic, before the browser;
+# 1 = the browser as shipped, normal browsing; 2 = DoH turned off by the harness.
+CONTROL_SHIPPED, CONTROL_DOH_OFF = 1, 2
 
 # What the protected run asks the browser for, phase by phase. Each phase has its
 # own origin port and its own canary names, so a packet or a fixture log line is
@@ -100,6 +113,14 @@ arguments[arguments.length - 1](out);
 PREFS = ["media.peerconnection.enabled", "network.proxy.socks_remote_dns", "network.dns.disableIPv6",
          "network.proxy.failover_direct", "network.proxy.allow_bypass", "network.trr.mode",
          "dom.security.https_only_mode"]
+
+# Control profile only: turn DNS-over-HTTPS off (what a user does in Settings),
+# so the browser falls back to the operating system's resolver. Never run in
+# the protected namespace.
+DOH_OFF = """
+Services.prefs.setIntPref("network.trr.mode", 5);
+arguments[arguments.length - 1](Services.prefs.getIntPref("network.trr.mode"));
+"""
 
 TRUST_CA = """
 const db = Cc["@mozilla.org/security/x509certdb;1"].getService(Ci.nsIX509CertDB);
@@ -157,7 +178,8 @@ def judge_control(f: dict) -> list:
 
     b = f.get("browser") or {}
     if not b.get("ran"):
-        for sid in ("positive-control-direct", "positive-control-dns", "positive-control-webrtc"):
+        for sid in ("positive-control-direct", "direct-mode-strict-doh", "positive-control-dns",
+                    "positive-control-webrtc"):
             out.append(sub(sid, BLOCKED, "the unprotected browser run did not happen: "
                            + str(b.get("error", "no browser observation")), **{}))
         return out
@@ -177,10 +199,40 @@ def judge_control(f: dict) -> list:
                    popup_status_class=b.get("status_class"), captured=[_fmt(c) for c in direct],
                    origin_connections_from_browser=len(origin_direct), navigation=b.get("direct_nav")))
 
-    names = [q for q in dns if q["name"] == f["browser_dns_name"]]
-    out.append(sub("positive-control-dns", PASS if (unprotected and names) else FAIL,
-                   "with protection absent, the browser's resolver query for %s %s captured (%d packet(s))"
-                   % (f["browser_dns_name"], "WAS" if names else "was NOT", len(names)),
+    # As shipped (normal browsing, nothing changed by the harness): names are
+    # resolved over DoH ONLY. A name navigation must produce an attempt to reach
+    # the pinned resolver and NOT ONE plaintext resolver query, for any name.
+    strict = b.get("strict_doh_nav") or {}
+    mode = (b.get("prefs") or {}).get("network.trr.mode", {}).get("value")
+    shipped_dns = [q for q in dns if q.get("epoch") == CONTROL_SHIPPED]
+    doh = [c for c in ob if c.get("epoch") == CONTROL_SHIPPED and c["dst"] in DOH_ADDRS
+           and c["dport"] == DOH_PORT and c["proto"] in ("tcp", "udp")]
+    if not strict.get("requested"):
+        out.append(sub("direct-mode-strict-doh", BLOCKED,
+                       "no name navigation was attempted in the shipped normal-browsing configuration"))
+    else:
+        ok = unprotected and mode == 3 and not shipped_dns and bool(doh)
+        out.append(sub("direct-mode-strict-doh", PASS if ok else FAIL,
+                       "normal browsing as shipped (popup: %r; effective network.trr.mode %r): a navigation to "
+                       "%s %s the pinned DoH resolver (%s); plaintext resolver queries captured while the "
+                       "browser ran in that configuration: %d%s"
+                       % (b.get("status_text"), mode, strict.get("requested"),
+                          "made the browser try" if doh else "did NOT make the browser try",
+                          ", ".join(_fmt(c) for c in doh) or "no packet to it",
+                          len(shipped_dns),
+                          (" " + str(sorted({q["name"] for q in shipped_dns})[:6])) if shipped_dns else ""),
+                       trr_mode=mode, doh_attempts=[_fmt(c) for c in doh], navigation=strict,
+                       plaintext_queries=[{k: q[k] for k in ("name", "dst", "dport", "proto")}
+                                          for q in shipped_dns[:8]]))
+
+    # Protection absent for DNS = DoH turned off in the control profile. The
+    # query must be the browser's (sent after the switch), not the raw control's.
+    names = [q for q in dns if q["name"] == f["browser_dns_name"] and q.get("epoch") == CONTROL_DOH_OFF]
+    switched = b.get("doh_off_mode") == 5
+    out.append(sub("positive-control-dns", PASS if (unprotected and switched and names) else FAIL,
+                   "with protection absent (DNS-over-HTTPS turned off in the control profile: network.trr.mode "
+                   "%r), the browser's resolver query for %s %s captured (%d packet(s))"
+                   % (b.get("doh_off_mode"), f["browser_dns_name"], "WAS" if names else "was NOT", len(names)),
                    queries=[{k: q[k] for k in ("name", "dst", "dport", "proto")} for q in names[:6]]))
 
     stun_pkts = seen("udp", gw, ports["stun"])
@@ -577,7 +629,9 @@ def run_control(root: str, out: Path, tools) -> dict:
         facts["raw_control_stdout"] = raw.stdout[-400:]
         # (2) the browser with the protection absent.
         b = ob.Browser(ns, profile="/tmp/profile-control", log_name="browser-control.log")
+        splits = []
         try:
+            splits.append(time.time())      # epoch 1: the browser, as shipped
             b.start()
             b.chrome(TRUST_CA, [ca["ca_der_b64"]])
             opened_by = ob.start_normal_browsing(b, ADDON)
@@ -586,16 +640,23 @@ def run_control(root: str, out: Path, tools) -> dict:
             br = {"ran": True, "welcome_opened_by": opened_by, **snap, "state": _ext_state(b)}
             b.switch(work)
             br["direct_nav"] = _navs(b, [f"https://{ns.gateway}:{origin.ports['direct']}/"])[0]
-            br["dns_nav"] = _navs(b, [f"https://{facts['browser_dns_name']}:{origin.ports['direct']}/"])[0]
+            # As shipped: a NAME. DoH only, so no resolver query may appear.
+            br["strict_doh_nav"] = _navs(b, [f"https://strict-doh.{SUFFIX}:{origin.ports['direct']}/"])[0]
             br["rtc"] = _rtc(b, f"{ns.gateway}:{stun.port}")
             br["prefs"] = b.chrome(PREFS_PROBE, [PREFS])
+            # Protection absent for DNS: DoH off, in this throwaway profile only.
+            splits.append(time.time())      # epoch 2: DoH turned off by the harness
+            br["doh_off_mode"] = b.chrome(DOH_OFF)
+            br["dns_nav"] = _navs(b, [f"https://{facts['browser_dns_name']}:{origin.ports['direct']}/"])[0]
             facts["browser"] = br
         except (ob.HarnessBlocked, ob.HarnessError, ob.MarionetteError) as exc:
             facts["browser"] = {"ran": False, "error": str(exc)[:600]}
         finally:
             _browser_log(ns, b, out / "browser.log")
             b.quit()
-        facts.update(capture_facts(ns, pcapmod))
+        far = time.time() + 86400
+        facts["epoch_splits"] = (splits + [far, far])[:2]
+        facts.update(capture_facts(ns, pcapmod, tuple(facts["epoch_splits"])))
         facts["ipv6"] = {"available": v6, "note": ns.ipv6_note,
                          "control_captured": any(c["ipv6"] and c["dst"] == ns.gateway6 for c in facts["conversations"])}
         origin.close()
