@@ -14,6 +14,7 @@
     "tests/install-upgrade/test_component_assembly.py",
     "tests/install-upgrade/test_apt_repo.py",
     "tests/install-upgrade/test_rehearse_update.py",
+    "tests/install-upgrade/test_ext_dist_fresh.py",
     "tests/leak/test_egress_classifier.py",
     "tests/leak/failclosed_sim.py",
     "tests/leak/leak_assertions.py",

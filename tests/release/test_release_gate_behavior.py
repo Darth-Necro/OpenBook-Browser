@@ -72,6 +72,12 @@ def make_tree(td: Path) -> Path:
     (t / "release").mkdir()
     (t / "release/scope-manifest.json").write_text(json.dumps(
         {"preview": {"components": {"included": [{"id": "ext1", "kind": "extension"}]}}}))
+    # R3-03: the evidence row is only PASS for a tree whose revision/dirtiness are measurable,
+    # so the fixture tree is a real (throwaway) git work tree with everything committed.
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q"], cwd=t, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=t, check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "fixture"], cwd=t, check=True)
     return t
 
 

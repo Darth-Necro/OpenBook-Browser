@@ -247,7 +247,7 @@
       "command": "python3 tests/release/test_promotion.py",
       "exit_code": 0,
       "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
-      "result": "81 checks, 0 failures",
+      "result": "107 checks, 0 failures",
       "seconds": 0.7
     },
     {
@@ -267,7 +267,7 @@
       "command": "python3 tests/release/test_verify_permissions.py",
       "exit_code": 0,
       "why_it_matters": "the archive/tree permission validator, including containerised required files",
-      "result": "OK: verify_release_permissions — 60 checks across 28 tests passed.",
+      "result": "OK: verify_release_permissions — 63 checks across 28 tests passed.",
       "seconds": 0.1
     },
     {
@@ -297,7 +297,7 @@
       "command": "python3 tests/install-upgrade/test_apt_repo.py",
       "exit_code": 0,
       "why_it_matters": "real dpkg-scanpackages and gpg: newest-only indexing with retained pool objects, approval-gated consumer publication, atomic swap",
-      "result": "OK: apt repo publisher — 179 checks passed.",
+      "result": "OK: apt repo publisher — 208 checks passed.",
       "seconds": 8.3
     },
     {

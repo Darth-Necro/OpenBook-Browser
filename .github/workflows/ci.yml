@@ -136,6 +136,7 @@ jobs:
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
           python3 tests/install-upgrade/test_rehearse_update.py
+          python3 tests/install-upgrade/test_ext_dist_fresh.py
       - name: Leak gates (fail-closed simulation + four-control assertions)
         run: |
           python3 tests/leak/failclosed_sim.py

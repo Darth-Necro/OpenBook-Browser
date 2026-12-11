@@ -227,7 +227,7 @@ if [[ "$CLEAN" -eq 1 ]]; then
   [[ -n "$EVIDENCE_OUT" ]] && _pass+=(--evidence-out "$EVIDENCE_OUT")
   [[ -n "$CANDIDATE_SHA" ]] && _pass+=(--candidate-sha256 "$CANDIDATE_SHA")
   export_tree_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import source_chain as c; print(c.tree_hash(sys.argv[2])[0])' \
-                       "$export_dir/build/scripts" "$export_dir" 2>/dev/null || true)"
+                       "$export_dir/build/scripts" "$export_dir" 2>/dev/null)" || export_tree_sha=""
   echo "  source revision: ${src_rev:-UNKNOWN (no git)}  dirty: $src_dirty  exported tree sha256: ${export_tree_sha:-?}"
   # An unknown dirtiness is passed as 'unknown': the evidence row is then BLOCKED, never clean.
   OPENBOOK_SOURCE_REVISION="${OPENBOOK_SOURCE_REVISION:-$src_rev}" \
@@ -302,6 +302,7 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/desktop-integration/test_desktop_and_launcher.py \
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
          tests/install-upgrade/test_apt_repo.py tests/install-upgrade/test_rehearse_update.py \
+         tests/install-upgrade/test_ext_dist_fresh.py \
          tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
