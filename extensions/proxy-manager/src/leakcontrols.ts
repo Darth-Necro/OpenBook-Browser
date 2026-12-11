@@ -101,7 +101,7 @@ export function ipv6WarningFor(
     return {
       warn: true,
       message:
-        "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Disable IPv6 (network.dns.disableIPv6, set via OpenBook policy) for a v4-only proxy."
+        "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy."
     };
   }
   return { warn: false, message: "" };

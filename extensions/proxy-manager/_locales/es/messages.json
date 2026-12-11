@@ -93,7 +93,7 @@
     "message": "https://example.org/ — obligatoria"
   },
   "popup_checkurl_help": {
-    "message": "OpenBook no incluye ningún endpoint de comprobación predeterminado (cero conexiones no solicitadas). Elige una URL de confianza; hasta que una comprobación tenga éxito a través del proxy, fail-closed mantiene el tráfico bloqueado."
+    "message": "OpenBook no incluye ningún endpoint de comprobación predeterminado, así que nunca contacta uno que no hayas elegido. Elige una URL de confianza; hasta que una comprobación tenga éxito a través del proxy, fail-closed mantiene el tráfico bloqueado."
   },
   "popup_enable": {
     "message": "Enrutar este perfil a través del proxy",
@@ -110,7 +110,7 @@
     "message": "Controles de fugas"
   },
   "popup_leak_note": {
-    "message": "El DNS a través del proxy y la desactivación de IPv6 dependen de las preferencias de política de OpenBook (<code>network.proxy.socks_remote_dns</code>, <code>network.dns.disableIPv6</code>), no de esta extensión."
+    "message": "El DNS a través del proxy es una preferencia bloqueada de OpenBook (<code>network.proxy.socks_remote_dns</code>); la desactivación de IPv6 es solo un valor predeterminado (<code>network.dns.disableIPv6</code>) que puedes cambiar en about:config. Esta extensión no impone ninguna de las dos."
   },
   "popup_probe": {
     "message": "Comprobar ahora"
@@ -143,7 +143,7 @@
     "message": "IPv6: correcto"
   },
   "ctl_ipv6_banner": {
-    "message": "Este proxy podría ser solo IPv4. El IPv6 nativo puede eludirlo y exponer tu dirección real. Desactiva IPv6 (network.dns.disableIPv6, definido mediante la política de OpenBook) si el proxy es solo IPv4."
+    "message": "Este proxy podría ser solo IPv4. El IPv6 nativo puede eludirlo y exponer tu dirección real. Mantén IPv6 desactivado (network.dns.disableIPv6 es un valor predeterminado de OpenBook que puedes cambiar) si el proxy es solo IPv4."
   },
   "ctl_failclosed": {
     "message": "Fail-closed: $STATE$; estado de salud: $HEALTH$",

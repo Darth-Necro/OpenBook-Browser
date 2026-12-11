@@ -42,7 +42,7 @@
         <label for="checkurl">Health-check URL (HTTPS, fetched through the proxy)</label>
         <input id="checkurl" type="url" placeholder="https://example.org/ — required to prove the proxy is healthy" />
         <p class="muted">
-          OpenBook ships no default check endpoint (zero unsolicited connections).
+          OpenBook ships no default check endpoint, so it never contacts one you did not choose.
           Until a check succeeds through the proxy, fail-closed keeps traffic blocked.
         </p>
 

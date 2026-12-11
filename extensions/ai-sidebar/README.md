@@ -14,12 +14,12 @@ Phase 4 opt-in AI assistant. A bundled, first-party WebExtension that is
 The default settings are the proof, encoded in `src/registry.ts`:
 
 ```ts
-DEFAULT_SETTINGS = { enabled: false, provider: null, acknowledgedEgress: false }
+DEFAULT_SETTINGS = { enabled: false, provider: null, acknowledgedEgress: false, keyStorage: "session" }
 ```
 
 `getActiveProvider(settings)` returns **`null`** unless `enabled === true` AND a
-provider is configured (and, for BYOK, the egress acknowledgement is set and the
-config is complete). With the defaults there is simply no provider object to
+provider is configured and the acknowledgement is set for the CURRENT destination and
+locality (every provider, including Ollama, needs it) and the config is complete. With the defaults there is simply no provider object to
 call — `networkAllowed(DEFAULT_SETTINGS) === false`. No provider, no network
 call, no telemetry until the user explicitly opts in. This is unit-tested.
 
@@ -46,12 +46,12 @@ needed — implementations use plain `fetch`:
 
 - **`LocalOllamaProvider`** (`src/providers/ollama.ts`) — POSTs to an Ollama
   daemon on this computer (default `http://localhost:11434`). The connection is
-  to this machine; where the MODEL runs is Ollama's decision. A model with a
-  `cloud` name segment (e.g. `gpt-oss:120b-cloud`) is run by Ollama's hosting
-  service, so it is flagged `sendsDataOffDevice === true` and needs the same
-  egress acknowledgement as a remote provider. A name without it is not proven
-  local (a local alias of a cloud model cannot be told apart by name). No API
-  key.
+  to this machine; where the MODEL runs is Ollama's decision and OpenBook does
+  not verify it (`/api/show` is not probed; the `-cloud` suffix rule is a name
+  heuristic that could not be checked against Ollama's documentation). A model
+  with a `cloud` name segment (e.g. `gpt-oss:120b-cloud`) is labelled cloud; any
+  other model is labelled unverified, not local. EVERY Ollama model needs the
+  egress acknowledgement, bound to the destination and locality. No API key.
 - **`BringYourOwnKeyProvider`** (`src/providers/byok.ts`) — generic
   OpenAI-compatible `/chat/completions`. The **user** supplies the base URL and
   API key; OpenBook ships neither. `sendsDataOffDevice === true`, and the
@@ -158,7 +158,9 @@ direction (fail closed), not an exemption.
 ### Settings persistence and retention
 
 Settings live in `storage.local` under one key, in a **versioned, validated**
-record (`v`, `enabled`, `provider`, `acknowledgedEgress`). That store is
+record (schema v3: `v`, `rev`, `enabled`, `provider`, endpoint settings, `acknowledgedEgress`
+with its locality, `credRev`, `identity`; the API key is a separate `assistantCred.<rev>` record,
+see "Credential identity" below). That store is
 untrusted input — it survives profile copies, downgrades and anything else with
 write access to the profile — so `parseSettings` re-validates it from `unknown`
 on every read: only a literal `true` enables the assistant or acknowledges
@@ -169,10 +171,12 @@ rather than guessed at.
 A BYOK API key is kept where the user chooses (`keyStorage`, a saved *preference*):
 
 - **Session only** (default for new setups): held in `browser.storage.session` —
-  in-memory, extension-page-only, **never written to `storage.local`**. Verified
-  in Firefox 162 (MV2): it survives reopening the settings page, and does not
-  survive an extension reload, a disable/enable, or a browser restart
-  (`tests/acceptance/ai-session-key-firefox.py`). After any of those the saved
+  in-memory, extension-page-only, **never written to `storage.local`**. This was
+  verified on stock Firefox 162 (MV2) by `tests/acceptance/ai-session-key-firefox.py`
+  BEFORE the credential-shape change (B2); it has not been re-run since and has never
+  been run in an OpenBook build. The intended behaviour: it survives reopening the
+  settings page, and does not survive an extension reload, a disable/enable, or a
+  browser restart. After any of those the saved
   record still says "session", the key is absent, and the assistant stays off
   until the key is entered again; a key is never recovered from disk. If the
   browser has no `storage.session`, session mode is refused — it never falls

@@ -8,8 +8,12 @@ mandatory leak controls (build plan §6). A bundled, first-party WebExtension.
 - Permissions: `proxy`, `privacy`, `webRequest`, `webRequestBlocking`,
   `storage`, `<all_urls>`. (DNS is handled via `proxyDNS` in `proxy.onRequest`,
   not the `dns` API, so no `dns` permission is requested — least privilege.)
-- No telemetry. No outbound connections except the health-check probe, which
-  goes **through the configured proxy**.
+- No telemetry of its own. It makes no connection of its own except the health-check probe to
+  the URL the user supplied, which goes **through the configured proxy**. This says nothing about
+  the browser's other traffic (approved security services are listed in
+  `release/egress-policy.json`).
+- Locale: the popup is localized (en, es); `options.html` and `home.html` are English-only
+  (deferred by ADR-0033).
 
 ## Non-goal (explicit)
 
@@ -24,13 +28,15 @@ controls. It points at *your own* endpoint; it ships no proxy/VPN service.
 | # | Control | Enforced by | Backing pref/policy |
 |---|---|---|---|
 | 1 | **WebRTC** | This extension via `browser.privacy.network` — disables `peerConnectionEnabled` and sets `webRTCIPHandlingPolicy = disable_non_proxied_udp` whenever a proxy is active or the kill-switch is on, so ICE cannot expose the real IP. | (extension-enforced) |
-| 2 | **DNS** | `proxy.onRequest` returns `proxyDNS:true` for SOCKS so DNS resolves at the proxy, not the local OS resolver. | `network.proxy.socks_remote_dns` (autoconfig/policy) |
-| 3 | **IPv6** | Surfaced as a warning + setting. For a v4-only proxy, native IPv6 can bypass the tunnel; the extension warns. | `network.dns.disableIPv6` (autoconfig/policy) |
+| 2 | **DNS** | `proxy.onRequest` returns `proxyDNS:true` for SOCKS so DNS resolves at the proxy, not the local OS resolver. | `network.proxy.socks_remote_dns` (locked in `openbook.cfg`) |
+| 3 | **IPv6** | Surfaced as a warning + setting. For a v4-only proxy, native IPv6 can bypass the tunnel; the extension warns. | `network.dns.disableIPv6` (a user-changeable `defaultPref` in `openbook.cfg`, NOT locked and not enforced by policy) |
 | 4 | **Fail-closed** | A **blocking** `webRequest.onBeforeRequest` listener that CANCELS every request whenever `decideRequest(state).cancel` is true (kill-switch engaged with no usable proxy, or proxy enabled but health-check failing/degraded/unknown). A periodic probe through the proxy flips health. **Never silently falls back to direct.** | (extension-enforced) |
 
-Controls 2 and 3 are **pref/policy-backed** because an extension cannot set
+Controls 2 and 3 depend on browser prefs because an extension cannot set
 those network prefs; the `proxy-manager` UI surfaces and explains them, and the
-OpenBook autoconfig/policy layer (`config/`) sets the actual values.
+OpenBook autoconfig layer (`config/`) sets the values: `socks_remote_dns` is locked,
+IPv6 disabling is only a default the user can change. None of this has been
+observed as packets in an installed browser (`proxy-live-leak-capture` is NOT_RUN).
 
 ## Fail-closed model (security invariant 2)
 
