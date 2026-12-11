@@ -1002,3 +1002,21 @@ checkout paths must not leak into tracked content.
   errors are announced but do not move focus to, or mark, the offending field;
   the proxy *options* page announces a refused kill-switch change but leaves
   the checkbox showing the unapplied value.
+
+## ADR-0047 — Proxy manager: a matching `peerConnectionEnabled` change no longer re-asserts (2026-12-11)
+
+- **Context:** On the built Firefox 162.0 candidate the proxy manager never left
+  "Blocked — WebRTC peer connection control could not be confirmed", even with a
+  healthy SOCKS fixture. `BrowserSetting.set()` on 162 fires `onChange` when the
+  effective value does not change; `WebRtcEnforcement.onDrift` answered a
+  matching value with a new `request()`, whose `set()` produced another echo.
+  Each request superseded the previous one, so no result was ever recorded.
+  It failed closed, but proxying was unusable. Number 0047 follows the numbers
+  reserved by the open release-enforcement branch (0038–0046).
+- **Decision:** `onDrift` returns without re-asserting when the observed value
+  already equals the required one. A diverging value still blocks first and
+  re-asserts. The periodic probe-driven re-verification is unchanged.
+- **Evidence:** `extensions/proxy-manager/nodetests/enforcement.nodetest.ts`
+  models the 162 echo; 2 of its tests fail on the previous code and all 124
+  node tests pass with the change. Installed-candidate evidence is recorded in
+  the pull request, not here.
