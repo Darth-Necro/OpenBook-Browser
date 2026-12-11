@@ -28,8 +28,9 @@ The minimal owner decision list:
 
 | ID | Decision | Pointer |
 |---|---|---|
-| B1 | DoH: keep preferred-with-fallback or go strict | `docs/remediation/open-claims.md` C2 |
-| B2 | Safe Browsing: obtain a key or stay UNAVAILABLE | C5 |
+| B1 | DoH: strict DoH-only is now the shipped default (stream G2a, recommended); confirm it, or revert to preferred-with-fallback (two settings, see C2). Costs of strict: no name resolution when the resolver is unreachable | `docs/remediation/open-claims.md` C2, `docs/adr-pending/G2a.md` |
+| B1a | Background add-on update checks are now OFF (`extensions.update.enabled` locked false, `ExtensionUpdate: false`): confirm, or approve `versioncheck-bg.addons.mozilla.org` as a documented service in `release/egress-policy.json` | `docs/adr-pending/G2a.md` |
+| B2 | Safe Browsing: obtain a key or stay UNAVAILABLE (now locked OFF in the config; a key means flipping the locks) | C5 |
 | B3 | Private-window protection as a preview promise | C4 |
 | B4 | Whether protected mode must survive extension removal | C3 |
 | B5 | "Local" AI wording and remembered API keys | C6 |

@@ -57,6 +57,25 @@ Three consequences a maintainer needs to know:
   `omni.ja` verbatim, so it is extracted from the container and bound by hash
   like any other member.
 
+## A probe that drives the browser can change what it reports
+
+**Do not read prefs from a Marionette-driven browser unless Marionette's own
+preference list is off.** On Firefox 162 Marionette rewrites a long list of
+default-branch prefs at startup (`remote/shared/RecommendedPreferences.sys.mjs`):
+`browser.safebrowsing.{malware,phishing,downloads,blockedURIs}.enabled=false`,
+`extensions.update.enabled=false`, `extensions.update.url` and
+`services.settings.server` to dummy values, and more. Every earlier probe result
+in this repository was read that way. The cost was concrete: the documents said
+"Firefox switches Safe Browsing off by itself" (the shipped browser reported it
+TRUE and unlocked), and an add-on update check that asks Mozilla about the first-party
+add-ons every day read as already off (the shipped value is TRUE). The probe now
+launches the browser with `remote.prefs.recommended=false` in `user.js`, sets the
+required environment variable `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (the
+`-remote-allow-system-access` flag does not exist on 162), and refuses to pass any
+expectation if `remote.prefs.recommended.applied` reads true. The probe still
+measures the add-on and policy state of a browser that was started with a
+Marionette port; it is not packet evidence.
+
 ## Two things a run must never conclude
 
 **Do not read locked preferences from a profile's `prefs.js`.** `user.js` values
