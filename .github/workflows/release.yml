@@ -2,7 +2,7 @@
 #
 # OpenBook release workflow (Build Plan §9, ADR-0017, docs/RELEASE-CHECKLIST.md).
 #
-# Trigger: a `v<VERSION>` tag (e.g. v156.0-1), or workflow_dispatch for a dry-run
+# Trigger: a `v<VERSION>` tag (e.g. v162.0-1), or workflow_dispatch for a dry-run
 # that uploads the artifact set without creating a release.
 #
 # What this produces — the COMPONENT artifacts a hosted runner can honestly
@@ -64,7 +64,7 @@ jobs:
           version="$(tr -d '[:space:]' < VERSION)"
           # Match "## <version>" LITERALLY (awk index, not a regex): the version
           # contains '.' and '-' which as a regex would match any char and let a
-          # near-identical heading (e.g. '## 156.0-10') satisfy '156.0-1'.
+          # near-identical heading (e.g. '## 162.0-10') satisfy '162.0-1'.
           # Require the heading to end there or be followed by a space, and
           # capture the rest of the heading so an UNRELEASED marker can be
           # rejected: cutting a tag from a heading still marked "(unreleased)"
