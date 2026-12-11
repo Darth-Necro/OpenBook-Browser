@@ -23,7 +23,7 @@ package-identity-and-seal. This module closes that:
 
 Reader agreement (no first/last-wins differential): the ar container must be
 exactly debian-binary, control.tar.{xz,gz,zst}, data.tar.{xz,gz,zst} in that order, once
-each. Anything else (extra ar members, data-before-control, zstd/bz2/plain tar,
+each. Anything else (extra ar members, data-before-control, bz2/plain tar (zstd only via dpkg-deb),
 concatenated or trailing-garbage compressed streams) is refused. When dpkg-deb is
 installed its --ctrl-tarfile/--fsys-tarfile output must hash identically to the
 tarballs this reader decoded; a disagreement refuses. Without dpkg-deb the strict

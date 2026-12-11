@@ -150,7 +150,10 @@ It downloads the source tarball, the Mozilla `SHA256SUMS` manifest, and its deta
 **fails hard** if the manifest signature or the source checksum does not verify. On success it also
 writes `<dest>/.openbook-upstream-record.json`: the verified archive digest, the signer fingerprint
 (parsed from gpg `--status-fd` VALIDSIG records, never from UID text) and the SHA-256 of the extracted
-tree. A refused run leaves no record (a stale one is deleted at the start).
+tree. A refused run leaves no record (a stale one is deleted at the start). The tarball, `SHA256SUMS` and
+its signature are copied once into a private 0700 directory and the signature check, checksum check,
+extraction and record all read THAT copy: the same bytes are verified and extracted, whatever happens to
+the downloaded files afterwards.
 
 ## Apply patches
 
@@ -163,7 +166,16 @@ first conflict**. It reads the upstream record (autodetected beside the source, 
 `--upstream-record FILE`), refuses a tree that does not hash to it (exit 6; release mode,
 `OPENBOOK_BUILD_MODE=release`, also refuses a missing record) and writes `<source>.patch-record.json`
 (`--record-out`): the patches **actually applied**, in order, each hashed from the private copy that was
-applied, plus the resulting tree hash. The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+applied, plus the resulting tree hash. A patch file that is empty or has no hunks is refused (it would
+exit 0 and be recorded as applied). The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+
+**What the tree hash covers** (`source_chain.tree_hash`): every path, its type, the owner/group/other
+execute bit, and the content digest or link target. **What it does not:** a TOP-LEVEL entry named `.git`
+(so `.git/hooks/*` are invisible to it), a TOP-LEVEL entry whose name starts with `obj-openbook-` (the
+objdir; a release build refuses a pre-existing one, but what a build writes there is not hashed), other
+mode bits, mtimes and ownership. `build.sh` re-hashes the tree after `mach build` (ignoring only
+`__pycache__` and `*.pyc`) and a release build refuses if it changed. The records are host claims,
+authenticated only by the attestation signature.
 
 ## Build Firefox (on a suitable build host)
 
@@ -249,6 +261,14 @@ workflow attaches to a draft release:
 build/scripts/package-components.sh --out dist/release              # XPIs, settings overlay, SHA256SUMS
 build/scripts/package-components.sh --out dist/release --with-sbom  # + strict CycloneDX SBOM (release mode)
 ```
+
+With `--release` (the release workflow and `build.sh` in release mode pass it) every shipping
+extension is rebuilt first: `npm ci --ignore-scripts && npm run build`, then `npm run verify-dist` when
+the extension has that script, otherwise `build/scripts/verify_ext_dist.py` (recompiles `src/` with the
+extension's own `tsc` into a scratch directory and compares it byte for byte with `dist/`). A stale
+`dist/` is refused (exit 4) and a `dist/` that cannot be verified is BLOCKED (exit 77), never a pass.
+The `.deb` is staged from the mach-packaged archive and bound by a signed deb inventory
+(`deb_binding.py`; `package.sh` builds it with `dpkg-deb --root-owner-group -Zxz`).
 
 It **fails closed** on an unbuilt extension, a missing toolchain, a `VERSION` ↔ upstream-pin
 mismatch, or (under `--with-sbom`) an incomplete SBOM. Cutting a release is tag-driven — see

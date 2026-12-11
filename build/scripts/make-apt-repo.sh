@@ -19,7 +19,11 @@
 #     signer is pinned by build/scripts/pin-signer.sh to the operator allowlist
 #     (--approval-signer / OPENBOOK_APPROVAL_SIGNERS, full 40-hex fingerprints);
 #     approval.signing_identity must be in that allowlist AND be the key that
-#     actually signed. Every .deb in --pool must hash to candidate.sha256 (or be
+#     actually signed. The approval must be promotable (no dev_override), younger
+#     than freshness.evidence_max_age_seconds (pin-currency within its own bound,
+#     no future stamps), carry well-formed evidence signers (optionally a subset of
+#     --evidence-signer / OPENBOOK_EVIDENCE_SIGNERS) and the checkout's policy-pins
+#     digest. Every .deb in --pool must hash to candidate.sha256 (or be
 #     byte-identical to an object already live in this repo), its control
 #     Version must equal candidate.version, classification must be "release",
 #     and every mandatory gate must be PASS against this candidate's hash.
