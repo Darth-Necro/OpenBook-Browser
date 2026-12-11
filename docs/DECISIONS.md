@@ -1300,3 +1300,59 @@ the upstream pin could be "checked" by a skipped lookup.
 - The evidence-manifest rows for `proxy-live-leak-capture` and
   `ai-provider-integration` are NOT_RUN: promotion is correctly refused until
   real installed-candidate evidence exists.
+
+## ADR-0037 — Proxy state contract: route authorization, identity-keyed certification, truthful status (2026-12-11)
+
+Stream A2. Routing authority comes from the COMMITTED state: a held or rejected normal-mode write can no longer
+authorize direct routing while the previous proxy is in force. Certification is keyed to the route (type, host, port,
+proxyDNS, username, probe URL) and to the effective WebRTC policy, replacing the request-time epoch; a probe of A can never
+certify a queued B, and the identity is rechecked when applied and again inside the persist reducer. A corrupt stored
+record is never rewritten by derived writes. `getState` reports distinct statuses (pending, unavailable, corrupt, paused,
+unverified, blocked, protected, proxied-dns-local, direct) in English and Spanish. Not verified in an installed browser:
+browser.privacy readback/onChange ordering and private-window behaviour are modelled by mocks. Interpretation recorded: the
+strict WebRTC policy stays until the normal write is acknowledged and is relaxed afterwards; a relax-readback is not a
+precondition for direct routing. Full record: `docs/adr-pending/A2.md`.
+
+## ADR-0038 — AI sidebar: one cross-context owner, immutable credential records, ordered privacy intent (2026-12-11)
+
+Stream B2. The extension background page owns Save, Disable, Forget and permission reconciliation strictly one at a time;
+pages never write configuration, credentials or grants. Credentials are immutable `assistantCred.<rev>` records bound to
+[provider, scheme, host, effective port, path]; the config record (schema v3) holds only references. A failed rollback
+quarantines provider use. Saves carry their base revision and a stale one is refused; pending permission acquisitions are
+cancelled by Forget and Disable. Every provider needs an acknowledgement bound to destination and locality (locality is
+cloud or unknown, never verified local); BYOK accepts only the default HTTPS port; both providers refuse redirects. Not
+verified in an installed Firefox 162.0. Full record: `docs/adr-pending/B2.md`.
+
+## ADR-0039 — Release tooling: source chain, package binding, promotion trust, staged update rehearsal, repro entry point (2026-12-11)
+
+Stream C2. The verified upstream archive digest, signer, extraction tree hash and the patches actually applied are recorded
+and embedded in the build attestation; build.sh refuses a disagreeing environment digest. Packager-generated files are exact
+paths, each required to be a plain non-executable file; setuid, exec and write-bit gains are refused. promote.sh decides,
+approves, signs and publishes a private frozen copy. Promotion pins the digests of the gates policy and the scope manifest
+(`release/policy-pins.json`), requires signed evidence and freshness, and a signed pin-currency PASS bound to the candidate's
+upstream version. `build/scripts/rehearse-update.py` rehearses N to N+1 in a staging repository before consumer publication.
+`build/scripts/repro-build.sh` is the single independent-rebuild entry point. No bootstrap waiver is implemented: the first
+release stays BLOCKED on the update gate. Not run: a real browser N to N+1 upgrade and a real two-build comparison. Full
+record: `docs/adr-pending/C2.md`.
+
+## ADR-0040 — Capture validity: per-connection attribution, BLOCKED for incomplete captures, one result contract (2026-12-11)
+
+Stream D2. Connections are named only by their own ClientHello or a matching DNS answer; exemptions pin exact
+address/direction/protocol/port; kernel drops, truncation, partial records, unsupported links and missing completeness
+information are BLOCKED (a leak still dominates). `tests/lib/result_contract.py` fixes PASS/FAIL/BLOCKED/SKIP semantics and
+exit order. Detector mutation checks (34 of 34 killed) guard the detectors. Private-window acceptance is specified but NOT
+RUN. Full record: `docs/adr-pending/D2.md`.
+
+## ADR-0041 — Claims are bounded by the implementation; gaps are tracked, not reworded (2026-12-11)
+
+Stream E. Public wording follows `release/egress-policy.json`, not network silence; claims that exceed implemented coverage
+are listed as release-blocking in `docs/remediation/open-claims.md` instead of being softened; the historical zero-flow
+observation is corrected (invalid first run, later security-service connections, raw captures not retained). Intake
+expectations in `docs/SECURITY.md` are OWNER-ACCEPTANCE-PENDING. Full record: `docs/adr-pending/E.md`.
+
+## ADR-0042 — A partial egress observation is BLOCKED, not PASS (2026-12-11)
+
+Lead decision. `candidate-acceptance.sh` records `independent-egress-capture` as PASS only when the observer exits 0 AND
+reports no scenario left unrun; otherwise the row is BLOCKED with the count. A positive control (all scenarios run) keeps the
+PASS path exercised. Rationale: the shipping scope requires the proxy and AI scenarios, and a partial run proves less than
+the gate's name claims.

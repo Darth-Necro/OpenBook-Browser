@@ -324,8 +324,16 @@ PYE
 )"
   fi
   case "$rc" in
-    0)  record independent-egress-capture PASS installed-candidate 0 "$LOGS/egress.log" \
-          "netns_egress_observer.py (negative control + browser scenarios; capture kept under egress-evidence/)" ;;
+    0)  # A partial run must not satisfy a mandatory gate: when the observer reports
+        # scenarios it did NOT run, the row is BLOCKED (the scenarios are listed on it).
+        _nr_left="$(python3 -c 'import json,os,sys; v=os.path.join(sys.argv[1],"verdicts.json"); print(len(json.load(open(v)).get("not_run",[])) if os.path.isfile(v) else -1)' "$WORK/egress" 2>/dev/null || echo -1)"
+        if [[ "$_nr_left" == "0" ]]; then
+          record independent-egress-capture PASS installed-candidate 0 "$LOGS/egress.log" \
+            "netns_egress_observer.py (negative control + browser scenarios; capture kept under egress-evidence/)"
+        else
+          record independent-egress-capture BLOCKED installed-candidate 77 "$LOGS/egress.log" \
+            "netns_egress_observer.py ran, but $_nr_left required scenario(s) were NOT run (or the verdict list is unreadable): a partial run is not a PASS"
+        fi ;;
     77) record independent-egress-capture BLOCKED installed-candidate 77 "$LOGS/egress.log" \
           "netns_egress_observer.py (prerequisite missing — see log)" ;;
     *)  record independent-egress-capture FAIL installed-candidate "$rc" "$LOGS/egress.log" \

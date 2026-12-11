@@ -57,7 +57,7 @@ ap = argparse.ArgumentParser(); ap.add_argument("--out"); a = ap.parse_args()
 os.makedirs(os.path.join(a.out, "first-launch-idle"), exist_ok=True)
 open(os.path.join(a.out, "first-launch-idle", "capture.pcap"), "wb").write(b"PCAPBYTES")
 json.dump({"verdict": "PASS", "scenarios": {"first-launch-idle": {"verdict": "PASS"}},
-           "not_run": [{"id": "proxy-fail-closed"}, {"id": "webrtc"}]}, open(os.path.join(a.out, "verdicts.json"), "w"))
+           "not_run": ([] if os.environ.get("OB_STUB_ALL_RUN") else [{"id": "proxy-fail-closed"}, {"id": "webrtc"}])}, open(os.path.join(a.out, "verdicts.json"), "w"))
 ''')
     obs.chmod(0o755)
     return repo
@@ -128,6 +128,14 @@ def main() -> int:
             g = run(repo, cand, base / "ev2.json", "--update-rehearsal", str(rdir / "r.json"))
             check(g.get("signed-update-n-to-n1", {}).get("status") == "BLOCKED",
                   f"a rehearsal record with {label} does NOT unblock the update gate")
+        # positive control for the partial-run rule: every scenario run -> the row IS PASS
+        os.environ["OB_STUB_ALL_RUN"] = "1"
+        try:
+            g_all = run(repo, cand, base / "ev_allrun.json")
+        finally:
+            os.environ.pop("OB_STUB_ALL_RUN", None)
+        check(g_all.get("independent-egress-capture", {}).get("status") == "PASS",
+              f"positive control: observer exit 0 with NO scenarios left unrun -> PASS (got {g_all.get('independent-egress-capture', {}).get('status')})")
         (rdir / "r.json").write_text(json.dumps(good))
         g = run(repo, cand, base / "ev3.json", "--update-rehearsal", str(rdir / "r.json"))
         check(g.get("signed-update-n-to-n1", {}).get("status") == "PASS",
@@ -135,7 +143,7 @@ def main() -> int:
 
         # egress evidence is kept and the not-run scenarios are recorded
         eg = g.get("independent-egress-capture", {})
-        check(eg.get("status") == "PASS", f"stubbed observer exit 0 -> row PASS (got {eg.get('status')})")
+        check(eg.get("status") == "BLOCKED", f"stubbed observer exit 0 with scenarios NOT run -> row BLOCKED, never PASS (got {eg.get('status')})")
         check(eg.get("scenarios_not_run") == ["proxy-fail-closed", "webrtc"],
               f"the scenarios that were NOT run are recorded on the row ({eg.get('scenarios_not_run')})")
         check(len(eg.get("evidence_tree_sha256", "")) == 64 and eg.get("evidence_files", 0) >= 2,
