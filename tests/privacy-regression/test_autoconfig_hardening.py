@@ -132,6 +132,33 @@ def test_coverage_ping_prefs_are_gone() -> None:
         assert name not in PREFS, f"{name} does not exist in Firefox 162"
 
 
+# Prefs found TRUE/ON and UNLOCKED in the REAL 162.0 browser by Stream F (read with
+# Marionette remote.prefs.recommended=false; see docs/adr-pending/G2a.md). The name
+# `feeds.telemetry` was previously rejected as "dead in 156": it has no declaration,
+# it is generated from the newtab feed table, and the real browser reports it true.
+REAL_BROWSER_LOCKS = {
+    "browser.newtabpage.activity-stream.feeds.telemetry": "false",
+    "browser.search.serpEventTelemetryCategorization.enabled": "false",
+    "browser.contentblocking.report.lockwise.enabled": "false",
+    "browser.contentblocking.report.monitor.enabled": "false",
+    "extensions.update.enabled": "false",
+    "browser.safebrowsing.malware.enabled": "false",
+    "browser.safebrowsing.phishing.enabled": "false",
+    "browser.safebrowsing.blockedURIs.enabled": "false",
+    "browser.safebrowsing.downloads.enabled": "false",
+    "browser.safebrowsing.downloads.remote.enabled": "false",
+    "browser.safebrowsing.realTime.enabled": "false",
+    "browser.safebrowsing.globalCache.enabled": "false",
+    "services.settings.server": '"https://firefox.settings.services.mozilla.com/v2"',
+}
+
+
+def test_real_browser_findings_are_locked() -> None:
+    for name, want in REAL_BROWSER_LOCKS.items():
+        assert _func(name) == "lockPref", f"{name} must be LOCKED (found on and unlocked in the real browser)"
+        assert _val(name) == want, f"{name}: {_val(name)} != {want}"
+
+
 def test_discovery_and_newtab_telemetry_off() -> None:
     assert _val("browser.discovery.enabled") == "false"
     # NOTE: this used to also assert
@@ -162,8 +189,10 @@ def test_tracking_protection_enabled() -> None:
 
 
 def test_dns_and_connection_hardening() -> None:
-    # DoH default mode 2 (preferred + fallback), user-changeable.
-    assert _val("network.trr.mode") == "2"
+    # DoH default mode 3 (DoH only, NO plaintext fallback), user-changeable.
+    # Mode 2 sent plaintext UDP/53 to the OS resolvers in the real 162.0 browser
+    # whenever the resolver was unreachable (Stream G2a, docs/adr-pending/G2a.md).
+    assert _val("network.trr.mode") == "3"
     assert _func("network.trr.mode") == "defaultPref"
     # The DoH resolver URI must be the vetted default. This is the assertion the
     # old "//"-splitting parser could not make (it truncated the URL value), so a
@@ -425,7 +454,6 @@ DEAD_IN_156 = (
     "browser.ai.chatEnabled",
     "browser.messaging-system.whatsNewPanel.enabled",
     "browser.newtabpage.activity-stream.feeds.snippets",
-    "browser.newtabpage.activity-stream.feeds.telemetry",
     "browser.newtabpage.activity-stream.section.highlights.includePocket",
     "browser.newtabpage.activity-stream.telemetry.ut.events",
     "browser.ping-centre.telemetry",

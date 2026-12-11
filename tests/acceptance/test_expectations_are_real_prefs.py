@@ -33,12 +33,18 @@ CFG = ROOT / "config" / "autoconfig" / "openbook.cfg"
 # protection. Several are expected NOT to exist — that is the finding.
 DIAGNOSTIC_ONLY = {
     "general.config.filename", "browser.contentblocking.category",
-    "extensions.manifestV2.enabled", "extensions.manifestV3.enabled",
     "xpinstall.signatures.required", "extensions.langpacks.signatures.required",
-    "extensions.install.requireBuiltInCerts",
     "browser.safebrowsing.provider.google4.updateURL",
     "browser.startup.homepage", "network.trr.uri", "network.trr.bootstrapAddr",
     "extensions.autoDisableScopes", "extensions.enabledScopes",
+    # Added by Stream G2a (real 162.0 browser): read for the record, never asserted.
+    "extensions.blocklist.enabled", "extensions.experiments.enabled",
+    "xpinstall.whitelist.required", "extensions.quarantinedDomains.enabled",
+    "security.remote_settings.crlite_filters.enabled",
+    "security.remote_settings.intermediates.enabled", "remote.prefs.recommended.applied",
+    "browser.safebrowsing.provider.google5.updateURL",
+    "browser.safebrowsing.provider.mozilla.updateURL",
+    "extensions.update.url", "extensions.update.background.url",
 }
 
 

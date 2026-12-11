@@ -158,3 +158,21 @@ if __name__ == "__main__":
     for fn in fns:
         fn()
     print(f"OK policy/cfg agreement ({len(fns)} checks)")
+
+
+def test_doh_and_extension_update_agree() -> None:
+    """policies.json and openbook.cfg must describe the same DoH mode.
+
+    The enterprise handler maps DNSOverHTTPS {Enabled:true, Fallback:false} to
+    network.trr.mode 3 and Fallback:true (or absent) to mode 2
+    (browser/components/enterprisepolicies/Policies.sys.mjs). A cfg default of 3
+    next to a policy Fallback:true would be silently overwritten to 2 (the policy
+    runs after AutoConfig), so the plaintext-fallback downgrade would come back."""
+    doh = POLICIES["DNSOverHTTPS"]
+    assert doh.get("Enabled") is True
+    mode = 3 if doh.get("Fallback") is False else 2
+    assert cfg_sets("network.trr.mode", str(mode)), (
+        f"policies.json DNSOverHTTPS implies network.trr.mode {mode} but openbook.cfg disagrees")
+    assert mode == 3, "DoH must be DoH-only (Fallback:false) unless the owner reverts B1 in both layers"
+    assert POLICIES.get("ExtensionUpdate") is False, "policies.json must carry ExtensionUpdate:false"
+    assert cfg_sets("extensions.update.enabled", "false"), "cfg must lock extensions.update.enabled false"
