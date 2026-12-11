@@ -429,5 +429,5 @@ exists yet. The upgrade steps below are still unexecuted because they need
    wrong-product/version package → rejected; interrupt mid-upgrade (kill during
    unpack) → recover to a working N (no profile loss). Record each verdict.
 6. **Record evidence:** update `release/evidence-manifest.json` gate
-   `signed-n-to-n1-update` with the exact candidate hashes, test OS, and outputs.
+   `signed-update-n-to-n1` (the gate id in `release/mandatory-gates.json`) with the exact candidate hashes, test OS, and outputs.
    Promote only the exact tested candidate hash.

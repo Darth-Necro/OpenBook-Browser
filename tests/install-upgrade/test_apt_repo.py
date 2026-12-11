@@ -360,13 +360,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"unknown control group(s): {sorted(unknown)}; known: {list(GROUPS)}", file=sys.stderr)
         return 2
     if not shutil.which("dpkg-deb"):
-        print("  SKIP: dpkg-deb unavailable"); print("OK: apt repo — skipped"); return 0
+        # A wholly skipped suite is NOT a pass (c3631cd review, finding 11): exit
+        # 77 is the project's non-success SKIP/BLOCKED convention.
+        print("  BLOCKED: dpkg-deb unavailable — ZERO apt controls executed", file=sys.stderr)
+        print("BLOCKED: apt repo — 0 checks executed (not a pass)")
+        return 77
     have_gpg = shutil.which("gpg") is not None and shutil.which("gpgv") is not None
 
     pub, pub_ok = make_public_fixture_root()
     try:
         with tempfile.TemporaryDirectory() as priv:   # 0700: keys, pools, approvals
-            _main_controls(priv, pub, pub_ok, have_gpg)
+            complete = _main_controls(priv, pub, pub_ok, have_gpg)
     finally:
         shutil.rmtree(pub, ignore_errors=True)
 
@@ -376,11 +380,19 @@ def main(argv: list[str] | None = None) -> int:
     if CHECKS == 0:
         print(f"FAILED: selection {sorted(SELECT)} executed ZERO checks", file=sys.stderr)
         return 1
+    if not complete:
+        # Signing-dependent controls were skipped: the executed checks passed, but
+        # the suite did not establish what the release gate relies on it for.
+        print(f"BLOCKED: apt repo publisher — {CHECKS} keyless checks passed, but the "
+              "signing-dependent controls did NOT run (not a pass)", file=sys.stderr)
+        print(f"BLOCKED: apt repo publisher — {CHECKS} checks executed; signing controls skipped")
+        return 77
     print(f"OK: apt repo publisher — {CHECKS} checks passed{' ' + repr(sorted(SELECT)) if SELECT else ''}.")
     return 0
 
 
-def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> None:
+def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> bool:
+    """Run the controls. Returns False when signing-dependent controls were skipped."""
     pool = os.path.join(priv, "pool"); os.makedirs(pool)
     make_deb(pool)
 
@@ -415,12 +427,12 @@ def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> None:
     # ---- signing-dependent controls ------------------------------------------
     if not have_gpg:
         print("  SKIP: gpg/gpgv unavailable — signing-dependent controls skipped", file=sys.stderr)
-        return
+        return False
     gnupghome = os.path.join(priv, "gnupg")
     keyid = make_disposable_key(gnupghome)
     if not keyid:
         print("  SKIP: could not create a disposable gpg key", file=sys.stderr)
-        return
+        return False
     signenv = {"GNUPGHOME": gnupghome, "OPENBOOK_APT_SIGN_KEY": keyid,
                "OPENBOOK_APT_VALID_SECONDS": "3600"}
     if selected("core"):
@@ -431,15 +443,16 @@ def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> None:
     if selected("OB6-16"):
         _ob6_16_serving_traversal(priv, pub, pub_ok, signenv)
     if not selected("OB6-05", "OB6-13"):
-        return
+        return True
     kit = _approval_kit(priv, gnupghome)
     if kit is None:
         check(False, "OB6-13: could not create the disposable approval/decoy keys")
-        return
+        return True
     if selected("OB6-13"):
         _ob6_13_approval_gate(priv, pub, signenv, kit)
     if selected("OB6-05"):
         _ob6_05_newest_only_semantics(priv, pub, signenv, kit)
+    return True
 
 
 def _ob6_13_keyless_channel_policy(priv: str, pub: str, pool: str) -> None:

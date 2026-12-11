@@ -1002,3 +1002,38 @@ checkout paths must not leak into tracked content.
   errors are announced but do not move focus to, or mark, the offending field;
   the proxy *options* page announces a refused kill-switch change but leaves
   the checkbox showing the unapplied value.
+
+## ADR-0034 — Remediation Phase A: a skipped or empty check is never a pass (2026-12-11)
+
+- **Context:** Five independent review passes of `c3631cd` (proxy state, AI
+  sidebar, supply chain, test validity, documentation vs reality) found that
+  several gates print PASS or exit 0 when they executed nothing, and that the
+  evidence manifest still carried 156-era PASS rows for a 162.0 pin.
+- **Decision:** Exit `77` (the project's SKIP/BLOCKED convention, which
+  `release-gate.sh` already treats as a non-pass) is now returned by every suite
+  that skipped required controls: `test_apt_repo.py` (no `dpkg-deb`, or no
+  `gpg`/`gpgv` so signing controls did not run), `test_package_identity.py`
+  (e2e skipped without `gpg`), `test_deb_build.py` (previously `OK … 0 checks
+  passed`), and `leak_assertions.py` (any skipped control). `leak_assertions.py`
+  now judges the pref **value**, not its name (`media.peerconnection.enabled=true`,
+  `network.dns.disableIPv6=false`, `socks_remote_dns=false` fail). `repro_diff.py`
+  refuses empty trees and compares file modes and empty directories.
+  `release-gate.sh` runs `test_capture_parser.py`,
+  `test_expectations_are_real_prefs.py` and the new value regression, and a
+  reused stale gate parser now sets the blocked flag.
+- **Evidence manifest:** offline rows were re-run against the current tree.
+  Rows with no producer, native rows not run here, and every installed-candidate
+  row from the 156.0 build are `NOT_RUN`; the 156.0 candidate hash is marked
+  `stale_for_current_pin`. `source_revision` now names a commit that exists in
+  this repository.
+- **Docs:** stale pins, the `signed-update-n-to-n1` gate id, the XPI install
+  path, the "pinned DoH" wording (default, user-changeable, plaintext fallback),
+  the Phase 2 threat-model rows (marked UNAVAILABLE), the repro README (marked
+  not yet runnable end to end) and the false "egress test runs in CI" claim were
+  corrected. `test_doc_consistency.py` now covers four more docs and verifies
+  `path::function` references.
+- **Consequence:** in an environment lacking `gpg`, `fakeroot` or `dpkg-deb`
+  these suites now report a non-pass. That is intended: the release gate must not
+  read "not run" as "passed".
+- **Not changed (later phases):** package-member binding, promotion policy,
+  egress-harness collection failures, and the extension state/credential defects.

@@ -38,7 +38,7 @@ A build is reproducible when the **same source** + the **same toolchain** + the
    (`build/docker/repro.Dockerfile` — pinned base image digest, pinned Rust/clang/
    Node, pinned `mach` bootstrap). No "latest" anywhere. See `build/docker/README.md`.
 2. **Pinned, verified source.** `build/scripts/fetch-verify-upstream.sh` pins the
-   exact Firefox stable release (**145.0.2**) and verifies Mozilla's SHA-256
+   exact Firefox stable release (**162.0**) and verifies Mozilla's SHA-256
    manifest + detached signature before anything is built. The OpenBook patch
    series is applied deterministically (`apply-patches.sh`, fail-on-conflict).
 3. **`SOURCE_DATE_EPOCH`.** Export a fixed `SOURCE_DATE_EPOCH` (e.g. the upstream
@@ -54,6 +54,15 @@ A build is reproducible when the **same source** + the **same toolchain** + the
 
 ## How a distrustful user verifies
 
+> **Status: the command sequence below is NOT yet runnable end to end.** The
+> image's default command only prints instructions: it does not mount the source,
+> fetch the pinned tarball or invoke a build, so step 2 produces no browser, and
+> the toolchain packages come from unpinned APT. Independent full-browser
+> reproducibility has **not** been demonstrated (`docs/SECURITY.md`). What exists
+> today is the comparison tool and deterministic *component* repacking. A single
+> runnable entry point (explicit sources, toolchain identities, epoch, outputs) is
+> an open release prerequisite.
+
 ```sh
 # 1. Build the published image from the pinned Dockerfile.
 docker build -f build/docker/repro.Dockerfile -t openbook-repro .
@@ -64,7 +73,7 @@ docker run --rm -e SOURCE_DATE_EPOCH=<published-value> \
   -v "$PWD/out:/out" openbook-repro
 
 # 3. Download the published artifact and diff it against the local rebuild.
-python3 tests/repro/repro_diff.py ./out/openbook-145.0.2-linux-x64 ./published/openbook-145.0.2-linux-x64
+python3 tests/repro/repro_diff.py ./out/openbook-162.0-linux-x64 ./published/openbook-162.0-linux-x64
 #   MATCH   -> exit 0: the published binary corresponds to this source.
 #   MISMATCH-> exit 1: investigate (toolchain drift, non-determinism, tampering).
 ```

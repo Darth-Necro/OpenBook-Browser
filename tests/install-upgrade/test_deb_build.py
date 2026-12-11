@@ -263,12 +263,29 @@ def test_deb_rejects_setuid_payload_file() -> None:
         check(cp.returncode != 0, f".deb build must FAIL for a setuid payload file\n{cp.stderr[-400:]}")
 
 
+_SKIPS = 0
+_real_print = print
+
+
+def print(*args, **kw):  # noqa: A001 - counts SKIP lines so a skipped suite cannot print OK
+    global _SKIPS
+    if args and isinstance(args[0], str) and args[0].lstrip().startswith("SKIP"):
+        _SKIPS += 1
+    _real_print(*args, **kw)
+
+
 def main() -> int:
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]:
         fn()
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
         return 1
+    if CHECKS == 0 or _SKIPS:
+        # c3631cd review: this suite printed "OK ... 0 checks passed" and exited 0
+        # when fakeroot/dpkg-deb were missing. A suite that skipped is NOT a pass.
+        print(f"BLOCKED: .deb packaging recipe — {CHECKS} checks executed, {_SKIPS} skipped "
+              "(fakeroot/dpkg-deb unavailable or running as root); not a pass", file=sys.stderr)
+        return 77
     print(f"OK: .deb packaging recipe — {CHECKS} checks passed.")
     return 0
 

@@ -47,6 +47,12 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 ## Phase 2 — Cryptographic lockout (data at rest)
 
+> **UNAVAILABLE in the Linux x64 preview.** Profile encryption, hardware-backed
+> lockout and cryptographic erasure are unimplemented skeletons (see `README.md`
+> and `release/scope-manifest.json`). The table below states the **design
+> intent**, not a shipped guarantee; "Defeated" applies only if and when the
+> feature ships and passes its acceptance gates.
+
 This feature addresses a **lost or stolen device / unauthorized physical access**. STRIDE-style summary
 (Build-Plan §5.3):
 
@@ -71,7 +77,7 @@ four** controls it is theater:
 | Vector | Adversary capability | Mitigation |
 |---|---|---|
 | WebRTC | ICE candidates expose real IP | `peerConnectionEnabled` / `webRTCIPHandlingPolicy` forced to proxy-only or disabled. |
-| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH (`trr.mode`). |
+| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH preferred (`trr.mode` 2) **with plaintext system-DNS fallback if DoH fails** (not DoH-only). |
 | IPv6 | v4-only tunnel leaks via v6 | Disable v6 when the tunnel is v4-only; surface a warning. |
 | Fail-open | Tunnel drops, traffic goes direct | Blocking `webRequest` kill-switch cancels all requests when the health-check fails or the kill-switch is engaged; never silent direct fallback. |
 
@@ -92,7 +98,7 @@ confirmation), not a claim of prevention.
 
 | Adversary | Capability | Mitigation |
 |---|---|---|
-| Tampered release artifact | Ships a backdoored binary | Reproducible builds (pinned toolchains, `SOURCE_DATE_EPOCH`), published hashes, repro-diff; per-OS signing (GPG/Authenticode/Developer ID + notarization). |
+| Tampered release artifact | Ships a backdoored binary | Reproducible builds (pinned toolchains, `SOURCE_DATE_EPOCH`), published hashes, repro-diff — **bounded claim:** only deterministic component repacking is demonstrated; an independent full-browser rebuild has not been performed (`docs/SECURITY.md`); per-OS signing (GPG/Authenticode/Developer ID + notarization). |
 | Signing-key theft | Signs malicious builds | Keys only in HSM/hardware tokens, never in repo/CI plaintext; documented rotation. |
 | Stale CVE exposure | Ships known-vulnerable Gecko | MFSA tracking maps advisories to the pinned version; ~1–2 day SLA behind upstream stable. |
 

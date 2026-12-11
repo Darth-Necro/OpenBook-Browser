@@ -23,8 +23,10 @@ Consumed / validated by:
 - `build/scripts/package.sh` — records the scope identity in each package
   provenance manifest (`package_manifest.py`).
 - `config/policies/policies.json` — the one canonical policy file (the former
-  config/distribution duplicate was deleted as unreferenced); allows exactly the
-  included extensions and carries no dead entry for excluded features.
+  config/distribution duplicate was deleted as unreferenced); names the
+  included first-party extensions explicitly; its `"*"` ExtensionSettings entry
+  still allows user-installed extensions (`installation_mode: allowed`). It carries
+  no dead entry for excluded features.
 - `README.md` — states the unavailable capabilities.
 - `tests/release/test_scope_manifest.py` — fails CI if any of the above drift.
 - `tests/release/test_doc_consistency.py` — fails CI if the shipping
@@ -44,10 +46,11 @@ the expected output. Dev-environment TypeScript behavior tests are labeled as
 such (real sources via Node type-transform + mocks), distinct from the locked
 npm/Jest suite and from real-browser behavior.
 
-`overall`: **NOT-GO for production.** Component-level security remediation with
-unit/gate evidence; no validated installed/updatable browser candidate exists in
-this environment (no build host, VM, or signing keys). A real candidate hash is
-intentionally absent — none was produced here.
+Overall: **NO-GO for production** (stated here in prose; the manifest has no
+`overall` key, only `production_ready: false`). No installed browser exists for the
+current pin (Firefox 162.0). `candidate` records a HISTORICAL candidate hash from the previous upstream pin
+(`stale_for_current_pin: true`), and every installed-candidate row is `NOT_RUN`
+for 162.0. Offline rows were last re-run against the commit in `source_revision`.
 
 ## `mandatory-gates.json` — what promotion requires
 

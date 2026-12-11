@@ -166,6 +166,7 @@ python3 -c "import json; json.load(open('config/policies/policies.json'))"
 The authoritative, dependency-free check is
 `tests/privacy-regression/test_policies_json.py` (`python3` to run).
 
-CI additionally validates the file against the upstream
-`policies-schema.json` of the pinned Firefox 145.0.2 on a real checkout, since
-the schema can shift between Firefox versions.
+The file should also be validated against the upstream `policies-schema.json`
+of the pinned Firefox 162.0 on a real checkout, since the schema can shift
+between Firefox versions. **No CI step performs this validation today**; it is a
+manual maintainer step until one is added.

@@ -38,6 +38,7 @@ import build_provenance as bp  # noqa: E402
 
 FAILURES: list[str] = []
 CHECKS = 0
+SKIPPED: list[str] = []
 
 APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
@@ -479,7 +480,10 @@ def _run_package_sh(src: str) -> subprocess.CompletedProcess:
 
 def test_e2e_package_sh_valid() -> None:
     if not HAVE_GPG:
+        # Recorded, and turned into a non-success exit by main(): a skipped e2e
+        # must not let this gate print OK (c3631cd review, finding 11).
         print("  SKIP: gpg unavailable — cannot authenticate the build attestation for a release e2e")
+        SKIPPED.append("test_e2e_package_sh_valid (gpg unavailable)")
         return
     with tempfile.TemporaryDirectory() as d:
         src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
@@ -1056,6 +1060,10 @@ def main() -> int:
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks across {len(tests)} tests", file=sys.stderr)
         return 1
+    if SKIPPED:
+        print(f"BLOCKED: package identity — {CHECKS} checks passed, but {len(SKIPPED)} test(s) did NOT run: "
+              + "; ".join(SKIPPED) + " (not a pass)", file=sys.stderr)
+        return 77
     print(f"OK: package identity — {CHECKS} checks across {len(tests)} tests passed.")
     return 0
 

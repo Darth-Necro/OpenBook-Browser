@@ -57,6 +57,11 @@ OWNED_DOCS = [
     "ci/release-pipeline.md",
     "branding/README.md",
     "release/README.md",
+    # Added after the c3631cd review: these carried stale pins the gate never saw.
+    "tests/repro/README.md",
+    "config/policies/README.md",
+    "docs/PROMOTION.md",
+    "docs/BUILD.md",
 ]
 
 # Repo-relative path prefixes that unambiguously name a file in THIS repo when
@@ -142,6 +147,16 @@ def main() -> int:
     for rel in present:
         text = read(rel)
         for tok in sorted(path_like_tokens(text)):
+            if "::" in tok:
+                # pytest-style `path.py::test_name`: the file must exist AND define
+                # that function — a stale name is as dead as a deleted file.
+                fpath, _, fn = tok.partition("::")
+                f = ROOT / fpath
+                ok = f.is_file() and re.search(r"^\s*def %s\b" % re.escape(fn),
+                                              f.read_text(encoding="utf-8"), re.M) is not None
+                check("OB6-16-DOC-DEAD", ok,
+                      f"{rel}: references `{tok}`, but that file/function does not exist in the repo")
+                continue
             check("OB6-16-DOC-DEAD", (ROOT / tok).exists(),
                   f"{rel}: references `{tok}`, which does not exist in the repo")
 

@@ -148,6 +148,9 @@ elif npm ci --prefix tools/gate-deps >"$gd_log" 2>&1; then
 elif _is_network_failure "$gd_log"; then
   if [[ -f "$LEXER" ]]; then
     echo "  BLOCKED npm registry unavailable — reusing the already-installed locked parser"
+    # Reusing a parser that could not be re-verified against the lockfile is not a
+    # clean pass: record it so the final result cannot end PASS (c3631cd review).
+    gatedeps_blocked=1
   else
     echo "  BLOCKED npm registry unavailable and no parser installed: $(tail -1 "$gd_log" 2>/dev/null)"
     gatedeps_blocked=1
@@ -166,6 +169,8 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
          tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
+         tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
+         tests/acceptance/test_expectations_are_real_prefs.py \
          tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);

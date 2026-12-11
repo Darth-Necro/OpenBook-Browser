@@ -18,8 +18,8 @@ a `FAIL`.
 
 ```sh
 build/scripts/promote.sh \
-  --candidate  dist/openbook-156.0-1-linux-x64.deb \
-  --descriptor dist/openbook-156.0-1-linux-x64.manifest.json \
+  --candidate  dist/openbook-162.0-1-linux-x64.deb \
+  --descriptor dist/openbook-162.0-1-linux-x64.manifest.json \
   --evidence   release/evidence-manifest.json \
   --mandatory  release/mandatory-gates.json \
   --approved-keyring /path/to/approved-release-keys.gpg \

@@ -41,8 +41,10 @@ artifact, its UI, permissions, native-host registration, and policy entries):
   not hide your IP address**; there is no OS tunnel or system firewall.
 
 Background security services (certificate revocation, Remote Settings security collections, the
-pinned DoH resolver) are retained because they protect users and are **not** telemetry; they are
-documented in `config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract.
+default, user-changeable DoH resolver; DoH is preferred and falls back to the system resolver) are retained because they protect users and are **not** telemetry; they are
+documented in `config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract. Its
+documented exceptions also include add-on update checks for user-installed extensions (AMO) and the
+OpenH264 download that only occurs on WebRTC use.
 
 > **Safe Browsing is UNAVAILABLE in this preview.** Firefox only enables malware/phishing
 > protection when the build carries a Google Safe Browsing API key; OpenBook ships none, so the

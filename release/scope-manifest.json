@@ -149,7 +149,7 @@
       },
       {
         "name": "doh-resolver",
-        "why": "encrypted DNS to the pinned Quad9 resolver"
+        "why": "encrypted DNS to the default Quad9 resolver (user-changeable, trr.mode 2: falls back to the system resolver if DoH fails)"
       }
     ]
   }
