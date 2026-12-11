@@ -1,100 +1,75 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Every visible string is a message key (data-i18n / data-i18n-attr) resolved
+     from _locales/<locale>/messages.json by dist/i18n.js; the English text lives
+     in _locales/en. See src/i18n.ts. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OpenBook Assistant — Settings</title>
+    <title data-i18n="settings_title">OpenBook Assistant — Settings</title>
     <link rel="stylesheet" href="sidebar.css" />
   </head>
   <body>
-    <h1>OpenBook Assistant settings</h1>
-    <p>
-      The assistant is <strong>off by default</strong>. No provider is
-      configured, no network requests are made, and no telemetry is collected
-      until you enable it here. The assistant is read-only and never takes
-      actions without a separate per-action confirmation.
-    </p>
+    <h1 data-i18n="settings_heading">OpenBook Assistant settings</h1>
+    <p data-i18n="settings_intro"></p>
 
-    <p id="active-line" class="active-line"></p>
+    <p id="active-line" class="active-line" role="status" aria-live="polite"></p>
 
     <div class="check">
       <input id="enabled" type="checkbox" />
-      <label for="enabled">Enable the assistant</label>
+      <label for="enabled" data-i18n="settings_enable">Enable the assistant</label>
     </div>
 
-    <label for="provider">Provider</label>
+    <label for="provider" data-i18n="settings_provider_label">Provider</label>
     <select id="provider">
-      <option value="">— none —</option>
-      <option value="ollama">Local model (Ollama, localhost — nothing leaves your device)</option>
-      <option value="byok">Bring your own API key (OpenAI-compatible, remote)</option>
+      <option value="" data-i18n="settings_provider_none">— none —</option>
+      <option value="ollama" data-i18n="settings_provider_ollama_option"></option>
+      <option value="byok" data-i18n="settings_provider_byok_option"></option>
     </select>
 
-    <p id="local-note" class="banner banner-ok" hidden>
-      Local provider: requests go only to your Ollama daemon on this machine.
-      Nothing is sent to any third party.
-    </p>
+    <p id="local-note" class="banner banner-ok" data-i18n="settings_local_note" hidden></p>
 
-    <label for="model">Model</label>
-    <input id="model" type="text" placeholder="e.g. llama3.1 or gpt-4o-mini" />
+    <label for="model" data-i18n="settings_model_label">Model</label>
+    <input id="model" type="text" data-i18n-attr="placeholder:settings_model_placeholder" />
 
-    <label for="base-url">Base URL</label>
-    <input id="base-url" type="text" placeholder="https://api.openai.com/v1" />
-    <p class="muted">
-      Local model: <code>http://localhost:11434</code> or
-      <code>http://127.0.0.1:11434</code> only — those are the only endpoints
-      OpenBook can be granted access to, so anything else (including
-      <code>https://localhost</code> and other 127.x addresses) is refused
-      before the assistant is enabled. Bring-your-own-key: the
-      <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs
-      to <code>&lt;base URL&gt;/chat/completions</code> with your key in an
-      <code>Authorization: Bearer</code> header.
-    </p>
+    <label for="base-url" data-i18n="settings_baseurl_label">Base URL</label>
+    <input id="base-url" type="text" placeholder="https://api.openai.com/v1" aria-describedby="base-url-help" />
+    <p id="base-url-help" class="muted" data-i18n="settings_baseurl_help"></p>
 
     <div id="byok-fields" hidden>
-      <label for="api-key">API key</label>
+      <label for="api-key" data-i18n="settings_apikey_label">API key</label>
       <input id="api-key" type="password" autocomplete="off" />
-      <p class="muted">
-        The key is stored in this browser profile's extension storage in plain
-        text. OpenBook does not encrypt it. Use “Forget saved settings” below to
-        delete it.
-      </p>
+      <fieldset id="key-storage" class="check-group">
+        <legend data-i18n="settings_keystorage_legend">How should OpenBook keep this key?</legend>
+        <div class="check">
+          <input id="key-storage-session" name="key-storage" type="radio" value="session" aria-describedby="key-storage-session-help" checked />
+          <label for="key-storage-session" data-i18n="settings_keystorage_session_label"></label>
+        </div>
+        <p id="key-storage-session-help" class="muted" data-i18n="settings_keystorage_session_help"></p>
+        <div class="check">
+          <input id="key-storage-remember" name="key-storage" type="radio" value="remember" aria-describedby="key-storage-remember-help" />
+          <label for="key-storage-remember" data-i18n="settings_keystorage_remember_label"></label>
+        </div>
+        <p id="key-storage-remember-help" class="muted" data-i18n="settings_keystorage_remember_help"></p>
+      </fieldset>
+      <p id="key-state" class="muted" aria-live="polite"></p>
     </div>
 
     <div id="egress-warning" class="banner banner-warn" hidden>
-      <strong>Data egress:</strong> with a bring-your-own-key provider, your
-      question and any page/selection context you include are sent to the
-      endpoint you configured, under that operator's terms. OpenBook ships no
-      key and no provider; this leaves your device.
-      <p>
-        Access can only be granted to a curated allowlist of 10 hosts —
-        <code>api.openai.com</code>, <code>api.anthropic.com</code>,
-        <code>api.mistral.ai</code>, <code>api.groq.com</code>,
-        <code>openrouter.ai</code>, <code>api.together.xyz</code>,
-        <code>api.deepseek.com</code>, <code>api.perplexity.ai</code>,
-        <code>generativelanguage.googleapis.com</code> and
-        <code>api.cohere.com</code>. Any other host is refused rather than
-        prompted for. The host must also speak the OpenAI-compatible
-        <code>/chat/completions</code> protocol.
-      </p>
+      <span data-i18n="settings_egress_warning"></span>
+      <p data-i18n="settings_allowlist"></p>
       <div class="check">
         <input id="ack-egress" type="checkbox" />
-        <label for="ack-egress"
-          >I understand my data will be sent to this remote endpoint.</label
-        >
+        <label for="ack-egress" data-i18n="settings_ack_label"></label>
       </div>
     </div>
 
-    <button id="save">Save</button>
-    <button id="forget" class="secondary">Forget saved settings</button>
-    <button id="retry-revoke" class="secondary" hidden>Retry revoking host access</button>
-    <p class="muted">
-      “Forget saved settings” deletes the stored record — including any API key
-      — and revokes every host permission the assistant was granted. The two
-      results are reported separately, and the revocation is checked against
-      Firefox's actual grants before it is called done.
-    </p>
-    <p id="status" class="status" aria-live="polite"></p>
+    <button id="save" data-i18n="settings_save">Save</button>
+    <button id="forget" class="secondary" data-i18n="settings_forget">Forget saved settings</button>
+    <button id="retry-revoke" class="secondary" data-i18n="settings_retry_revoke" hidden>Retry revoking host access</button>
+    <p class="muted" data-i18n="settings_forget_help"></p>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
 
     <script type="module" src="dist/settings.js"></script>
   </body>

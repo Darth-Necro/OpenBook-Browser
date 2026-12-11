@@ -71,6 +71,46 @@ A BYOK host must therefore both be on the allowlist **and** speak the
 OpenAI-compatible `/chat/completions` protocol. No further providers are
 planned here; a provider that needs its own protocol needs its own module.
 
+### How a response can end
+
+A response is called finished only when the provider said so. Each format has
+exactly one terminal signal, and the sidebar prints “Done.” only after it:
+
+| | Terminal signal | Not a terminal signal |
+|---|---|---|
+| Local model (Ollama NDJSON) | the final object's `"done": true` | `"done": false`, or the body simply ending |
+| Bring your own key (SSE) | the `data: [DONE]` line | `finish_reason` (why the *model* stopped; more chunks may follow), or the body simply ending |
+
+The terminal signal counts with or without a trailing newline. Every other
+ending is reported by the provider as a `StreamError` whose `kind` the sidebar
+turns into a status (also exposed as `data-state` on `#status`):
+
+| `kind` | When | Status shown |
+|---|---|---|
+| — (returns normally) | terminal signal seen | `complete` — “Done.” |
+| `interrupted` | the body ended, or the connection failed, before the terminal signal | `interrupted` |
+| `cancelled` | the user pressed Stop, or the settings changed mid-request | `cancelled` |
+| `timeout` | the wall-clock limit elapsed (BYOK 2 minutes, local 5 minutes) | `timeout` |
+| `provider-error` | non-2xx response, a request that could not be sent, or an error frame in the stream | `error` |
+| `limit` | a local resource limit below was exceeded | `error` |
+
+Text that arrived before an early ending **stays in the response box** and the
+status says it is incomplete; the copy action is offered only for a finished
+response.
+
+### Stream limits (and their units)
+
+| | Local model | Bring your own key | Unit |
+|---|---|---|---|
+| One frame, or the unfinished remainder after the last delimiter | 4,194,304 | 1,048,576 | UTF-16 code units |
+| Total text yielded | 16,777,216 | 4,194,304 | UTF-8 bytes |
+
+Parsing is independent of how the transport splits the body into reads:
+complete frames are consumed as they are found, so the per-frame limit applies
+to a *frame*, never to how many complete frames one read carried, and a
+delimiter or a multibyte UTF-8 character split across reads is reassembled. An
+endless stream of frames that carry no text is bounded by the wall-clock limit.
+
 ### The canonical endpoint model (one rule, three consumers)
 
 `classifyEndpoint(providerId, baseUrl)` in `src/registry.ts` is the single
@@ -121,13 +161,30 @@ egress, an unknown provider id or a field of the wrong type fails closed to the
 off-by-default baseline, and a record from a newer schema version is refused
 rather than guessed at.
 
-A BYOK `apiKey` is stored **in plain text** in the profile's extension storage.
-**OpenBook does not encrypt it**, and the profile itself is not encrypted at
-rest in this preview. It is user-supplied and never bundled; routing it through
-the vault host is a tracked hardening follow-up. It is written only for the
-provider that uses it (switching away from BYOK drops it), and
-“Forget saved settings” on the settings page deletes the whole record and
-revokes every granted host permission.
+A BYOK API key is kept where the user chooses (`keyStorage`, a saved *preference*):
+
+- **Session only** (default for new setups): held in `browser.storage.session` —
+  in-memory, extension-page-only, **never written to `storage.local`**. Verified
+  in Firefox 162 (MV2): it survives reopening the settings page, and does not
+  survive an extension reload, a disable/enable, or a browser restart
+  (`tests/acceptance/ai-session-key-firefox.py`). After any of those the saved
+  record still says "session", the key is absent, and the assistant stays off
+  until the key is entered again; a key is never recovered from disk. If the
+  browser has no `storage.session`, session mode is refused — it never falls
+  back to `storage.local`. Disabling the assistant discards the key.
+- **Remember on this device**: saved **in plain text** in the profile's extension
+  storage. **OpenBook does not encrypt it**, and the profile itself is not
+  encrypted at rest in this preview. Records written before this choice existed
+  and holding a key are read as "remember" (nothing is moved or dropped);
+  routing remembered keys through the vault host is a tracked follow-up.
+
+`toStoredSettings` is the single choke point that strips the key from the persisted
+record in session mode; a session-mode record that nonetheless carries a key
+(hand-edited) has it ignored. The key is written only for the provider that uses
+it, and “Forget saved settings” deletes the record **and** the session key and
+revokes every granted host permission (each reported separately). Deleting a
+remembered key from `storage.local` is not secure erasure of the underlying
+database pages.
 
 ## Prompt-injection stance (§7)
 
@@ -166,7 +223,9 @@ network calls possible are provider calls that happen **after** explicit opt-in
 - `src/providers/provider.ts` — `Provider` interface + config types.
 - `src/providers/ollama.ts` — local provider (NDJSON stream parse).
 - `src/providers/byok.ts` — BYOK OpenAI-compatible provider (SSE parse).
-- `src/providers/streaming.ts` — shared stream limits + UTF-8 output accounting.
+- `src/providers/streaming.ts` — the one streaming path both providers use:
+  incremental framing, limits, UTF-8 output accounting, and `StreamError`
+  (how a stream is allowed to end).
 - `src/registry.ts` — the settings schema (`parseSettings`), the canonical
   endpoint model (`classifyEndpoint` / `originsFor`), and `getActiveProvider` /
   `networkAllowed` / `DEFAULT_SETTINGS`.
@@ -177,7 +236,8 @@ network calls possible are provider calls that happen **after** explicit opt-in
 - `src/storage.ts` — storage.local glue: validated reads, non-throwing writes
   (`SaveResult`), and `forgetSettings`.
 - `sidebar.html` / `src/sidebar.ts` — the sidebar UI (disabled-state when off,
-  stop control, aborts in flight when the provider changes).
+  stop control, aborts in flight when the provider changes, request status,
+  keyboard handling of the confirmation dialog).
 - `settings.html` / `src/settings.ts` — opt-in toggle, provider pick, endpoint
   validation, BYOK egress warning + acknowledgement, optional-permission
   request, truthful save/failure feedback.
@@ -197,6 +257,22 @@ npm test        # jest
 # dependency-free regressions (no npm install needed), from the repo root:
 tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts
 ```
+
+## Accessibility (component-level only)
+
+What is implemented and regression-tested against the page controllers
+(`nodetests/sidebar-a11y.nodetest.ts`, `nodetests/stream-outcome.nodetest.ts`):
+
+- every request state is written to `#status`, a polite live region;
+- the confirmation dialog has an accessible name and description, takes focus
+  when it opens (on Cancel), keeps Tab inside it, treats Escape as Cancel, and
+  returns focus to the control that opened it;
+- hiding the Stop control never drops keyboard focus (it moves to Ask).
+
+None of this has been exercised in an installed OpenBook/Firefox build or with a
+screen reader; that belongs to the TODO below. Known and not changed: the
+response box is itself a live region that is appended to chunk by chunk, and how
+verbosely a screen reader announces that has not been measured.
 
 ## TODO (needs a real Firefox build)
 

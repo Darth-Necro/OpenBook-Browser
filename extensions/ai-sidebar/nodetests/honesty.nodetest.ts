@@ -143,9 +143,15 @@ test("OB6-HONESTY: the settings page shows the allowlist and uses an allowlisted
     allowlistHosts.includes(host),
     `the placeholder ${ph![1]} points at ${host}, which is not grantable — it teaches a value that cannot work`
   );
-  for (const h of allowlistHosts) {
-    assert.ok(settingsHtml.includes(h), `the egress banner must list the allowlisted host ${h}`);
+  // The banner text now lives in the message catalogs: every shipped locale
+  // must list every allowlisted host (a translation that drops one would hide it).
+  for (const loc of ["en", "es"]) {
+    const cat = JSON.parse(readPkgFile(`_locales/${loc}/messages.json`)) as Record<string, { message: string }>;
+    for (const h of allowlistHosts) {
+      assert.ok(cat["settings_allowlist"]!.message.includes(h), `[${loc}] the egress banner must list the allowlisted host ${h}`);
+    }
   }
+  assert.match(settingsHtml, /data-i18n="settings_allowlist"/, "the banner paragraph is bound to its message");
 });
 
 // --- bloat ------------------------------------------------------------------
