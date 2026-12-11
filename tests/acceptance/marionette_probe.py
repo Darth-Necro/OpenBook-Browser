@@ -329,21 +329,45 @@ def launch(binary: Path, profile: Path, port: int, log: Path) -> subprocess.Pope
     env = dict(os.environ)
     env["MOZ_MARIONETTE"] = "1"
     env.setdefault("MOZ_HEADLESS", "1")
-    # Firefox 156 gates chrome-context automation behind an explicit opt-in
-    # (assert.hasSystemAccess); without it Marionette:SetContext refuses with
-    # "System access is required". This flag only affects THIS probe launch.
-    if port != 2828:      # Marionette's default; any other port must be set in the profile
-        with (profile / "user.js").open("a", encoding="utf-8") as fh:
-            fh.write(f'user_pref("marionette.port", {port});\n')
-    cmd = [str(binary), "-marionette", "-remote-allow-system-access",
+    # Firefox 162 gates chrome-context automation behind the ENVIRONMENT VARIABLE
+    # MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 (assert.hasSystemAccess). The command-line
+    # flag `-remote-allow-system-access` does not exist in 162: the browser prints
+    # "unrecognized command line flag" and Marionette:SetContext then refuses with
+    # "System access is required" (observed on the 162.0 candidate; stream F5).
+    # This only affects THIS probe launch.
+    env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"
+    # Marionette applies remote/shared/RecommendedPreferences.sys.mjs to the
+    # default branch unless remote.prefs.recommended is false. That list rewrites
+    # prefs this probe judges (browser.safebrowsing.*.enabled=false,
+    # extensions.update.enabled=false, services.settings.server=<dummy data: URL>,
+    # extensions.update.url=<dummy>, ...): the probe would then report the
+    # automation's values, not the shipped product's. Turn it off, always.
+    # The port is ALWAYS written (the old code skipped 2828 and never passed a
+    # non-default --port unless it differed, which the browser then ignored).
+    with (profile / "user.js").open("a", encoding="utf-8") as fh:
+        fh.write(f'user_pref("marionette.port", {port});\n')
+        fh.write('user_pref("remote.prefs.recommended", false);\n')
+    cmd = [str(binary), "-marionette",
            "-headless", "-no-remote", "-profile", str(profile), "about:blank"]
     return subprocess.Popen(cmd, env=env, stdout=log.open("wb"),
                             stderr=subprocess.STDOUT)
 
 
+# Set (true) by Marionette once RecommendedPreferences rewrote default-branch prefs.
+AUTOMATION_PREF = "remote.prefs.recommended.applied"
+
+
 def evaluate(expect: dict, data: dict) -> tuple[list[str], list[str]]:
     ok: list[str] = []
     bad: list[str] = []
+
+    # Contamination guard: if the automation's recommended prefs were applied, every
+    # value below is the harness's, not the product's, so nothing may pass.
+    applied = (data.get("prefs") or {}).get(AUTOMATION_PREF) or {}
+    if applied.get("exists") and applied.get("value") is True:
+        bad.append(f"{AUTOMATION_PREF} is true: Marionette rewrote default-branch prefs "
+                   f"(safebrowsing, extensions.update, services.settings.server, ...) so the "
+                   f"values below describe the automation, not the shipped browser")
 
     def pref_check(name, want, must_lock: bool, kind: str):
         e = data["prefs"].get(name) or {}
@@ -455,6 +479,7 @@ def main(argv=None) -> int:
         *(expect.get("locked_bools") or {}), *(expect.get("locked_ints") or {}),
         *(expect.get("locked_strings") or {}), *(expect.get("default_bools") or {}),
         *(expect.get("default_ints") or {}), *(expect.get("probe_prefs") or []),
+        AUTOMATION_PREF,
     })
     if port_in_use(args.port):
         print(f"BLOCKED: something is already listening on 127.0.0.1:{args.port}. Whatever answered "

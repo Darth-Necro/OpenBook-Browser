@@ -213,6 +213,54 @@ def main() -> int:
         rc, out, _ = run(t / "l", EXPECT, data={"error": "no prefs"})
         check(rc == 3, f"an answer with no pref report at all is BLOCKED, not read as zero failures ({rc})")
 
+    # --- the production launch(): what the browser is actually started with ----
+    # (Stream F5.) Firefox 162 rejects `-remote-allow-system-access` ("unrecognized
+    # command line flag") and needs MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1; the port must
+    # reach the browser through user.js; and remote.prefs.recommended must be false
+    # or Marionette rewrites the very prefs the probe judges.
+    with tempfile.TemporaryDirectory(prefix="ob-mp-launch-") as t:
+        t = Path(t)
+        spy = t / "spy.py"
+        spy.write_text("#!/usr/bin/env python3\nimport json,os,sys\n"
+                       "json.dump({'argv':sys.argv[1:],'allow':os.environ.get('MOZ_REMOTE_ALLOW_SYSTEM_ACCESS'),"
+                       "'marionette':os.environ.get('MOZ_MARIONETTE')}, open(os.environ['SPY_OUT'],'w'))\n")
+        spy.chmod(0o755)
+        prof = t / "prof"
+        prof.mkdir()
+        os.environ["SPY_OUT"] = str(t / "out.json")
+        proc = mp.launch(spy, prof, 4242, t / "log")
+        proc.wait(timeout=20)
+        seen = json.loads((t / "out.json").read_text())
+        check(seen["allow"] == "1", f"launch sets MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 ({seen['allow']!r})")
+        check("-remote-allow-system-access" not in seen["argv"],
+              f"launch does not pass the flag Firefox 162 rejects ({seen['argv']})")
+        uj = (prof / "user.js").read_text()
+        check('user_pref("marionette.port", 4242);' in uj, f"launch passes --port to the browser via user.js ({uj!r})")
+        check('user_pref("remote.prefs.recommended", false);' in uj,
+              "launch turns Marionette's recommended-pref rewrite OFF so the probe reads product values")
+        prof2 = t / "prof2"
+        prof2.mkdir()
+        mp.launch(spy, prof2, 2828, t / "log2").wait(timeout=20)
+        check('marionette.port", 2828' in (prof2 / "user.js").read_text(), "the default port is written too (no implicit assumption)")
+
+    # --- contamination guard -----------------------------------------------------
+    polluted = {"prefs": {"remote.prefs.recommended.applied": {"exists": True, "locked": False, "value": True, "type": "bool"},
+                          "a": {"exists": True, "locked": True, "value": True, "type": "bool"}}}
+    ok, bad = mp.evaluate({"locked_bools": {"a": True}}, polluted)
+    check(bad and any("remote.prefs.recommended.applied" in b for b in bad),
+          "values read while Marionette's recommended prefs were applied can never pass")
+    clean = {"prefs": {"remote.prefs.recommended.applied": {"exists": False}, "a": polluted["prefs"]["a"]}}
+    ok, bad = mp.evaluate({"locked_bools": {"a": True}}, clean)
+    check(ok and not bad, "an absent remote.prefs.recommended.applied (Marionette applied nothing) is clean")
+
+    # --- the boundary document names the directory the scope manifest names -------
+    doc = (HERE / "installed-extension-boundary.md").read_text()
+    ext_dir = json.loads((ROOT / "release" / "scope-manifest.json").read_text())["preview"]["install_root"]["extension_dir"]
+    check(f'.get("extension_dir","{ext_dir}")' in doc,
+          f"installed-extension-boundary.md falls back to the scope manifest's extension_dir ({ext_dir!r}), not a stale literal")
+    check("`<root>/extensions/<id>.xpi`, *not*" not in doc,
+          "installed-extension-boundary.md no longer claims the XPIs live at <root>/extensions/")
+
     # --- the allowlist join reads settings, not comments --------------------
     import importlib.util
     spec = importlib.util.spec_from_file_location("exp_join", HERE / "test_expectations_are_real_prefs.py")

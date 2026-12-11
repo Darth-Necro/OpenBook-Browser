@@ -28,26 +28,30 @@ locked. Ask the running browser.
 # actually produced (verified by inspection of dist/openbook/).
 INSTALL=/path/to/dist/openbook          # install root: contains ./openbook and ./application.ini
 test -x "$INSTALL/openbook"             # the real ELF launcher
-test -f "$INSTALL/application.ini"      # XRE_ADDON_APP_DIR is THIS directory
+test -f "$INSTALL/application.ini"      # application.ini is at the root; XRE_ADDON_APP_DIR is <root>/browser
 
 # The add-on directory is defined in ONE place:
 #   release/scope-manifest.json -> preview.install_root.extension_dir
-EXTDIR=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["preview"]["install_root"].get("extension_dir","extensions"))' \
+EXTDIR=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["preview"]["install_root"].get("extension_dir","browser/extensions"))' \
          release/scope-manifest.json)
-# Fallback literal is "extensions" — the value of that same manifest key.
+# Fallback literal is "browser/extensions" — the value of that same manifest key.
 ls -l "$INSTALL/$EXTDIR/proxy-manager@openbook.browser.xpi"
 ls -l "$INSTALL/$EXTDIR/ai-sidebar@openbook.browser.xpi"
 
 PROBE=tests/acceptance/marionette_probe.py
 ```
 
-> **Observed on the 2026-09-16 packaged build:** the XPIs are at
-> `<root>/extensions/<id>.xpi`, *not* `<root>/browser/extensions/`, even though
-> `browser/installer/package-manifest.in` lists them under
-> `@RESPATH@/browser/extensions/`. `application.ini` is at `<root>`, so
-> `<root>/extensions` is the correct application scope. **Step 1 is what settles
-> this**; if it fails, reconcile the manifest line with `extension_dir` before
-> anything else in this file is meaningful.
+> **Observed on the 162.0 packaged candidate (Stream F, 2026-12-11, extracted
+> archive run as uid nobody):** the XPIs are at
+> `<root>/browser/extensions/<id>.xpi`, which is where
+> `browser/installer/package-manifest.in` lists them (`@RESPATH@/browser/extensions/`)
+> and where the add-on manager scans: `Services.dirsvc.get("XREAddonAppDir")` is
+> `<root>/browser`, and the probe's `dirs.scanDir` reported
+> `<root>/browser/extensions`; both add-ons were active with scope 4
+> (application). An earlier version of this note said the XPIs were at
+> `<root>/extensions/`; that was wrong (it described the previous pin and was not
+> repeated). **Step 1 is what settles this**; if it fails, reconcile the manifest
+> line with `extension_dir` before anything else in this file is meaningful.
 
 Every step writes a JSON transcript. Keep them: they are the evidence.
 
