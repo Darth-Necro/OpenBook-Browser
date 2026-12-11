@@ -15,7 +15,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { installFakeBrowser, throwingFetch, openSidebarPage, flush } from "./harness.js";
 import { loadSettings } from "../src/storage.js";
-import { getActiveProvider, DEFAULT_SETTINGS } from "../src/registry.js";
+import { getActiveProvider, DEFAULT_SETTINGS, identityOf } from "../src/registry.js";
 
 // The new schema surface is resolved dynamically so the BEHAVIOUR tests below
 // fail on behaviour (a provider got built) rather than on a missing import when
@@ -47,7 +47,7 @@ async function schemaApi(): Promise<{
 }
 
 /** The schema version this test file was written against. */
-const SCHEMA_V = 2;
+const SCHEMA_V = 3;
 
 const KEY = "assistantSettings";
 const REMOTE = {
@@ -153,12 +153,37 @@ test("OB6-12: unknown persisted keys are dropped, not spread into the settings",
 test("OB6-12: a VALID versioned record still activates normally", async () => {
   const s = await loadStored({
     v: SCHEMA_V,
+    rev: 1,
+    enabled: true,
+    provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
+    acknowledgedEgress: true,
+    acknowledgedIdentity: identityOf("ollama", "http://localhost:11434"),
+    acknowledgedLocality: "unknown"
+  });
+  assert.equal(s.enabled, true);
+  assert.ok(getActiveProvider(s, (() => {}) as unknown as typeof fetch), "valid record works");
+});
+
+test("OB6-12: a schema-2 record that carried its consent in the same record stays active (consent is bound to that endpoint on migration)", async () => {
+  const s = await loadStored({
+    v: 2,
+    enabled: true,
+    provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
+    acknowledgedEgress: true
+  });
+  assert.ok(getActiveProvider(s, (() => {}) as unknown as typeof fetch), "valid legacy record works");
+  assert.equal(s.acknowledgedIdentity, identityOf("ollama", "http://localhost:11434"));
+  assert.equal(s.acknowledgedLocality, "unknown");
+});
+
+test("OB6-12: a schema-2 Ollama record WITHOUT consent is inactive until the person acknowledges (locality is unverified)", async () => {
+  const s = await loadStored({
+    v: 2,
     enabled: true,
     provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
     acknowledgedEgress: false
   });
-  assert.equal(s.enabled, true);
-  assert.ok(getActiveProvider(s, (() => {}) as unknown as typeof fetch), "valid record works");
+  assert.equal(getActiveProvider(s, (() => {}) as unknown as typeof fetch), null);
 });
 
 test("OB6-12: a legacy UNVERSIONED but type-valid record migrates without losing the opt-in", async () => {

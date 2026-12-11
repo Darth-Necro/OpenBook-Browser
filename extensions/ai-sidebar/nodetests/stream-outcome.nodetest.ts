@@ -33,7 +33,7 @@ async function askWithPartial(kind: Kind): Promise<{ doc: FakeDocument; sf: Stre
   const stored =
     kind === "byok"
       ? { [KEY]: { v: 2, enabled: true, provider: BYOK, acknowledgedEgress: true } }
-      : { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: false } };
+      : { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: true } };
   const { doc } = await openSidebarPage({ fetch: sf.fetch, stored });
   doc.el("question").value = "summarise this";
   doc.el("ask").click();
@@ -142,7 +142,7 @@ test("a stream that ends before ANY text is interrupted, with no claim about par
   const sf = streamingFetch();
   const { doc } = await openSidebarPage({
     fetch: sf.fetch,
-    stored: { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: false } }
+    stored: { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: true } }
   });
   doc.el("question").value = "hi";
   doc.el("ask").click();

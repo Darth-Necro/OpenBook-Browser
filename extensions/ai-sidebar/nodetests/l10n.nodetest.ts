@@ -165,13 +165,13 @@ test("OB-L10N-12: English and Spanish report the same outcome for the same failu
   ] as const) {
     const a = await openSettingsPage({ locale: loc, requestResult: false });
     a.doc.el("provider").value = "ollama"; a.doc.el("provider").dispatch("change");
-    a.doc.el("base-url").value = "http://localhost:11434"; a.doc.el("enabled").checked = true;
+    a.doc.el("base-url").value = "http://localhost:11434"; a.doc.el("enabled").checked = true; a.doc.el("ack-egress").checked = true;
     a.doc.el("save").click(); await flush();
     assert.match(a.doc.el("status").textContent, denied, loc);
 
     const b = await openSettingsPage({ locale: loc, failSet: new Error("QuotaExceededError") });
     b.doc.el("provider").value = "ollama"; b.doc.el("provider").dispatch("change");
-    b.doc.el("base-url").value = "http://localhost:11434"; b.doc.el("enabled").checked = true;
+    b.doc.el("base-url").value = "http://localhost:11434"; b.doc.el("enabled").checked = true; b.doc.el("ack-egress").checked = true;
     b.doc.el("save").click(); await flush();
     assert.match(b.doc.el("status").textContent, saveFail, loc);
 

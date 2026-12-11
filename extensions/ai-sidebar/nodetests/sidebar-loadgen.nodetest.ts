@@ -9,7 +9,7 @@ import { openSidebarPage, flush, terminatedBody } from "./harness.js";
 
 const KEY = "assistantSettings";
 const rec = (enabled: boolean) => ({
-  v: 2, enabled, acknowledgedEgress: false,
+  v: 2, enabled, acknowledgedEgress: true,
   provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" }
 });
 
@@ -20,18 +20,18 @@ test("an older settings read that lands late does not overwrite a newer one", as
   });
   assert.equal(doc.el("composer").hidden, false, "enabled to start");
 
-  const b = (globalThis as unknown as { browser: { storage: { local: { get: (k: string) => Promise<Record<string, unknown>> } } } }).browser;
+  const b = (globalThis as unknown as { browser: { storage: { local: { get: (k: string | string[]) => Promise<Record<string, unknown>> } } } }).browser;
   const staleSnapshot = { [KEY]: structuredClone(fb.data[KEY]) }; // what the FIRST read will see
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
   let call = 0;
-  b.storage.local.get = async (k: string) => {
+  b.storage.local.get = async (k: string | string[]) => {
     call++;
     if (call === 1) {
       await gate; // first read is slow and carries the OLD (enabled) record
       return staleSnapshot;
     }
-    return { [k]: fb.data[k] };
+    return Object.fromEntries((Array.isArray(k) ? k : [k]).map((key) => [key, fb.data[key]]));
   };
 
   fb.data[KEY] = rec(false); // the user disables the assistant

@@ -41,6 +41,15 @@ export interface AssistantSettings {
    */
   acknowledgedOrigin?: string;
   /**
+   * The full endpoint IDENTITY (see `identityOf`: provider, scheme, host, port,
+   * base path) the acknowledgement was given for, and the inference locality
+   * ("cloud" or "unknown") that was disclosed when it was given. An
+   * acknowledgement is consent for ONE destination under ONE disclosure: it does
+   * not carry to another path, port or host, nor from "unknown" to "cloud".
+   */
+  acknowledgedIdentity?: string;
+  acknowledgedLocality?: Locality;
+  /**
    * WHERE a BYOK API key is kept. This is a saved PREFERENCE (it says nothing
    * about whether a key is currently held):
    *   "session"  — only in `storage.session` (memory; gone at browser exit,
@@ -52,6 +61,17 @@ export interface AssistantSettings {
 }
 
 export type KeyStorage = "session" | "remember";
+
+/**
+ * Where inference may run, as far as THIS BROWSER can know. There is no
+ * "local" value on purpose: the extension can verify that a connection goes to
+ * loopback (transport), never that the daemon behind it runs the model on this
+ * computer (a compatible daemon, an alias of a hosted model or a forwarder are
+ * all indistinguishable from outside).
+ *   cloud   — the endpoint is a remote operator, or the model name says it is hosted.
+ *   unknown — a loopback endpoint whose model is not known to be hosted.
+ */
+export type Locality = "cloud" | "unknown";
 
 /** The canonical off-by-default settings. No provider, disabled, no egress ack. */
 export const DEFAULT_SETTINGS: AssistantSettings = {
@@ -76,11 +96,29 @@ const PROVIDER_IDS = ["ollama", "byok"];
 // closed to DEFAULT_SETTINGS.
 
 /** Bump when the persisted shape changes; older records are migrated. */
-export const SETTINGS_SCHEMA_VERSION = 2;
+export const SETTINGS_SCHEMA_VERSION = 3;
 
-/** What actually goes into storage.local. */
-export interface StoredSettings extends AssistantSettings {
+/**
+ * What actually goes into storage.local (schema 3). The record NEVER carries an
+ * API key: a credential is a separate, immutable, revision-numbered record
+ * (storage.ts) that this one REFERENCES through `credRev`, and the reference is
+ * only honoured when the credential's own identity equals `identity`.
+ */
+export interface StoredSettings {
   v: number;
+  /** Revision of the commit that wrote this record (monotonic, never reused). */
+  rev: number;
+  enabled: boolean;
+  provider: Omit<ProviderConfig, "apiKey"> | null;
+  acknowledgedEgress: boolean;
+  acknowledgedOrigin?: string;
+  acknowledgedIdentity?: string;
+  acknowledgedLocality?: Locality;
+  keyStorage: KeyStorage;
+  /** Revision of the credential record this configuration commits to (absent: no credential). */
+  credRev?: number;
+  /** Identity of the endpoint this configuration was committed for. */
+  identity?: string;
 }
 
 /**
@@ -103,6 +141,17 @@ export interface SettingsLoad {
    * the key is not session-only.
    */
   sessionKey?: "present" | "missing" | "unavailable" | "mismatch";
+  /** Revision of the committed record (0 when there is none). */
+  rev: number;
+  /** The credential revision the record references, when it references one. */
+  credRev?: number;
+  /** True when the key came from a legacy (schema <3) record, where key and endpoint share one write. */
+  legacyInlineKey?: boolean;
+  /**
+   * Set by storage.ts when the provider must not be used even though the record
+   * is intact (see owner.ts: a failed rollback leaves the pair unverifiable).
+   */
+  blocked?: "rollback-failed";
 }
 
 function isPlainObject(x: unknown): x is Record<string, unknown> {
@@ -146,7 +195,7 @@ function parseFlag(raw: unknown): boolean | undefined {
 }
 
 function failClosed(problem: SettingsProblem): SettingsLoad {
-  return { settings: { ...DEFAULT_SETTINGS }, problem, migrated: false };
+  return { settings: { ...DEFAULT_SETTINGS }, problem, migrated: false, rev: 0 };
 }
 
 /**
@@ -162,7 +211,7 @@ function failClosed(problem: SettingsProblem): SettingsLoad {
  */
 export function parseSettings(raw: unknown): SettingsLoad {
   if (raw === undefined || raw === null) {
-    return { settings: { ...DEFAULT_SETTINGS }, problem: null, migrated: false };
+    return { settings: { ...DEFAULT_SETTINGS }, problem: null, migrated: false, rev: 0 };
   }
   if (!isPlainObject(raw)) return failClosed("corrupt-record");
 
@@ -210,34 +259,107 @@ export function parseSettings(raw: unknown): SettingsLoad {
     migrated = true;
   }
 
+  // --- schema 3 fields -------------------------------------------------------
+  const rawRev = raw["rev"];
+  let rev = 0;
+  if (rawRev !== undefined) {
+    if (typeof rawRev !== "number" || !Number.isInteger(rawRev) || rawRev < 0) return failClosed("corrupt-record");
+    rev = rawRev;
+  }
+  const rawCredRev = raw["credRev"];
+  let credRev: number | undefined;
+  if (rawCredRev !== undefined) {
+    if (typeof rawCredRev !== "number" || !Number.isInteger(rawCredRev) || rawCredRev < 1) return failClosed("corrupt-record");
+    credRev = rawCredRev;
+  }
+  const rawIdentity = raw["identity"];
+  if (rawIdentity !== undefined && typeof rawIdentity !== "string") return failClosed("corrupt-record");
+  const rawAckId = raw["acknowledgedIdentity"];
+  const rawAckLoc = raw["acknowledgedLocality"];
+  if (rawAckId !== undefined && typeof rawAckId !== "string") return failClosed("corrupt-record");
+  if (rawAckLoc !== undefined && rawAckLoc !== "cloud" && rawAckLoc !== "unknown") return failClosed("corrupt-record");
+
+  // A schema-3 record never holds a key; one that does was hand-edited. Ignore it.
+  let legacyInlineKey = false;
+  if (typeof v === "number" && v >= 3) {
+    if (provider?.apiKey !== undefined) {
+      delete provider.apiKey;
+      migrated = true;
+    }
+  } else if (provider?.apiKey) {
+    // Legacy: key and endpoint were written in ONE record, so the key's
+    // destination is unambiguous. It is carried, bound to this record's endpoint.
+    legacyInlineKey = true;
+  }
+
   const settings: AssistantSettings = { enabled, provider, acknowledgedEgress, keyStorage };
   if (typeof rawAckOrigin === "string" && rawAckOrigin !== "") settings.acknowledgedOrigin = rawAckOrigin;
-  return { settings, problem: null, migrated };
+  if (typeof rawAckId === "string" && rawAckId !== "") settings.acknowledgedIdentity = rawAckId;
+  if (rawAckLoc === "cloud" || rawAckLoc === "unknown") settings.acknowledgedLocality = rawAckLoc;
+  // Legacy consent was recorded in the SAME record as the endpoint it covered:
+  // bind it to that endpoint's identity (and the locality that applies to it
+  // now) so it is not an unbound grant. A legacy acknowledgement whose origin
+  // names a DIFFERENT endpoint stays bound to that origin and so stays inactive.
+  if (typeof v !== "number" || v < 3) {
+    if (acknowledgedEgress && provider) {
+      const ep = classifyEndpoint(provider.id, provider.baseUrl ?? "");
+      const originOk = settings.acknowledgedOrigin === undefined || (ep.ok && settings.acknowledgedOrigin === ep.origin);
+      if (ep.ok && originOk) {
+        settings.acknowledgedIdentity = ep.identity;
+        settings.acknowledgedLocality = inferenceLocality(provider.id, provider.model);
+      }
+    }
+  }
+  const load: SettingsLoad = { settings, problem: null, migrated, rev };
+  if (credRev !== undefined) load.credRev = credRev;
+  if (legacyInlineKey) load.legacyInlineKey = true;
+  // The identity the record was committed for must still be the identity of the
+  // configuration it holds; a hand-edit that changes only one is not trusted.
+  if (typeof rawIdentity === "string" && provider) {
+    const ep = classifyEndpoint(provider.id, provider.baseUrl ?? "");
+    if (!ep.ok || ep.identity !== rawIdentity) delete load.credRev;
+  }
+  return load;
 }
 
-/** The record to persist. */
-export function toStoredSettings(s: AssistantSettings): StoredSettings {
-  const provider = s.provider === null ? null : { ...s.provider };
-  // Never persist keys that carry no value — in particular a stale apiKey.
-  const keyStorage: KeyStorage = s.keyStorage === "remember" ? "remember" : "session";
-  // The single choke point that keeps a session-only key out of storage.local:
-  // whatever the caller passes, the persisted record has no apiKey unless the
-  // user chose "remember".
-  if (provider && keyStorage === "session") delete provider.apiKey;
-  if (provider) {
-    if (provider.baseUrl === undefined || provider.baseUrl === "") delete provider.baseUrl;
-    if (provider.apiKey === undefined || provider.apiKey === "") delete provider.apiKey;
+/**
+ * The record to persist. It never carries an API key: the credential is staged
+ * as its own record and referenced by `meta.credRev` (see storage.ts).
+ */
+export function toStoredSettings(
+  s: AssistantSettings,
+  meta: { rev: number; credRev?: number }
+): StoredSettings {
+  let provider: StoredSettings["provider"] = null;
+  if (s.provider !== null) {
+    provider = { id: s.provider.id, model: s.provider.model };
+    if (s.provider.baseUrl !== undefined && s.provider.baseUrl !== "") provider.baseUrl = s.provider.baseUrl;
   }
+  const keyStorage: KeyStorage = s.keyStorage === "remember" ? "remember" : "session";
   const out: StoredSettings = {
     v: SETTINGS_SCHEMA_VERSION,
+    rev: meta.rev,
     enabled: s.enabled === true,
     provider,
     acknowledgedEgress: s.acknowledgedEgress === true,
     keyStorage
   };
-  if (out.acknowledgedEgress && typeof s.acknowledgedOrigin === "string" && s.acknowledgedOrigin !== "") {
-    out.acknowledgedOrigin = s.acknowledgedOrigin;
+  if (out.acknowledgedEgress) {
+    if (typeof s.acknowledgedOrigin === "string" && s.acknowledgedOrigin !== "") {
+      out.acknowledgedOrigin = s.acknowledgedOrigin;
+    }
+    if (typeof s.acknowledgedIdentity === "string" && s.acknowledgedIdentity !== "") {
+      out.acknowledgedIdentity = s.acknowledgedIdentity;
+    }
+    if (s.acknowledgedLocality === "cloud" || s.acknowledgedLocality === "unknown") {
+      out.acknowledgedLocality = s.acknowledgedLocality;
+    }
   }
+  if (provider) {
+    const ep = classifyEndpoint(provider.id, provider.baseUrl ?? "");
+    if (ep.ok) out.identity = ep.identity;
+  }
+  if (meta.credRev !== undefined) out.credRev = meta.credRev;
   return out;
 }
 
@@ -261,7 +383,8 @@ export type EndpointReason =
   | "unparseable"
   | "credentials"
   | "scheme"
-  | "host";
+  | "host"
+  | "port";
 
 export type EndpointResult =
   | {
@@ -270,6 +393,13 @@ export type EndpointResult =
       url: string;
       /** The single host permission this endpoint needs. */
       origin: string;
+      /**
+       * The endpoint's IDENTITY: the provider id plus the normalised scheme,
+       * host, EFFECTIVE port and base path (no query, fragment or trailing
+       * slash). A credential and a consent are bound to this, not to the
+       * origin alone, so a path or port change is a different destination.
+       */
+      identity: string;
     }
   | { ok: false; reason: EndpointReason; message: string };
 
@@ -340,19 +470,36 @@ export function classifyEndpoint(providerId: string, raw: string): EndpointResul
         `The local model endpoint must be http://localhost:<port> or http://127.0.0.1:<port>; "${u.hostname}" cannot be granted.`
       );
     }
-  } else if (u.protocol !== "https:") {
-    return reject(
-      "scheme",
-      "The base URL must use https:// — an http:// endpoint would send your API key in the clear."
-    );
+  } else {
+    if (u.protocol !== "https:") {
+      return reject(
+        "scheme",
+        "The base URL must use https:// — an http:// endpoint would send your API key in the clear."
+      );
+    }
+    // PORT POLICY (remote): the standard HTTPS port only. A host permission is a
+    // match pattern with no port, so it would cover any port; the shipped
+    // connect-src names each provider host WITHOUT a port, which allows only
+    // 443. Accepting :8443 would therefore pass every check here, prompt for
+    // access, save, and then be blocked at request time. `URL` drops an
+    // explicit :443, so `u.port` is non-empty only for a non-default port.
+    if (u.port !== "") {
+      return reject(
+        "port",
+        "Only the standard HTTPS port is supported for this endpoint; remove the port number from the address."
+      );
+    }
   }
 
+  const effectivePort = u.port !== "" ? u.port : u.protocol === "https:" ? "443" : "80";
+  const path = u.pathname.replace(/\/+$/, "");
   return {
     ok: true,
     // Drop query/fragment (and, already refused above, credentials) so the
     // provider appends its path to a clean base.
     url: `${u.origin}${u.pathname}`,
-    origin: `${u.protocol}//${u.hostname}/*`
+    origin: `${u.protocol}//${u.hostname}/*`,
+    identity: JSON.stringify([providerId, u.protocol, u.hostname, effectivePort, path])
   };
 }
 
@@ -381,6 +528,24 @@ export function isAllowedProviderOrigin(providerId: string, origin: string): boo
   if (providerId === "ollama") return LOCAL_ENDPOINT_HOSTS.some((h) => origin === `http://${h}/*`);
   if (providerId === "byok") return REMOTE_PROVIDER_ORIGINS.includes(origin);
   return false;
+}
+
+/** The identity of a provider configuration's endpoint, or null when the endpoint is not acceptable. PURE. */
+export function identityOf(providerId: string, baseUrl: string | undefined): string | null {
+  const r = classifyEndpoint(providerId, baseUrl ?? "");
+  return r.ok ? r.identity : null;
+}
+
+/**
+ * What the BROWSER can know about where inference runs for a configuration.
+ * A remote endpoint is "cloud". A loopback endpoint proves only that the
+ * TRANSPORT is local: a cloud-named model is "cloud", and every other model is
+ * "unknown" because a name cannot prove locality (an alias, a compatible daemon
+ * or a forwarder looks the same). Both classes require an acknowledgement.
+ */
+export function inferenceLocality(providerId: string, model: string | undefined): Locality {
+  if (providerId === "byok") return "cloud";
+  return ollamaModelMayRunOffDevice(model) ? "cloud" : "unknown";
 }
 
 /**
@@ -441,27 +606,44 @@ export function getActiveProvider(
   ) {
     return null;
   }
+  // Consent is required for BOTH inference localities ("cloud" and "unknown":
+  // the browser cannot verify that a loopback daemon runs the model locally),
+  // and it is only valid for the exact endpoint identity AND the locality that
+  // were disclosed when it was given. Nothing carries over to a different
+  // path, port, host or a materially different locality.
+  const locality = inferenceLocality(cfg.id, cfg.model);
+  if (settings.acknowledgedEgress !== true) return null;
+  if (settings.acknowledgedIdentity !== endpoint.identity) return null;
+  if (settings.acknowledgedLocality !== locality) return null;
 
   const f = fetchImpl ?? (typeof fetch !== "undefined" ? fetch : undefined);
 
   switch (cfg.id) {
     case "ollama": {
       // The ENDPOINT is provably this machine (and grantable): see
-      // classifyEndpoint. Where the MODEL runs is the daemon's business, and some
-      // names (e.g. "...-cloud") are executed by a hosted service. Those need the
-      // same egress acknowledgement as a remote provider.
-      if (ollamaModelMayRunOffDevice(cfg.model) && settings.acknowledgedEgress !== true) return null;
+      // classifyEndpoint. Where the MODEL runs is the daemon's business and the
+      // browser cannot check it (acknowledged above, whatever the model name).
       return new LocalOllamaProvider(cfg.model || undefined, endpoint.url, f as typeof fetch);
     }
     case "byok": {
-      // Remote provider: require explicit egress acknowledgement + full config.
-      if (settings.acknowledgedEgress !== true) return null;
+      // Remote provider: acknowledgement is checked above; require full config.
       if (!cfg.apiKey || !cfg.model) return null;
       return new BringYourOwnKeyProvider(endpoint.url, cfg.apiKey, cfg.model, f as typeof fetch);
     }
     default:
       return null; // unreachable: parseProviderConfig gates the id
   }
+}
+
+/**
+ * The host origins the COMMITTED configuration needs right now: the one
+ * endpoint of an active provider, nothing otherwise (a blocked configuration
+ * needs nothing). The single definition every keep-set is derived from.
+ */
+export function neededOrigins(settings: AssistantSettings, blocked?: string): string[] {
+  if (blocked) return [];
+  if (getActiveProvider(settings) === null || !settings.provider) return [];
+  return originsFor(settings.provider.id, settings.provider.baseUrl ?? "");
 }
 
 /** True when the assistant may make ANY network call given these settings. */
@@ -478,6 +660,8 @@ export function sameActiveProvider(a: AssistantSettings, b: AssistantSettings): 
   if (a.enabled !== b.enabled) return false;
   if (a.acknowledgedEgress !== b.acknowledgedEgress) return false;
   if (a.acknowledgedOrigin !== b.acknowledgedOrigin) return false;
+  if (a.acknowledgedIdentity !== b.acknowledgedIdentity) return false;
+  if (a.acknowledgedLocality !== b.acknowledgedLocality) return false;
   const p = a.provider;
   const q = b.provider;
   if (p === null || q === null) return p === q;

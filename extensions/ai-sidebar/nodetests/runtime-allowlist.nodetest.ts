@@ -6,7 +6,7 @@
 // there.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { installFakeBrowser, readManifest } from "./harness.js";
+import { installFakeBrowser, readManifest, consented } from "./harness.js";
 import { loadSettings } from "../src/storage.js";
 import { getActiveProvider, type AssistantSettings } from "../src/registry.js";
 // Namespace import: the allowlist symbols are read lazily so each test fails on
@@ -19,10 +19,12 @@ const reg = registry as unknown as {
 
 const KEY = "assistantSettings";
 const byok = (baseUrl: string, extra: Partial<AssistantSettings> = {}): AssistantSettings => ({
-  enabled: true,
-  provider: { id: "byok", model: "m", baseUrl, apiKey: "k" },
-  acknowledgedEgress: true,
-  keyStorage: "remember",
+  ...consented({
+    enabled: true,
+    provider: { id: "byok", model: "m", baseUrl, apiKey: "k" },
+    acknowledgedEgress: true,
+    keyStorage: "remember" as const
+  }),
   ...extra
 });
 
@@ -55,7 +57,9 @@ test("declared hosts still work; look-alikes and other schemes/ports do not", ()
     "https://api.openai.com.evil.example/v1",
     "https://evil.example/api.openai.com/v1",
     "https://api.example.com/v1",
-    "http://api.openai.com/v1"
+    "http://api.openai.com/v1",
+    // a host permission would cover any port, but the shipped CSP allows 443 only
+    "https://api.openai.com:8443/v1"
   ]) {
     assert.equal(getActiveProvider(byok(bad)), null, bad);
   }

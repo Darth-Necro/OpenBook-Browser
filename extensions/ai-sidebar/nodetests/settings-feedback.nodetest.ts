@@ -31,7 +31,10 @@ async function save(
   doc.el("base-url").value = form.baseUrl ?? "";
   doc.el("api-key").value = form.apiKey ?? "";
   doc.el("enabled").checked = form.enabled ?? true;
-  doc.el("ack-egress").checked = form.ack ?? false;
+  // Every Ollama model is acknowledged now (where it runs is not verified).
+  doc.el("ack-egress").checked = form.ack ?? form.provider === "ollama";
+  // A person ticking the box fires a change event; a pre-ticked carried-over box does not.
+  if (doc.el("ack-egress").checked) doc.el("ack-egress").dispatch("change");
   doc.el("save").click();
   await flush();
 }

@@ -16,6 +16,7 @@ import {
   type CompletionRequest,
   type ChatMessage
 } from "./provider.js";
+import { appendRequestPath, OLLAMA_REQUEST_PATH } from "./urls.js";
 import {
   OutputAccountant,
   StreamError,
@@ -102,6 +103,12 @@ export class LocalOllamaProvider implements Provider {
    * Ollama's hosting service: then the data does leave the device.
    */
   readonly sendsDataOffDevice: boolean;
+  /**
+   * "cloud" for a name known to be hosted; otherwise "unknown": the connection
+   * is to this computer, but the browser cannot verify where the daemon runs
+   * the model, so it is never described as local inference.
+   */
+  readonly inferenceLocality: "cloud" | "unknown";
 
   constructor(
     private readonly model: string = DEFAULT_OLLAMA_MODEL,
@@ -112,6 +119,7 @@ export class LocalOllamaProvider implements Provider {
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
   ) {
     this.sendsDataOffDevice = ollamaModelMayRunOffDevice(model);
+    this.inferenceLocality = this.sendsDataOffDevice ? "cloud" : "unknown";
   }
 
   /**
@@ -120,7 +128,7 @@ export class LocalOllamaProvider implements Provider {
    * already yielded as partial output.
    */
   complete(req: CompletionRequest): AsyncIterable<string> {
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/api/chat`;
+    const url = appendRequestPath(this.baseUrl, OLLAMA_REQUEST_PATH);
     const body = JSON.stringify({
       model: this.model,
       messages: req.messages.map((m: ChatMessage) => ({

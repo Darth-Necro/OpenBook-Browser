@@ -11,7 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { openSettingsPage, flush } from "./harness.js";
-import { getActiveProvider, parseSettings } from "../src/registry.js";
+import { getActiveProvider, parseSettings, identityOf } from "../src/registry.js";
 import { loadSettings } from "../src/storage.js";
 
 const KEY = "assistantSettings";
@@ -35,6 +35,13 @@ function allVisibleText(p: Page): string {
 function assertNoKeyLeak(p: Page, secret: string, where: string): void {
   assert.ok(!allVisibleText(p).includes(secret), `${where}: the key must never appear in UI text`);
 }
+/** Credential records held in storage.session / storage.local (immutable, revision-numbered). */
+function credsIn(store: Record<string, unknown>): Array<{ rev: number; identity: string; key: string }> {
+  return Object.entries(store)
+    .filter(([k]) => k.startsWith("assistantCred."))
+    .map(([, v]) => v as { rev: number; identity: string; key: string });
+}
+const sessionCreds = (p: Page) => credsIn(p.fb.session);
 function localHas(p: Page, secret: string): boolean {
   return JSON.stringify(p.fb.data).includes(secret);
 }
@@ -62,9 +69,13 @@ test("OB-KEY-1: session-only key works for its lifetime and is never in storage.
   const p = await openSettingsPage();
   await enterByok(p);
   assert.match(status(p), /^Assistant enabled\./);
-  // Track C: the session value is now { key, origin } (bound to its endpoint).
-  assert.equal((p.fb.session[SESSION_KEY] as { key: string }).key, FIXTURE, "key is held in storage.session");
-  assert.match((p.fb.session[SESSION_KEY] as { origin: string }).origin, /^https:\/\/.+\/\*$/, "and bound to its endpoint origin");
+  // The key is an immutable credential record in storage.session, bound to the
+  // endpoint IDENTITY (provider, scheme, host, port, base path), and referenced
+  // by the committed record's credRev.
+  assert.equal(sessionCreds(p).length, 1);
+  assert.equal(sessionCreds(p)[0]!.key, FIXTURE, "key is held in storage.session");
+  assert.equal(sessionCreds(p)[0]!.identity, identityOf("byok", "https://api.openai.com/v1"), "bound to its endpoint identity");
+  assert.equal((p.fb.data[KEY] as { credRev: number }).credRev, sessionCreds(p)[0]!.rev, "the record commits to exactly that revision");
   assert.ok(!localHas(p, FIXTURE), "the key is absent from storage.local");
   assert.equal((p.fb.data[KEY] as { keyStorage: string }).keyStorage, "session");
   assert.ok(!("apiKey" in ((p.fb.data[KEY] as { provider: object }).provider)), "record has no apiKey field at all");
@@ -117,7 +128,7 @@ test("OB-KEY-4: 'remember' persists across a restart (the explicit alternative)"
   const p = await openSettingsPage();
   await enterByok(p, { remember: true });
   assert.ok(localHas(p, FIXTURE), "remembered key is in storage.local by choice");
-  assert.equal(p.fb.session[SESSION_KEY], undefined, "no session copy when remembering");
+  assert.equal(sessionCreds(p).length, 0, "no session copy when remembering");
   const q = await restart(p);
   assert.equal(q.doc.el("api-key").value, FIXTURE);
   assert.match(q.doc.el("active-line").textContent, /Status: ON/);
@@ -132,7 +143,7 @@ test("OB-KEY-5: switching a REMEMBERED key to session-only removes the persisten
   p.doc.el("save").click();
   await flush();
   assert.ok(!localHas(p, OLD), "the old persistent copy is gone from storage.local");
-  assert.equal((p.fb.session[SESSION_KEY] as { key: string }).key, OLD, "the same key is now held for the session only");
+  assert.equal(sessionCreds(p)[0]?.key, OLD, "the same key is now held for the session only");
   assert.equal((p.fb.data[KEY] as { keyStorage: string }).keyStorage, "session");
   assert.match(status(p), /^Assistant enabled\./);
 });
@@ -145,7 +156,7 @@ test("OB-KEY-6: switching session-only to remember writes the record then drops 
   p.doc.el("save").click();
   await flush();
   assert.ok(localHas(p, FIXTURE));
-  assert.equal(p.fb.session[SESSION_KEY], undefined);
+  assert.equal(sessionCreds(p).length, 0);
 });
 
 test("OB-KEY-7: migration — an existing remembered key is preserved, not moved or dropped", async () => {
@@ -173,7 +184,7 @@ test("OB-KEY-9: record write fails in session mode -> previous session state res
   const p = await openSettingsPage();
   p.fb.setFailSet(new Error("QuotaExceededError"));
   await enterByok(p);
-  assert.equal(p.fb.session[SESSION_KEY], undefined, "key not left in memory for a configuration that was not saved");
+  assert.equal(sessionCreds(p).length, 0, "key not left in memory for a configuration that was not saved");
   assert.ok(!localHas(p, FIXTURE));
   assert.match(status(p), /Could not save settings: QuotaExceededError/);
   assertNoKeyLeak(p, FIXTURE, "write failure");
@@ -193,7 +204,7 @@ test("OB-KEY-11: disabling the assistant discards a session-only key", async () 
   p.doc.el("enabled").checked = false;
   p.doc.el("enabled").dispatch("change");
   await flush();
-  assert.equal(p.fb.session[SESSION_KEY], undefined);
+  assert.equal(sessionCreds(p).length, 0);
   assert.ok(!localHas(p, FIXTURE));
   assert.equal(p.doc.el("api-key").value, "");
   assert.match(status(p), /Assistant disabled/);
@@ -204,7 +215,7 @@ test("OB-KEY-12: Forget clears the session key and the record, reports both", as
   await enterByok(p);
   p.doc.el("forget").click();
   await flush();
-  assert.equal(p.fb.session[SESSION_KEY], undefined);
+  assert.equal(sessionCreds(p).length, 0);
   assert.equal(p.fb.data[KEY], undefined);
   assert.equal(p.doc.el("key-storage-session").checked, true, "form back to the safe default");
   assertNoKeyLeak(p, FIXTURE, "forget");
@@ -246,8 +257,9 @@ test("OB-KEY-16: non-BYOK providers hold no key anywhere and clear a leftover se
   p.doc.el("model").value = "llama3.1";
   p.doc.el("base-url").value = "http://localhost:11434";
   p.doc.el("enabled").checked = true;
+  p.doc.el("ack-egress").checked = true;
   p.doc.el("save").click();
   await flush();
-  assert.equal(p.fb.session[SESSION_KEY], undefined);
+  assert.equal(p.fb.session[SESSION_KEY], undefined, "the leftover pre-identity session key is removed");
   assert.ok(!localHas(p, FIXTURE));
 });

@@ -19,7 +19,7 @@ import { openSidebarPage, streamingFetch, flush } from "./harness.js";
 const KEY = "assistantSettings";
 
 function record(provider: Record<string, unknown>, enabled = true) {
-  return { v: 2, enabled, provider, acknowledgedEgress: false };
+  return { v: 2, enabled, provider, acknowledgedEgress: true };
 }
 const OLLAMA = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
 

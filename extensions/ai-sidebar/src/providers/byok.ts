@@ -11,6 +11,7 @@ import {
   type CompletionRequest,
   type ChatMessage
 } from "./provider.js";
+import { appendRequestPath, BYOK_REQUEST_PATH } from "./urls.js";
 import {
   OutputAccountant,
   StreamError,
@@ -92,6 +93,7 @@ export class BringYourOwnKeyProvider implements Provider {
   readonly label = "Bring your own API key (OpenAI-compatible)";
   /** Remote: data goes to the user-supplied endpoint. Surfaced in the UI. */
   readonly sendsDataOffDevice = true;
+  readonly inferenceLocality = "cloud" as const;
 
   constructor(
     private readonly baseUrl: string,
@@ -113,7 +115,7 @@ export class BringYourOwnKeyProvider implements Provider {
    * yielded as partial output.
    */
   complete(req: CompletionRequest): AsyncIterable<string> {
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const url = appendRequestPath(this.baseUrl, BYOK_REQUEST_PATH);
     const body = JSON.stringify({
       model: this.model,
       messages: req.messages.map((m: ChatMessage) => ({

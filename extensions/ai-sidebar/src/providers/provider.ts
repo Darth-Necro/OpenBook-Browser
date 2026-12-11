@@ -34,6 +34,11 @@ export interface Provider {
    * surface this (egress implication) before enabling such a provider.
    */
   readonly sendsDataOffDevice: boolean;
+  /**
+   * What the browser can know about where inference runs: "cloud" or "unknown".
+   * There is deliberately no "local": a loopback connection does not prove it.
+   */
+  readonly inferenceLocality: "cloud" | "unknown";
   complete(req: CompletionRequest): AsyncIterable<string> | Promise<string>;
 }
 

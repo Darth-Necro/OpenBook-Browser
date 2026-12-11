@@ -9,7 +9,7 @@ import { openSidebarPage, streamingFetch, flush, readPkgFile } from "./harness.j
 
 const KEY = "assistantSettings";
 const OLLAMA = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
-const STORED = { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: false } };
+const STORED = { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: true } };
 const html = readPkgFile("sidebar.html");
 
 /** The opening tag of the element with this id, whitespace-normalised. */
