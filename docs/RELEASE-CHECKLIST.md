@@ -17,7 +17,7 @@ other platform is built, signed, packaged or advertised.
 
 - [ ] Upstream pin is current: check `ci/mfsa-track.sh` output; any MFSA at or
       after the pinned version that is fixed upstream means **re-pin first**
-      (SLA: ~1–2 days behind upstream stable on security releases).
+      (aspiration: ~1–2 days behind upstream stable on security releases; no person is alerted when the scheduled pin-currency job fails, see `docs/PROMOTION.md`).
 - [ ] The pin agrees in its **two** places: `FIREFOX_VERSION` in
       `build/scripts/fetch-verify-upstream.sh` and the `VERSION` file prefix.
       (`ci/mfsa-track.sh` reads the fetch script rather than holding its own
@@ -66,7 +66,9 @@ other platform is built, signed, packaged or advertised.
       may connect; "zero connections" is NOT the criterion and must not be
       recorded), with a deliberately leaking negative control proving the
       collector is not blind and a liveness assertion proving the browser ran.
-      CI does not run this; it runs the static pref/policy gates only.
+      CI does not run this; it runs the static pref/policy gates only. This gate
+      cannot PASS from a partial run (ADR-0042): every driven scenario must be
+      automated or evidenced first; until then it is BLOCKED by design.
 - [ ] **Private-window acceptance** (`tests/acceptance/installed-extension-boundary.md`,
       step 6): `browser.extension.isAllowedIncognitoAccess()` from the installed
       extension, observed private-window behavior, **and** captured traffic. An
@@ -104,8 +106,8 @@ other platform is built, signed, packaged or advertised.
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
       not user-writable. A violation is a release blocker (§11).
 - [ ] Component artifacts assembled: `build/scripts/package-components.sh`
-      (extension XPIs, native-host binaries + manifests, settings overlay
-      bundle, SHA256SUMS) — this is what the tag-driven release workflow
+      (extension XPIs, settings overlay bundle, SHA256SUMS; no native host
+      ships in the preview) — this is what the tag-driven release workflow
       produces automatically as a draft.
 
 ## 5. Reproducibility, SBOM, signing

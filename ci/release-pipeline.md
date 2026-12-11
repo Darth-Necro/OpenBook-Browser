@@ -24,8 +24,7 @@ from the upstream pin or the changelog, and the release workflow
 (`.github/workflows/release.yml`) refuses a `v*` tag that does not match it.
 
 Pushing tag `v<VERSION>` runs every offline gate and assembles the component
-artifacts this repo can build on hosted runners — extension XPIs, linux-x64
-native hosts + manifests, the settings overlay tarball
+artifacts this repo can build on hosted runners — extension XPIs, the settings overlay tarball
 (`build/scripts/package-components.sh`, deterministic), a strict CycloneDX
 SBOM, and `SHA256SUMS` — into a **draft** GitHub release. Signing never runs
 in CI; full browser packages come from the per-OS build hosts. The draft is
@@ -47,7 +46,8 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    invariant: source integrity is non-negotiable.)
 3. **Apply patches — FAIL on conflict.** `build/scripts/apply-patches.sh` applies
    the ordered OpenBook patch series (branding / privacy / features). A patch that
-   does not apply cleanly **stops the build and alerts** — we never force or
+   does not apply cleanly **stops the build** (a failed job; no alert route exists, see
+   `docs/PROMOTION.md`) — we never force or
    partially apply a series (a half-applied privacy patch is a silent security
    regression).
 4. **Build.** `build/scripts/build.sh` runs `mach` with the pinned `mozconfig`
@@ -67,9 +67,12 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    `branding/openbook/` into the source tree and renders its rasters; there is no
    branding patch.
 5. **Tests.** Run the gates:
-   - Native (Rust): `cargo test` for `native/vault-host` and `native/vpn-helper`
-     (+ the fuzz/property targets where configured).
-   - Extensions (TS): jest unit + web-ext/Marionette/Playwright-Firefox integration.
+   - Native (Rust): none ship in the preview (`native_hosts: []` in the scope manifest).
+     `cargo test` for the excluded `native/*` crates only keeps segregated source compiling
+     (`experimental.yml`); it is not a gate on anything shipped.
+   - Extensions (TS): per-extension `npm ci && npm run build && npm test` (jest and the
+     deps-free node tests). There is NO web-ext, Playwright-Firefox or Marionette integration
+     suite in CI; the only Marionette use is the manual acceptance probe on a built candidate.
    - Privacy regression: telemetry-off, RFP-on (static gates, automated today).
    - **First-run egress capture** (fails on any unexpected outbound connection):
      this is a **candidate-acceptance** stage, not a CI stage. CI runs the
@@ -116,14 +119,19 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
 ## Patch maintenance & upstream security tracking (§9)
 
 - **Rebase on upstream stable.** The patch series is rebased onto every new
-  Firefox stable. CI tests patch application on each upstream release; a conflict
-  is triaged immediately.
+  Firefox stable. The `patch-apply-smoke` job in `ci.yml` is manual (`workflow_dispatch`
+  only; it downloads the upstream tarball) and is NOT run on each upstream release.
 - **MFSA tracking.** `ci/mfsa-track.sh` reports Mozilla Foundation Security
   Advisories at/after the pin so maintainers always know the **CVE coverage gap**
   between the current build and upstream. Run it in CI (it degrades gracefully
-  offline).
-- **SLA.** Forks like LibreWolf run ~**1–2 days** behind upstream stable; that is
-  the target SLA for rebuilding on a security release.
+  offline). The scheduled `ci.yml` pin-currency job is daily; a failure is a red check on the
+  Actions page and nobody is notified (no alert owner exists; the 8 weekly scheduled runs on
+  `main` from 2026-10-19 to 2026-12-07 failed unacted). `release.yml` job
+  `scheduled-pin-check-fresh` refuses a release when the last successful scheduled run is older
+  than 48 hours; it does not alert anyone sooner.
+- **Target.** Forks like LibreWolf run ~**1–2 days** behind upstream stable; that is an
+  aspiration for rebuilding on a security release, not a commitment: no owner, alert or
+  published channel stands behind it.
 
 ## Update distribution (§9 recommendation)
 
@@ -144,7 +152,7 @@ that needs running update infrastructure and MAR signing keys in an HSM.
 | Step | On failure |
 |---|---|
 | Source hash/signature verify | **Abort the release** (nonzero). |
-| Patch series apply | **Abort + alert** on any conflict (no partial apply). |
+| Patch series apply | **Abort** on any conflict (no partial apply); no alert route exists. |
 | Privacy static gates | **Fail the build** on a missing/regressed hardening pref. |
 | First-run egress capture (candidate acceptance) | **Refuse the candidate** on any unexpected outbound connection (`build/scripts/candidate-acceptance.sh`; not a CI stage). |
 | Packaging prerequisite missing | **Fail closed** (no half-package). |

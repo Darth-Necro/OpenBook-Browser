@@ -83,7 +83,7 @@ four** controls it is theater:
 | IPv6 | v4-only tunnel leaks via v6 | Disable v6 when the tunnel is v4-only; surface a warning. |
 | Fail-open | Tunnel drops, traffic goes direct | Blocking `webRequest` kill-switch cancels all requests when the health-check fails or the kill-switch is engaged; never silent direct fallback. |
 
-The leak suite (`tests/leak/`) must be green on all four vectors including on tunnel failure.
+The leak suite (`tests/leak/`) is a model-and-fixture check (`failclosed_sim.py` still tests a model defined in the test); it is not evidence about an installed browser, where live leak capture (`proxy-live-leak-capture`) is NOT_RUN. IPv6 disabling is only a user-changeable default (`defaultPref`).
 
 **Extension-lifetime boundary.** The fail-closed gate is a WebExtension (`docs/PROTECTED-MODE.md`).
 The threat model makes **no claim** about: traffic before the extension has loaded; traffic after it
@@ -97,7 +97,7 @@ the claim are tracked in `docs/remediation/open-claims.md`.
 
 | Adversary | Capability | Mitigation |
 |---|---|---|
-| Unwanted data exposure | Browsing context sent to a third party | Off by default; local-first (Ollama on localhost); no provider/network/host-permission until explicit opt-in; BYO-key path surfaces the egress implication. |
+| Unwanted data exposure | Browsing context sent to a third party | Off by default; opt-in assistant whose provider location (local, cloud or unknown) is not verified, with every provider requiring explicit acknowledgement; no provider/network/host-permission until explicit opt-in; BYO-key path surfaces the egress implication. |
 | Prompt injection | Malicious page content steers the assistant | Page content is wrapped as untrusted data, not instructions; assistant is read-only by default; **every action requires explicit per-action confirmation**; model output is never auto-executed. |
 | Telemetry creep | Assistant phones home | No telemetry; the assistant makes no network call until opt-in (unit-tested), and the first-run egress test (release-gated, feature enabled) is specified to confirm it. API keys are held in session memory by default or, if the user chooses "remember", in **plaintext** extension storage in an unencrypted profile. |
 
@@ -110,7 +110,7 @@ confirmation), not a claim of prevention.
 |---|---|---|
 | Tampered release artifact | Ships a backdoored binary | Reproducible builds (pinned toolchains, `SOURCE_DATE_EPOCH`), published hashes, repro-diff — **bounded claim:** only deterministic component repacking is demonstrated; an independent full-browser rebuild has not been performed (`docs/SECURITY.md`); per-OS signing (GPG/Authenticode/Developer ID + notarization). |
 | Signing-key theft | Signs malicious builds | Keys only in HSM/hardware tokens, never in repo/CI plaintext; documented rotation. |
-| Stale CVE exposure | Ships known-vulnerable Gecko | MFSA tracking maps advisories to the pinned version; ~1–2 day SLA behind upstream stable. |
+| Stale CVE exposure | Ships known-vulnerable Gecko | MFSA tracking maps advisories to the pinned version; a ~1–2 day turnaround is an aspiration with no owner or alert route (a failed pin-currency job is only a red check on the Actions page). |
 
 ## Out of scope
 

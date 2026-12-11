@@ -1,8 +1,11 @@
 # OpenBook release manifests
 
-Three machine-readable manifests define, evidence, and gate the shipping scope.
-They are the single source of truth that documentation, policies, packaging, and
-tests must agree with.
+Three machine-readable manifests define, evidence, and gate the shipping scope
+(`scope-manifest.json`, `evidence-manifest.json`, `mandatory-gates.json`). They are
+the single source of truth that documentation, policies, packaging, and tests must
+agree with. The directory also holds `policy-pins.json` (the digests promotion pins
+the policy files to), `egress-policy.json` (the typed egress allow policy),
+`tester6-ledger.json` (the historical tester6 finding disposition) and `evidence/`.
 
 ## `scope-manifest.json` — the component/claim scope
 

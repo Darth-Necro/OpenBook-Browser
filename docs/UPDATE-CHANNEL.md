@@ -145,7 +145,7 @@ bind to that hash, never to a mutable filename. Reject an update whose:
   survive. This recovery matrix is a BLOCKED acceptance item (needs a VM).
 - **Upstream advisory ownership:** `ci/mfsa-track.sh` tracks Mozilla Foundation
   Security Advisories for the pinned version; a security-relevant MFSA triggers a
-  rebase + build bump. The maintainer named in `docs/SECURITY.md` owns this.
+  rebase + build bump. No maintainer is named in `docs/SECURITY.md` today, so no one owns this yet (owner action A2).
 
 ## Metadata freshness and atomic publication (OBT4-09 / OBT4-10)
 
@@ -178,7 +178,8 @@ stuck mirror) is accepted by apt indefinitely, because apt's default
 - **Max-age / refresh cadence:** the maintainer republishes (re-signs) at least
   once per window so a healthy client always sees a `Valid-Until` in the future.
   Practically: with the 7-day default, refresh on a cadence comfortably shorter
-  than 7 days (e.g. every 1–2 days, and on every security release). A client that
+  than 7 days (e.g. every 1–2 days, and on every security release). No owner or automation
+  performs this republish today. A client that
   has not refreshed within the window will see apt **fail visibly** ("Release
   file … is not valid yet / expired") rather than silently trust stale metadata.
 - **Recommended client override:** callers may additionally cap trust with

@@ -57,7 +57,9 @@ A release is blocked if any of these is not satisfied:
    reading a profile's `prefs.js`. No such proof exists for the current pin; the only recorded
    capture is historical (previous pin, raw captures not retained) and is not acceptance evidence.
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
-   fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open. The browser-local gate is a
+   fallback. The leak suite (`tests/leak/`) is a model-and-fixture check: `failclosed_sim.py` still
+   tests a model defined in the test, so a green suite is not proof about the extension or the browser.
+   Live leak capture in an installed browser (`proxy-live-leak-capture`) is NOT_RUN. The browser-local gate is a
    WebExtension and carries **no** claim before it loads, after it is disabled or removed, in private
    windows until proven, or for non-browser / system traffic (`docs/PROTECTED-MODE.md`).
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
@@ -67,7 +69,7 @@ A release is blocked if any of these is not satisfied:
 6. **Permissions invariant.** `openbook.cfg`, `defaults/pref/*.js`, and each native host binary +
    manifest install **root-owned and not user-writable**. A user-writable privileged-JS config or
    native host is a local privilege-escalation hole and is a release blocker. Installed by
-   `install-config.sh` (mode 0644) and verified on the staged package by
+   `install-config.sh` (mode 0444) and verified on the staged package by
    `verify-release-permissions.sh` (root-owned, not group/other-writable; `--require-root` on
    `install-config.sh` does the same post-install check).
 7. **AI off by default.** No provider, network calls, or telemetry until explicit opt-in; read-only by
@@ -96,7 +98,8 @@ preview makes no such claim. The profile is not encrypted at rest.
   embeds or generates keys. Rotation is documented and keys are per-purpose (GPG repo signing,
   Authenticode, Apple Developer ID).
 - **CVE tracking**: `ci/mfsa-track.sh` maps Mozilla Foundation Security Advisories to the pinned
-  Firefox version so maintainers always know the coverage gap; SLA target ~1–2 days behind upstream.
+  Firefox version so maintainers always know the coverage gap. A ~1–2 day turnaround behind upstream is
+  an aspiration with no owner, alert or published channel behind it, not a commitment. A failed pin-currency job shows as a red check on the repository's Actions page. No person or channel is notified automatically and no alert owner exists (owner action pending, `docs/remediation/owner-actions.md` A2). On `main` the scheduled job failed every week from 2026-10-19 to 2026-12-07 (8 consecutive runs) without anyone acting.
 
 ## Audit
 
