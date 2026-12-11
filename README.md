@@ -50,17 +50,19 @@ protocols, ports, triggers and what is prohibited) is [`release/egress-policy.js
 the rationale lives in `config/autoconfig/openbook.cfg`. Add-on update checks for user-installed
 extensions (AMO) and the OpenH264 download (only on WebRTC use) are documented user-triggered exceptions.
 
-**DNS is not DoH-only.** The default resolver is Quad9 (`https://dns.quad9.net/dns-query`) with
-`network.trr.mode` 2 and `DNSOverHTTPS.Fallback: true`: DoH is *preferred*, and if it fails Firefox
-falls back to the **system (plaintext) resolver**. The setting is **editable** by the user
-(`DNSOverHTTPS.Locked: false`). A strict, no-fallback variant is a deliberate configuration decision
-that has not been made; see `docs/remediation/open-claims.md`.
+**DNS is DoH-only by default (owner confirmation pending).** The default resolver is Quad9
+(`https://dns.quad9.net/dns-query`) with `network.trr.mode` 3 and `DNSOverHTTPS.Fallback: false`: there is
+**no plaintext fallback**, so name resolution fails while the resolver is unreachable (localhost and
+`.local` still resolve natively). The setting is **user-editable** (`DNSOverHTTPS.Locked: false`). This was
+a recommended product decision (`docs/adr-pending/G2a.md`); reverting means changing both mode 2 and
+`Fallback: true`. It is not yet confirmed by the owner (`docs/remediation/owner-actions.md`) and has not
+been exercised through a reachable resolver in a built browser.
 
-> **Safe Browsing is UNAVAILABLE in this preview.** Firefox only enables malware/phishing
-> protection when the build carries a Google Safe Browsing API key; OpenBook ships none, so the
-> browser disables it at runtime (verified against the built candidate). The prefs stay on and
-> unlocked so a maintainer build configured with a key works unchanged, but this preview does
-> **not** provide Safe Browsing protection.
+> **Safe Browsing is UNAVAILABLE in this preview.** Google Safe Browsing needs a build-time API key;
+> OpenBook ships none, so the Google providers have no update or lookup URLs (observed on the 162.0 build).
+> The Firefox defaults are ON, so `openbook.cfg` locks the malware, phishing, blocked-URI, download,
+> real-time and global-cache prefs off explicitly. A maintainer build that carries a key would need
+> those locks reviewed. This preview does **not** provide Safe Browsing protection.
 
 ## Where the protection stops
 

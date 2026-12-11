@@ -100,8 +100,8 @@ alone would not prove failure either. Acceptance needs
 behavior, and captured traffic (`tests/acceptance/installed-extension-boundary.md`, step 6). That has
 not been run on a current-pin build.
 
-**DNS / DoH.** DoH (Quad9, user-editable) is preferred with a plaintext system-resolver fallback
-(`DNSOverHTTPS.Fallback: true`); it is not DoH-only. See `release/egress-policy.json`.
+**DNS / DoH.** DoH (Quad9, user-editable) is the default, with no plaintext system-resolver fallback
+(`trr.mode` 3, `DNSOverHTTPS.Fallback: false`; owner confirmation pending). See `release/egress-policy.json`.
 
 The fail-closed gate in this extension is **not** a browser-level boundary: it
 is inactive before the background module runs, and it disappears entirely if the

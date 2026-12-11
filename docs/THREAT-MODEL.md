@@ -79,7 +79,7 @@ four** controls it is theater:
 | Vector | Adversary capability | Mitigation |
 |---|---|---|
 | WebRTC | ICE candidates expose real IP | `peerConnectionEnabled` / `webRTCIPHandlingPolicy` forced to proxy-only or disabled. |
-| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH preferred (`trr.mode` 2, Quad9 by default, user-editable) **with plaintext system-DNS fallback if DoH fails** (`DNSOverHTTPS.Fallback: true`; not DoH-only). |
+| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH only by default (`trr.mode` 3, `DNSOverHTTPS.Fallback: false`, Quad9, user-editable): no plaintext fallback, so DNS fails closed when the resolver is unreachable; owner confirmation pending. |
 | IPv6 | v4-only tunnel leaks via v6 | Disable v6 when the tunnel is v4-only; surface a warning. |
 | Fail-open | Tunnel drops, traffic goes direct | Blocking `webRequest` kill-switch cancels all requests when the health-check fails or the kill-switch is engaged; never silent direct fallback. |
 

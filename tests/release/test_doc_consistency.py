@@ -392,8 +392,10 @@ def main() -> int:
     for rel, needle, why in (
         ("README.md", "release/egress-policy.json",
          "README must point at the typed egress policy that defines approved services"),
-        ("README.md", "system (plaintext) resolver",
-         "README must state DoH falls back to the plaintext system resolver"),
+        ("README.md", "no plaintext fallback",
+         "README must state the DoH-only default has no plaintext fallback (trr.mode 3, Fallback false)"),
+        ("README.md", "owner confirmation pending",
+         "README must say the DoH-only default is not yet confirmed by the owner"),
         ("README.md", "invalid",
          "README must say the original first egress observation was invalid"),
         ("docs/SECURITY.md", "OWNER-ACCEPTANCE-PENDING",

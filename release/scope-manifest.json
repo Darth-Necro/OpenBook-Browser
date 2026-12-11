@@ -130,13 +130,13 @@
       },
       "safe_browsing": {
         "status": "UNAVAILABLE",
-        "note": "No Google Safe Browsing API key is configured, so the browser disables malware/phishing protection at runtime. Do not advertise Safe Browsing protection for this preview."
+        "note": "No Google Safe Browsing API key is configured, so Safe Browsing is UNAVAILABLE: the Google providers have no update/gethash URLs, and the prefs are locked off in openbook.cfg. Do not advertise Safe Browsing protection for this preview."
       }
     },
     "allowed_background_services": [
       {
         "name": "safe-browsing-updates",
-        "why": "security block-list updates, not telemetry \u2014 but NON-FUNCTIONAL in any build produced by this repository: Firefox disables Safe Browsing when the build has no Google Safe Browsing API key, which OpenBook does not ship. Runtime-verified on the previous-pin build 2026-09-18 (historical; not re-verified on the current pin). A maintainer build with --with-google-safebrowsing-api-keyfile=<file> re-enables it with no config change.",
+        "why": "security block-list updates, not telemetry \u2014 but NON-FUNCTIONAL in any build produced by this repository: the build has no Google Safe Browsing API key, so the Google providers carry no update/gethash URLs (observed on the 162.0 build); the prefs are locked off. NOTE: an earlier statement that Firefox disables Safe Browsing by itself came from a Marionette-contaminated probe and was wrong: the shipped defaults are ON, hence the explicit locks. A maintainer build with --with-google-safebrowsing-api-keyfile=<file> re-enables it with no config change.",
         "status": "UNAVAILABLE-in-this-build"
       },
       {
@@ -149,7 +149,7 @@
       },
       {
         "name": "doh-resolver",
-        "why": "encrypted DNS to the default Quad9 resolver (user-editable, DNSOverHTTPS.Locked false; trr.mode 2 prefers DoH and DNSOverHTTPS.Fallback true falls back to the plaintext system resolver if DoH fails)"
+        "why": "encrypted DNS to the default Quad9 resolver (user-editable, DNSOverHTTPS.Locked false; trr.mode 3 with DNSOverHTTPS.Fallback false: no plaintext fallback; owner confirmation pending)"
       }
     ]
   }

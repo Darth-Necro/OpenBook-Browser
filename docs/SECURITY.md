@@ -47,7 +47,7 @@ A release is blocked if any of these is not satisfied:
    advertising, Sync/Accounts, Pocket or Normandy traffic, and no connection that the typed policy
    `release/egress-policy.json` cannot attribute to an approved purpose. This is **not** a promise of
    network silence: the approved security services (certificate revocation, Remote Settings security
-   collections, the DoH resolver with its documented plaintext fallback) may connect. Configured by the
+   collections, the DoH resolver, with no plaintext fallback by default) may connect. Configured by the
    AutoConfig locks and the `policies.json` duplicates, and **to be proven** for any given candidate by
    the live first-run egress capture, which observes a built browser from outside it
    (`tests/privacy-regression/FIRST_RUN_EGRESS.md`, run by `build/scripts/candidate-acceptance.sh`).
