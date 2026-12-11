@@ -12,6 +12,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { wireWelcome, type WelcomeRoot } from "../src/welcome.js";
+import { installFakeI18n } from "./i18nfake.js";
+installFakeI18n("en");
 import {
   readForm, renderState, wireOptions,
   type OptionsView, type OptionsPort, type StateResponse
