@@ -27,7 +27,9 @@
 # treats BLOCKED exactly like FAIL, so an unrunnable gate cannot be skipped by
 # staying silent.
 #
-# Exit: 0 every mandatory gate PASSED; 1 a gate FAILED; 2 usage; 3 missing input.
+# Exit: 0 ONLY when every gate PASSED; 1 a gate FAILED; 77 no gate FAILED but at least
+# one is BLOCKED (never success: a wrapper reading $? must not see 0 for an
+# acceptance that proved nothing about the blocked gates); 2 usage; 3 missing input.
 set -uo pipefail
 
 PROG="$(basename "$0")"
@@ -294,6 +296,7 @@ p, gid, blob = sys.argv[1:4]
 d = json.load(open(p)); d.setdefault(gid, {}).update(json.loads(blob)); json.dump(d, open(p, "w"))
 PYX
 }
+egress_kept=1
 if [[ -x "$BIN" ]]; then
   OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS" --out "$WORK/egress" >"$LOGS/egress.log" 2>&1
   rc=$?
@@ -302,7 +305,12 @@ if [[ -x "$BIN" ]]; then
   # cannot be audited. The scenarios the observer did NOT run are recorded on the
   # row rather than left in a file nobody reads.
   if [[ -d "$WORK/egress" ]]; then
-    mkdir -p "$LOGS/egress-evidence" && cp -a "$WORK/egress/." "$LOGS/egress-evidence/" 2>/dev/null || true
+    # Losing the retained capture is NOT ignorable: a PASS row with no evidence behind
+    # it cannot be audited, so a failed copy downgrades the row below.
+    if ! { mkdir -p "$LOGS/egress-evidence" && cp -a "$WORK/egress/." "$LOGS/egress-evidence/" 2>>"$LOGS/egress.log"; }; then
+      egress_kept=0
+      echo "$PROG: could not retain the egress capture under $LOGS/egress-evidence" | tee -a "$LOGS/egress.log" >&2
+    fi
     extra independent-egress-capture "$(python3 - "$WORK/egress" <<'PYE'
 import hashlib, json, os, sys
 root = sys.argv[1]
@@ -323,7 +331,13 @@ print(json.dumps({"evidence_files": n, "evidence_tree_sha256": h.hexdigest(),
 PYE
 )"
   fi
+  if [[ "$egress_kept" -ne 1 && "$rc" -eq 0 ]]; then
+    record independent-egress-capture BLOCKED installed-candidate 77 "$LOGS/egress.log" \
+      "netns_egress_observer.py exited 0 but its capture could not be retained next to the evidence (copy failed): an unauditable result is not a PASS"
+    rc=-1
+  fi
   case "$rc" in
+    -1) : ;;   # recorded above
     0)  # A partial run must not satisfy a mandatory gate: when the observer reports
         # scenarios it did NOT run, the row is BLOCKED (the scenarios are listed on it).
         _nr_left="$(python3 -c 'import json,os,sys; v=os.path.join(sys.argv[1],"verdicts.json"); print(len(json.load(open(v)).get("not_run",[])) if os.path.isfile(v) else -1)' "$WORK/egress" 2>/dev/null || echo -1)"
@@ -437,12 +451,16 @@ if blocked:
     print("  BLOCKED: " + ", ".join(blocked))
 print(f"acceptance evidence: {out}")
 print(f"acceptance logs:     {keep}")
-sys.exit(1 if fails else 0)
+sys.exit(1 if fails else (77 if blocked else 0))
 PY
 rc=$?
+if [[ "$rc" -eq 77 ]]; then
+  echo "$PROG: no gate FAILED, but at least one gate is BLOCKED: the candidate is NOT accepted (exit 77; see docs/PROMOTION.md)." >&2
+  exit 77
+fi
 if [[ "$rc" -ne 0 ]]; then
   echo "$PROG: candidate is NOT acceptable" >&2
   exit 1
 fi
-echo "$PROG: no gate FAILED. Any BLOCKED gate above still refuses promotion (see docs/PROMOTION.md)."
+echo "$PROG: every gate PASSED."
 exit 0

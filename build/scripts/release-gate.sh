@@ -259,14 +259,18 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/phase1/test_phase1_config.py tests/release/test_*.py \
          tests/desktop-integration/test_desktop_and_launcher.py \
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
-         tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
+         tests/install-upgrade/test_apt_repo.py tests/install-upgrade/test_rehearse_update.py \
+         tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
          tests/leak/test_egress_observer_logic.py tests/leak/test_capture_validity.py \
          tests/leak/test_detector_mutations.py tests/leak/test_first_run_scaffold.py \
+         tests/leak/test_capture_hardening.py \
          tests/acceptance/test_expectations_are_real_prefs.py \
-         tests/acceptance/test_marionette_probe.py tests/acceptance/test_private_window_plan.py \
-         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
+         tests/acceptance/test_marionette_probe.py tests/acceptance/test_marionette_probe_mutations.py \
+         tests/acceptance/test_private_window_plan.py \
+         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py \
+         tests/repro/test_repro_build.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
   # show the tail inline on failure so CI logs carry the reason.
@@ -278,7 +282,7 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
     # run. It is BLOCKED only if we already know why (the parser bootstrap above
     # could not reach the registry); otherwise it is a real FAIL.
     if [[ "$gatedeps_blocked" -eq 1 ]]; then
-      echo "  BLOCKED $t (exit 77 SKIP — gate dependencies could not be installed; not a pass)"; blocked=1
+      echo "  BLOCKED $t (exit 77 SKIP: the gate reports a missing prerequisite — $(grep -iE 'skip|blocked|not installed|unavailable|requires' "$_log" 2>/dev/null | head -1 | cut -c1-160 || true); the locked gate parser is also unavailable, so this is not counted as a failure; not a pass)"; blocked=1
       rec "$t" BLOCKED 77 "$_log"
     else
       echo "  FAIL $t (exit 77 SKIP is not a pass — the gate did not run; see $_log)"; tail -5 "$_log" | sed 's/^/    /'; fail=1
@@ -291,7 +295,10 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
 done
 
 section "node:test regressions (deps-free)"
-if "$REPO_ROOT/tools/tsrun/run.sh" \
+if ! command -v node >/dev/null 2>&1; then
+  echo "  BLOCKED node:test — node is not installed (a missing tool, not a test failure)"; blocked=1
+  rec "node:test regressions" BLOCKED 127
+elif "$REPO_ROOT/tools/tsrun/run.sh" \
      extensions/proxy-manager/nodetests/*.nodetest.ts \
      extensions/ai-sidebar/nodetests/*.nodetest.ts >"$LOGDIR/nodetest.log" 2>&1; then
   grep -E "^# (tests|pass|fail)" "$LOGDIR/nodetest.log" | sed 's/^/  /'
@@ -316,6 +323,12 @@ if [[ "${#GATE_EXTS[@]}" -eq 0 ]]; then
 fi
 for ext in "${GATE_EXTS[@]}"; do
   [[ -n "$ext" ]] || continue
+  if ! command -v npm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "  BLOCKED extensions/$ext — npm/node is not installed (a missing tool, not a lockfile or dependency failure)"
+    npm_blocked=1
+    rec "extensions/$ext npm ci+build+test" BLOCKED 127
+    continue
+  fi
   ci_log="$LOGDIR/npm-ci-$ext.log"
   bt_log="$LOGDIR/npm-bt-$ext.log"
   if (cd "extensions/$ext" && npm ci >"$ci_log" 2>&1); then

@@ -153,7 +153,7 @@ jobs:
       # LOCKED one in the SAME job, BEFORE the gates, or the gate exits 77 (SKIP)
       # and takes the step red.
       - name: Install fakeroot (tests/install-upgrade/test_deb_build.py needs it; without it the gate exits 77 and is NOT green)
-        run: sudo apt-get install -y --no-install-recommends fakeroot
+        run: sudo apt-get install -y --no-install-recommends fakeroot desktop-file-utils
       - name: Bootstrap the locked gate parser (tools/gate-deps)
         run: |
           npm ci --prefix tools/gate-deps --ignore-scripts
@@ -169,19 +169,23 @@ jobs:
           python3 tests/install-upgrade/test_deb_build.py
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
+          python3 tests/install-upgrade/test_rehearse_update.py
           python3 tests/leak/test_egress_classifier.py
           python3 tests/leak/test_capture_parser.py
           python3 tests/leak/test_egress_observer_logic.py
           python3 tests/leak/test_capture_validity.py
           python3 tests/leak/test_detector_mutations.py
           python3 tests/leak/test_first_run_scaffold.py
+          python3 tests/leak/test_capture_hardening.py
           python3 tests/leak/test_leak_assertions_values.py
           python3 tests/acceptance/test_expectations_are_real_prefs.py
           python3 tests/acceptance/test_marionette_probe.py
+          python3 tests/acceptance/test_marionette_probe_mutations.py
           python3 tests/acceptance/test_private_window_plan.py
           python3 tests/leak/failclosed_sim.py
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py
+          python3 tests/repro/test_repro_build.py
           python3 tests/repro/test_docker_base_pinned.py
       - name: Shell syntax
         run: |
