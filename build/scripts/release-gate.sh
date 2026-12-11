@@ -170,7 +170,8 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
          tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
-         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
+         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py \
+         tests/repro/test_path_remapping_config.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
   # show the tail inline on failure so CI logs carry the reason.

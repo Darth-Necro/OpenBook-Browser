@@ -165,6 +165,7 @@ jobs:
           python3 tests/leak/leak_assertions.py
           python3 tests/repro/test_repro_diff.py
           python3 tests/repro/test_docker_base_pinned.py
+          python3 tests/repro/test_path_remapping_config.py
       - name: Shell syntax
         run: |
           find build/scripts ci tests branding packaging tools -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n

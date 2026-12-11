@@ -131,6 +131,18 @@ if [[ -z "${MOZ_BUILD_DATE:-}" ]]; then
   [[ -n "$MOZ_BUILD_DATE" ]] && export MOZ_BUILD_DATE
 fi
 
+# Pin the mach state directory explicitly (ADR-0052). MOZBUILD_STATE_PATH is a
+# configure option read from the environment (build/moz.configure/init.configure),
+# and toolkit/moz.configure records every explicitly-given option in
+# MOZ_CONFIGURE_OPTIONS, which about:buildconfig (buildconfig.html, a shipped
+# file) prints. A builder who exported the variable and one who relied on the
+# default therefore produced different buildconfig.html bytes for the SAME
+# toolchain directory. Always exporting the effective value removes "set vs
+# unset" as a hidden build input. The value itself remains a declared input:
+# the bootstrapped compiler path under it is printed on the same page, so
+# rebuilders must use the same state directory to reproduce that file.
+export MOZBUILD_STATE_PATH="${MOZBUILD_STATE_PATH:-$HOME/.mozbuild}"
+
 echo "Building target ${TARGET} with MOZCONFIG=${MOZCONFIG}."
 ./mach build
 
