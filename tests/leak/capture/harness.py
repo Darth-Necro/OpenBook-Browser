@@ -252,9 +252,29 @@ def _subject_addresses(subject: str) -> dict:
     return {"own": own, "gateway": gw}
 
 
+def collector_completeness(stats: dict, exit_code, log: str) -> list:
+    """Judge the collector's own account of itself. Returns [(code, message, soft)]:
+    soft = the capture MAY be incomplete (BLOCKED); not soft = the collector
+    misbehaved (FAIL). A pcap that parses perfectly can still be missing packets the
+    kernel dropped before tcpdump saw them, and a missing statistics line means
+    nobody can say whether any were: neither is a leak and neither is clean."""
+    out = []
+    if exit_code not in (0,):
+        out.append(("collector-unclean-exit",
+                    f"the collector exited with status {exit_code}, not a clean stop: {(log or '')[-300:]}", False))
+    if stats.get("dropped", 0) > 0:
+        out.append(("kernel-drops", f"the collector dropped {stats['dropped']} packet(s): the capture is incomplete", True))
+    if "captured" not in stats or "dropped" not in stats:
+        out.append(("collector-stats-missing",
+                    "the collector's capture statistics (captured / dropped by kernel) are missing: completeness "
+                    "cannot be established", True))
+    return out
+
+
 def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
             mounts: list | None = None, subject_user: str = "65534:65534",
-            env: dict | None = None, label: str = "scenario") -> dict:
+            env: dict | None = None, label: str = "scenario",
+            exemptions: list | None = None) -> dict:
     """Run one scenario and return its evidence bundle description.
 
     subject_cmd runs inside `image` as `subject_user` (nobody by default, so the
@@ -278,7 +298,13 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
     pcap_path = out_dir / "capture.pcap"
     pcap_path.unlink(missing_ok=True)
     canary = make_canary(label)
-    problems: list = []
+    problems: list = []          # the capture is provably invalid: the run FAILS
+    inconclusive: list = []      # the capture may be incomplete: the run is BLOCKED
+    codes: list = []             # machine-readable form of both
+
+    def bad(code: str, msg: str, *, soft: bool = False) -> None:
+        (inconclusive if soft else problems).append(msg)
+        codes.append(code)
 
     mount_args: list = []
     for src, dst, mode in (mounts or []):
@@ -312,16 +338,16 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
         #    image has HOME=/nonexistent, and Gecko then aborts with "Could not
         #    find profile folder" before sending a single packet.
         if not _send_canary(subject_name, subject_user, canary, "start"):
-            problems.append("the start canary could not be sent from the subject namespace")
+            bad("canary-not-sent", "the start canary could not be sent from the subject namespace")
         work = _run([DOCKER, "exec", "--user", subject_user, "-e", "HOME=/tmp",
                      subject_name, *subject_cmd], timeout=seconds + 120)
         st = _inspect_state(collector_name)
         alive = bool(st and st.get("Running"))
         if not alive:
-            problems.append(f"the collector died during the observation window "
-                            f"(exit {None if st is None else st.get('ExitCode')}): {_logs(collector_name)[-300:]}")
+            bad("collector-crash", f"the collector died during the observation window "
+                                   f"(exit {None if st is None else st.get('ExitCode')}): {_logs(collector_name)[-300:]}")
         elif not _send_canary(subject_name, subject_user, canary, "end"):
-            problems.append("the end canary could not be sent from the subject namespace")
+            bad("canary-not-sent", "the end canary could not be sent from the subject namespace")
 
         _wait_capture_quiet(pcap_path)
         _run([DOCKER, "stop", "-t", "10", collector_name], timeout=120)
@@ -329,12 +355,16 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
         log = _logs(collector_name)
         stats = parse_tcpdump_stats(log)
         exit_code = st.get("ExitCode")
-        if exit_code not in (0,):
-            problems.append(f"the collector exited with status {exit_code}, not a clean stop: {log[-300:]}")
-        if stats.get("dropped", 0) > 0:
-            problems.append(f"the collector dropped {stats['dropped']} packet(s): the capture is incomplete")
-        if "captured" not in stats:
-            problems.append("the collector's capture statistics are missing: it did not shut down cleanly")
+        for code, msg, soft in collector_completeness(stats, exit_code, log):
+            bad(code, msg, soft=soft)
+        # Keep what the collector said next to the capture: the evidence directory
+        # must stand on its own after any temporary directory is cleaned up.
+        for fname, text in (("collector.log", log), ("subject.stdout.log", work.stdout),
+                            ("subject.stderr.log", work.stderr)):
+            try:
+                (out_dir / fname).write_text(text or "", encoding="utf-8")
+            except OSError:
+                pass
         return {
             "pcap": str(pcap_path),
             "pcap_bytes": pcap_path.stat().st_size if pcap_path.exists() else 0,
@@ -350,10 +380,23 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
             "collector_stats": stats,
             "canary": canary,
             "subject_addresses": addrs["own"],
-            "harness_addresses": addrs["gateway"],
+            "harness_addresses": addrs["gateway"],      # recorded, NOT exempt: see harness_exemptions
+            "harness_exemptions": list(exemptions or []),
             "harness_problems": problems,
+            "harness_inconclusive": inconclusive,
+            "harness_codes": codes,
+            "window_started": started,
+            "window_ended": time.time(),
         }
     finally:
+        # Whatever happened, leave the collector's own words in the evidence
+        # directory (a collector that never started is exactly the case where the
+        # reason would otherwise vanish with the container).
+        try:
+            if not (out_dir / "collector.log").exists():
+                (out_dir / "collector.log").write_text(_logs(collector_name), encoding="utf-8")
+        except (OSError, subprocess.SubprocessError):
+            pass
         for name in (collector_name, subject_name):
             _run([DOCKER, "rm", "-f", name], timeout=120)
 
@@ -443,35 +486,110 @@ def _pcapmod():
     return pcapmod
 
 
+def _capture_summary(obs) -> dict:
+    """What the parser saw, for the evidence record."""
+    if obs is None:
+        return {}
+    return {"records": obs.records, "ip_packets": len(obs.packets), "link_types": sorted(obs.link_types),
+            "pcap_version": list(obs.version), "snaplen": obs.snaplen, "truncated": obs.truncated,
+            "truncated_needed": obs.truncated_needed, "corrupt_tail_bytes": obs.corrupt_tail_bytes,
+            "undecoded": dict(obs.undecoded), "dns_answers_trusted": len(obs.dns_records),
+            "dns_answers_unmatched": obs.dns_unmatched}
+
+
 def judge_capture(info: dict, *, strip: bool = True) -> dict:
     """Decode one scenario's capture and decide whether it can support a verdict.
 
-    Returns {"obs", "flows", "local", "problems"}. `problems` is everything that
-    makes the capture untrustworthy: no/unreadable pcap, zero packets, unknown
-    link type, truncation, undecoded protocols, trailing garbage, a collector that
-    died or dropped packets, and a missing canary at either end of the window. An
-    empty capture is never "nothing sent"."""
+    Returns {"obs", "flows", "local", "problems", "inconclusive", "codes",
+    "summary", "parser_error"}.
+
+    `problems` is what makes the capture provably untrustworthy (no/unreadable
+    pcap, zero packets, unknown link type, undecoded protocols, a collector that
+    died, a missing canary at either end of the window); the run FAILS.
+    `inconclusive` is what makes it POSSIBLY incomplete (kernel drops, truncation,
+    a partial record, unavailable statistics); the run is BLOCKED, because a
+    capture that may be missing packets can neither clear nor condemn. `codes` is
+    the machine-readable list of both. An empty capture is never "nothing sent".
+    A parser exception is a recorded result, not a crash that discards the run."""
     pcapmod = _pcapmod()
     problems = list(info.get("harness_problems") or [])
-    data = Path(info["pcap"]).read_bytes() if info.get("pcap_bytes") else b""
+    inconclusive = list(info.get("harness_inconclusive") or [])
+    codes = list(info.get("harness_codes") or [])
+    interval = {"first_canary_ts": None, "last_canary_ts": None, "seconds": None}
+    base = {"obs": None, "flows": [], "local": [], "summary": {}, "parser_error": "", "interval": interval}
+
+    def out(**kw):
+        r = dict(base, problems=problems, inconclusive=inconclusive, codes=codes)
+        r.update(kw)
+        return r
+
+    pcap_file = Path(info["pcap"]) if info.get("pcap") else None
+    if pcap_file is None or not pcap_file.is_file():
+        codes.append("missing-capture")
+        return out(problems=problems + ["the collector produced no capture file at all"])
+    try:
+        data = pcap_file.read_bytes()
+    except OSError as exc:
+        codes.append("missing-capture")
+        return out(problems=problems + [f"the capture file cannot be read: {exc}"])
     if not data:
-        return {"obs": None, "flows": [], "local": [], "problems": problems + ["the collector produced no capture at all"]}
+        codes.append("zero-byte-capture")
+        return out(problems=problems + ["the capture file is zero bytes: the collector never wrote its header"])
     try:
         obs = pcapmod.parse(data)
     except pcapmod.PcapError as exc:
-        return {"obs": None, "flows": [], "local": [], "problems": problems + [f"the capture is unreadable: {exc}"]}
-    problems += obs.problems(min_packets=1)
-    canary = info.get("canary")
-    if canary:
-        problems += check_canary(obs, canary)
-        if strip:
-            strip_canary(obs, canary)
-    else:
-        problems.append("no canary was recorded for this capture")
-    flows, local = pcapmod.to_flows(obs, return_local=True,
-                                    harness_networks=[a for a in info.get("harness_addresses", [])],
-                                    own_addresses=info.get("subject_addresses", []))
-    return {"obs": obs, "flows": flows, "local": local, "problems": problems}
+        codes.append("malformed-header")
+        return out(problems=problems + [f"the capture is unreadable: {exc}"])
+    except Exception as exc:  # noqa: BLE001 - the parser must never take the run down unrecorded
+        import traceback
+        codes.append("parser-crash")
+        return out(problems=problems + [f"the capture parser crashed ({type(exc).__name__}: {exc})"],
+                   parser_error=traceback.format_exc())
+    try:
+        parse_problems = obs.problems(min_packets=1)
+        soft = obs.inconclusive()
+        problems = problems + [x for x in parse_problems if x not in soft]
+        inconclusive = inconclusive + soft
+        if obs.records == 0:
+            codes.append("no-packets")
+        if any(lt not in (0, 1, 101, 113, 276) for lt in obs.link_types):
+            codes.append("unsupported-link-type")
+        if obs.corrupt_tail_bytes:
+            codes.append("partial-record")
+        if obs.truncated:
+            codes.append("truncated-snaplen")
+        if obs.truncated_needed:
+            codes.append("truncated-classification-data")
+        if obs.snaplen and obs.snaplen < obs.MIN_SNAPLEN:
+            codes.append("snaplen-too-small")
+        if obs.undecoded:
+            codes.append("undecoded-traffic")
+        canary = info.get("canary")
+        if canary:
+            canary_problems = check_canary(obs, canary)
+            problems = problems + canary_problems
+            if canary_problems:
+                codes.append("canary-missing")
+            found = canary_packets(obs, canary)
+            first = min((p.ts for p in found["start"]), default=None)
+            last = max((p.ts for p in found["end"]), default=None)
+            interval = {"first_canary_ts": first, "last_canary_ts": last,
+                        "seconds": None if first is None or last is None else round(last - first, 3)}
+            if strip:
+                strip_canary(obs, canary)
+        else:
+            problems = problems + ["no canary was recorded for this capture"]
+            codes.append("canary-missing")
+        flows, local = pcapmod.to_flows(obs, return_local=True,
+                                        exemptions=info.get("harness_exemptions") or [],
+                                        own_addresses=info.get("subject_addresses", []))
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+        codes.append("parser-crash")
+        return out(obs=obs, problems=problems + [f"the capture analysis crashed ({type(exc).__name__}: {exc})"],
+                   parser_error=traceback.format_exc(), summary=_capture_summary(obs))
+    return out(obs=obs, flows=flows, local=local, problems=problems, inconclusive=inconclusive,
+               summary=_capture_summary(obs), interval=interval)
 
 
 def evaluate_control(info: dict) -> dict:
@@ -485,7 +603,8 @@ def evaluate_control(info: dict) -> dict:
     ok, missing = assess_negative_control(j["flows"], j["local"], ipv6_route=route)
     weak = [] if route is not False else ["IPv6 probe not emitted (no v6 default route): "
                                           "only link-local IPv6 decoding was demonstrated"]
-    return {"ok": ok and not j["problems"], "missing": missing, "problems": j["problems"],
+    return {"ok": ok and not j["problems"] and not j["inconclusive"], "missing": missing,
+            "problems": j["problems"], "inconclusive": j["inconclusive"], "codes": j["codes"],
             "flows": j["flows"], "local": j["local"], "warnings": weak}
 
 
@@ -521,6 +640,10 @@ def main(argv=None) -> int:
         if res["problems"]:
             print("FAIL: the capture cannot be trusted: " + "; ".join(res["problems"]), file=sys.stderr)
             return 1
+        if res["inconclusive"]:
+            print("BLOCKED: the capture may be incomplete, so the control proves nothing: "
+                  + "; ".join(res["inconclusive"]), file=sys.stderr)
+            return 77
         if not res["ok"]:
             print(f"FAIL: collector is BLIND to: {', '.join(res['missing'])}", file=sys.stderr)
             return 1

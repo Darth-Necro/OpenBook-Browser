@@ -44,10 +44,11 @@ SKIP_EXIT = 77
 ROOT = Path(__file__).resolve().parents[2]
 # No static range is exempt. This used to be 172.16.0.0/12, which hid every
 # browser flow to any 172.x address (a proxy, a resolver, the host) as "harness
-# infrastructure". The harness now asks docker for the subject's own addresses and
-# its bridge gateway on each run (capture() -> harness_addresses/subject_addresses)
-# and only those exact addresses are set aside; every exclusion is written to
-# local-flows.json.
+# infrastructure"; its replacement (the bridge gateway, every port) hid the same
+# flows one address at a time. Nothing is exempt by default. An exemption is an
+# explicit rule pinning address + direction + protocol + port (pcap.validate_exemption)
+# passed to harness.capture(exemptions=...), and every set-aside flow is written to
+# local-flows.json with its rule.
 HARNESS_NETWORKS: tuple = ()
 POLICY = ROOT / "release" / "egress-policy.json"
 
@@ -272,16 +273,66 @@ def _evidence(out: Path, name: str, payload) -> None:
     (out / name).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+# Exit codes of the in-subject scenario program (scenarios.py) and what they mean.
+_SUBJECT_EXIT = {
+    20: "exited-early",            # the browser was gone before the window ended (or never started)
+    21: "profile-not-persisted",   # it never really ran on the profile
+    22: "unclean-shutdown",
+    23: "ai-locks-missing",
+    24: "ai-profile-override",
+}
+
+
+def launch_record(info: dict, scen: dict) -> dict:
+    """What happened to the BROWSER in this scenario, as evidence: whether it
+    launched, which profile it ran on, how it exited, and over what interval it
+    was observed. A scenario whose browser did not run to completion is not a
+    clean result however quiet the capture is."""
+    import re as _re
+    out = info.get("subject_stdout") or ""
+    err = info.get("subject_stderr") or ""
+    m = _re.search(r"^profile-dir=(\S+)", out, _re.M)
+    done = _re.search(rf"^SCENARIO-OK {_re.escape(scen['id'])} launches=(\d+) profile=(\S+)", out, _re.M)
+    exit_code = info.get("subject_exit")
+    if exit_code == 0 and done and int(done.group(1)) == scen.get("launches", 1):
+        status = "completed"
+    elif exit_code == 0:
+        status = "no-completion-report"
+    else:
+        status = _SUBJECT_EXIT.get(exit_code, "failed")
+    early = _re.search(r"the browser exited after (\d+)s \(launch (\d+)\)", err)
+    return {
+        "status": status,
+        "exit_code": exit_code,
+        "launches_expected": scen.get("launches", 1),
+        "launches_reported": int(done.group(1)) if done else None,
+        "profile_dir": (done.group(2) if done else (m.group(1) if m else None)),
+        "exited_after_seconds": int(early.group(1)) if early else None,
+        "window_seconds": info.get("seconds"),
+        "window_started": info.get("window_started"),
+        "window_ended": info.get("window_ended"),
+    }
+
+
 def judge_scenario(info: dict, scen: dict, policy: dict) -> dict:
     """Judge ONE captured scenario. Pure: it takes the harness's evidence bundle
     and returns the verdict, so every failure mode can be tested without Docker.
 
     PASS requires ALL of: a sound capture (>=1 packet, a known link type, nothing
-    truncated or undecoded or left unparsed, a collector that stayed alive, exited
-    cleanly and dropped nothing, and this scenario's canary seen at BOTH ends of
-    the window), a subject that ran to completion and printed the scenario's own
-    completion line, and no non-allowed flow. Silence is never a pass: with none
-    of those a dead collector and a quiet browser are indistinguishable."""
+    undecoded, a collector that stayed alive and exited cleanly, and this
+    scenario's canary seen at BOTH ends of the window), a COMPLETE capture (no
+    kernel drops, no truncation, no partial record, statistics present), a subject
+    that ran to completion and printed the scenario's own completion line, and no
+    non-allowed flow. Silence is never a pass: with none of those a dead collector
+    and a quiet browser are indistinguishable.
+
+    Three outcomes, kept apart so nobody reads one as another:
+      FAIL     a prohibited or unattributed flow, an invalid capture, or a browser
+               that did not do what the scenario says;
+      BLOCKED  nothing provably wrong, but the capture may be incomplete (drops,
+               truncation, missing statistics): no verdict can be given (exit 77);
+      PASS     none of the above.
+    A prohibited flow is a FAIL even when the capture is also incomplete."""
     sys.path.insert(0, str(ROOT / "tests" / "leak" / "capture"))
     import harness
 
@@ -294,15 +345,22 @@ def judge_scenario(info: dict, scen: dict, policy: dict) -> dict:
         except FlowSchemaError as exc:
             verdicts.append({"flow": f, "verdict": "unattributed", "schema_error": str(exc)})
     bad = [v for v in verdicts if v["verdict"] != "allowed"]
+    launch = launch_record(info, scen)
     subject_ok = info.get("subject_exit") == 0
-    want = f"SCENARIO-OK {scen['id']} launches={scen.get('launches', 1)}"
-    completed = subject_ok and any(line.startswith(want) for line in (info.get("subject_stdout") or "").splitlines())
+    completed = launch["status"] == "completed"
     problems = list(j["problems"])
     if subject_ok and not completed:
+        want = f"SCENARIO-OK {scen['id']} launches={scen.get('launches', 1)}"
         problems.append(f"the subject exited 0 but never reported {want!r}: it did not do what the scenario says")
-    ok = (not bad) and subject_ok and completed and not j["problems"]
+    inconclusive = list(j["inconclusive"])
+    if bad or problems or not subject_ok or not completed:
+        verdict = "FAIL"
+    elif inconclusive:
+        verdict = "BLOCKED"
+    else:
+        verdict = "PASS"
     return {
-        "verdict": "PASS" if ok else "FAIL",
+        "verdict": verdict,
         "observed_flows": len(j["flows"]),
         "local_flows_excluded": len(j["local"]),
         "pcap_bytes": info.get("pcap_bytes", 0),
@@ -310,7 +368,13 @@ def judge_scenario(info: dict, scen: dict, policy: dict) -> dict:
         "subject_ran": subject_ok,
         "subject_completed": completed,
         "subject_stderr": (info.get("subject_stderr") or "")[-800:] if not subject_ok else "",
+        "launch": launch,
+        "observation_interval": j["interval"],
         "capture_problems": problems,
+        "capture_inconclusive": inconclusive,
+        "capture_codes": sorted(set(j["codes"])),
+        "capture_summary": j["summary"],
+        "parser_error": j["parser_error"],
         "prohibited_or_unattributed": bad,
         "collector_alive_at_end": info.get("collector_alive_at_end"),
         "collector_exit_code": info.get("collector_exit_code"),
@@ -320,6 +384,10 @@ def judge_scenario(info: dict, scen: dict, policy: dict) -> dict:
     }
 
 
+def _sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def _write_scenario(sdir: Path, res: dict, info: dict) -> dict:
     flows, local, verdicts = res.pop("_flows"), res.pop("_local"), res.pop("_verdicts")
     _evidence(sdir, "flows.json", flows)
@@ -327,9 +395,55 @@ def _write_scenario(sdir: Path, res: dict, info: dict) -> dict:
     # aside (loopback, LAN-scope multicast, inbound replies, the bridge gateway).
     _evidence(sdir, "local-flows.json", local)
     _evidence(sdir, "verdicts.json", verdicts)
-    _evidence(sdir, "harness.json", {k: v for k, v in info.items()
+    if res.get("parser_error"):
+        (sdir / "parser.log").write_text(res["parser_error"], encoding="utf-8")
+    _evidence(sdir, "capture-analysis.json", {
+        "codes": res["capture_codes"], "problems": res["capture_problems"],
+        "inconclusive": res["capture_inconclusive"], "summary": res["capture_summary"],
+        "launch": res["launch"], "observation_interval": res["observation_interval"]})
+    # References are RELATIVE to the evidence directory and hash-bound, so the
+    # record stays valid when the directory is copied or its temporary parent is
+    # cleaned up; an absolute path into a deleted tmpdir proves nothing.
+    refs = {}
+    for name in ("capture.pcap", "collector.log", "subject.stdout.log", "subject.stderr.log",
+                 "parser.log", "capture-analysis.json", "flows.json", "local-flows.json"):
+        f = sdir / name
+        if f.is_file():
+            refs[name] = {"path": f"{sdir.name}/{name}", "sha256": _sha256_file(f), "bytes": f.stat().st_size}
+    res["evidence"] = refs
+    _evidence(sdir, "harness.json", {k: (v if k != "pcap" else "capture.pcap") for k, v in info.items()
                                      if k not in ("subject_stdout", "subject_stderr")})
     return res
+
+
+def _contract(results: dict, out_dir: Path, *, browser_root: str) -> dict:
+    """The machine-readable result contract for this observation (see
+    tests/lib/result_contract.py): one control per scenario, a NOT RUN scenario is
+    BLOCKED (required) or SKIP (gated on automation), never absent."""
+    sys.path.insert(0, str(ROOT / "tests" / "lib"))
+    import result_contract as rc
+    rs = rc.ResultSet(identity={"policy_sha256": results.get("policy_sha256"),
+                                "browser_root": browser_root or None})
+    cmd = "python3 tests/leak/netns_egress_observer.py"
+    for sid, r in sorted(results["scenarios"].items()):
+        status = {"PASS": rc.PASS, "FAIL": rc.FAIL, "BLOCKED": rc.BLOCKED}.get(r.get("verdict"), rc.FAIL)
+        reason = "; ".join((r.get("capture_problems") or []) + (r.get("capture_inconclusive") or []))
+        refs = [e for e in (r.get("evidence") or {}).values()]
+        n_bad = len(r.get("prohibited_or_unattributed") or [])
+        rs.add(id=sid, status=status, required=True, evidence_kind="observed-capture", command=cmd,
+               executed=1, passed=1 if status == rc.PASS else 0, failed=1 if status == rc.FAIL else 0,
+               reason=(reason or ("prohibited or unattributed flow" if n_bad else "")),
+               missing=["a complete capture"] if status == rc.BLOCKED else [],
+               log_refs=refs, identity={"launch": r.get("launch"), "interval": r.get("observation_interval")})
+    for nr in results.get("not_run", []):
+        gated = nr.get("needs", "")
+        req = "why" in nr and nr.get("needs") == "OPENBOOK_BIN"
+        rs.add(id=nr["id"], status=rc.BLOCKED if req else rc.SKIP, required=req,
+               evidence_kind="observed-capture", command=cmd, missing=[gated] if gated else [],
+               reason=f"not run: needs {gated}")
+    doc = rs.to_dict()
+    _evidence(out_dir, "result-contract.json", doc)
+    return doc
 
 
 def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
@@ -340,6 +454,10 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
     report a clean run, so a blind collector FAILS the whole observation. It does
     not stand in for the scenarios: every scenario carries its own canary through
     its own collector.
+
+    Exit: 1 if anything FAILED, 77 if nothing failed but something could not be
+    decided (BLOCKED), else 0. Evidence is written under out_dir with references
+    relative to it, so the directory can be copied or its parent cleaned.
     """
     sys.path.insert(0, str(ROOT / "tests" / "leak" / "capture"))
     import harness
@@ -348,6 +466,14 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
     policy_sha = hashlib.sha256(POLICY.read_bytes()).hexdigest()
     results: dict = {"policy_sha256": policy_sha, "scenarios": {}}
 
+    def finish(verdict: str, rc: int, reason: str = "") -> int:
+        results["verdict"] = verdict
+        if reason:
+            results["reason"] = reason
+        _evidence(out_dir, "verdicts.json", results)
+        _contract(results, out_dir, browser_root=browser_root)
+        return rc
+
     # --- precondition: the collector must not be blind ----------------------
     ctl_dir = out_dir / "negative-control"
     try:
@@ -355,43 +481,42 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
         ctl = harness.evaluate_control(info)
     except harness.HarnessError as exc:
         results["scenarios"]["negative-control"] = {"verdict": "FAIL", "capture_problems": [str(exc)]}
-        results["verdict"] = "FAIL"
-        results["reason"] = f"negative control could not run: {exc}"
-        _evidence(out_dir, "verdicts.json", results)
         print(f"egress observer: FAIL - negative control could not run: {exc}", file=sys.stderr)
-        return 1
+        return finish("FAIL", 1, f"negative control could not run: {exc}")
+    ctl_verdict = ("FAIL" if (ctl["problems"] or ctl["missing"]) else
+                   "BLOCKED" if (ctl["inconclusive"] or not ctl["ok"]) else "PASS")
     results["scenarios"]["negative-control"] = {
         "observed_flows": len(ctl["flows"]), "local_flows": len(ctl["local"]),
         "pcap_bytes": info["pcap_bytes"], "blind_to": ctl["missing"],
-        "capture_problems": ctl["problems"], "warnings": ctl["warnings"],
-        "verdict": "PASS" if ctl["ok"] else "FAIL",
+        "capture_problems": ctl["problems"], "capture_inconclusive": ctl["inconclusive"],
+        "capture_codes": sorted(set(ctl["codes"])), "warnings": ctl["warnings"],
+        "verdict": ctl_verdict,
+        "evidence": {n: {"path": f"negative-control/{n}", "sha256": _sha256_file(ctl_dir / n)}
+                     for n in ("capture.pcap", "collector.log") if (ctl_dir / n).is_file()},
     }
     _evidence(ctl_dir, "flows.json", ctl["flows"])
     _evidence(ctl_dir, "local-flows.json", ctl["local"])
-    _evidence(ctl_dir, "harness.json", {k: v for k, v in info.items() if k != "subject_stdout"})
-    if not ctl["ok"]:
-        results["verdict"] = "FAIL"
-        results["reason"] = ("negative control failed: " + "; ".join(ctl["problems"])
-                             if ctl["problems"] else f"collector is blind to: {', '.join(ctl['missing'])}")
-        _evidence(out_dir, "verdicts.json", results)
-        print(f"egress observer: FAIL - {results['reason']}", file=sys.stderr)
-        return 1
+    _evidence(ctl_dir, "harness.json", {k: (v if k != "pcap" else "capture.pcap") for k, v in info.items()
+                                        if k != "subject_stdout"})
+    if ctl_verdict != "PASS":
+        reason = ("negative control failed: " + "; ".join(ctl["problems"]) if ctl["problems"] else
+                  f"collector is blind to: {', '.join(ctl['missing'])}" if ctl["missing"] else
+                  "negative control is inconclusive: " + "; ".join(ctl["inconclusive"]))
+        print(f"egress observer: {ctl_verdict} - {reason}", file=sys.stderr)
+        return finish(ctl_verdict, 1 if ctl_verdict == "FAIL" else SKIP_EXIT, reason)
     print(f"egress observer: negative control OK ({len(ctl['flows'])} flows; every probe seen at its exact destination)")
     for w in ctl["warnings"]:
         print(f"egress observer: warning - {w}", file=sys.stderr)
 
     from scenarios import BROWSER_SCENARIOS, AUTOMATION_GATED
     if not browser_root:
-        results["verdict"] = "BLOCKED"
-        results["reason"] = ("capture pipeline verified by the negative control, but no built "
-                             "browser was supplied to observe (set OPENBOOK_BIN)")
         results["not_run"] = [{"id": s["id"], "why": s["why"], "needs": "OPENBOOK_BIN"} for s in BROWSER_SCENARIOS] + AUTOMATION_GATED
-        _evidence(out_dir, "verdicts.json", results)
         print("egress observer: BLOCKED - pipeline works; supply OPENBOOK_BIN to observe the browser")
-        return SKIP_EXIT
+        return finish("BLOCKED", SKIP_EXIT, "capture pipeline verified by the negative control, but no built "
+                      "browser was supplied to observe (set OPENBOOK_BIN)")
 
     # --- the browser scenarios ----------------------------------------------
-    failed = False
+    failed = blocked = False
     for scen in BROWSER_SCENARIOS:
         sdir = out_dir / scen["id"]
         try:
@@ -405,15 +530,22 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
             continue
         res = _write_scenario(sdir, judge_scenario(info, scen, policy), info)
         results["scenarios"][scen["id"]] = res
-        if res["verdict"] != "PASS":
+        if res["verdict"] == "BLOCKED":
+            blocked = True
+            print(f"egress observer: {scen['id']} BLOCKED - nothing prohibited was seen, but the capture "
+                  f"may be incomplete, so no verdict is possible:", file=sys.stderr)
+            for pr in res["capture_inconclusive"]:
+                print(f"    capture: {pr}", file=sys.stderr)
+        elif res["verdict"] != "PASS":
             failed = True
             print(f"egress observer: {scen['id']} FAIL", file=sys.stderr)
             if not res["subject_ran"]:
-                print(f"    the browser did not run to completion (subject exit {res['subject_exit']}); "
-                      f"an observation of a browser that never started proves nothing", file=sys.stderr)
+                print(f"    the browser did not run to completion ({res['launch']['status']}, subject exit "
+                      f"{res['subject_exit']}); an observation of a browser that never started proves nothing",
+                      file=sys.stderr)
                 for line in (res["subject_stderr"] or "").strip().splitlines()[-6:]:
                     print(f"    {line}", file=sys.stderr)
-            for pr in res["capture_problems"]:
+            for pr in res["capture_problems"] + res["capture_inconclusive"]:
                 print(f"    capture: {pr}", file=sys.stderr)
             for v in res["prohibited_or_unattributed"][:8]:
                 f = v["flow"]
@@ -423,11 +555,16 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
                   f"canary seen at both ends; browser completed)")
 
     results["not_run"] = AUTOMATION_GATED
-    results["verdict"] = "FAIL" if failed else "PASS"
-    _evidence(out_dir, "verdicts.json", results)
     print(f"egress observer: scenarios not run (need browser automation): "
           f"{', '.join(s['id'] for s in AUTOMATION_GATED)}")
-    return 1 if failed else 0
+    if failed:
+        return finish("FAIL", 1)
+    if blocked:
+        return finish("BLOCKED", SKIP_EXIT, "a scenario's capture was incomplete: no verdict")
+    # PASS covers the scenarios that were EXECUTED. The automation-gated ones are
+    # listed as SKIP in result-contract.json and in not_run: a reader must not
+    # take this for coverage of proxy failure, WebRTC, resolver fallback, etc.
+    return finish("PASS", 0)
 
 
 def main() -> int:
@@ -454,7 +591,12 @@ def main() -> int:
         print("This is a BLOCKED acceptance gate, not a pass.")
         return SKIP_EXIT
 
-    out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="openbook-egress-"))
+    if args.out:
+        out = Path(args.out).resolve()
+    else:
+        out = Path(tempfile.mkdtemp(prefix="openbook-egress-"))
+        print(f"egress observer: no --out given; evidence is under {out} (a temporary location: copy it "
+              f"before any cleanup, and prefer --out)")
     browser_root = "" if args.negative_control_only else os.environ.get("OPENBOOK_BIN", "")
     if not args.negative_control_only and not browser_root:
         # A .deb is a package, not a browser root: nothing here launches

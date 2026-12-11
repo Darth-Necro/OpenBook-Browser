@@ -125,3 +125,35 @@ infrastructure runs in CI, `failclosed_sim.py` (logic) and `leak_assertions.py`
 The live harness manipulates packet filters / network namespaces and must run in
 a **disposable VM/container against a throwaway profile**, never the developer
 host (CLAUDE.md invariant #7).
+
+## Capture validity and result states (stream D2)
+
+The egress observer (`netns_egress_observer.py`, `capture/`) has three outcomes per
+scenario and per run, kept apart on purpose:
+
+| Outcome | Meaning | Exit |
+| --- | --- | --- |
+| `PASS` | sound AND complete capture (this scenario's canary at both ends of the window, no drops, no truncation, no undecoded traffic), the browser ran to completion, every flow allowed | 0 |
+| `FAIL` | a prohibited or unattributed flow, an invalid capture (missing, zero-byte, malformed header, unsupported link type, collector crash, parser crash, canary absent), or a browser that did not do what the scenario says | 1 |
+| `BLOCKED` | nothing provably wrong but the capture may be incomplete (kernel drops, snaplen truncation, a partial packet record, collector statistics unavailable): no verdict is possible | 77 |
+
+`FAIL` dominates `BLOCKED`. A run with no browser supplied is `BLOCKED`.
+`result-contract.json` in the evidence directory is the machine-readable form
+(`tests/lib/result_contract.py`: PASS/FAIL/BLOCKED/SKIP, counts, prerequisites,
+evidence kind, command, identity, log references). Scenarios that need browser
+automation (proxy failure, WebRTC, ...) appear as `SKIP`, required=false: the run
+`PASS` covers the executed scenarios only.
+
+Attribution is per connection (5-tuple, direction, lifecycle): a connection is named
+only by its own ClientHello SNI or by a DNS answer to a question this subject asked
+that arrived BEFORE the connection and had not expired; a connection that reuses a
+closed connection's ports inherits nothing; absence of a name is `unattributed`.
+Nothing is exempt by default; an exemption pins address + direction + protocol + port.
+
+Evidence directories hold `capture.pcap`, `collector.log`, `subject.*.log`,
+`capture-analysis.json`, `flows.json`, `local-flows.json` and `verdicts.json`, with
+relative, sha256-bound references, so they stay valid when copied.
+
+Regressions: `test_capture_validity.py` (fast, adversarial), `test_detector_mutations.py`
+(breaks each detector in a scratch copy and requires a test to notice), and the
+scripted-fake-docker `test_egress_observer_logic.py` (60-80 s).

@@ -51,6 +51,64 @@ class Packet:
     # protocol name and no ports, so they become flows and are judged - they used
     # to vanish, which let any exfiltration over them read as a clean capture.
     other: bool = False
+    # Transport detail the per-connection model needs. flags is the raw TCP flag
+    # byte; caplen/origlen are the captured and on-the-wire sizes of the frame
+    # (origlen > caplen means the snapshot length cut the packet).
+    flags: int = 0
+    caplen: int = 0
+    origlen: int = 0
+    # A TLS ClientHello seen in THIS packet, and the names it carried. A hello
+    # that names nothing is still a hello: it must not be named from elsewhere.
+    hello: bool = False
+    sni: tuple = ()
+
+
+@dataclass
+class DnsAnswer:
+    """One address a DNS response gave for a question, with the facts that decide
+    whether a later connection may be named from it."""
+    ts: float
+    ttl: int
+    qname: str          # the name the subject ASKED for (the name it will connect by)
+    addr: str
+    resolver: str       # the address that answered
+    client: str         # the address that asked
+
+
+@dataclass
+class Connection:
+    """One transport conversation: a 5-tuple plus a lifecycle, not an endpoint.
+
+    Two connections to the same address and port are different connections with
+    different names; a connection that reuses a closed connection's ports is a
+    NEW one and inherits nothing from it."""
+    proto: str
+    init_addr: str
+    init_port: int
+    resp_addr: str
+    resp_port: int
+    ipv6: bool
+    first_ts: float
+    last_ts: float
+    other: bool = False
+    midstream: bool = False        # first packet seen was not a TCP SYN
+    packets: int = 0
+    init_packets: int = 0          # packets sent by the initiator
+    resp_packets: int = 0
+    init_payload: int = 0          # payload bytes sent by the initiator
+    names: set = field(default_factory=set)   # SNI of the initiator's own ClientHello(s)
+    hello_seen: bool = False       # a ClientHello was sent, whether or not it named anything
+    established: bool = False
+    closed: bool = False
+    fin_from: set = field(default_factory=set)
+
+
+# Bounds on everything a hostile datagram can make the DNS decoder do.
+MAX_DNS_JUMPS = 16          # compression pointers followed per name
+MAX_DNS_NAME = 255          # RFC 1035 name length
+MAX_DNS_RECORDS = 64        # question + answer records decoded per message
+MAX_DNS_MESSAGE = 65535
+UDP_IDLE_SECONDS = 120.0    # a UDP 5-tuple silent for longer starts a new conversation
 
 
 @dataclass
@@ -69,6 +127,11 @@ class Observation:
     records: int = 0
     undecoded: dict = field(default_factory=dict)        # reason -> packet count
     corrupt_tail_bytes: int = 0                          # bytes left unparsed at EOF
+    version: tuple = (2, 4)                              # pcap file format version
+    snaplen: int = 0                                     # snapshot length the header declares
+    truncated_needed: int = 0                            # truncated packets whose cut data matters
+    dns_records: list = field(default_factory=list)      # DnsAnswer, only answers to a real query
+    dns_unmatched: int = 0                               # answers with no preceding matching query
     # Non-IP ethertypes that are ordinary link housekeeping and carry no payload
     # the browser could exfiltrate through. Everything else non-IP is counted.
     benign_ethertypes = (0x0806,)                        # ARP
@@ -76,11 +139,33 @@ class Observation:
     def note_undecoded(self, reason: str) -> None:
         self.undecoded[reason] = self.undecoded.get(reason, 0) + 1
 
+    # Snapshot length below this cannot hold a ClientHello's SNI behind a modern
+    # key share or a full DNS answer: a header declaring less is a collector
+    # misconfiguration whatever the packets look like.
+    MIN_SNAPLEN = 1600
+
+    def inconclusive(self) -> list:
+        """Reasons the capture MAY be missing information, as opposed to being
+        provably wrong. These make the run BLOCKED (cannot decide), not clean and
+        not necessarily a leak: the capture is incomplete, so no verdict is safe."""
+        out = []
+        if self.snaplen and self.snaplen < self.MIN_SNAPLEN:
+            out.append(f"snapshot length {self.snaplen} is below {self.MIN_SNAPLEN}: payload that names "
+                       f"a destination (SNI, DNS) may be cut off by design")
+        if self.truncated:
+            out.append(f"{self.truncated} packet(s) truncated by the snaplen (captured < original length)"
+                       + (f"; {self.truncated_needed} of them cut data needed for classification "
+                          f"(a TLS ClientHello, a DNS message or a protocol header)" if self.truncated_needed else ""))
+        if self.corrupt_tail_bytes:
+            out.append(f"{self.corrupt_tail_bytes} byte(s) at the end of the capture could not be parsed "
+                       f"(a partial packet record: the collector was cut off mid-write)")
+        return out
+
     def problems(self, *, min_packets: int = 1) -> list:
         """Reasons this capture cannot support a verdict. An empty list means the
         capture is complete enough to judge; anything else must FAIL the run,
         because "the parser saw nothing" and "the browser sent nothing" look
-        identical to the caller."""
+        identical to the caller. Includes inconclusive() reasons."""
         out = []
         if self.records == 0:
             out.append("capture holds zero packets (header only): nothing was observed")
@@ -90,10 +175,7 @@ class Observation:
         unknown = sorted(lt for lt in self.link_types if lt not in known)
         if unknown:
             out.append(f"unknown link type(s) {unknown}: frames cannot be decoded")
-        if self.truncated:
-            out.append(f"{self.truncated} packet(s) truncated by the snaplen: payload not fully seen")
-        if self.corrupt_tail_bytes:
-            out.append(f"{self.corrupt_tail_bytes} byte(s) at the end of the capture could not be parsed")
+        out += self.inconclusive()
         for why, n in sorted(self.undecoded.items()):
             out.append(f"{n} packet(s) not decoded: {why}")
         return out
@@ -115,12 +197,14 @@ def _iter_records(data: bytes):
         raise PcapError("pcapng is not supported — capture with -F pcap")
     else:
         raise PcapError(f"not a pcap file (magic {magic!r})")
-    (_vmaj, _vmin, _tz, _sig, _snap, link) = struct.unpack(endian + "HHiIII", data[4:24])
-    yield ("header", link)
+    (vmaj, vmin, _tz, _sig, snap, link) = struct.unpack(endian + "HHiIII", data[4:24])
+    if (vmaj, vmin) != (2, 4):
+        raise PcapError(f"unsupported pcap version {vmaj}.{vmin} (this reader decodes 2.4 only)")
+    yield ("header", link, snap, (vmaj, vmin))
     off = 24
     while off + 16 <= len(data):
         ts_sec, ts_frac, caplen, origlen = struct.unpack(endian + "IIII", data[off:off + 16])
-        if caplen > len(data) - off - 16 or caplen > 0x40000:
+        if caplen > len(data) - off - 16 or caplen > 0x40000 or origlen < caplen:
             # A record that runs past EOF (or claims an absurd length): everything
             # from here on is unreadable. Say so instead of dropping it silently.
             yield ("tail", len(data) - off)
@@ -129,7 +213,7 @@ def _iter_records(data: bytes):
         pkt = data[off:off + caplen]
         off += caplen
         ts = ts_sec + (ts_frac / 1e9 if nano else ts_frac / 1e6)
-        yield ("record", link, ts, pkt, origlen > caplen)
+        yield ("record", link, ts, pkt, origlen > caplen, origlen)
     if off < len(data):
         yield ("tail", len(data) - off)
 
@@ -226,92 +310,160 @@ def _parse_ip(etype: int, data: bytes):
     return None
 
 
-def _parse_dns(payload: bytes):
-    """Return (qname, [(name, address)...]) from a DNS message, or None."""
+@dataclass
+class DnsMessage:
+    txid: int = 0
+    response: bool = False
+    qname: str = ""
+    answers: list = field(default_factory=list)    # (owner, address, ttl) for A / AAAA
+    cnames: dict = field(default_factory=dict)     # owner -> canonical target
+    malformed: str = ""                            # why the message could not be fully decoded
+
+
+def _read_dns_name(payload: bytes, o: int):
+    """Decode a (possibly compressed) name at `o`. Returns (name | None, next
+    offset, error). ITERATIVE with hard bounds: a pointer must go strictly
+    backwards (a self-referencing or forward pointer is the only way to loop, and
+    is refused outright), at most MAX_DNS_JUMPS pointers are followed, and the
+    decoded name may not exceed MAX_DNS_NAME. A hostile datagram can therefore
+    cost a fixed number of steps and never recursion."""
+    labels, jumps, end, total = [], 0, None, 0
+    steps = 0
+    while True:
+        steps += 1
+        if steps > MAX_DNS_NAME + MAX_DNS_JUMPS + 2 or o >= len(payload):
+            return None, (end if end is not None else o), "name runs past the message"
+        ln = payload[o]
+        if ln == 0:
+            return ".".join(labels).lower(), (end if end is not None else o + 1), ""
+        if ln & 0xC0 == 0xC0:
+            if o + 1 >= len(payload):
+                return None, (end if end is not None else o + 2), "truncated compression pointer"
+            target = struct.unpack("!H", payload[o:o + 2])[0] & 0x3FFF
+            if end is None:
+                end = o + 2
+            jumps += 1
+            if jumps > MAX_DNS_JUMPS:
+                return None, end, f"more than {MAX_DNS_JUMPS} compression pointers"
+            if target >= o:
+                return None, end, "compression pointer does not point backwards (loop or forward reference)"
+            if target < 12:
+                return None, end, "compression pointer into the header"
+            o = target
+            continue
+        if ln & 0xC0:
+            return None, (end if end is not None else o + 1), "reserved label type"
+        o += 1
+        if o + ln > len(payload):
+            return None, (end if end is not None else o), "label runs past the message"
+        total += ln + 1
+        if total > MAX_DNS_NAME:
+            return None, (end if end is not None else o), f"name longer than {MAX_DNS_NAME}"
+        labels.append(payload[o:o + ln].decode("ascii", "replace"))
+        o += ln
+
+
+def _parse_dns_message(payload: bytes):
+    """Decode a DNS message into a DnsMessage, or None when it is not even a
+    header. Every failure is reported in `.malformed` instead of raised."""
     if len(payload) < 12:
         return None
-    qdcount, ancount = struct.unpack("!HH", payload[4:8])
+    if len(payload) > MAX_DNS_MESSAGE:
+        return DnsMessage(malformed="message larger than 65535 bytes")
+    txid, flags, qdcount, ancount = struct.unpack("!HHHH", payload[:8])
+    msg = DnsMessage(txid=txid, response=bool(flags & 0x8000))
+    if qdcount > MAX_DNS_RECORDS or ancount > MAX_DNS_RECORDS:
+        msg.malformed = f"record counts {qdcount}/{ancount} exceed the decoder bound {MAX_DNS_RECORDS}"
+        return msg
     off = 12
-
-    def read_name(o: int):
-        """Iterative, with a jump budget: a compression pointer that points at
-        itself (or loops) used to recurse until the interpreter gave up, turning
-        one crafted datagram into a crash of the observer."""
-        labels, jumps, end = [], 0, None
-        while o < len(payload):
-            ln = payload[o]
-            if ln == 0:
-                return ".".join(labels), (end if end is not None else o + 1)
-            if ln & 0xC0 == 0xC0:  # compression pointer
-                if o + 1 >= len(payload):
-                    return None, (end if end is not None else o + 2)
-                if end is None:
-                    end = o + 2
-                jumps += 1
-                if jumps > 16:
-                    return None, end
-                o = struct.unpack("!H", payload[o:o + 2])[0] & 0x3FFF
-                continue
-            if ln & 0xC0:
-                return None, (end if end is not None else o + 1)
-            o += 1
-            if o + ln > len(payload):
-                return None, (end if end is not None else o)
-            labels.append(payload[o:o + ln].decode("ascii", "replace"))
-            o += ln
-            if len(labels) > 127:
-                return None, (end if end is not None else o)
-        return None, (end if end is not None else o)
-
-    qname = None
     for i in range(qdcount):
-        name, off = read_name(off)
+        name, off, err = _read_dns_name(payload, off)
+        if err or name is None:
+            msg.malformed = f"question {i}: {err}"
+            return msg
         if i == 0:
-            qname = name
+            msg.qname = name
         off += 4
         if off > len(payload):
-            return (qname, [])
-    answers = []
-    for _ in range(ancount):
-        name, off = read_name(off)
+            msg.malformed = "question runs past the message"
+            return msg
+    for i in range(ancount):
+        name, off, err = _read_dns_name(payload, off)
+        if err or name is None:
+            msg.malformed = f"answer {i}: {err}"
+            return msg
         if off + 10 > len(payload):
-            break
-        rtype, _rclass, _ttl, rdlen = struct.unpack("!HHIH", payload[off:off + 10])
+            msg.malformed = "answer header runs past the message"
+            return msg
+        rtype, _rclass, ttl, rdlen = struct.unpack("!HHIH", payload[off:off + 10])
         off += 10
+        if off + rdlen > len(payload):
+            msg.malformed = "answer data runs past the message"
+            return msg
         rdata = payload[off:off + rdlen]
+        if rtype == 5:      # CNAME: the target name may itself be compressed
+            target, _n, terr = _read_dns_name(payload, off)
+            if terr or target is None:
+                msg.malformed = f"answer {i} CNAME target: {terr}"
+                return msg
+            msg.cnames[name] = target
         off += rdlen
         try:
             if rtype == 1 and rdlen == 4:
-                answers.append((name or qname, str(ipaddress.IPv4Address(rdata))))
+                msg.answers.append((name, str(ipaddress.IPv4Address(rdata)), ttl))
             elif rtype == 28 and rdlen == 16:
-                answers.append((name or qname, str(ipaddress.IPv6Address(rdata))))
+                msg.answers.append((name, str(ipaddress.IPv6Address(rdata)), ttl))
         except (ipaddress.AddressValueError, ValueError):
             pass
-    return qname, answers
+    return msg
 
 
-def _parse_tls_sni(payload: bytes) -> list:
-    """Every SNI host name in a TLS ClientHello (normally one), or []."""
+def _answers_for_question(msg: DnsMessage) -> list:
+    """The (address, ttl) records of a response that actually ANSWER its question:
+    the record's owner is the asked name itself or is reached from it by a CNAME
+    chain inside the same message. An unrelated record carried in the answer
+    section (an additional name smuggled in) names nothing."""
+    reach, cur = {msg.qname}, msg.qname
+    for _ in range(MAX_DNS_JUMPS):
+        nxt = msg.cnames.get(cur)
+        if nxt is None or nxt in reach:
+            break
+        reach.add(nxt)
+        cur = nxt
+    return [(addr, ttl) for owner, addr, ttl in msg.answers if owner in reach]
+
+
+def _parse_dns(payload: bytes):
+    """Return (qname, [(name, address)...]) from a DNS message, or None."""
+    msg = _parse_dns_message(payload)
+    if msg is None:
+        return None
+    return msg.qname or None, [(o, a) for o, a, _t in msg.answers]
+
+
+def _parse_client_hello(payload: bytes):
+    """(is_client_hello, [SNI host names]). A hello with no server_name extension
+    is (True, []): it IS a hello, and it names nothing."""
     # TLS record: type(1) version(2) length(2); handshake: type(1) length(3)
     if len(payload) < 43 or payload[0] != 0x16:
-        return []
+        return False, []
     if payload[5] != 0x01:  # not a ClientHello
-        return []
+        return False, []
     off = 5 + 4 + 2 + 32  # handshake header + client_version + random
     if off >= len(payload):
-        return []
+        return True, []
     sid_len = payload[off]
     off += 1 + sid_len
     if off + 2 > len(payload):
-        return []
+        return True, []
     cs_len = struct.unpack("!H", payload[off:off + 2])[0]
     off += 2 + cs_len
     if off + 1 > len(payload):
-        return []
+        return True, []
     comp_len = payload[off]
     off += 1 + comp_len
     if off + 2 > len(payload):
-        return []
+        return True, []
     ext_total = struct.unpack("!H", payload[off:off + 2])[0]
     off += 2
     end = min(len(payload), off + ext_total)
@@ -330,7 +482,12 @@ def _parse_tls_sni(payload: bytes) -> list:
                     names.append(payload[p:p + nlen].decode("ascii", "replace").lower())
                 p += nlen
         off += elen
-    return names
+    return True, names
+
+
+def _parse_tls_sni(payload: bytes) -> list:
+    """Every SNI host name in a TLS ClientHello (normally one), or []."""
+    return _parse_client_hello(payload)[1]
 
 
 _IP_PROTO_NAMES = {1: "icmp", 2: "igmp", 4: "ipip", 41: "ip6in4", 47: "gre", 50: "esp", 51: "ah",
@@ -341,79 +498,181 @@ def _other_proto(proto_num: int) -> str:
     return _IP_PROTO_NAMES.get(proto_num, f"ip-{proto_num}")
 
 
+def _needed_data_cut(link: int, pkt: bytes, etype, l4: bytes, proto_num, sport, dport) -> bool:
+    """Is a snaplen-truncated packet cut inside data classification needs: a
+    protocol header, a DNS message, or the start of a TLS handshake (where the
+    SNI lives)? A packet cut deep inside bulk payload is less serious, but the
+    capture is still reported as truncated either way."""
+    if etype is None or proto_num is None:
+        return True
+    if proto_num == 6:
+        if len(l4) < 20:
+            return True
+        doff = (l4[12] >> 4) * 4
+        body = l4[doff:] if doff <= len(l4) else b""
+        return bool(body[:1] == b"\x16" or dport == 53 or sport == 53 or doff > len(l4))
+    if proto_num == 17:
+        return len(l4) < 8 or dport == 53 or sport == 53 or l4[8:9] == b"\x16"
+    return False
+
+
 def parse(data: bytes) -> Observation:
     obs = Observation()
+    pending_q: dict = {}   # (client, cport, resolver, rport, txid, qname) -> ts of the query
     for rec in _iter_records(data):
         if rec[0] == "header":
             obs.link_types.add(rec[1])
+            obs.snaplen, obs.version = rec[2], rec[3]
             continue
         if rec[0] == "tail":
             obs.corrupt_tail_bytes += rec[1]
             continue
-        _kind, link, ts, pkt, truncated = rec
+        _kind, link, ts, pkt, truncated, origlen = rec
         obs.records += 1
         obs.link_types.add(link)
+        caplen = len(pkt)
+        etype, body = _strip_link(link, pkt)
         if truncated:
             obs.truncated += 1
-        etype, body = _strip_link(link, pkt)
         if etype is None:
             obs.note_undecoded(f"link type {link} frame is not decodable")
+            if truncated:
+                obs.truncated_needed += 1
             continue
         if etype not in (0x0800, 0x86DD):
             if etype not in obs.benign_ethertypes:
                 obs.note_undecoded(f"non-IP ethertype 0x{etype:04x}")
+            if truncated:
+                obs.truncated_needed += 1
             continue
         parsed = _parse_ip(etype, body)
         if parsed is None:
             obs.note_undecoded("malformed IP header")
+            if truncated:
+                obs.truncated_needed += 1
             continue
         proto_num, src, dst, l4, ipv6, fragment = parsed
+        sp = dp = 0
+        if len(l4) >= 4 and proto_num in (6, 17):
+            sp, dp = struct.unpack("!HH", l4[:4])
+        if truncated and _needed_data_cut(link, pkt, etype, l4, proto_num, sp, dp):
+            obs.truncated_needed += 1
         if fragment:
             # No transport header in a non-first fragment; do not read its bytes as one.
-            obs.packets.append(Packet(ts, "ip-fragment", src, dst, 0, 0, ipv6, b"", other=True))
+            obs.packets.append(Packet(ts, "ip-fragment", src, dst, 0, 0, ipv6, b"", other=True,
+                                      caplen=caplen, origlen=origlen))
             continue
         if proto_num == 6:
             if len(l4) < 20:
                 obs.note_undecoded("TCP segment shorter than its header")
                 continue
-            sport, dport = struct.unpack("!HH", l4[:4])
+            sport, dport = sp, dp
             doff = (l4[12] >> 4) * 4
             flags = l4[13]
             payload = l4[doff:] if doff <= len(l4) else b""
+            is_hello, names = _parse_client_hello(payload) if payload else (False, [])
             p = Packet(ts, "tcp", src, dst, sport, dport, ipv6, payload,
-                       tcp_syn=bool(flags & 0x02) and not bool(flags & 0x10))
+                       tcp_syn=bool(flags & 0x02) and not bool(flags & 0x10),
+                       flags=flags, caplen=caplen, origlen=origlen, hello=is_hello, sni=tuple(names))
             obs.packets.append(p)
             if payload:
-                for host in _parse_tls_sni(payload):
+                for host in names:
                     obs.sni.setdefault((dst, dport), set()).add(host)
                     obs.sni_conn.setdefault((src, sport, dst, dport), set()).add(host)
                 if dport == 53 and len(payload) > 2:  # DNS over TCP (2-byte length prefix)
-                    res = _parse_dns(payload[2:])
-                    if res:
-                        obs.dns_queries.append((ts, res[0], "tcp", dst, dport))
+                    msg = _parse_dns_message(payload[2:])
+                    if msg is not None:
+                        if msg.malformed:
+                            obs.note_undecoded(f"malformed DNS message to {dst}:53 ({msg.malformed})")
+                        else:
+                            obs.dns_queries.append((ts, msg.qname, "tcp", dst, dport))
         elif proto_num == 17:
             if len(l4) < 8:
                 obs.note_undecoded("UDP datagram shorter than its header")
                 continue
-            sport, dport = struct.unpack("!HH", l4[:4])
+            sport, dport = sp, dp
             payload = l4[8:]
-            obs.packets.append(Packet(ts, "udp", src, dst, sport, dport, ipv6, payload))
+            obs.packets.append(Packet(ts, "udp", src, dst, sport, dport, ipv6, payload,
+                                      caplen=caplen, origlen=origlen))
             if dport == 53 or sport == 53:
-                res = _parse_dns(payload)
-                if res:
-                    qname, answers = res
-                    if dport == 53:
-                        obs.dns_queries.append((ts, qname, "udp", dst, dport))
-                    elif sport == 53:
-                        # Only a datagram that comes FROM port 53 can answer. A
-                        # packet the subject sends TO a resolver port must not be
-                        # able to teach the observer which names to trust.
-                        for name, addr in answers:
-                            if name:
-                                obs.dns_answers.setdefault(addr, set()).add(name)
+                msg = _parse_dns_message(payload)
+                if msg is not None and msg.malformed:
+                    obs.note_undecoded(f"malformed DNS message {src}:{sport} -> {dst}:{dport} ({msg.malformed})")
+                elif msg is not None:
+                    if dport == 53 and not msg.response:
+                        obs.dns_queries.append((ts, msg.qname, "udp", dst, dport))
+                        pending_q[(src, sport, dst, dport, msg.txid, msg.qname)] = ts
+                    elif sport == 53 and msg.response:
+                        # Only a datagram that comes FROM port 53, answering a query
+                        # THIS subject made (same client port, resolver, id and
+                        # question), can name anything. A packet the subject sends
+                        # to a resolver port, or an unsolicited "answer", must not
+                        # teach the observer which names to trust.
+                        asked = pending_q.get((dst, dport, src, sport, msg.txid, msg.qname))
+                        if asked is None or asked > ts:
+                            obs.dns_unmatched += 1
+                        else:
+                            for addr, ttl in _answers_for_question(msg):
+                                obs.dns_records.append(DnsAnswer(ts, ttl, msg.qname, addr, src, dst))
+                                obs.dns_answers.setdefault(addr, set()).add(msg.qname)
         else:
-            obs.packets.append(Packet(ts, _other_proto(proto_num), src, dst, 0, 0, ipv6, b"", other=True))
+            obs.packets.append(Packet(ts, _other_proto(proto_num), src, dst, 0, 0, ipv6, b"", other=True,
+                                      caplen=caplen, origlen=origlen))
     return obs
+
+
+def build_connections(packets: list) -> list:
+    """Group packets into per-connection records. A connection is the 5-tuple
+    (protocol, both endpoints) PLUS a lifecycle: a fresh SYN on a tuple whose
+    previous connection was established or closed starts a NEW connection, as
+    does a UDP tuple that was idle past UDP_IDLE_SECONDS. A new connection
+    inherits nothing - not names, not direction - from the one before it.
+
+    Direction is set by the first packet of the connection (the SYN for TCP), so
+    a reply is never mistaken for a new outbound flow."""
+    conns: list = []
+    cur: dict = {}
+    for p in packets:
+        if p.other:
+            key = (p.proto, p.src, p.dst)
+        else:
+            key = (p.proto,) + tuple(sorted(((p.src, p.sport), (p.dst, p.dport))))
+        c = cur.get(key)
+        fwd = c is not None and (p.src, p.sport) == (c.init_addr, c.init_port)
+        pure_syn = p.proto == "tcp" and p.tcp_syn
+        if c is not None:
+            if p.proto == "tcp":
+                if pure_syn and (c.established or c.closed):
+                    c = None
+            elif not p.other and p.ts - c.last_ts > UDP_IDLE_SECONDS:
+                c = None
+        if c is None:
+            c = Connection(proto=p.proto, init_addr=p.src, init_port=p.sport, resp_addr=p.dst,
+                           resp_port=p.dport, ipv6=p.ipv6, first_ts=p.ts, last_ts=p.ts, other=p.other,
+                           midstream=(p.proto == "tcp" and not pure_syn))
+            cur[key] = c
+            conns.append(c)
+            fwd = True
+        c.last_ts = max(c.last_ts, p.ts)
+        c.packets += 1
+        if fwd:
+            c.init_packets += 1
+            c.init_payload += len(p.payload)
+            if p.hello:
+                c.hello_seen = True
+                c.names.update(p.sni)
+        else:
+            c.resp_packets += 1
+        if p.proto == "tcp":
+            if (p.flags & 0x12) == 0x12 or (not pure_syn and not fwd) or (p.payload and fwd):
+                c.established = True
+            if p.flags & 0x04:
+                c.closed = True
+            if p.flags & 0x01:
+                c.fin_from.add("i" if fwd else "r")
+                if len(c.fin_from) == 2:
+                    c.closed = True
+    return conns
 
 
 def _scope_of(addr: str) -> str:
@@ -445,30 +704,86 @@ def _scope_of(addr: str) -> str:
     return "routable"
 
 
-def to_flows(obs: Observation, *, mode: str = "normal", harness_networks=(),
+def _conn_names(obs: Observation, c: Connection, remote: str, is_dns: bool) -> list:
+    """The name(s) THIS connection carried, or [""] when it carried none.
+
+    Only evidence that belongs to this connection counts:
+      1. the SNI of ClientHello(s) the initiator itself sent on it;
+      2. if it sent a ClientHello that names nothing, it is unnamed - a hello with
+         no server_name must not be given a name from somewhere else;
+      3. otherwise, a DNS answer to a question THIS subject asked, that arrived
+         BEFORE the connection began and had not expired (TTL) when it did.
+    Another connection's SNI, an answer that arrived later, or an expired answer
+    never name it. Absence of a name is "unattributed", never an allowed name."""
+    if is_dns:
+        return [""]
+    if c.names:
+        return sorted(c.names)
+    if c.hello_seen:
+        return [""]
+    names = {a.qname for a in obs.dns_records
+             if a.addr == remote and a.ts <= c.first_ts <= a.ts + a.ttl}
+    return sorted(names) or [""]
+
+
+_PORTLESS = {"icmp", "icmpv6", "igmp", "ipip", "ip6in4", "gre", "esp", "ah", "ospf", "pim", "vrrp",
+             "sctp", "udplite", "ip-fragment"}
+
+
+def validate_exemption(rule: dict) -> dict:
+    """An exemption names ONE piece of harness infrastructure and ONE kind of
+    traffic to it: an exact address, a direction, a protocol and a port. No
+    CIDR, no wildcard, no omitted field - a rule that leaves any of them open is
+    refused, because "everything to that address" is how a browser's own traffic
+    to a host proxy or resolver was once hidden."""
+    if not isinstance(rule, dict):
+        raise ValueError("exemption must be an object")
+    for k in ("addr", "direction", "proto", "reason"):
+        if not rule.get(k) or not isinstance(rule[k], str):
+            raise ValueError(f"exemption must pin {k!r}")
+    if "/" in rule["addr"] or "*" in rule["addr"]:
+        raise ValueError(f"exemption address must be one exact address, not {rule['addr']!r}")
+    ipaddress.ip_address(rule["addr"])
+    if rule["direction"] not in ("outbound", "inbound"):
+        raise ValueError("exemption direction must be 'outbound' or 'inbound'")
+    port = rule.get("port")
+    if rule["proto"] in _PORTLESS:
+        if port is not None:
+            raise ValueError("a port-less protocol takes no port")
+    elif isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("exemption must pin a port 1..65535")
+    return rule
+
+
+def to_flows(obs: Observation, *, mode: str = "normal", exemptions=(),
              own_addresses=(), return_local: bool = False):
     """Turn an Observation into the strict flow records classify_flow consumes.
 
-    One record per (connection endpoint, name): a connection is judged by the name
-    IT carried, and an endpoint that carried several names yields one record per
-    name, so an allowed name can never mask a prohibited one on a shared address.
-    Loopback is dropped (the capture shares the browser's namespace). Plaintext DNS
-    is emitted as proto "dns" so the resolver rules apply. A destination with no
-    observed name stays unnamed, which the policy treats as unattributed.
+    The unit is the CONNECTION (build_connections: 5-tuple + direction + lifecycle),
+    and a connection is judged by the name IT carried (_conn_names). Two
+    connections to one address and port are two judgements: an allowed name on one
+    can never mask or relabel a prohibited one on the other, in either order, and a
+    connection that reuses a closed one's ports inherits nothing from it. Flow
+    records are then de-duplicated per (remote endpoint, protocol, name) with a
+    connection count and first-seen time.
 
-    `own_addresses` are the subject's own addresses: packets addressed TO them are
-    inbound replies, not egress, and are recorded as set aside. `harness_networks`
-    are the harness's exact infrastructure addresses (the bridge gateway); nothing
-    broader is excluded.
+    Loopback is dropped (the capture shares the browser's namespace). Plaintext DNS
+    is emitted as proto "dns" so the resolver rules apply. A connection with no
+    name of its own stays unnamed, which the policy treats as unattributed.
+
+    `own_addresses` are the subject's own addresses: a conversation INITIATED by a
+    remote host toward them is not egress and is recorded as set aside.
+    `exemptions` are explicit harness-infrastructure rules (validate_exemption:
+    exact address + direction + protocol + port); a connection is set aside only
+    when it matches one of them completely. There is no address-only exemption
+    and no default one: the bridge gateway, the host's resolver and a host proxy
+    are all things the browser must not be talking to, so they stay judged unless a
+    rule names the one flow that is the harness's own. Every exclusion is returned
+    with the reason and the rule.
     """
-    seen = {}
+    rules = [validate_exemption(dict(r)) for r in (exemptions or ())]
+    seen: dict = {}
     local: dict = {}
-    harness_nets = []
-    for n in harness_networks or ():
-        try:
-            harness_nets.append(ipaddress.ip_network(n, strict=False))
-        except ValueError:
-            pass
     own = set()
     for a in own_addresses or ():
         try:
@@ -476,12 +791,13 @@ def to_flows(obs: Observation, *, mode: str = "normal", harness_networks=(),
         except ValueError:
             pass
 
-    def _in_harness(addr: str) -> bool:
-        try:
-            ip = ipaddress.ip_address(addr)
-        except ValueError:
-            return False
-        return any(ip in n for n in harness_nets)
+    def _exempt(c: Connection, remote: str, rport: int, inbound: bool):
+        for r in rules:
+            if (r["direction"] == ("inbound" if inbound else "outbound")
+                    and r["proto"] == c.proto and r["addr"] == remote
+                    and (c.other or r["port"] == rport)):
+                return r
+        return None
 
     def _is_own(addr: str) -> bool:
         try:
@@ -489,55 +805,65 @@ def to_flows(obs: Observation, *, mode: str = "normal", harness_networks=(),
         except ValueError:
             return False
 
-    def _names(p) -> list:
-        conn = obs.sni_conn.get((p.src, p.sport, p.dst, p.dport))
-        names = sorted(conn or obs.sni.get((p.dst, p.dport)) or obs.dns_answers.get(p.dst) or ())
-        return names or [""]
-
-    for p in obs.packets:
-        scope = _scope_of(p.dst)
+    for c in build_connections(obs.packets):
+        init_own, resp_own = _is_own(c.init_addr), _is_own(c.resp_addr)
+        inbound = resp_own and not init_own
+        if inbound:
+            remote, rport = c.init_addr, c.init_port
+        else:
+            remote, rport = c.resp_addr, c.resp_port
+        scope = _scope_of(remote)
         if scope == "loopback":
             continue
-        key = (p.dst, p.dport, p.proto)
-        why = ("inbound-reply" if _is_own(p.dst) else
-               "harness-network" if _in_harness(p.dst) else
+        key = (remote, rport, c.proto)
+        rule = _exempt(c, remote, rport, inbound)
+        why = ("harness-exemption" if rule else
+               ("inbound-reply" if c.resp_packets == 0 else "inbound-connection") if inbound else
                scope if scope != "routable" else "")
         if why:
             # Recorded, never silently dropped: the observer writes these to the
             # evidence so a reviewer sees exactly what was set aside and why.
             if key not in local:
-                local[key] = {"proto": p.proto, "addr": p.dst, "port": int(p.dport),
-                              "ipv6": bool(p.ipv6), "scope": why}
+                local[key] = {"proto": c.proto, "addr": remote, "port": int(rport),
+                              "ipv6": bool(c.ipv6), "scope": why,
+                              "direction": "inbound" if inbound else "outbound"}
+                if rule:
+                    local[key]["rule"] = rule
             continue
-        is_dns = (not p.other) and (p.dport == 53 or p.sport == 53)
-        for host in ([""] if p.other else _names(p)):
+        is_dns = (not c.other) and (c.resp_port == 53 or c.init_port == 53)
+        for host in _conn_names(obs, c, remote, is_dns or c.other):
             fkey = key + (host,)
             if fkey in seen:
+                seen[fkey]["connections"] += 1
+                seen[fkey]["first_ts"] = min(seen[fkey]["first_ts"], c.first_ts)
                 continue
-            if p.other:
-                proto = p.proto
+            if c.other:
+                proto = c.proto
             elif is_dns:
                 proto = "dns"
-            elif p.proto == "tcp" and p.dport == 443:
+            elif c.proto == "tcp" and rport == 443:
                 proto = "https"
-            elif p.proto == "tcp" and p.dport == 80:
+            elif c.proto == "tcp" and rport == 80:
                 proto = "http"
-            elif p.proto == "udp" and p.dport == 443:
+            elif c.proto == "udp" and rport == 443:
                 proto = "quic"
             else:
-                proto = p.proto
+                proto = c.proto
             seen[fkey] = {
                 "proto": proto,
                 "host": host,
-                "addr": p.dst,
-                "port": None if p.other else int(p.dport),
-                "ipv6": bool(p.ipv6),
+                "addr": remote,
+                "port": None if c.other else int(rport),
+                "ipv6": bool(c.ipv6),
                 "is_dns": bool(is_dns),
                 "mode": mode,
                 "via_proxy": False,
-                "bypasses_route": bool(p.ipv6),
+                "bypasses_route": bool(c.ipv6),
                 "user_initiated": False,
                 "doh_down": False,
+                "direction": "outbound",
+                "connections": 1,
+                "first_ts": c.first_ts,
             }
     if return_local:
         return list(seen.values()), list(local.values())

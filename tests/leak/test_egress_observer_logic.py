@@ -237,14 +237,15 @@ def main() -> int:
     check(v["verdict"] == "FAIL" and any("collector died" in p for p in v["capture_problems"]),
           "a collector killed during the window FAILS")
     info, v = verdict("dropped", {"logs": "tcpdump: listening\n9 packets captured\n9 packets received by filter\n4 packets dropped by kernel\n"})
-    check(v["verdict"] == "FAIL" and any("dropped 4" in p for p in v["capture_problems"]),
-          "kernel-dropped packets FAIL the scenario")
+    check(v["verdict"] == "BLOCKED" and any("dropped 4" in p for p in v["capture_inconclusive"])
+          and "kernel-drops" in v["capture_codes"],
+          "kernel-dropped packets make the scenario BLOCKED (inconclusive, exit 77), never clean and never a leak claim")
     info, v = verdict("bad-exit", {"stop_exit": 2})
     check(v["verdict"] == "FAIL" and any("exited with status 2" in p for p in v["capture_problems"]),
           "a collector that exits non-zero FAILS")
     info, v = verdict("nostats", {"logs": "tcpdump: listening\n"})
-    check(v["verdict"] == "FAIL" and any("statistics are missing" in p for p in v["capture_problems"]),
-          "missing tcpdump statistics (unclean shutdown) FAIL")
+    check(v["verdict"] == "BLOCKED" and any("statistics" in p for p in v["capture_inconclusive"]),
+          "missing tcpdump statistics (completeness unknown) make the scenario BLOCKED")
 
     # a browser that exits 0 without doing the scenario
     info, v = verdict("no-marker", queue=[{"stdout": "hello\n"}])
