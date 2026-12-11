@@ -33,7 +33,11 @@ import {
   originList
 } from "./grants.js";
 import { type ProviderConfig } from "./providers/provider.js";
-import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL } from "./providers/ollama.js";
+import {
+  DEFAULT_OLLAMA_BASE_URL,
+  DEFAULT_OLLAMA_MODEL,
+  ollamaModelMayRunOffDevice
+} from "./providers/ollama.js";
 import {
   type SaveResult,
   loadSettingsResult,
@@ -56,7 +60,7 @@ function show(id: string, visible: boolean): void {
 }
 
 /** Observed runtime state of a session-only key, from the last load. */
-let sessionKeyState: "present" | "missing" | "unavailable" | null = null;
+let sessionKeyState: "present" | "missing" | "unavailable" | "mismatch" | null = null;
 
 /** What is PERSISTED right now (not what the form currently shows). */
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
@@ -176,6 +180,65 @@ async function onRetryRevoke(): Promise<void> {
   setText("status", describeRevoke(outcome));
 }
 
+// --- Key / acknowledgement are bound to the endpoint they were given for -------
+// A BYOK key and the egress acknowledgement are consent and a credential for ONE
+// operator. When the endpoint changes, the key field and the acknowledgement are
+// cleared and must be given again; they are never silently carried to the new
+// host. `anchorOrigin` is the origin the form's current key/acknowledgement
+// belong to; `keyTouched`/`ackTouched` record that the user has (re)entered them
+// since it last changed.
+let anchorOrigin: string | null = null;
+let keyTouched = false;
+let ackTouched = false;
+
+/** Origin the form currently points at, or null while it is not a valid endpoint. */
+function formOrigin(): string | null {
+  const providerId = byId<HTMLSelectElement>("provider")?.value ?? "";
+  if (!providerId) return null;
+  const { cfg } = readForm();
+  const r = classifyEndpoint(providerId, cfg.baseUrl ?? "");
+  return r.ok ? r.origin : null;
+}
+
+/** Origin of the PERSISTED provider, or null when there is none / it is invalid. */
+function persistedOrigin(): string | null {
+  const p = settings.provider;
+  if (!p) return null;
+  const r = classifyEndpoint(p.id, p.baseUrl ?? "");
+  return r.ok ? r.origin : null;
+}
+
+/** Called when the provider, base URL or model field changes. */
+function onEndpointFieldChanged(): void {
+  const o = formOrigin();
+  if (o !== null) {
+    if (anchorOrigin === null) {
+      anchorOrigin = o;
+    } else if (o !== anchorOrigin) {
+      anchorOrigin = o;
+      // New operator: the key typed for the old one must not travel, and the
+      // acknowledgement given for the old one does not cover this one.
+      const key = byId<HTMLInputElement>("api-key");
+      if (key) key.value = "";
+      const ack = byId<HTMLInputElement>("ack-egress");
+      if (ack) ack.checked = false;
+      keyTouched = false;
+      ackTouched = false;
+      setText("status", t("endpoint_changed_reenter"));
+    }
+  }
+  refreshProviderFields();
+}
+
+/**
+ * True when the provider or model the form describes can send data off this
+ * device and so needs the acknowledgement: a BYOK endpoint, or an Ollama model
+ * the daemon may hand to a hosting service.
+ */
+function formNeedsEgressAck(providerId: string, model: string): boolean {
+  return providerId === "byok" || (providerId === "ollama" && ollamaModelMayRunOffDevice(model));
+}
+
 function readForm(): { providerId: string; cfg: ProviderConfig } {
   const providerId = byId<HTMLSelectElement>("provider")?.value ?? "";
   const model = byId<HTMLInputElement>("model")?.value.trim() ?? "";
@@ -202,7 +265,10 @@ function refreshProviderFields(): void {
   const providerId = byId<HTMLSelectElement>("provider")?.value ?? "";
   const isByok = providerId === "byok";
   show("byok-fields", isByok);
-  show("egress-warning", isByok);
+  show(
+    "egress-warning",
+    formNeedsEgressAck(providerId, byId<HTMLInputElement>("model")?.value.trim() ?? "")
+  );
   // The local-only reassurance is shown for Ollama.
   show("local-note", providerId === "ollama");
   renderKeyState();
@@ -351,8 +417,28 @@ async function onSave(): Promise<void> {
       syncEnabledCheckbox();
       return;
     }
-    if (enabledWanted && !acknowledgedEgress) {
-      setText("status", t("ack_required"));
+  }
+  const needsAck = formNeedsEgressAck(providerId, cfg.model);
+  if (needsAck && enabledWanted && !acknowledgedEgress) {
+    setText("status", t("ack_required"));
+    syncEnabledCheckbox();
+    return;
+  }
+  // Safety net behind the field handlers: a key or acknowledgement that was
+  // given for ANOTHER endpoint and not given again for this one is refused,
+  // whatever path put it in the form.
+  const savedOrigin = persistedOrigin();
+  if (needsAck && savedOrigin !== null && endpoint.origin !== savedOrigin) {
+    const carriedKey =
+      providerId === "byok" &&
+      settings.provider?.id === "byok" &&
+      !!cfg.apiKey &&
+      cfg.apiKey === settings.provider.apiKey &&
+      !keyTouched;
+    const carriedAck =
+      enabledWanted && acknowledgedEgress && settings.acknowledgedEgress && !ackTouched;
+    if (carriedKey || carriedAck) {
+      setText("status", t("endpoint_changed_reenter"));
       syncEnabledCheckbox();
       return;
     }
@@ -361,9 +447,11 @@ async function onSave(): Promise<void> {
   const candidate: AssistantSettings = {
     enabled: enabledWanted,
     provider: cfg,
-    acknowledgedEgress,
+    // An acknowledgement only means something where data can leave the device.
+    acknowledgedEgress: needsAck && acknowledgedEgress,
     keyStorage: readKeyStorage()
   };
+  if (needsAck && acknowledgedEgress) candidate.acknowledgedOrigin = endpoint.origin;
 
   if (!enabledWanted) {
     await saveDisabled(candidate, t("saved_off"));
@@ -492,6 +580,9 @@ function setChecked(id: string, checked: boolean): void {
 }
 
 function clearForm(): void {
+  anchorOrigin = null;
+  keyTouched = false;
+  ackTouched = false;
   setChecked("enabled", false);
   setChecked("ack-egress", false);
   setValue("provider", "");
@@ -509,6 +600,9 @@ function fillForm(): void {
   setChecked("key-storage-remember", settings.keyStorage === "remember");
   const sessionRadio = byId<HTMLInputElement>("key-storage-session");
   if (sessionRadio) sessionRadio.disabled = !sessionStorageAvailable();
+  anchorOrigin = persistedOrigin();
+  keyTouched = false;
+  ackTouched = false;
   if (settings.provider) {
     setValue("provider", settings.provider.id);
     setValue("model", settings.provider.model);
@@ -551,13 +645,29 @@ async function init(): Promise<void> {
   refreshProviderFields();
   renderActiveLine();
   if (loaded.problem) setText("status", t(PROBLEM_KEY[loaded.problem]));
-  else if (sessionKeyState === "missing" || sessionKeyState === "unavailable") {
+  else if (sessionKeyState === "missing" || sessionKeyState === "mismatch" || sessionKeyState === "unavailable") {
+    // A key bound to a different endpoint is as good as no key: say so the same way.
     setText("status", t(sessionKeyState === "unavailable" ? "sessionkey_unavailable_status" : "sessionkey_missing_status"));
   }
-  await auditGrants(Boolean(loaded.problem) || sessionKeyState === "missing" || sessionKeyState === "unavailable");
+  await auditGrants(
+    Boolean(loaded.problem) ||
+      sessionKeyState === "missing" ||
+      sessionKeyState === "mismatch" ||
+      sessionKeyState === "unavailable"
+  );
   browser.permissions.onAdded?.addListener(() => void refreshGrantCache());
   browser.permissions.onRemoved?.addListener(() => void refreshGrantCache());
-  byId<HTMLSelectElement>("provider")?.addEventListener("change", refreshProviderFields);
+  byId<HTMLSelectElement>("provider")?.addEventListener("change", onEndpointFieldChanged);
+  for (const ev of ["input", "change"]) {
+    byId<HTMLInputElement>("base-url")?.addEventListener(ev, onEndpointFieldChanged);
+    byId<HTMLInputElement>("model")?.addEventListener(ev, onEndpointFieldChanged);
+  }
+  byId<HTMLInputElement>("api-key")?.addEventListener("input", () => {
+    keyTouched = true;
+  });
+  byId<HTMLInputElement>("ack-egress")?.addEventListener("change", () => {
+    ackTouched = true;
+  });
   byId<HTMLInputElement>("enabled")?.addEventListener("change", () => {
     void onEnableChange();
   });

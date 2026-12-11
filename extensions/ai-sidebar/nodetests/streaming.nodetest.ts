@@ -137,16 +137,25 @@ test("ollama: trailing error frame is surfaced (same path as delimited frames)",
   await assert.rejects(async () => { await collect(p.complete({ messages: [] })); }, /tail failure/);
 });
 
-test("ollama: malformed and null frames are skipped without crashing", async () => {
-  const { resp } = mockReaderResponse([
-    "not json\n",
-    "null\n",
-    "123\n",
-    '{"message":{"content":"ok"}}\n',
-    '{"done":true}\n'
-  ]);
-  const p = new LocalOllamaProvider("m", "http://localhost:11434", (async () => resp) as unknown as typeof fetch);
-  assert.deepEqual(await collect(p.complete({ messages: [] })), ["ok"]);
+test("ollama: malformed and non-object frames are an explicit PROTOCOL error, not silently skipped", async () => {
+  // DELIBERATE CHANGE (Track C): this test used to assert that "not json", "null"
+  // and "123" lines were skipped and the stream still finished with "ok". A
+  // skipped frame is a dropped piece of the answer presented as complete, so
+  // each is now a StreamError("protocol") and what was yielded before it stays
+  // as labelled partial output. Blank lines (legitimate padding) are still fine.
+  for (const bad of ["not json\n", "null\n", "123\n", "[1]\n"]) {
+    const { resp } = mockReaderResponse([
+      '{"message":{"content":"ok"}}\n',
+      "\n",
+      bad,
+      '{"message":{"content":"never"}}\n',
+      '{"done":true}\n'
+    ]);
+    const p = new LocalOllamaProvider("m", "http://localhost:11434", (async () => resp) as unknown as typeof fetch);
+    const r = await collectWithEnding(p.complete({ messages: [] }));
+    assert.deepEqual(r.pieces, ["ok"], `partial output before ${JSON.stringify(bad)} is kept, nothing after it`);
+    assert.equal(r.kind, "protocol", `${JSON.stringify(bad)} must end the stream as a protocol error`);
+  }
 });
 
 test("ollama: consumer early-exit cancels AND releases the reader", async () => {

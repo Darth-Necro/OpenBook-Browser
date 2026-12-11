@@ -2,7 +2,7 @@
 // OpenBook Proxy — popup controller. Browser glue; pure logic is imported.
 
 import { t, applyI18n } from "./i18n.js";
-import { type ProxyManagerState, type ProxyConfig, type ProxyType } from "./types.js";
+import { type ProxyManagerState, type ProxyConfig, type ProxyType, type DisplayStatus } from "./types.js";
 import { displayStatus, isValidCheckUrl, isValidEndpoint } from "./failclosed.js";
 import { webrtcPolicyFor, ipv6WarningFor } from "./leakcontrols.js";
 
@@ -22,6 +22,8 @@ async function send<T = unknown>(msg: Record<string, unknown>): Promise<T> {
 interface StateResponse {
   ok: boolean;
   state?: ProxyManagerState;
+  /** The status derived by the background from the real routing decision. */
+  status?: DisplayStatus;
   error?: string;
 }
 
@@ -48,23 +50,28 @@ async function command(
     return;
   }
   if (res && res.ok) {
-    if (res.state) render(res.state);
+    if (res.state) render(res.state, res.status);
     setText("form-error", "");
   } else {
-    if (res && res.state && !keepForm) render(res.state);
+    if (res && res.state && !keepForm) render(res.state, res.status);
     setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
   }
 }
 
-function render(state: ProxyManagerState): void {
-  // Status pill.
-  const status = displayStatus(state);
+function render(state: ProxyManagerState, reported?: DisplayStatus): void {
+  // Status pill. The background derives the status from the SAME routing
+  // decision the request callbacks use; the local fallback only exists for a
+  // reply that predates that field.
+  const status = reported ?? displayStatus(state);
+  const paused = state.connectionChoice === "proxy" && !state.proxyEnabled && state.proxy !== null;
   const statusEl = byId("status");
   if (statusEl) statusEl.className = `status status-${status}`;
   const statusText: Record<typeof status, string> = {
     protected: t("status_protected"),
     "proxied-dns-local": t("status_partial"),
-    blocked: state.webRtcControlFailed
+    blocked: paused
+      ? t("status_blocked_paused")
+      : state.webRtcControlFailed
       ? t("status_blocked_webrtc")
       : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
         ? t("status_blocked_nocheck")
@@ -85,6 +92,10 @@ function render(state: ProxyManagerState): void {
     const checkUrl = byId<HTMLInputElement>("checkurl");
     if (checkUrl) checkUrl.value = state.proxy.checkUrl ?? "";
   }
+  // The explicit way out of a blocked/proxy profile: hidden only when already
+  // browsing normally.
+  const normalBtn = byId<HTMLButtonElement>("normal");
+  if (normalBtn) normalBtn.hidden = state.connectionChoice === "normal" && !state.killSwitch;
   const enabled = byId<HTMLInputElement>("enabled");
   if (enabled) enabled.checked = state.proxyEnabled;
   const ks = byId<HTMLInputElement>("killswitch");
@@ -158,6 +169,10 @@ async function onKillSwitch(): Promise<void> {
   );
 }
 
+async function onNormal(): Promise<void> {
+  await command({ cmd: "chooseNormal" }, "Normal browsing was not applied");
+}
+
 async function onProbe(): Promise<void> {
   await command({ cmd: "probeNow" }, "The re-check did not run");
 }
@@ -169,6 +184,9 @@ function init(): void {
   });
   byId<HTMLInputElement>("killswitch")?.addEventListener("change", () => {
     void onKillSwitch();
+  });
+  byId<HTMLButtonElement>("normal")?.addEventListener("click", () => {
+    void onNormal();
   });
   byId<HTMLButtonElement>("probe")?.addEventListener("click", () => {
     void onProbe();

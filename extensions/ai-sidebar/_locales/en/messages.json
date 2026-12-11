@@ -24,7 +24,7 @@
     "description": "Provider drop-down: no provider selected."
   },
   "settings_provider_ollama_option": {
-    "message": "Local model (Ollama, localhost — nothing leaves your device)",
+    "message": "Ollama (a service on this computer, localhost)",
     "description": "Provider drop-down option for the local model."
   },
   "settings_provider_byok_option": {
@@ -32,7 +32,7 @@
     "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
   },
   "settings_local_note": {
-    "message": "Local provider: requests go only to your Ollama daemon on this machine. Nothing is sent to any third party.",
+    "message": "This extension only connects to the Ollama service on this computer. Where a model runs is decided by Ollama, not by OpenBook: a model with a cloud name (for example ending in -cloud) is run by Ollama's hosting service, and your data would leave this device. Those models need the acknowledgement below.",
     "description": "Reassurance shown for the local provider."
   },
   "settings_model_label": {
@@ -76,7 +76,7 @@
     "description": "Persisted key warning: plain text, not encrypted, survives restarts."
   },
   "settings_egress_warning": {
-    "message": "<strong>Data egress:</strong> with a bring-your-own-key provider, your question and any page/selection context you include are sent to the endpoint you configured, under that operator's terms. OpenBook ships no key and no provider; this leaves your device.",
+    "message": "<strong>Data egress:</strong> with a bring-your-own-key provider, or with an Ollama model that is run by a hosting service (a cloud-named model), your question and any page/selection context you include are sent to that operator, under its terms. OpenBook ships no key and no provider; this leaves your device.",
     "description": "Egress warning. 'Page/selection context you include' = the page content the user chooses to send."
   },
   "settings_allowlist": {
@@ -84,7 +84,7 @@
     "description": "Allowlist paragraph. Host names are not translated."
   },
   "settings_ack_label": {
-    "message": "I understand my data will be sent to this remote endpoint.",
+    "message": "I understand my data will leave this device (remote endpoint or hosted model).",
     "description": "Acknowledgement checkbox that gates enabling a remote provider."
   },
   "settings_save": {
@@ -121,7 +121,7 @@
     }
   },
   "status_on_local": {
-    "message": "Status: ON — $LABEL$ (local only).",
+    "message": "Status: ON — $LABEL$ (connects to this computer only).",
     "description": "Observed runtime state: active local provider.",
     "placeholders": {
       "label": {
@@ -130,7 +130,7 @@
     }
   },
   "provider_label_ollama": {
-    "message": "Local model (Ollama)",
+    "message": "Ollama (service on this computer)",
     "description": "Display name of the local provider."
   },
   "provider_label_byok": {
@@ -176,7 +176,7 @@
     "description": "BYOK = bring your own key."
   },
   "ack_required": {
-    "message": "Acknowledge that your data will be sent to that endpoint before enabling."
+    "message": "Acknowledge that your data will leave this device before enabling."
   },
   "host_not_allowlisted": {
     "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama. Nothing was changed."
@@ -515,7 +515,7 @@
     "description": "Status while a remote request is in flight; data leaves the device."
   },
   "sb_asking_local": {
-    "message": "Asking local model…",
+    "message": "Asking the service on this computer…",
     "description": "Status while a local request is in flight."
   },
   "sb_off_status": {
@@ -536,7 +536,7 @@
     }
   },
   "sb_provider_local": {
-    "message": "$LABEL$ — local only",
+    "message": "$LABEL$ — connects to this computer",
     "description": "Active-provider line for a local provider.",
     "placeholders": {
       "label": {
@@ -581,5 +581,9 @@
   "sb_cancel_changed": {
     "message": "Provider settings changed; the request was cancelled.",
     "description": "Status after provider settings change mid-request."
+  },
+  "endpoint_changed_reenter": {
+    "message": "You changed the endpoint, so the API key and the data-egress acknowledgement were cleared. Enter the key for the new endpoint and acknowledge again before saving.",
+    "description": "Shown when the base URL or provider changes to a different operator."
   }
 }

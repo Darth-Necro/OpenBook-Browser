@@ -62,7 +62,9 @@ test("OB-KEY-1: session-only key works for its lifetime and is never in storage.
   const p = await openSettingsPage();
   await enterByok(p);
   assert.match(status(p), /^Assistant enabled\./);
-  assert.equal(p.fb.session[SESSION_KEY], FIXTURE, "key is held in storage.session");
+  // Track C: the session value is now { key, origin } (bound to its endpoint).
+  assert.equal((p.fb.session[SESSION_KEY] as { key: string }).key, FIXTURE, "key is held in storage.session");
+  assert.match((p.fb.session[SESSION_KEY] as { origin: string }).origin, /^https:\/\/.+\/\*$/, "and bound to its endpoint origin");
   assert.ok(!localHas(p, FIXTURE), "the key is absent from storage.local");
   assert.equal((p.fb.data[KEY] as { keyStorage: string }).keyStorage, "session");
   assert.ok(!("apiKey" in ((p.fb.data[KEY] as { provider: object }).provider)), "record has no apiKey field at all");
@@ -130,7 +132,7 @@ test("OB-KEY-5: switching a REMEMBERED key to session-only removes the persisten
   p.doc.el("save").click();
   await flush();
   assert.ok(!localHas(p, OLD), "the old persistent copy is gone from storage.local");
-  assert.equal(p.fb.session[SESSION_KEY], OLD, "the same key is now held for the session only");
+  assert.equal((p.fb.session[SESSION_KEY] as { key: string }).key, OLD, "the same key is now held for the session only");
   assert.equal((p.fb.data[KEY] as { keyStorage: string }).keyStorage, "session");
   assert.match(status(p), /^Assistant enabled\./);
 });

@@ -9,13 +9,28 @@ import {
   type AssistantSettings,
   type SettingsLoad,
   DEFAULT_SETTINGS,
+  classifyEndpoint,
   parseSettings,
   toStoredSettings
 } from "./registry.js";
 
 const KEY = "assistantSettings";
-/** storage.session key for a session-only API key. Lives in memory only. */
+/**
+ * storage.session key for a session-only API key. Lives in memory only. Its
+ * value is `{ key, origin }`: the key is BOUND to the endpoint origin it was
+ * entered for, and is handed to a provider only when that origin is the one the
+ * stored configuration now names. Two contexts can read the settings at any
+ * moment and the key and the record are written one after the other, so
+ * without the binding a reader between the two writes (or after a failed second
+ * write) could pair the key for one operator with the endpoint of another.
+ */
 const SESSION_KEY = "assistantSessionApiKey";
+
+/** The origin a session key is bound to, from the endpoint it is entered for. */
+function sessionOrigin(baseUrl: string | undefined): string | null {
+  const r = classifyEndpoint("byok", baseUrl ?? "");
+  return r.ok ? r.origin : null;
+}
 
 /** Outcome of a write. Never throws: a caller that cannot see a failure will
  * happily tell the user "saved" when nothing was saved. `warning` is set when
@@ -46,12 +61,22 @@ function sessionArea(): browser.storage.StorageArea {
   return (browser.storage as unknown as { session: browser.storage.StorageArea }).session;
 }
 
-async function readSessionKey(): Promise<{ state: "present"; key: string } | { state: "missing" | "unavailable" }> {
+async function readSessionKey(): Promise<
+  { state: "present"; key: string; origin: string } | { state: "missing" | "unavailable" }
+> {
   if (!sessionStorageAvailable()) return { state: "unavailable" };
   try {
     const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
     const v = got[SESSION_KEY];
-    return typeof v === "string" && v !== "" ? { state: "present", key: v } : { state: "missing" };
+    // Only the bound shape is accepted. A bare string (written by a build that
+    // did not bind keys) has no origin to check, so it is not trusted.
+    if (v !== null && typeof v === "object") {
+      const rec = v as Record<string, unknown>;
+      if (typeof rec["key"] === "string" && rec["key"] !== "" && typeof rec["origin"] === "string") {
+        return { state: "present", key: rec["key"], origin: rec["origin"] };
+      }
+    }
+    return { state: "missing" };
   } catch {
     return { state: "unavailable" };
   }
@@ -81,7 +106,15 @@ export async function loadSettingsResult(): Promise<SettingsLoad> {
   if (settings.keyStorage === "session" && settings.provider?.id === "byok") {
     const k = await readSessionKey();
     load.sessionKey = k.state;
-    if (k.state === "present") settings.provider = { ...settings.provider, apiKey: k.key };
+    if (k.state === "present") {
+      if (k.origin === sessionOrigin(settings.provider.baseUrl)) {
+        settings.provider = { ...settings.provider, apiKey: k.key };
+      } else {
+        // The held key was entered for a different endpoint: never pair it with
+        // this one. The provider has no key and so is not active.
+        load.sessionKey = "mismatch";
+      }
+    }
   }
   return load;
 }
@@ -95,7 +128,11 @@ export async function loadSettings(): Promise<AssistantSettings> {
  * Persist settings in the current schema version. Reports failure, never throws.
  *
  * Key placement is part of the transaction, in an order that never leaves the
- * key in a place the user did not choose:
+ * key in a place the user did not choose. The key and the record are two
+ * writes, so what a concurrent reader can observe BETWEEN them is made safe by
+ * binding the session key to its endpoint origin (see SESSION_KEY): the new key
+ * next to the old record reads as a mismatch, which means "no key", never "this
+ * key for that operator".
  *   session mode : put the key in storage.session FIRST, then write the record
  *                  (which toStoredSettings guarantees has no key). If the record
  *                  write fails the previous session value is restored. If
@@ -118,10 +155,14 @@ export async function saveSettings(settings: AssistantSettings): Promise<SaveRes
     if (!sessionStorageAvailable()) {
       return { ok: false, code: "no-session-storage", message: "no session storage" };
     }
+    const origin = sessionOrigin(settings.provider!.baseUrl);
+    if (origin === null) {
+      return { ok: false, code: "session-set", message: "the endpoint is not valid, so the key cannot be bound to it" };
+    }
     try {
       const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
       previousSession = { had: SESSION_KEY in got, value: got[SESSION_KEY] };
-      await sessionArea().set({ [SESSION_KEY]: settings.provider!.apiKey });
+      await sessionArea().set({ [SESSION_KEY]: { key: settings.provider!.apiKey, origin } });
     } catch (e) {
       return { ok: false, code: "session-set", message: describe(e) };
     }

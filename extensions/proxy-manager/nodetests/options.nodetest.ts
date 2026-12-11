@@ -183,3 +183,21 @@ test("wireOptions surfaces a background ok:false (e.g. failed persist) as an err
   assert.equal(fv.errorHidden, false, "a background failure must be shown");
   assert.match(fv.error, /storage-write-failed/);
 });
+
+// --- Track C: the options page offers the explicit way back to normal browsing ----
+test("Track C F3: options wires a 'use normal browsing' control that sends chooseNormal", async () => {
+  const sent: string[] = [];
+  let normalCb: (() => void) | null = null;
+  const view: OptionsView = {
+    getValue: () => "", setValue: () => undefined, getChecked: () => false, setChecked: () => undefined,
+    setText: () => undefined, setError: () => undefined, clearError: () => undefined,
+    onSubmit: () => undefined, onKillSwitchToggle: () => undefined,
+    onChooseNormal: (cb) => { normalCb = cb; }
+  };
+  const port = { send: async (m: { cmd: string }) => { sent.push(m.cmd); return { ok: true }; } };
+  wireOptions(view, port as never);
+  assert.ok(normalCb, "the control is wired");
+  (normalCb as () => void)();
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, ["chooseNormal"]);
+});

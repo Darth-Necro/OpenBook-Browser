@@ -171,5 +171,17 @@
   },
   "health_unknown": {
     "message": "desconocido"
+  },
+  "status_blocked_paused": {
+    "message": "Bloqueado (fail-closed): el proxy está desactivado. Actívalo de nuevo o elige la navegación normal más abajo.",
+    "description": "Estado observado: conexión bloqueada porque el proxy guardado está desactivado."
+  },
+  "popup_normal": {
+    "message": "Usar navegación normal (sin proxy)",
+    "description": "Botón: dejar el proxy y navegar directamente."
+  },
+  "popup_normal_help": {
+    "message": "La navegación normal envía el tráfico directamente por tu propia conexión. No es una VPN y no oculta tu dirección IP. Se conservan los ajustes de proxy guardados.",
+    "description": "Explica qué hace el botón de arriba."
   }
 }

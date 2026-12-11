@@ -24,7 +24,7 @@
     "description": "Provider drop-down: no provider selected."
   },
   "settings_provider_ollama_option": {
-    "message": "Modelo local (Ollama, localhost: nada sale de tu dispositivo)",
+    "message": "Ollama (un servicio en este equipo, localhost)",
     "description": "Provider drop-down option for the local model."
   },
   "settings_provider_byok_option": {
@@ -32,7 +32,7 @@
     "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
   },
   "settings_local_note": {
-    "message": "Proveedor local: las solicitudes van únicamente a tu servicio de Ollama en este equipo. No se envía nada a terceros.",
+    "message": "Esta extensión solo se conecta al servicio de Ollama de este equipo. Dónde se ejecuta un modelo lo decide Ollama, no OpenBook: un modelo con nombre de nube (por ejemplo, terminado en -cloud) lo ejecuta el servicio alojado de Ollama y tus datos saldrían de este dispositivo. Esos modelos requieren la confirmación de abajo.",
     "description": "Reassurance shown for the local provider."
   },
   "settings_model_label": {
@@ -76,7 +76,7 @@
     "description": "Persisted key warning: plain text, not encrypted, survives restarts."
   },
   "settings_egress_warning": {
-    "message": "<strong>Salida de datos:</strong> con un proveedor que usa tu propia clave, tu pregunta y el contenido de la página o la selección que incluyas se envían al endpoint que configuraste, bajo las condiciones de ese operador. OpenBook no incluye ninguna clave ni ningún proveedor; esto sale de tu dispositivo.",
+    "message": "<strong>Salida de datos:</strong> con un proveedor que usa tu propia clave, o con un modelo de Ollama que ejecuta un servicio alojado (un modelo con nombre de nube), tu pregunta y el contenido de la página o la selección que incluyas se envían a ese operador, bajo sus condiciones. OpenBook no incluye ninguna clave ni ningún proveedor; esto sale de tu dispositivo.",
     "description": "Egress warning. 'Page/selection context you include' = the page content the user chooses to send."
   },
   "settings_allowlist": {
@@ -84,7 +84,7 @@
     "description": "Allowlist paragraph. Host names are not translated."
   },
   "settings_ack_label": {
-    "message": "Entiendo que mis datos se enviarán a este endpoint remoto.",
+    "message": "Entiendo que mis datos saldrán de este dispositivo (endpoint remoto o modelo alojado).",
     "description": "Acknowledgement checkbox that gates enabling a remote provider."
   },
   "settings_save": {
@@ -121,7 +121,7 @@
     }
   },
   "status_on_local": {
-    "message": "Estado: ACTIVADO — $LABEL$ (solo local).",
+    "message": "Estado: ACTIVADO — $LABEL$ (se conecta solo a este equipo).",
     "description": "Observed runtime state: active local provider.",
     "placeholders": {
       "label": {
@@ -130,7 +130,7 @@
     }
   },
   "provider_label_ollama": {
-    "message": "Modelo local (Ollama)",
+    "message": "Ollama (servicio en este equipo)",
     "description": "Display name of the local provider."
   },
   "provider_label_byok": {
@@ -176,7 +176,7 @@
     "description": "BYOK = bring your own key."
   },
   "ack_required": {
-    "message": "Confirma que tus datos se enviarán a ese endpoint antes de activar el asistente."
+    "message": "Confirma que tus datos saldrán de este dispositivo antes de activar el asistente."
   },
   "host_not_allowlisted": {
     "message": "Ese host no está en la lista de proveedores permitidos de OpenBook, así que no se puede conceder el acceso. Usa un proveedor de la lista o ejecuta un modelo local con Ollama. No se cambió nada."
@@ -515,7 +515,7 @@
     "description": "Status while a remote request is in flight; data leaves the device."
   },
   "sb_asking_local": {
-    "message": "Consultando el modelo local…",
+    "message": "Consultando el servicio de este equipo…",
     "description": "Status while a local request is in flight."
   },
   "sb_off_status": {
@@ -536,7 +536,7 @@
     }
   },
   "sb_provider_local": {
-    "message": "$LABEL$ — solo local",
+    "message": "$LABEL$ — se conecta a este equipo",
     "description": "Active-provider line for a local provider.",
     "placeholders": {
       "label": {
@@ -581,5 +581,9 @@
   "sb_cancel_changed": {
     "message": "Cambió la configuración del proveedor; se canceló la solicitud.",
     "description": "Status after provider settings change mid-request."
+  },
+  "endpoint_changed_reenter": {
+    "message": "Cambiaste el endpoint, así que se borraron la clave de API y la confirmación de salida de datos. Introduce la clave del nuevo endpoint y confirma de nuevo antes de guardar.",
+    "description": "Shown when the base URL or provider changes to a different operator."
   }
 }

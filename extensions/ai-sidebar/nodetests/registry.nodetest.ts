@@ -75,7 +75,10 @@ test("ollama with localhost endpoint constructs a provider", () => {
 test("byok requires explicit egress acknowledgement + full config", () => {
   const base: AssistantSettings = {
     enabled: true,
-    provider: { id: "byok", model: "gpt", baseUrl: "https://api.example.com/v1", apiKey: "k" },
+    // The host is on the declared allowlist: getActiveProvider now enforces it at
+    // runtime (Track C), so this fixture must name an allowlisted provider for the
+    // egress-ack rule (the thing under test) to be what decides the outcome.
+    provider: { id: "byok", model: "gpt", baseUrl: "https://api.openai.com/v1", apiKey: "k" },
     acknowledgedEgress: false
   };
   assert.equal(getActiveProvider(base), null, "no egress ack -> null");
