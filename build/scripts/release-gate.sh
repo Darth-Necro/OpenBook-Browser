@@ -259,6 +259,7 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
+         tests/leak/test_egress_observer_logic.py \
          tests/acceptance/test_expectations_are_real_prefs.py \
          tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
