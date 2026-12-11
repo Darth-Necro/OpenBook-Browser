@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_156.txt"
+ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_162.txt"
 EXPECT = ROOT / "tests" / "acceptance" / "expect-preview.json"
 CFG = ROOT / "config" / "autoconfig" / "openbook.cfg"
 

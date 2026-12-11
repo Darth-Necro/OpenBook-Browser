@@ -13,14 +13,27 @@ the *compiled-in default endpoint URLs* and flips the compiled-in upload
 defaults so that even a code path that ignored the runtime prefs has no Mozilla
 ingestion host baked in to contact. Empty string = nowhere to phone home.
 
-Neutralized at their actual Firefox 156.0 locations (rebased 2026-09-15 against
-the verified 155.0.1 source and re-verified against 156.0 on 2026-09-16; hunks carry 3 lines of context and apply
-with --fuzz=0):
+Neutralized at their actual Firefox 162.0 locations (rebased 2026-09-15 against
+the verified 155.0.1 source, re-verified against 156.0 on 2026-09-16, and
+REFRESHED against the verified 162.0 source on 2026-12-10; hunks carry 3 lines
+of context and apply with --fuzz=0 and no offset):
   - toolkit.telemetry.server                (modules/libpref/init/all.js)
   - datareporting.healthreport.uploadEnabled
     datareporting.usage.uploadEnabled       (modules/libpref/init/all.js,
                                              inside MOZ_SERVICES_HEALTHREPORT)
   - app.normandy.api_url                    (browser/app/profile/firefox.js)
+
+162.0 refresh: the toolkit.telemetry.server hunk no longer applied. Upstream
+removed the `toolkit.telemetry.debugSlowSql` pref that used to follow
+`toolkit.telemetry.server_owner`, so the hunk's trailing context line was gone
+(the changed line itself is byte-identical). The context is now the
+`toolkit.telemetry.unified` comment that follows in 162.0. The other two hunks
+only moved (all.js -29 lines, firefox.js +208 lines); their line numbers are
+updated so the series applies without offsets. Note that 162.0 also declares
+`datareporting.healthreport.uploadEnabled` as a static pref with value `false`
+in modules/libpref/init/StaticPrefList.yaml; the all.js line patched here is
+what overrides it to `true` in a MOZ_SERVICES_HEALTHREPORT build, so the hunk
+is still load-bearing.
 
 Every OpenBook comment is an ADDITION — a patch must never list its own output
 as pre-existing context.
@@ -32,7 +45,7 @@ as pre-existing context.
 diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
 --- a/modules/libpref/init/all.js
 +++ b/modules/libpref/init/all.js
-@@ -539,7 +539,9 @@
+@@ -517,7 +517,9 @@
  
  // Telemetry settings.
  // Server to submit telemetry pings to.
@@ -42,8 +55,8 @@ diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
 +pref("toolkit.telemetry.server", "");
  // Telemetry server owner. Please change if you set toolkit.telemetry.server to a different server
  pref("toolkit.telemetry.server_owner", "Mozilla");
- // Determines whether full SQL strings are returned when they might contain sensitive info
-@@ -3778,8 +3780,10 @@
+ // Whether to use the unified telemetry behavior, requires a restart.
+@@ -3749,8 +3751,10 @@
  
      // Health Report is enabled by default on all channels.
      // Do note that the toggle on Fenix and Focus does NOT reflect to this pref.
@@ -60,7 +73,7 @@ diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
 diff --git a/browser/app/profile/firefox.js b/browser/app/profile/firefox.js
 --- a/browser/app/profile/firefox.js
 +++ b/browser/app/profile/firefox.js
-@@ -2966,7 +2966,8 @@
+@@ -3174,7 +3174,8 @@
  pref("network.trr_ui.fallback_was_checked", true);
  
  // Normandy client preferences

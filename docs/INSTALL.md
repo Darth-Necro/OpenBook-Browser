@@ -1,6 +1,6 @@
 # Installing OpenBook (Linux x64 preview)
 
-> **Preview software.** This is a developer preview built on Firefox 156.0. It
+> **Preview software.** This is a developer preview based on Firefox 162.0. It
 > ships hardened Firefox, a fail-closed proxy, and an opt-in (off-by-default) AI
 > assistant. It does **not** include profile encryption, hardware lockout,
 > cryptographic erasure, or a VPN — see the README "Preview scope". Normal

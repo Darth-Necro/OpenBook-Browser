@@ -118,9 +118,15 @@ partial icon set. The required names come from `content/jar.mn` and from
 
 ## Outstanding
 
-- **Done:** the asset list was reconciled against what Firefox **156.0** expects
-  during a real build; `stage-branding.sh` now enforces it, so a drift in the
-  upstream branding glue fails staging instead of failing `mach build` late.
+- **Done:** the asset list was reconciled against what upstream expects during
+  a real build (on the previous upstream pin); `stage-branding.sh` now enforces
+  it, so a drift in the upstream branding glue fails staging instead of failing
+  `mach build` late. Re-checked against the Firefox **162.0** source on
+  2026-12-10: `browser/branding/unofficial/` (file list, `moz.build`,
+  `configure.sh`, both `jar.mn`, brand strings) and
+  `browser/branding/branding-common.mozbuild` are byte-identical to the tree
+  the list was reconciled against, and `stage-branding.sh` stages into the
+  162.0 tree cleanly. A 162.0 `mach build` has not consumed it yet.
 - **TODO-maintainer:** confirm current Mozilla trademark/redistribution terms
   before any public release (§13). This is a legal review, not a code change.
 - **TODO-maintainer:** installed visual QA (icon rendering across scales, the
