@@ -26,8 +26,19 @@ interface StateResponse {
   status?: DisplayStatus;
   /** True while a change awaits its durable write (the acknowledged route stays in force). */
   pending?: boolean;
+  /** True only when the EFFECTIVE WebRTC value was read back as the required policy. */
+  webRtcVerified?: boolean;
   error?: string;
 }
+
+/**
+ * Reply ordering: replies to overlapping commands can arrive out of order. Each
+ * command takes a number when it is SENT; a reply may paint the view only if no
+ * reply to a command sent LATER has already painted it, so an older reply can
+ * never overwrite a newer state.
+ */
+let sentSeq = 0;
+let renderedSeq = 0;
 
 /**
  * Send a command and SAY what happened. A refusal ({ok:false}) or a failed
@@ -45,22 +56,37 @@ async function command(
   keepForm = false
 ): Promise<void> {
   let res: StateResponse;
+  const seq = ++sentSeq;
   try {
     res = await send<StateResponse>(msg);
   } catch (e) {
     setText("form-error", `${failure}: ${e instanceof Error && e.message ? e.message : "no response"}.`);
     return;
   }
+  const fresh = seq > renderedSeq;
   if (res && res.ok) {
-    if (res.state) render(res.state, res.status, res.pending);
-    setText("form-error", "");
+    if (fresh) {
+      renderedSeq = seq;
+      if (res.state) render(res.state, res.status, res.pending, res.webRtcVerified);
+      setText("form-error", "");
+    }
   } else {
-    if (res && res.state && !keepForm) render(res.state, res.status, res.pending);
+    if (fresh && res && res.state && !keepForm) {
+      renderedSeq = seq;
+      render(res.state, res.status, res.pending, res.webRtcVerified);
+    }
+    // A refusal is always reported (the user's change was NOT applied), even
+    // when a newer reply already painted the state.
     setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
   }
 }
 
-function render(state: ProxyManagerState, reported?: DisplayStatus, pending?: boolean): void {
+function render(
+  state: ProxyManagerState,
+  reported?: DisplayStatus,
+  pending?: boolean,
+  webRtcVerified?: boolean
+): void {
   // Status pill. The background derives the status from the SAME routing
   // decision the request callbacks use; the local fallback only exists for a
   // reply that predates that field.
@@ -112,7 +138,23 @@ function render(state: ProxyManagerState, reported?: DisplayStatus, pending?: bo
 
   // Leak controls summary (derived from pure helpers).
   const webrtc = webrtcPolicyFor(state);
-  setText("ctl-webrtc", t(webrtc.peerConnectionEnabled ? "ctl_webrtc_default" : "ctl_webrtc_off"));
+  // The line describes the EFFECTIVE, verified state, not the configuration: a
+  // policy that wants peer connections off is only "disabled" when the
+  // background read the effective value back as applied.
+  const rtcVerified = webRtcVerified ?? !state.webRtcControlFailed;
+  setText(
+    "ctl-webrtc",
+    t(
+      webrtc.peerConnectionEnabled
+        ? "ctl_webrtc_default"
+        : rtcVerified && !state.webRtcControlFailed
+        ? "ctl_webrtc_off"
+        : "ctl_webrtc_unverified"
+    )
+  );
+  // What is known: this extension REQUESTS proxy-side resolution (proxyDNS) for
+  // a SOCKS endpoint. It cannot read the resolver preference or observe where
+  // lookups go, so nothing here claims more than the request.
   const isSocks = state.proxy?.type === "socks" || state.proxy?.type === "socks4";
   setText("ctl-dns", t(isSocks && state.proxy?.proxyDNS ? "ctl_dns_proxy" : "ctl_dns_local"));
   // We do not know the tunnel's v6 coverage from the browser; assume v4-only

@@ -125,13 +125,16 @@
     "message": "WebRTC: default"
   },
   "ctl_webrtc_off": {
-    "message": "WebRTC: peer connections disabled (no IP leak)"
+    "message": "WebRTC: peer connections disabled (read back as applied)"
+  },
+  "ctl_webrtc_unverified": {
+    "message": "WebRTC: peer connections should be disabled but this is NOT verified (traffic blocked)"
   },
   "ctl_dns_proxy": {
-    "message": "DNS: resolved at proxy (proxyDNS)"
+    "message": "DNS: proxy-side resolution requested (proxyDNS); not independently verified"
   },
   "ctl_dns_local": {
-    "message": "DNS: local (pref-backed for SOCKS)"
+    "message": "DNS: this extension does not request proxy-side resolution for this setup"
   },
   "ctl_ipv6_warn": {
     "message": "IPv6: may bypass proxy — disable via policy"

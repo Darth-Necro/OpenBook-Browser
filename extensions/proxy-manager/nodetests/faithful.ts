@@ -25,11 +25,13 @@ export interface FaithfulWebRtc {
   handlingSets: string[];
   /** Every onChange event delivered to the extension's listener. */
   events: Array<{ value: boolean; levelOfControl: string }>;
+  /** When false the asynchronous onChange echo of our own set() is not delivered (isolates a stale-result test). */
+  echo: boolean;
   /** Simulate another controller taking over with a value. */
   pin(value: boolean): void;
 }
 
-export function faithfulBrowser(): { mock: MockCtl; fw: FaithfulWebRtc } {
+export function faithfulBrowser(seed?: Record<string, unknown>): { mock: MockCtl; fw: FaithfulWebRtc } {
   const mock = installMock();
   const b = (globalThis as unknown as { browser: Record<string, any> }).browser; // eslint-disable-line @typescript-eslint/no-explicit-any
   const disk: Record<string, string> = {};
@@ -37,12 +39,36 @@ export function faithfulBrowser(): { mock: MockCtl; fw: FaithfulWebRtc } {
     await tick();
     return key in disk ? { [key]: JSON.parse(disk[key]!) } : {};
   };
-  b["storage"].local.set = async (obj: Record<string, unknown>) => {
-    mock.setCount++;
-    await tick();
+  const land = (obj: Record<string, unknown>): void => {
     for (const [k, v] of Object.entries(obj)) disk[k] = JSON.stringify(v);
     mock.store = Object.fromEntries(Object.entries(disk).map(([k, v]) => [k, JSON.parse(v)]));
   };
+  b["storage"].local.set = async (obj: Record<string, unknown>) => {
+    mock.setCount++;
+    // The controls of the shared mock still work on this storage: failNextSet
+    // rejects the next write, gateSets holds every write until a test settles it
+    // (a held write lands with the bytes it carried, like a slow disk).
+    if (mock.failNextSet) {
+      const e = mock.failNextSet;
+      mock.failNextSet = null;
+      throw e;
+    }
+    if (mock.gateSets) {
+      const snapshot = JSON.parse(JSON.stringify(obj)) as Record<string, unknown>;
+      await new Promise<void>((res, rej) => {
+        mock.gatedSets.push({
+          obj: snapshot,
+          resolve: () => { land(snapshot); res(); },
+          reject: (err: Error) => rej(err)
+        });
+      });
+      return;
+    }
+    await tick();
+    land(obj);
+  };
+  // Seed the persisted records the way a previous run left them (JSON-roundtrip).
+  if (seed !== undefined) land(seed);
   const fw: FaithfulWebRtc = {
     peerValue: true,
     handlingValue: "default",
@@ -50,6 +76,7 @@ export function faithfulBrowser(): { mock: MockCtl; fw: FaithfulWebRtc } {
     peerSets: [],
     handlingSets: [],
     events: [],
+    echo: true,
     pin(value: boolean) {
       fw.level = "controlled_by_other_extensions";
       fw.peerValue = value;
@@ -57,6 +84,7 @@ export function faithfulBrowser(): { mock: MockCtl; fw: FaithfulWebRtc } {
     }
   };
   const deliver = (): void => {
+    if (!fw.echo) return;
     setTimeout(() => {
       const ev = { value: fw.peerValue, levelOfControl: fw.level };
       fw.events.push(ev);
@@ -89,4 +117,24 @@ export function faithfulBrowser(): { mock: MockCtl; fw: FaithfulWebRtc } {
     }
   };
   return { mock, fw };
+}
+
+/**
+ * Hold the effective-value write: peerConnectionEnabled.set parks until
+ * released (a slow control API). Wrap AFTER faithfulBrowser().
+ */
+export function holdPeerSets(): { release(): void; held(): number } {
+  const b = (globalThis as unknown as { browser: Record<string, any> }).browser; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const net = b["privacy"].network.peerConnectionEnabled;
+  const orig = net.set;
+  const waiting: Array<() => void> = [];
+  let on = true;
+  net.set = async (a: { value: boolean }): Promise<boolean> => {
+    if (on) await new Promise<void>((r) => waiting.push(r));
+    return orig(a);
+  };
+  return {
+    release() { on = false; waiting.splice(0).forEach((r) => r()); },
+    held: () => waiting.length
+  };
 }

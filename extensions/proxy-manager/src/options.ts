@@ -162,10 +162,24 @@ export function renderState(view: OptionsView, res: StateResponse): void {
 
 /** Wire the options page: load state, save on submit, toggle kill switch. */
 export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): Promise<void> } {
+  // Reply ordering: each command takes a number when SENT, and a reply paints
+  // the view only if no reply to a LATER command has painted it already, so an
+  // older reply can never overwrite a newer state.
+  let sentSeq = 0;
+  let renderedSeq = 0;
+  const send = (msg: OptionsMessage): { seq: number; reply: Promise<StateResponse> } => {
+    const seq = ++sentSeq;
+    return { seq, reply: port.send(msg) };
+  };
+  const paint = (seq: number, res: StateResponse): void => {
+    if (seq <= renderedSeq) return;
+    renderedSeq = seq;
+    renderState(view, res);
+  };
   const refresh = async (): Promise<void> => {
     try {
-      const res = await port.send({ cmd: "getState" });
-      renderState(view, res);
+      const { seq, reply } = send({ cmd: "getState" });
+      paint(seq, await reply);
     } catch (e) {
       view.setError(e instanceof Error ? e.message : "Could not load proxy settings.");
     }
@@ -178,13 +192,13 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
       return;
     }
     view.clearError();
-    void port
-      .send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled })
+    const sent = send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled });
+    void sent.reply
       .then((res) => {
         if (!res.ok) {
           view.setError(res.error ? String(res.error) : "Could not save proxy settings.");
         } else {
-          renderState(view, res);
+          paint(sent.seq, res);
         }
       })
       .catch((e: unknown) => {
@@ -194,13 +208,13 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
 
   view.onKillSwitchToggle(() => {
     const killSwitch = view.getChecked("killswitch");
-    void port
-      .send({ cmd: "setKillSwitch", killSwitch })
+    const sent = send({ cmd: "setKillSwitch", killSwitch });
+    void sent.reply
       .then((res) => {
         if (!res.ok) {
           view.setError(res.error ? String(res.error) : "Could not update the kill switch.");
         } else {
-          renderState(view, res);
+          paint(sent.seq, res);
         }
       })
       .catch((e: unknown) => {
@@ -209,13 +223,13 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
   });
 
   view.onChooseNormal?.(() => {
-    void port
-      .send({ cmd: "chooseNormal" })
+    const sent = send({ cmd: "chooseNormal" });
+    void sent.reply
       .then((res) => {
         if (!res.ok) {
           view.setError(res.error ? String(res.error) : "Could not switch to normal browsing.");
         } else {
-          renderState(view, res);
+          paint(sent.seq, res);
         }
       })
       .catch((e: unknown) => {
