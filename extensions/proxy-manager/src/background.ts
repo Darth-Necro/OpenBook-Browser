@@ -33,7 +33,7 @@ import {
 import { parseStoredState, connectionMode, unloadableReason } from "./statestore.js";
 import { WebRtcEnforcement } from "./enforcement.js";
 import { installProxyHandler, type RoutingView } from "./proxy.js";
-import { applyWebRtcPolicy, webrtcPolicyFor, stricterWebRtcPolicy } from "./leakcontrols.js";
+import { applyWebRtcPolicy, webrtcPolicyFor, stricterWebRtcPolicy, type WebRtcPolicy } from "./leakcontrols.js";
 
 const STORAGE_KEY = "proxyManagerState";
 /** Health-check cadence (ms). */
@@ -93,56 +93,93 @@ let probeTimer: ReturnType<typeof setInterval> | null = null;
 let activeProbeUrl: string | null = null;
 /** AbortController of the in-flight probe, so a config change can cancel it. */
 let activeProbeController: AbortController | null = null;
-/**
- * Bumped whenever the proxy config changes. A probe captures the epoch when it
- * starts; if it changes before the probe resolves, the result is discarded so
- * an OLD proxy's probe can never mark a freshly-configured proxy "healthy"
- * (stale-probe race). Invariant 2.
- */
-let configEpoch = 0;
+// --- Certification identity (A2 / N02) --------------------------------------
+// A probe or an enforcement verification certifies one EXACT thing, not "whatever
+// is current when an epoch counter happens to match":
+//
+//   ROUTE IDENTITY  routeKey(state)   endpoint (type, host, port, proxyDNS,
+//                                     username) + the health-check URL the proof
+//                                     was measured with. "none" when no proxy is
+//                                     engaged.
+//   POLICY IDENTITY policyKey(policy) the WebRTC policy whose EFFECTIVE value was
+//                                     read back as applied.
+//
+// The previous design used an epoch that was incremented when a change was merely
+// REQUESTED. A probe that began after the request but while the old config was
+// still installed therefore carried the NEW epoch, and certified whichever config
+// was installed when the epoch next matched (a successful probe of A certified
+// queued B; a probe aimed at a pending B certified the restored A after B's write
+// failed). Keys are compared against the config that is installed when the
+// result is applied and again when it is persisted, so a result for any other
+// configuration is simply discarded.
+//
+// Revocation (drop a proof now, synchronously) and installation (a different
+// config becoming the committed one) are separate events: a request to change the
+// config revokes nothing by itself, because the installed config's proof is still
+// true; installing B makes A's proof irrelevant because B's key differs.
+
+/** Identity of the route a state engages; "none" when no proxy is engaged. */
+function routeKey(s: ProxyManagerState): string {
+  if (!s.proxyEnabled || s.proxy === null) return "none";
+  const p = s.proxy;
+  return JSON.stringify([p.type, p.host, p.port, p.proxyDNS, p.username ?? null, p.checkUrl ?? null]);
+}
+
+/** Identity of a WebRTC policy (the effective-control condition certified). */
+function policyKey(p: WebRtcPolicy): string {
+  return `${p.peerConnectionEnabled ? "pc-on" : "pc-off"}/${p.webRTCIPHandlingPolicy}`;
+}
+
+/** The policy the effective controls must hold NOW: the stricter of the live
+ * (possibly pending) state and the acknowledged state. */
+function requiredPolicy(): WebRtcPolicy {
+  return stricterWebRtcPolicy(webrtcPolicyFor(state), webrtcPolicyFor(committedState));
+}
 
 // --- Transient safety certification (OB6-04) --------------------------------
 // THREE things are deliberately kept apart:
 //
 //   1. DURABLE INTENT       — `state` / `committedState`, written through the
 //                             single serialized `mutationChain` owner. Unchanged.
-//   2. TRANSIENT HEALTH     — the two epoch stamps below. They are runtime
+//   2. TRANSIENT HEALTH     — the two identity stamps below. They are runtime
 //                             signals, not user intentions, and they live
 //                             OUTSIDE the persistence queue.
 //   3. SYNCHRONOUS SAFETY   — `revokeSafety()` closes every protected routing
 //      DENY LATCH             path in the SAME synchronous turn as the event
 //                             that caused it, before any storage await.
-//
-// The defect: revocation used to travel through the same serialized queue as
-// user preferences, and the in-memory flag only moved when that queued job
-// STARTED. With any unrelated write in flight, an observed WebRTC drift left
-// routing wide open until storage came back.
-//
-// Both stamps name a configEpoch. Because `configEpoch` is bumped the moment a
-// configuration changes, a stamp naming an OLD epoch certifies nothing: an
-// obsolete successful probe and a late enforcement verification can never
-// certify a configuration that is no longer current.
 
-/** configEpoch whose WebRTC enforcement was VERIFIED applied. -1 => none. */
-let webRtcVerifiedEpoch = -1;
-/** configEpoch whose proxy path a probe PROVED healthy. -1 => none. */
-let pathProvenEpoch = -1;
+/** Policy identity whose WebRTC enforcement was VERIFIED applied. null => none. */
+let webRtcVerifiedKey: string | null = null;
+/** Route identity a probe PROVED healthy. null => none. */
+let pathProvenKey: string | null = null;
 /** Why the latch is currently closed (diagnostics only). */
 let safetyReason = "startup";
 /**
- * configEpoch captured when the enforcement controller last read the policy to
- * apply. The controller serializes run(), so this is the configuration THIS
- * verification is about; it is re-checked when the verification reports back,
- * so a verification that raced a configuration change certifies nothing.
+ * Policy identity the enforcement controller last read to apply. run() is
+ * serialized, so this is the policy THIS verification is about; it is compared
+ * with the policy required when the verification reports back, so a verification
+ * that raced a configuration change certifies nothing.
  */
-let enforcementEpoch = -1;
+let enforcementKey: string | null = null;
+
+/** True when `s`'s route (if any) is the one a probe proved. */
+function pathCertifiedFor(s: ProxyManagerState): boolean {
+  const k = routeKey(s);
+  return k === "none" || pathProvenKey === k;
+}
 
 /**
  * True when the CURRENT configuration is fully certified: the path was proven
- * by a probe of THIS epoch AND WebRTC enforcement was verified for THIS epoch.
+ * for the installed route (and the live route) AND the effective WebRTC value
+ * was verified for the policy required right now.
  */
 function currentlyCertified(): boolean {
-  return pathProvenEpoch === configEpoch && webRtcVerifiedEpoch === configEpoch;
+  return (
+    pathCertifiedFor(state) &&
+    pathCertifiedFor(committedState) &&
+    webRtcVerifiedKey !== null &&
+    webRtcVerifiedKey === policyKey(requiredPolicy())
+  );
 }
 
 /**
@@ -164,7 +201,7 @@ function protectionExpected(s: ProxyManagerState): boolean {
  * through `mutationChain`: it completes before any storage await, so a queued
  * unrelated write can never delay it.
  *
- * It (a) drops the epoch stamps, closing every protected routing path via
+ * It (a) drops the identity stamps, closing every protected routing path via
  * routingDecision(), and (b) invalidates the TRANSIENT runtime view in memory
  * so the popup and decideRequest() stop reporting a health that is no longer
  * believed. The durable mirror follows behind through the serialized owner;
@@ -176,8 +213,8 @@ function protectionExpected(s: ProxyManagerState): boolean {
  */
 function revokeSafety(reason: string, opts: { webRtcUnverified?: boolean } = {}): void {
   safetyReason = reason;
-  pathProvenEpoch = -1;
-  if (opts.webRtcUnverified) webRtcVerifiedEpoch = -1;
+  pathProvenKey = null;
+  if (opts.webRtcUnverified) webRtcVerifiedKey = null;
   const webRtcControlFailed = opts.webRtcUnverified ? true : state.webRtcControlFailed;
   if (state.health === "healthy" || state.webRtcControlFailed !== webRtcControlFailed) {
     state = { ...state, health: "unknown", webRtcControlFailed };
@@ -194,6 +231,10 @@ function revokeSafety(reason: string, opts: { webRtcUnverified?: boolean } = {})
  *   2. the last ACKNOWLEDGED durable state (`committedState`) allows it, and
  *   3. the synchronous safety latch is open for the current configuration.
  *
+ * Which ROUTE is authorized is part of the decision: two states that both allow
+ * traffic but to different destinations (proxy A vs direct) are different
+ * authorizations and are never conflated.
+ *
  * (1)+(2) keep a gate-OPENING change from routing direct before its durable
  * acknowledgement: while an explicit "normal" is pending or has failed,
  * committedState is still fail-closed, so BOTH callbacks stay closed and the
@@ -208,7 +249,31 @@ function routingDecision(): RoutingView {
     // deny. Normal/direct browsing is not a protected path (see above).
     (!currentlyCertified() &&
       (protectionExpected(state) || protectionExpected(committedState)));
-  return { cancel: blocked, proxy: state.proxy, proxyEnabled: state.proxyEnabled };
+  // ROUTE AUTHORIZATION (A2 / N01): when traffic is allowed the route is the
+  // ACKNOWLEDGED one. A pending transition that RELAXES protection (healthy
+  // proxy A -> normal) therefore keeps routing through A (or blocks) until its
+  // durable write is acknowledged; the live `state` never selects the
+  // destination. When both agree this is the same value as before.
+  return { cancel: blocked, proxy: committedState.proxy, proxyEnabled: committedState.proxyEnabled };
+}
+
+/** What the route authorization currently is, for display and tests. */
+export type AuthorizedRoute =
+  | { kind: "blocked" }
+  | { kind: "direct" }
+  | { kind: "proxy"; endpoint: string };
+function authorizedRoute(): AuthorizedRoute {
+  const r = routingDecision();
+  if (r.cancel) return { kind: "blocked" };
+  if (!r.proxyEnabled || r.proxy === null) return { kind: "direct" };
+  return { kind: "proxy", endpoint: `${r.proxy.type}://${r.proxy.host}:${r.proxy.port}` };
+}
+/** True while a live intention has not been acknowledged (a durable write is in flight or failed-and-rolling-back). */
+function transitionPending(): boolean {
+  return routeKey(state) !== routeKey(committedState) ||
+    state.connectionChoice !== committedState.connectionChoice ||
+    state.killSwitch !== committedState.killSwitch ||
+    state.proxyEnabled !== committedState.proxyEnabled;
 }
 
 function getState(): ProxyManagerState {
@@ -229,6 +294,23 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
     () => undefined
   );
   return turn;
+}
+
+/**
+ * A transition failed or was superseded and the runtime was restored to the
+ * acknowledged state (A2 / N01). WebRTC is externally applied state, so
+ * restoring the JS object is not enough: any verification taken while the
+ * speculative state was live is obsolete (it was a verification of the policy
+ * required THEN). Drop it synchronously, mark enforcement unverified, and run a
+ * fresh apply + readback for the restored state; the route latch stays closed
+ * for protected paths until that readback matches. The PATH proof is kept: it is
+ * keyed to an installed route this failed write never changed.
+ */
+function rollbackRevoke(reason: string): void {
+  safetyReason = reason;
+  webRtcVerifiedKey = null;
+  if (!state.webRtcControlFailed) state = { ...state, webRtcControlFailed: true };
+  void enforcement.request().then(() => runProbe());
 }
 
 /**
@@ -273,9 +355,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
         state = committedState;
         stateGeneration++;
       }
-      // The policy that was current while the speculative state was live may no
-      // longer be the one the restored state needs: re-assert it.
-      void enforcement.request();
+      rollbackRevoke("write-failed");
       throw e instanceof Error ? e : new Error(String(e));
     }
     // A newer mutation superseded us while the write ran (should not happen
@@ -285,7 +365,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
     if (stateGeneration !== gen) {
       state = committedState;
       stateGeneration++;
-      void enforcement.request();
+      rollbackRevoke("superseded");
       throw new Error("superseded");
     }
     // Durably written AND still current: this is now the acknowledged state.
@@ -336,16 +416,17 @@ function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState):
 // --- WebRTC enforcement controller (leak control 1) -------------------------
 // The controller reads the CURRENT state's policy on demand, applies+verifies it
 // via applyWebRtcPolicy, and records the verified/unverified result — but only
-// for the latest configuration epoch (stale results discarded).
+// for the policy required now (stale results discarded).
 const enforcement = new WebRtcEnforcement({
   policyForCurrentState: () => {
     // Capture the configuration this verification is about. run() is serialized,
     // so this stamp belongs to the apply/report pair that follows it.
-    enforcementEpoch = configEpoch;
     // The STRICTER of the live (possibly pending) state and the acknowledged
     // state: a gate-opening choice whose write has not been acknowledged (or
     // later fails) must never relax WebRTC and then be certified.
-    return stricterWebRtcPolicy(webrtcPolicyFor(state), webrtcPolicyFor(committedState));
+    const policy = requiredPolicy();
+    enforcementKey = policyKey(policy);
+    return policy;
   },
   applyPolicy: (policy) => applyWebRtcPolicy(policy),
   setControlFailed: async (failed: boolean) => {
@@ -356,10 +437,10 @@ const enforcement = new WebRtcEnforcement({
       // Drift, API failure, or an unsafe effective value: enforcement is NOT
       // verified. Close every protected path now.
       revokeSafety("webrtc-unverified", { webRtcUnverified: true });
-    } else if (enforcementEpoch === configEpoch) {
-      // A successful verification of the CURRENT configuration — the only thing
+    } else if (enforcementKey === policyKey(requiredPolicy())) {
+      // A successful verification of the policy REQUIRED NOW — the only thing
       // that may re-open the WebRTC half of the latch.
-      webRtcVerifiedEpoch = configEpoch;
+      webRtcVerifiedKey = enforcementKey;
       if (state.webRtcControlFailed) {
         state = { ...state, webRtcControlFailed: false };
       }
@@ -371,7 +452,7 @@ const enforcement = new WebRtcEnforcement({
     }
 
     // --- DURABLE mirror (best effort, still serialized through the one owner)
-    const mirror = webRtcVerifiedEpoch !== configEpoch;
+    const mirror = webRtcVerifiedKey !== policyKey(requiredPolicy());
     if (committedState.webRtcControlFailed !== mirror) {
       // In-memory state already governs the gate, so a write failure here must
       // not throw (no user is awaiting this) — but it must not be silent either.
@@ -460,6 +541,14 @@ async function runProbe(): Promise<void> {
   if (!state.proxyEnabled || state.proxy === null) {
     return;
   }
+  // A probe measures the INSTALLED configuration only. While a different config
+  // is pending (live state != acknowledged state) a probe would measure
+  // something no result may be attributed to; the post-commit / post-rollback
+  // re-probe covers whichever config ends up installed.
+  const identity = routeKey(committedState);
+  if (routeKey(state) !== identity || identity === "none") {
+    return;
+  }
   const checkUrl = state.proxy.checkUrl;
   if (!checkUrl) {
     return; // unprovable -> stays blocked; surfaced in the popup
@@ -467,7 +556,6 @@ async function runProbe(): Promise<void> {
   if (activeProbeUrl !== null) {
     return; // one probe at a time; the nonce exemption is single-use
   }
-  const epoch = configEpoch;
   const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
   let probeUrl: string;
   try {
@@ -499,17 +587,18 @@ async function runProbe(): Promise<void> {
     clearTimeout(t);
   }
   const probe = classifyProbe(ok, errored);
+  // The probe's identity must still be the installed one whenever its result is
+  // APPLIED (here, after enforcement) and when it is PERSISTED (the reducer
+  // below). A result for any other configuration is discarded, never attributed.
+  const stillInstalled = (): boolean =>
+    routeKey(state) === identity && routeKey(committedState) === identity;
   // OB6-04: act on a NEGATIVE result in THIS synchronous turn, before any
-  // further await. A dead path must close routing immediately, never only once
-  // its durable mirror reaches the front of the write queue.
-  if (probe !== "ok") {
+  // further await — but only for the configuration it measured: a dead path of A
+  // says nothing about a pending B, and must not revoke B's (future) proof.
+  if (probe !== "ok" && stillInstalled()) {
     revokeSafety("probe-failed");
   }
-  // Stale-probe guard: the proxy config was replaced while this probe ran, so
-  // it measured the OLD path. Discard and re-probe the CURRENT config. The
-  // epoch stamp already makes this measurement worthless for the new config;
-  // revoking as well keeps the transient view honest.
-  if (epoch !== configEpoch) {
+  if (!stillInstalled()) {
     revokeSafety("probe-obsolete");
     void runProbe();
     return;
@@ -517,19 +606,19 @@ async function runProbe(): Promise<void> {
   // Re-verify WebRTC enforcement for the current config BEFORE certifying a
   // path that could permit proxied traffic.
   await enforcement.request();
-  // Ownership recheck AFTER the enforcement await (T2-02): the configuration
-  // could have changed while we probed OR while enforcement ran. A probe of
-  // proxy A must NEVER certify a now-current proxy B.
-  if (epoch !== configEpoch) {
+  // Ownership recheck AFTER the enforcement await (T2-02): the installed
+  // configuration could have changed while we probed OR while enforcement ran. A
+  // probe of proxy A must NEVER certify a now-current proxy B.
+  if (!stillInstalled()) {
     revokeSafety("probe-obsolete");
     void runProbe();
     return;
   }
   if (probe === "ok") {
-    // Certify the path for THIS epoch. Routing still needs the WebRTC half of
-    // the latch (currentlyCertified()), which `enforcement.request()` above has
-    // just settled for this same epoch.
-    pathProvenEpoch = epoch;
+    // Certify exactly the route that was measured. Routing still needs the
+    // WebRTC half of the latch (currentlyCertified()), which
+    // `enforcement.request()` above has just settled for the required policy.
+    pathProvenKey = identity;
   }
   // Health is a derived, self-healing value (re-probed every interval): persist
   // it through the SERIALIZED durable owner (T5-03) so it never interleaves with
@@ -538,14 +627,16 @@ async function runProbe(): Promise<void> {
   // swallow it.
   try {
     await persistDerived((base) => {
+      // Re-check the identity AT EXECUTION TIME (OB6-04 / A2 N02): this reducer
+      // runs when the queued write actually reaches the front of the owner,
+      // which may be long after the probe. A result measured on another
+      // configuration is never recorded against this one.
+      if (routeKey(base) !== identity || routeKey(committedState) !== identity) return base;
       const next = nextHealthState(base, probe);
       return {
         ...base,
-        // Re-check the captured epoch AT EXECUTION TIME (OB6-04): this reducer
-        // runs when the queued write actually reaches the front of the owner,
-        // which may be long after the probe. Never record "healthy" for a
-        // configuration the latch is refusing to certify — a delayed write must
-        // not certify a configuration that changed while it waited.
+        // Never record "healthy" for a configuration the latch is refusing to
+        // certify — a delayed write must not certify what changed while it waited.
         health: next.health === "healthy" && !currentlyCertified() ? "unknown" : next.health,
         consecutiveFailures: next.consecutiveFailures
       };
@@ -715,7 +806,14 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // everything while claiming to be configured.
         return errResponse("proxy-required");
       }
-      configEpoch++;
+      // IMMEDIATE REVOCATION (a different event from installation): a request to
+      // change the endpoint closes protected routing in this synchronous turn,
+      // before the write is even queued. This does NOT certify or install
+      // anything: the new identity becomes the installed one only when its write
+      // is acknowledged, and it then needs its OWN probe (keys differ). A
+      // rejected write leaves the old config installed and re-proven by the
+      // re-probe rollbackRevoke() schedules.
+      revokeSafety("config-change-requested");
       if (activeProbeController) activeProbeController.abort();
       try {
         // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
@@ -758,15 +856,9 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         });
       } catch (e) {
         // Not durably saved: report failure so the caller does not believe the
-        // proxy is configured. In-memory state was rolled back by commit().
-        // The configuration this call stamped (and any probe that raced it and
-        // was aimed at the pending value) no longer describes the restored
-        // state: advance the epoch so such a probe cannot certify it, close the
-        // protected paths, and re-prove the restored configuration.
-        configEpoch++;
-        revokeSafety("config-rollback", { webRtcUnverified: true });
-        void enforcement.request();
-        void runProbe();
+        // proxy is configured. commit() already restored the acknowledged state
+        // and ran rollbackRevoke() (fresh apply + readback, obsolete verification
+        // dropped, re-probe of whatever is installed).
         return errResponse(persistError(e));
       }
       stateCorrupt = false;
