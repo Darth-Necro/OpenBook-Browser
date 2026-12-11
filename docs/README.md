@@ -24,7 +24,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 
 | Subject | Authoritative source | Related material |
 | --- | --- | --- |
-| Shipping scope: what the preview includes and excludes | [`release/scope-manifest.json`](../release/scope-manifest.json), which the build reads | "Preview scope" in [../README.md](../README.md); [INSTALL.md](INSTALL.md) |
+| Shipping scope: what the preview includes and excludes | [`release/scope-manifest.json`](../release/scope-manifest.json), which the release and packaging scripts read | "Preview scope" in [../README.md](../README.md); [INSTALL.md](INSTALL.md) |
 | Upstream Firefox pin | `FIREFOX_VERSION` in [`build/scripts/fetch-verify-upstream.sh`](../build/scripts/fetch-verify-upstream.sh) | [`VERSION`](../VERSION) (OpenBook version and build number); [CHANGELOG](../CHANGELOG.md) |
 | Goals, invariants and operating guardrails | [OpenBook-Browser-Build-Plan.md](OpenBook-Browser-Build-Plan.md), which declares itself the authoritative reference | [`CLAUDE.md`](../CLAUDE.md); [THREAT-MODEL.md](THREAT-MODEL.md) |
 | Recorded design decisions | [DECISIONS.md](DECISIONS.md) | Documents that cite an ADR by number |
@@ -51,7 +51,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | [DECISIONS.md](DECISIONS.md) | Decision log | Records non-trivial decisions. Check it before changing a guarantee. |
 | [BUILD.md](BUILD.md) | Guide | Build host requirements and build commands. Frontend-only iteration uses artifact builds. |
 | [INSTALL.md](INSTALL.md) | Guide | Installation of the Linux x64 developer preview. |
-| [CLICK-TO-LAUNCH.md](CLICK-TO-LAUNCH.md) | Partly blocked | Click-to-install and click-to-launch. Implemented; graphical acceptance on a desktop session is blocked, and its observations predate the 162.0 pin. |
+| [CLICK-TO-LAUNCH.md](CLICK-TO-LAUNCH.md) | Partly blocked | Click-to-install and click-to-launch. Implemented. Its status line records runtime acceptance as partly BLOCKED, and no Firefox 162.0 build exists yet. |
 | [ACCEPTANCE.md](ACCEPTANCE.md) | Procedure | The two-command acceptance model: source gates and installed-browser acceptance are separate checks. |
 | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | Procedure | Ordered release checklist for a release manager. Every box is a blocker. |
 | [PROMOTION.md](PROMOTION.md) | Procedure | Promotion of a candidate to the consumer channel. |
@@ -59,8 +59,10 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | [PROTECTED-MODE.md](PROTECTED-MODE.md) | Scope statement | What protected mode enforces, where that enforcement runs, and where it stops. |
 | [THREAT-MODEL.md](THREAT-MODEL.md) | Threat model | Assets, invariants, and threats from source integrity through release and supply chain, with an out-of-scope section. States that it is a design target, not implemented in the Linux x64 preview. |
 | [SECURITY.md](SECURITY.md) | Policy | Private vulnerability reporting and handling. States that no monitored security contact exists yet. |
-| [SECURITY-AUDIT-PROCESS.md](SECURITY-AUDIT-PROCESS.md) | Procedure | Checklist for the recurring security audit of the repository. |
+| [SECURITY-AUDIT-PROCESS.md](SECURITY-AUDIT-PROCESS.md) | Procedure | Checklist for the recurring security audit. Its own status line says the audit is not demonstrated to be running. |
 | [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) | Historical | Register of hostile-audit remediation rounds before tester6. Dispositions are preserved under their original identifiers. |
+
+`docs/` also holds two subdirectories of records rather than guides: `adr-pending/` (pending design records) and `remediation/` (the machine-readable remediation ledger).
 
 ## Component documentation
 

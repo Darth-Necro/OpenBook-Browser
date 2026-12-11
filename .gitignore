@@ -43,8 +43,8 @@ obj-openbook-*/
 # the repository needs an explicit `!path` rule, or `git add` will refuse it.
 *.asc
 *.sig
-# RFC 9116 section 2.3: the detached signature of .well-known/security.txt is a
-# public artifact that is meant to be published, so it is re-included.
+# Re-included so that a detached signature of .well-known/security.txt can be
+# committed beside the file once one exists. None is committed yet.
 !.well-known/security.txt.sig
 
 # Python
