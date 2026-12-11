@@ -70,8 +70,10 @@ The upstream Firefox tree is **not** checked out here (it is ~20M+ lines; see
 paths for Firefox 162.0. They are structurally valid unified diffs
 (`git apply --stat` clean) and their hunk numbers are reconciled against a
 verified checkout of the pinned tarball — `apply-patches.sh` runs there and
-fails hard on any conflict (per §9, CI tests patch application on every
-upstream release; see also `docs/RELEASE-CHECKLIST.md` §3).
+fails hard on any conflict. The CI job that applies the series (`patch-apply-smoke`
+in `.github/workflows/ci.yml`) runs only when started by hand with
+`run_patch_apply_smoke`, not on every upstream release. See also
+`docs/RELEASE-CHECKLIST.md` §3.
 
 ## The series
 

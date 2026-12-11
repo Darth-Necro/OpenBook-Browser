@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # Native messaging manifest — `org.openbook.vault_host`
 
+> **Status: experimental; excluded from the current preview.** The vault host is not in the shipping scope (`release/scope-manifest.json`), and `build/scripts/package-components.sh` builds no native host for the preview. This template documents the intended layout for when the host is in scope.
+
 `org.openbook.vault_host.json` is the Firefox **native messaging host manifest**
 template for the OpenBook vault host. Firefox reads and validates this manifest
 but does **not** install or manage the host — its security model is that of a
