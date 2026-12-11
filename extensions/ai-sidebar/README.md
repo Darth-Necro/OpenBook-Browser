@@ -219,9 +219,18 @@ runs without confirmation.
 
 ## No telemetry, no bundled secrets
 
-Zero telemetry. No bundled API key, no bundled provider, no remote SDK. The only
-network calls possible are provider calls that happen **after** explicit opt-in
-(and for Ollama, only to localhost).
+No telemetry. No bundled API key, no bundled provider, no remote SDK. The only
+network calls this extension can make are provider calls that happen **after**
+explicit opt-in (for a local-named Ollama model, to localhost; a `cloud`-named model
+is run off-device by Ollama's hosting service, as described above). This is a
+statement about the extension, not about the browser: the browser itself still makes
+the approved security-service connections in `release/egress-policy.json`.
+
+**Private windows.** The enterprise policy grants private-window access to
+`proxy-manager` only. This extension declares no `incognito` key and is not granted
+private-window access by policy, so it is expected to be unavailable there; that is
+unverified in an installed browser. This extension makes no routing or privacy gate
+claim, so private-window behavior is not part of its safety contract.
 
 ## Files
 
@@ -288,5 +297,5 @@ verbosely a screen reader announces that has not been measured.
   permission surface stays empty until the user enables the feature.
 - web-ext / Marionette / Playwright-Firefox integration: verify the sidebar
   loads, the opt-in flow requests optional host permissions, and the first-run
-  egress test (`tests/privacy-regression/`) sees zero outbound connections with
-  the assistant off.
+  egress test (`tests/privacy-regression/`) sees no connection outside the typed egress
+  policy (`release/egress-policy.json`) with the assistant off.

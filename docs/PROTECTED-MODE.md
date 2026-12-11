@@ -118,6 +118,41 @@ protect. A WebRTC drift therefore does **not** block ordinary browsing, because
 doing so would break normal-mode video calls for no privacy gain. Normal mode is
 still covered by the pref/policy layer. The latch gates protected paths only.
 
+## Extension-lifetime boundary: where the claim is void
+
+The routing gate is a statement about the browser **while the extension is loaded and enabled**.
+OpenBook makes no claim for any of these:
+
+1. **Before the extension loads** (the startup window described above). Only the pref/policy layer
+   applies.
+2. **After the extension is disabled or removed** (`about:addons`, a corrupt or missing XPI, a policy
+   change). Routing silently reverts to normal and nothing tells the user.
+3. **Non-browser and system traffic**: other applications, the OS updater, system DNS clients, and
+   anything outside this browser process. OpenBook is not a VPN and has no system tunnel.
+4. **Private windows, until proven.** See the next section.
+
+## Private windows
+
+What the sources actually say, and what each does and does not prove:
+
+- `extensions/proxy-manager/manifest.json` declares `"incognito": "spanning"`.
+- `config/policies/policies.json` sets `private_browsing: true` for `proxy-manager@openbook.browser`
+  and does **not** set it for `ai-sidebar@openbook.browser`.
+- Whether Firefox honors that policy entry for an application-scope, unsigned add-on is **not
+  verified** in any built browser.
+
+Correct reading rules, to prevent both false alarms and false comfort:
+
+- An **omitted** `incognito` key does not by itself prove the extension is absent from private
+  windows; the effective permission is the user/policy "run in private windows" grant.
+- Adding `"incognito": "spanning"` does **not** by itself prove protection: the extension still needs
+  private-window access to be granted.
+- Acceptance therefore needs all three: `browser.extension.isAllowedIncognitoAccess()` evaluated from
+  the extension itself in the installed browser, the observed blocked/allowed behavior of a
+  private-window navigation, and a captured traffic record. The procedure is
+  `tests/acceptance/installed-extension-boundary.md`, step 6. It has not been run on a current-pin
+  build, so private-window protection is an **open claim** (`docs/remediation/open-claims.md`).
+
 ## What a real browser-level boundary would need
 
 The current design cannot be made airtight from inside a WebExtension. A

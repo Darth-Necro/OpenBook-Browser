@@ -26,6 +26,10 @@ other platform is built, signed, packaged or advertised.
 - [ ] `VERSION` bumped (`-<n+1>` for a rebuild over the same upstream; reset to
       `-1` on a new upstream).
 - [ ] `CHANGELOG.md` has a section for this exact version.
+- [ ] Security intake is real: the `security.txt` contact is monitored and GitHub
+      private vulnerability reporting is enabled (`docs/remediation/owner-actions.md`).
+      While the contact is still the `TODO-maintainer` placeholder, no public
+      release is permitted.
 - [ ] New decisions since the last release are recorded in `docs/DECISIONS.md`.
 
 ## 2. Offline gates (anywhere)
@@ -57,10 +61,20 @@ other platform is built, signed, packaged or advertised.
       container, `SOURCE_DATE_EPOCH` set).
 - [ ] Live first-run egress capture on the built browser, observed from
       **outside** it (`tests/privacy-regression/FIRST_RUN_EGRESS.md`, run by
-      `build/scripts/candidate-acceptance.sh`): **zero** unexpected outbound
-      connections, with a deliberately leaking negative control proving the
-      collector is not blind. CI does not run this; it runs the static
-      pref/policy gates only.
+      `build/scripts/candidate-acceptance.sh`): every observed connection
+      matches a rule in `release/egress-policy.json` (approved security services
+      may connect; "zero connections" is NOT the criterion and must not be
+      recorded), with a deliberately leaking negative control proving the
+      collector is not blind and a liveness assertion proving the browser ran.
+      CI does not run this; it runs the static pref/policy gates only.
+- [ ] **Private-window acceptance** (`tests/acceptance/installed-extension-boundary.md`,
+      step 6): `browser.extension.isAllowedIncognitoAccess()` from the installed
+      extension, observed private-window behavior, **and** captured traffic. An
+      omitted `incognito` manifest key alone is not a failure and
+      `"incognito":"spanning"` alone is not a pass.
+- [ ] **Release-blocking claims list reviewed**: every entry in
+      `docs/remediation/open-claims.md` is either closed by evidence or still
+      absent from user-facing text. Wording changes do not close an entry.
 - [ ] Effective hardening confirmed by asking the **running** browser, not by
       reading a profile's `prefs.js`: `tests/acceptance/marionette_probe.py`
       checks each expected pref value *and* `prefIsLocked()`, the AddonManager
@@ -75,9 +89,10 @@ other platform is built, signed, packaged or advertised.
 - [ ] Live leak harness on a built browser (`tests/leak/README.md`): WebRTC,
       DNS, IPv6, and tunnel-failure vectors all hold, including fail-closed on
       proxy drop.
-- [ ] Lockout acceptance in the disposable VM harness (never on a host):
-      N failures → data verifiably unrecoverable; counter survives
-      power-cycle; software fallback labeled.
+- [ ] ~~Lockout acceptance in the disposable VM harness~~ — **not applicable to
+      the preview.** Lockout, profile encryption and cryptographic erasure are
+      EXCLUDED experiments (UNAVAILABLE); they are not release gates until they
+      are brought back into scope in `release/scope-manifest.json`.
 
 ## 4. Package
 

@@ -76,9 +76,11 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
      static pref/policy gates only; the live capture observes a *built* browser
      from outside it and runs via `build/scripts/candidate-acceptance.sh`
      against a packaged candidate. It has been executed against the last built
-     candidate, which was built from the previous upstream pin (zero routable
-     flows on first launch, with a deliberately leaking negative control
-     proving the collector was not blind). It has NOT been executed against a
+     candidate, which was built from the previous upstream pin. Historical and
+     not current-pin evidence: its first observation was invalid (the browser
+     never launched), the later valid run saw five security-service connections
+     (not zero), with a deliberately leaking negative control proving the
+     collector was not blind; raw captures were not retained. It has NOT been executed against a
      build of the current pin; that run is BLOCKED on a 162.0 candidate.
    - Leak suite: `tests/leak/failclosed_sim.py` and `tests/leak/leak_assertions.py`
      offline gates now; the live WebRTC/DNS/IPv6/tunnel-failure harness on a real

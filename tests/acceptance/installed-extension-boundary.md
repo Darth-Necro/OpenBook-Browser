@@ -123,7 +123,7 @@ sleep 20; kill $BPID 2>/dev/null
 ```
 
 Run this **inside a network namespace with no route** (see
-`tests/network/README.md` for the netns harness used by the leak-capture gate)
+`tests/leak/README.md` and `tests/leak/netns_egress_observer.py` for the netns harness used by the leak-capture gate)
 and capture on the veth with `tcpdump -n -i veth0 -w "$OUT/02-startup.pcap"`.
 
 **PASS:** no packet leaves for `example.test` on the host's real route. A
@@ -203,26 +203,44 @@ protection that a single toggle removes.
 
 ## Step 6 — Private window
 
+An omitted `incognito` key does **not** by itself prove failure, and adding
+`"incognito": "spanning"` does **not** by itself prove protection. The effective
+condition is whether the extension is actually allowed to run in private windows
+(user or policy grant) and whether it then behaves. All three of the following are
+required; any one alone is not a PASS.
+
 ```bash
 PROF=$(mktemp -d)
 "$INSTALL/openbook" --profile "$PROF" --private-window "https://example.test/private" &
 ```
 
-Capture as in Step 2.
+1. **Access (asked of the browser, from the extension).** From the extension's own
+   background context in the installed browser, evaluate
+   `await browser.extension.isAllowedIncognitoAccess()` and record the result.
+   `true` is required for the gate to run in private windows. Record the manifest key
+   for context only:
 
-**PASS:** a fresh-profile private window is blocked exactly like a normal
-window. The extension must hold `incognito: "spanning"` for its listeners to run
-in private windows at all — verify:
+   ```bash
+   unzip -p "$INSTALL/$EXTDIR/proxy-manager@openbook.browser.xpi" manifest.json \
+     | python3 -c 'import json,sys; m=json.load(sys.stdin); print("incognito:", m.get("incognito"))'
+   ```
 
-```bash
-unzip -p "$INSTALL/$EXTDIR/proxy-manager@openbook.browser.xpi" manifest.json \
-  | python3 -c 'import json,sys; m=json.load(sys.stdin); print("incognito:", m.get("incognito"))'
-```
+   Also record whether the `private_browsing: true` policy entry for
+   `proxy-manager@openbook.browser` took effect for this application-scope add-on;
+   that has not been verified in any built browser.
+2. **Behavior.** In a fresh-profile private window with the proxy unconfigured/unhealthy,
+   record whether the navigation is blocked exactly like a normal window.
+3. **Traffic.** Capture as in Step 2 and show no private-window flow leaves directly.
 
-**FAIL:** if `incognito` is absent/`"not_allowed"`, private windows run with NO
-fail-closed gate while normal windows have one — a worse leak than having no
-extension, because the UI implies protection. (`manifest.json` is outside this
+**PASS:** (1) is `true`, (2) blocks, and (3) shows no direct flow.
+
+**FAIL:** (1) is `false`, or (2) allows, or (3) shows a direct flow. A `false` here means
+private windows run with NO fail-closed gate while normal windows have one, which is worse
+than no extension because the UI implies protection. (`manifest.json` is outside this
 workstream's owned files; if this check fails, raise it, do not patch it here.)
+
+**Not run on any current-pin build.** Until it is, private-window protection is an open
+release-blocking claim (`docs/remediation/open-claims.md`).
 
 ## Step 7 — Session restore
 
