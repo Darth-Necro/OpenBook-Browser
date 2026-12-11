@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { openSettingsPage, flush, readPkgFile, readManifest, makeGetMessage } from "./harness.js";
+import { openSettingsPage, openSidebarPage, flush, readPkgFile, readManifest, makeGetMessage } from "./harness.js";
 import { t, plain } from "../src/i18n.js";
 
 type Entry = { message: string; description?: string; placeholders?: Record<string, { content: string }> };
@@ -59,16 +59,18 @@ test("OB-L10N-4: no Spanish message is an untranslated copy of the English one",
 });
 
 test("OB-L10N-5: every static key in settings.html and every t(\"…\") key in src exists in both catalogs; no dead keys", () => {
-  const html = readPkgFile("settings.html");
   const used = new Set<string>();
-  for (const m of html.matchAll(/data-i18n="([^"]+)"/g)) used.add(m[1]!);
-  for (const m of html.matchAll(/data-i18n-attr="([^"]+)"/g)) for (const pair of m[1]!.split(",")) used.add(pair.split(":")[1]!.trim());
+  for (const page of ["settings.html", "sidebar.html"]) {
+    const html = readPkgFile(page);
+    for (const m of html.matchAll(/data-i18n="([^"]+)"/g)) used.add(m[1]!);
+    for (const m of html.matchAll(/data-i18n-attr="([^"]+)"/g)) for (const pair of m[1]!.split(",")) used.add(pair.split(":")[1]!.trim());
+  }
   const dir = fileURLToPath(new URL("../src/", import.meta.url));
   for (const f of readdirSync(dir)) {
     if (!f.endsWith(".ts") || statSync(dir + f).isDirectory()) continue;
     const src = readFileSync(dir + f, "utf8");
     for (const m of src.matchAll(/\bt\(\s*"([a-z0-9_]+)"/g)) used.add(m[1]!);
-    for (const m of src.matchAll(/"((?:problem|keystate|status|ep|perm|prev|err|warn|sessionkey|audit|forget|provider_label|unchanged)_[a-z0-9_]+)"/g)) used.add(m[1]!);
+    for (const m of src.matchAll(/"((?:problem|keystate|status|ep|perm|prev|err|warn|sessionkey|audit|forget|provider_label|unchanged|sb)_[a-z0-9_]+)"/g)) used.add(m[1]!);
   }
   used.add("provider_label_ollama").add("provider_label_byok");
   for (const k of used) {
@@ -201,3 +203,18 @@ test("OB-L10N-14: the credential-storage choice texts name the real consequence 
     assert.match(ES["settings_keystorage_session_help"]!.message, ev, "the Spanish lifetime text lists every discard event");
   }
 });
+
+test("OB-L10N-15: sidebar status states render localized text in both locales and never the raw key", async () => {
+  for (const locale of ["en", "es"] as const) {
+    const { doc } = await openSidebarPage({ locale });
+    doc.el("ask").click();
+    await flush();
+    const text = doc.el("status").textContent ?? "";
+    assert.equal(text, EXPECTED_OFF[locale], `${locale}: status is "${text}"`);
+  }
+});
+
+const EXPECTED_OFF = {
+  en: "Assistant is off. Enable it in settings to use it.",
+  es: "El asistente está desactivado. Actívalo en la configuración para usarlo."
+} as const;

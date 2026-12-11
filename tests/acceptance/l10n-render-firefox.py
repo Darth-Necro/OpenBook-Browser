@@ -92,6 +92,7 @@ def run(locale: str, tmp: Path) -> None:
         pages = [
             ("welcome", "proxy-manager@openbook.browser", "welcome.html", ""),
             ("popup", "proxy-manager@openbook.browser", "popup.html", ""),
+            ("ai-sidebar", "ai-sidebar@openbook.browser", "sidebar.html", ""),
             ("ai-settings", "ai-sidebar@openbook.browser", "settings.html",
              "const p=document.getElementById('provider');p.value='byok';p.dispatchEvent(new Event('change'));"),
         ]

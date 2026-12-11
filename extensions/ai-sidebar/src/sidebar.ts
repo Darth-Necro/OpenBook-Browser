@@ -15,12 +15,14 @@ import {
 import { guardedMessages } from "./promptguard.js";
 import { loadSettings } from "./storage.js";
 import { type CompletionRequest } from "./providers/provider.js";
+import { StreamError } from "./providers/streaming.js";
 import {
   performAction,
   type Action,
   type ActionRequest
 } from "./actions.js";
 import { ConfirmationGate } from "./confirmgate.js";
+import { applyI18n, t } from "./i18n.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -32,6 +34,54 @@ function setText(id: string, text: string): void {
 function show(id: string, visible: boolean): void {
   const el = byId(id);
   if (el) el.hidden = !visible;
+}
+
+// --- Request status ----------------------------------------------------------
+// How the LAST request stands. Mirrored onto #status as `data-state` so the
+// label can never be read apart from the state it describes; the text itself is
+// announced through the element's aria-live region.
+//   streaming   — a request is in flight
+//   complete    — the provider sent its terminal signal (the ONLY "Done.")
+//   interrupted — the stream ended before that signal; any text is partial
+//   cancelled   — the user (or a settings change) stopped it
+//   timeout     — the wall-clock limit elapsed
+//   error       — the provider refused, reported an error, or a limit was hit
+type RequestState = "streaming" | "complete" | "interrupted" | "cancelled" | "timeout" | "error";
+
+function setStatus(state: RequestState, text: string): void {
+  const el = byId("status");
+  if (!el) return;
+  el.setAttribute("data-state", state);
+  el.textContent = text;
+}
+
+/** Appended whenever a request ended early but left text in the response box. */
+function partialNote(): string {
+  return (byId("output")?.textContent ?? "") !== ""
+    ? t("sb_partial")
+    : "";
+}
+
+/** Turn whatever a request failed with into a state + an honest label. */
+function describeFailure(e: unknown): { state: RequestState; text: string } {
+  const kind = e instanceof StreamError ? e.kind : undefined;
+  const message = e instanceof Error ? e.message : String(e);
+  if (kind === "cancelled" || (e as { name?: string } | null)?.name === "AbortError") {
+    return { state: "cancelled", text: `${t("sb_cancelled")}${partialNote()}` };
+  }
+  if (kind === "interrupted") {
+    return {
+      state: "interrupted",
+      text: `${t("sb_interrupted")}${partialNote()}`
+    };
+  }
+  if (kind === "timeout") {
+    return {
+      state: "timeout",
+      text: `${t("sb_timeout")}${partialNote()}`
+    };
+  }
+  return { state: "error", text: `${t("sb_failed", message)}${partialNote()}` };
 }
 
 // --- Action gate (CLAUDE.md invariant 5) ------------------------------------
@@ -47,7 +97,7 @@ const copyToClipboardAction: Action<string> = {
   async run(text: string): Promise<{ ok: boolean; message: string }> {
     try {
       await navigator.clipboard.writeText(text);
-      return { ok: true, message: "Response copied to clipboard." };
+      return { ok: true, message: t("sb_copied") };
     } catch (e) {
       return { ok: false, message: e instanceof Error ? e.message : String(e) };
     }
@@ -69,6 +119,12 @@ let gate: ConfirmationGate | null = null;
  */
 function setInFlight(ctrl: AbortController | null): void {
   inFlight = ctrl;
+  const stop = byId("stop");
+  // Hiding the focused Stop control would drop keyboard focus onto <body>,
+  // leaving a keyboard user at the top of the page. Hand focus to Ask first.
+  if (ctrl === null && stop && !stop.hidden && document.activeElement === stop) {
+    byId("ask")?.focus();
+  }
   show("stop", ctrl !== null);
 }
 
@@ -83,7 +139,7 @@ function cancelInFlight(message: string): void {
   if (!ctrl) return;
   setInFlight(null);
   ctrl.abort();
-  setText("status", message);
+  setStatus("cancelled", `${message}${partialNote()}`);
 }
 
 function confirmationGate(): ConfirmationGate | null {
@@ -93,14 +149,40 @@ function confirmationGate(): ConfirmationGate | null {
   const approveBtn = byId("action-approve");
   const denyBtn = byId("action-deny");
   if (!overlay || !summary || !approveBtn || !denyBtn) return null;
+  // Keyboard contract of a modal dialog: focus moves INTO it when it opens
+  // (onto Cancel, the safe default), Tab cannot leave it while it is open,
+  // Escape takes the deny path, and focus returns to the control that opened it.
+  let returnFocusTo: HTMLElement | null = null;
+  overlay.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (overlay.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      gate?.cancel();
+    } else if (ev.key === "Tab") {
+      const active = document.activeElement;
+      if (ev.shiftKey && active === approveBtn) {
+        ev.preventDefault();
+        denyBtn.focus();
+      } else if (!ev.shiftKey && active === denyBtn) {
+        ev.preventDefault();
+        approveBtn.focus();
+      }
+    }
+  });
   gate = new ConfirmationGate(approveBtn, denyBtn, {
     show(text: string): void {
+      returnFocusTo = document.activeElement as HTMLElement | null;
       summary.textContent = text;
       overlay.hidden = false;
+      denyBtn.focus();
     },
     hide(): void {
       overlay.hidden = true;
       summary.textContent = "";
+      const target = returnFocusTo;
+      returnFocusTo = null;
+      // Do not strand focus on a control that has just been hidden.
+      if (target && typeof target.focus === "function") target.focus();
     }
   });
   return gate;
@@ -144,16 +226,15 @@ async function onAsk(): Promise<void> {
   const provider = getActiveProvider(settings);
   if (!provider) {
     // Off by default: refuse to call anything.
-    setText("status", "Assistant is off. Enable it in settings to use it.");
+    setText("status", t("sb_off_status"));
     return;
   }
   const question = byId<HTMLTextAreaElement>("question")?.value.trim() ?? "";
   const context = byId<HTMLTextAreaElement>("context")?.value ?? "";
   if (!question) {
-    setText("status", "Type a question first.");
+    setText("status", t("sb_need_question"));
     return;
   }
-  setText("status", provider.sendsDataOffDevice ? "Sending to remote provider…" : "Asking local model…");
   show("copy-response", false);
 
   inFlight?.abort();
@@ -163,6 +244,10 @@ async function onAsk(): Promise<void> {
   // and makes B un-abortable).
   const ctrl = new AbortController();
   setInFlight(ctrl);
+  setStatus(
+    "streaming",
+    provider.sendsDataOffDevice ? t("sb_sending_remote") : t("sb_asking_local")
+  );
   const req: CompletionRequest = {
     messages: guardedMessages(question, context),
     signal: ctrl.signal
@@ -173,7 +258,10 @@ async function onAsk(): Promise<void> {
     // call aborts us and sets inFlight to its own controller; our completion
     // arriving after that must not overwrite the newer request's output.
     if (inFlight === ctrl) {
-      setText("status", "Done.");
+      // Reached ONLY when the provider's stream returned normally, which the
+      // providers do only after their terminal signal (streaming.ts). A stream
+      // that merely stopped throws instead and is labelled in the catch below.
+      setStatus("complete", t("sb_done"));
       // Reveal the copy-response button so the user can copy output through the
       // confirmation gate (CLAUDE.md invariant 5: per-action confirmation required).
       show("copy-response", true);
@@ -183,11 +271,10 @@ async function onAsk(): Promise<void> {
     // AbortError catch (triggered when request B aborts A) runs AFTER B has
     // set inFlight to B's controller, and A's catch would overwrite B's status.
     if (inFlight !== ctrl) return;
-    if ((e as { name?: string }).name === "AbortError") {
-      setText("status", "Request cancelled.");
-    } else {
-      setText("status", `Request failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
+    // Whatever was streamed before the failure STAYS in the response box: it
+    // is labelled as partial, never cleared and never presented as finished.
+    const failure = describeFailure(e);
+    setStatus(failure.state, failure.text);
   } finally {
     if (inFlight === ctrl) setInFlight(null);
   }
@@ -202,13 +289,17 @@ function renderEnabledState(): void {
     setText(
       "provider-label",
       provider.sendsDataOffDevice
-        ? `${provider.label} — data leaves this device`
-        : `${provider.label} — local only`
+        ? t("sb_provider_remote", provider.label)
+        : t("sb_provider_local", provider.label)
     );
   }
 }
 
 async function init(): Promise<void> {
+  // The gate is bound to this document's dialog elements; build it afresh for
+  // the document being initialised rather than reusing one bound to another.
+  gate = null;
+  applyI18n();
   settings = await loadSettings();
   renderEnabledState();
   show("stop", false);
@@ -216,7 +307,7 @@ async function init(): Promise<void> {
     void onAsk();
   });
   byId<HTMLButtonElement>("stop")?.addEventListener("click", () => {
-    cancelInFlight("Request cancelled.");
+    cancelInFlight(t("sb_cancelled"));
   });
   byId<HTMLButtonElement>("open-settings")?.addEventListener("click", () => {
     void browser.runtime.openOptionsPage();
@@ -227,16 +318,17 @@ async function init(): Promise<void> {
     const charCount = text.length;
     const req: ActionRequest = {
       kind: "copy-to-clipboard",
-      summary: `Copy ${charCount} character${charCount === 1 ? "" : "s"} of assistant response to clipboard`,
+      summary:
+        charCount === 1 ? t("sb_copy_summary_one") : t("sb_copy_summary_many", String(charCount)),
       payload: text
     };
     void performAction(copyToClipboardAction, req, domConfirm).then((outcome) => {
       if (outcome.status === "executed") {
         setText("status", outcome.result.message);
       } else if (outcome.status === "declined") {
-        setText("status", "Copy cancelled.");
+        setText("status", t("sb_copy_declined"));
       } else if (outcome.status === "error") {
-        setText("status", `Copy failed: ${outcome.message}`);
+        setText("status", t("sb_copy_failed", outcome.message));
       }
     });
   });
@@ -254,13 +346,13 @@ async function init(): Promise<void> {
           // action. cancel() runs the deny path AND removes both handlers
           // (symmetric cleanup) — no lingering listener survives teardown.
           gate?.cancel();
-          cancelInFlight("The assistant was turned off; the request was cancelled.");
+          cancelInFlight(t("sb_cancel_off"));
         } else if (reconfigured) {
           // The provider, endpoint, model or key changed. The in-flight request
           // belongs to the OLD configuration — the user pointed the assistant
           // somewhere else, so finishing it (and rendering its output) would be
           // sending/showing data under settings they have already replaced.
-          cancelInFlight("Provider settings changed; the request was cancelled.");
+          cancelInFlight(t("sb_cancel_changed"));
         }
       });
     }
