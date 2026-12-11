@@ -515,7 +515,10 @@ print(json.dumps({
     "source_revision": rev or None,
     "content_sha256": sha,
     "build_provenance": {"verified": verified == "1", "authenticated_signature": verified == "1",
-                          "path": os.path.basename(prov) if prov != "none" else None},
+                          "path": os.path.basename(prov) if prov != "none" else None,
+                          # promotion re-verifies THIS file's signature; the booleans are only claims
+                          "attestation_sha256": (__import__("hashlib").sha256(open(prov, "rb").read()).hexdigest()
+                                                 if prov != "none" else None)},
     "classification": classification,
     "dev_only": classification != "release",
 }, indent=2, sort_keys=True))

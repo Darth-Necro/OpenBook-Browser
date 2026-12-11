@@ -72,6 +72,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "build" / "scripts" / "make-apt-repo.sh"
+sys.path.insert(0, str(ROOT / "build" / "scripts"))
+import promote_candidate as pc  # noqa: E402  (the publisher shares its gate-set derivation)
 FAILURES: list[str] = []
 CHECKS = 0
 
@@ -292,12 +294,30 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                    signing_identity: str, keyring: Path, allow: str | None = None,
                    version: str | None = None, sha256: str | None = None,
                    classification: str = "release", gate_status: str = "PASS",
-                   gate_sha: str | None = None, tag: str = "") -> Approval:
+                   gate_sha: str | None = None, tag: str = "",
+                   only_gates: list | None = None, drop_gate: str | None = None,
+                   gate_kind: dict | None = None, policy_sha: str | None = None) -> Approval:
     """<candidate>.approval.json + detached ASCII-armored .asc, exactly the
     contract the release workstream emits. Knobs produce the NEGATIVE fixtures."""
     sha = sha256 or sha256_file(deb)
     ver = version or subprocess.run(["dpkg-deb", "-f", str(deb), "Version"], check=True,
                                     capture_output=True, text=True).stdout.strip()
+    # The FULL repository-pinned gate set: release/mandatory-gates.json UNION the
+    # acceptance gates of every shipped component (promote_candidate.required_gate_ids).
+    policy_bytes = (ROOT / "release" / "mandatory-gates.json").read_bytes()
+    scope_bytes = (ROOT / "release" / "scope-manifest.json").read_bytes()
+    policy = json.loads(policy_bytes)
+    required = pc.required_gate_ids(policy, json.loads(scope_bytes))
+    gates = []
+    for gid in required:
+        if only_gates is not None and gid not in only_gates:
+            continue
+        if gid == drop_gate:
+            continue
+        kind = (gate_kind or {}).get(gid) or policy["gates"][gid]["allowed_kinds"][0]
+        gates.append({"id": gid, "status": gate_status if gid == "installed-candidate-launch" else "PASS",
+                      "kind": kind,
+                      "candidate_sha256": (gate_sha or sha) if gid == "installed-candidate-launch" else sha})
     doc = {
         "approval_kind": "openbook-candidate-approval",
         "schema_version": 1,
@@ -305,11 +325,12 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                       "source_revision": "80a3710", "build_id": "20260916000000"},
         "signing_identity": signing_identity,
         "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "mandatory_gates": [
-            {"id": "release-gate", "status": "PASS", "kind": "unit", "candidate_sha256": sha},
-            {"id": "installed-candidate-smoke", "status": gate_status,
-             "kind": "installed-candidate", "candidate_sha256": gate_sha or sha},
-        ],
+        "mandatory_gates": gates,
+        # What the real promote step records: the exact required-gate set and the
+        # hashes of the policy/scope it was decided against.
+        "required_gate_ids": required,
+        "policy_sha256": policy_sha or hashlib.sha256(policy_bytes).hexdigest(),
+        "scope_manifest_sha256": hashlib.sha256(scope_bytes).hexdigest(),
         "classification": classification,
     }
     os.makedirs(dest_dir, exist_ok=True)
@@ -874,6 +895,16 @@ def _ob6_13_approval_gate(priv: str, pub: str, signenv: dict, kit: ApprovalKit) 
         ("mandatory gate ran against another candidate", kit.approve(deb, gate_sha=other, tag=".gatesha")),
         ("classification developer-preview", kit.approve(deb, classification="developer-preview", tag=".preview")),
         ("signing_identity not in the pinned allowlist", kit.approve(deb, allow=kit.decoy_fpr, tag=".unpinned")),
+        # F2: the publisher compares the approval with the REPOSITORY-pinned gate
+        # set; a validly signed approval that covers fewer gates must not publish.
+        ("an approval covering ONE gate only", kit.approve(deb, only_gates=["component-gates"], tag=".onegate")),
+        ("an approval missing the scope-derived proxy-live-leak-capture gate",
+         kit.approve(deb, drop_gate="proxy-live-leak-capture", tag=".noproxygate")),
+        ("an approval missing the scope-derived ai-provider-integration gate",
+         kit.approve(deb, drop_gate="ai-provider-integration", tag=".noaigate")),
+        ("a gate satisfied by a unit test instead of an installed candidate",
+         kit.approve(deb, gate_kind={"installed-candidate-launch": "unit"}, tag=".wrongkind")),
+        ("an approval decided against a different policy hash", kit.approve(deb, policy_sha="0" * 64, tag=".otherpolicy")),
     ]
     for i, (label, ap) in enumerate(cases):
         repo = os.path.join(pub, f"ob613_neg{i}")

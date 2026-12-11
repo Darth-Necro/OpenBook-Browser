@@ -447,6 +447,24 @@
       "exit_code": 77,
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "an older installed version really upgrades over the signed channel"
+    },
+    {
+      "id": "ai-provider-integration",
+      "kind": "installed-candidate",
+      "status": "NOT_RUN",
+      "command": "needs an installed candidate and a provider fixture; not automated yet",
+      "exit_code": null,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "the retained ai-sidebar's installed-browser provider and permission integration (off by default); required because release/scope-manifest.json ships the component and names this as its acceptance gate"
+    },
+    {
+      "id": "proxy-live-leak-capture",
+      "kind": "installed-candidate",
+      "status": "NOT_RUN",
+      "command": "needs an installed candidate, a VM/netns with docker and the independent capture harness (tests/leak/netns_egress_observer.py) plus the proxy scenarios; no scenario for it exists yet",
+      "exit_code": null,
+      "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
+      "why_it_matters": "the retained proxy-manager's live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture; required because release/scope-manifest.json ships the component and names this as its acceptance gate"
     }
   ],
   "candidate": {
