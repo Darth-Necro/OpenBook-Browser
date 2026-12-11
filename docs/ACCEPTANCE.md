@@ -113,10 +113,48 @@ The codes are a bit set (`1` = failed, `4` = incomplete), so `rc & 1` always
 means "a gate failed" and any non-zero status means "do not promote". Before
 this contract the command returned `0` whenever nothing had failed, which made a
 run in which every runtime gate was `BLOCKED` indistinguishable from a pass to a
-caller that looked only at the status. Nothing in this repository's scripts or
-CI workflows calls the command and branches on its status — CI has no browser —
-so the only callers to update were the documents and
-`tests/release/test_candidate_acceptance.py`, which pins all four outcomes.
+caller that looked only at the status. When the contract was introduced nothing
+in this repository's scripts or CI workflows called the command and branched on
+its status, so the only callers to update were the documents and
+`tests/release/test_candidate_acceptance.py`, which pins all four outcomes. The
+one workflow that now runs it (next section) makes the job's result this status.
+
+### Running it on a GitHub-hosted runner (evidence only)
+
+`.github/workflows/hosted-candidate-acceptance.yml` builds a Linux x64 candidate
+on a standard hosted runner and runs this command on it. It exists because the
+only build host so far has no IPv6, so `independent-egress-capture` and
+`proxy-live-leak-capture` could not produce evidence there (ADR-0051). **It has
+not been run yet: treat every runner-specific step as unverified until it has.**
+
+To run it: on GitHub, **Actions → "Hosted candidate acceptance (evidence only,
+not promotable)" → Run workflow**, choose the branch, leave
+`build_without_ipv6` off. It never starts by itself. Expect a few hours.
+
+How to read the result:
+
+- **The candidate is not promotable, whatever the result.** It is signed with a
+  disposable key generated inside the job; the archive is not uploaded.
+- **Red is the expected colour.** The job's result is this command's exit
+  status. `signed-update-n-to-n1` needs a previously published signed build, so
+  the best possible outcome today is exit `4` (`INCOMPLETE`), which fails the
+  job. Read the summary, not the colour.
+- **The run summary** has, in order: the runner's CPUs, memory and free disk;
+  the IPv6 preflight (kernel, a container on Docker's default bridge, an IPv6
+  packet between two containers); then every mandatory gate with its status,
+  and what the two IPv6-dependent gates observed. A gate that did not run is
+  listed `BLOCKED` with the reason, including every gate when the run stopped
+  before acceptance.
+- **Stopped at the preflight** ("no IPv6" or "undetermined") means the runner
+  cannot exercise the IPv6 gates; nothing was built. Setting
+  `build_without_ipv6` builds anyway and reproduces the container host's result.
+- **Stopped at the disk check** means the runner had less than 25 GB free after
+  cleanup; the table shows what it had.
+- **The artifact** `hosted-candidate-acceptance-<run>-<attempt>` (kept 7 days)
+  holds `acceptance.json`, its `<artifact>.acceptance-evidence/` directory as
+  described below, `candidate.sha256`, `build-log-tail.txt`, the preflight log
+  and `hosted-run.json`, which restates the disposable key and the
+  not-promotable status next to the report.
 
 ### Where the evidence is kept
 
