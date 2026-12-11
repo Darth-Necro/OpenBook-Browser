@@ -105,10 +105,13 @@ def packaged_members() -> dict:
     return m
 
 
-def write_tar(path: Path, members: dict, *, extra=(), top="firefox") -> None:
+def write_tar(path: Path, members: dict, *, extra=(), top="firefox", top_mod=None, owner=None) -> None:
     """members: rel -> (kind, payload, mode). `extra`: raw (name, TarInfo-builder) additions."""
     with tarfile.open(path, "w:xz") as tf:
-        d = tarfile.TarInfo(top); d.type = tarfile.DIRTYPE; d.mode = 0o755; tf.addfile(d)
+        d = tarfile.TarInfo(top); d.type = tarfile.DIRTYPE; d.mode = 0o755
+        if top_mod:
+            top_mod(d)
+        tf.addfile(d)
         dirs: set[str] = set()
         for rel in sorted(members):
             parts = rel.split("/")
@@ -119,6 +122,8 @@ def write_tar(path: Path, members: dict, *, extra=(), top="firefox") -> None:
                     ti = tarfile.TarInfo(f"{top}/{dd}"); ti.type = tarfile.DIRTYPE; ti.mode = 0o755; tf.addfile(ti)
             kind, payload, mode = members[rel]
             ti = tarfile.TarInfo(f"{top}/{rel}"); ti.mode = mode
+            if owner:
+                ti.uid, ti.gid, ti.uname, ti.gname = owner
             if kind == "symlink":
                 ti.type = tarfile.SYMTYPE; ti.linkname = payload; tf.addfile(ti)
             elif kind == "file":
@@ -250,8 +255,42 @@ def main() -> int:
         write_tar(a, m)
         i3 = bp.build_package_inventory(str(a), str(ppath))
         e3, d3 = bp.verify_package_inventory(i3, str(a), prov, provenance_path=str(ppath))
-        check(not e3 and any("does not corroborate" in x for x in d3),
-              "a CHANGED build-id is surfaced as a diagnostic (not an error): build-id is never an authentication factor")
+        check(any("does not match the sealed build-id" in x for x in e3),
+              "R3-08: a re-inventoried ELF whose build-id CONTRADICTS the sealed one is refused (was a diagnostic)")
+        # R3-08: arbitrary bytes in place of a sealed file
+        reinv("R3-08 sealed non-ELF (dependentlibs.list) replaced by an ELF",
+              lambda m: m.update({"dependentlibs.list": ("file", elf(b"\x55" * 20, b"TROJAN"), 0o644)}), "was not an ELF")
+        reinv("R3-08 sealed ELF replaced by a shell script",
+              lambda m: m.update({"libmozsqlite3.so": ("file", b"#!/bin/sh\nevil\n", 0o644)}), "not an ELF in the package")
+        reinv("R3-08 policies.json replaced by an ELF",
+              lambda m: m.update({"distribution/policies.json": ("file", elf(b"\x55" * 20, b"X"), 0o644)}), "was not an ELF")
+        reinv("R3-08 XPI replaced by an ELF",
+              lambda m: m.update({"browser/extensions/ai-sidebar@openbook.browser.xpi": ("file", elf(b"\x55" * 20, b"X"), 0o444)}), "was not an ELF")
+        # R3-09: the top-level member is judged too
+        def topsym(d): d.type = tarfile.SYMTYPE; d.linkname = "/etc"
+        def topdev(d): d.type = tarfile.CHRTYPE; d.mode = 0o4755
+        def topww(d): d.mode = 0o777
+        for label, mod, needle in (("symlink", topsym, "not a directory"), ("char device", topdev, "not a directory"),
+                                   ("world-writable dir", topww, "group/other-writable")):
+            a2 = tmp / f"top-{label.split()[0]}.tar.xz"; write_tar(a2, packaged_members(), top_mod=mod)
+            try:
+                i4 = bp.build_package_inventory(str(a2), str(ppath))
+                e4, _ = bp.verify_package_inventory(i4, str(a2), prov, provenance_path=str(ppath))
+            except bp.ProvenanceError as ex:
+                e4 = [str(ex)]
+            check(any(needle in x for x in e4), f"R3-09: a top-level {label} member is refused ({e4[:1]})")
+        # R3-10: ownership is recorded and verified
+        a5 = tmp / "owned.tar.xz"; write_tar(a5, packaged_members(), owner=(0, 0, "root", "root"))
+        i5 = bp.build_package_inventory(str(a5), str(ppath))
+        check(all(i5["members"][r].get(k) is not None for r in ("openbook", "libxul.so") for k in ("uid", "gid", "uname", "gname")),
+              "R3-10: the inventory records uid/gid/uname/gname for every member")
+        e5, _ = bp.verify_package_inventory(i5, str(a5), prov, provenance_path=str(ppath))
+        check(not e5, f"R3-10: honest root-owned archive verifies ({e5[:2]})")
+        a6 = tmp / "mallory.tar.xz"; write_tar(a6, packaged_members(), owner=(1000, 1000, "mallory", "mallory"))
+        f6, _p6 = bp.archive_inventory(str(a6))
+        e6 = bp.compare_inventories(i5["members"], f6, label="inventoried member", exact_modes=True)
+        check(any("uid" in x or "uname" in x for x in e6),
+              f"R3-10: an archive re-owned to uid 1000/mallory differs from the signed inventory ({e6[:1]})")
 
         # the exact-path exemption list
         check(bp.PACKAGER_GENERATED == ("omni.ja", "browser/omni.ja", "precomplete", "removed-files"),

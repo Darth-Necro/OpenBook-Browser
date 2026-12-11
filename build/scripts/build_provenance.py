@@ -197,6 +197,9 @@ def seal_tree(root: str) -> dict:
                 bid = build_id_of_file(full)
                 if bid:
                     members[rel]["gnu_build_id"] = bid
+                with open(full, "rb") as fh:
+                    if fh.read(4) == b"\x7fELF":
+                        members[rel]["elf"] = True
             else:
                 members[rel] = {"type": "other", "mode": mode}
     return members
@@ -219,7 +222,8 @@ def compare_inventories(sealed: dict, found: dict, *, label: str = "sealed membe
         want, got = sealed[rel], found[rel]
         # CONTENT and shape must match exactly.
         mismatched = None
-        for field in ("type", "sha256", "size", "target", "target_class", "resolved"):
+        for field in ("type", "sha256", "size", "target", "target_class", "resolved",
+                      "uid", "gid", "uname", "gname"):
             if field in want and want[field] != got.get(field):
                 mismatched = (field, want[field], got.get(field))
                 break
@@ -785,6 +789,7 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
     members: dict[str, dict] = {}
     problems: list[str] = []
     tops: set[str] = set()
+    top_seen = False
     try:
         with tarfile.open(path, mode="r:*") as tf:
             for ti in tf:
@@ -797,6 +802,19 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
                 tops.add(parts[0])
                 rel = "/".join(parts[1:])
                 if not rel:
+                    # R3-09: the top-level member is extracted too; a symlink, device
+                    # or world-writable directory there redirects or exposes the tree.
+                    if top_seen:
+                        problems.append(f"duplicate top-level member {parts[0]!r}")
+                    top_seen = True
+                    if not ti.isdir():
+                        problems.append(f"top-level member {parts[0]!r} is not a directory "
+                                        f"(type {ti.type.decode('latin-1')!r}); it would redirect the extraction")
+                    elif ti.mode & 0o022:
+                        problems.append(f"top-level directory {parts[0]!r} is group/other-writable "
+                                        f"(0o{ti.mode & 0o7777:o})")
+                    elif ti.mode & 0o7000:
+                        problems.append(f"top-level directory {parts[0]!r} has setuid/setgid/sticky bits")
                     continue
                 if rel in members:
                     problems.append(f"duplicate archive member {rel!r}")
@@ -836,6 +854,9 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
                     members[rel] = {"type": "other", "mode": mode,
                                     "tar_type": ti.type.decode("latin-1")}
                     problems.append(f"member {rel!r} is a hard link, device or other non-regular type")
+                # R3-10: record who owns every member (the signed inventory binds it).
+                members[rel].update({"uid": ti.uid, "gid": ti.gid,
+                                     "uname": ti.uname or "", "gname": ti.gname or ""})
     except (tarfile.TarError, OSError, EOFError) as e:
         problems.append(f"cannot read archive: {e}")
     if len(tops) > 1:
@@ -1041,18 +1062,32 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
             continue
         if rel in gen:
             continue
-        if s.get("gnu_build_id") is not None or attested_ids.get(rel) is not None or "gnu_build_id" in m:
-            want = (s.get("gnu_build_id") or attested_ids.get(rel) or "").lower()
-            got = (m.get("gnu_build_id") or "").lower()
-            if want and got and want == got:
-                diags.append(f"{rel}: stripped/rewritten by the packager; build-id {got[:16]} matches (diagnostic only)")
-            else:
-                diags.append(f"{rel}: differs from the build output and build-id does not corroborate it "
-                             f"(attested {want[:16] or '-'}, shipped {got[:16] or '-'}); bound by the signed inventory only")
-            if "gnu_build_id" in m or want:
-                continue
-        errors.append(f"archive member {rel} differs from the sealed build output and is not an ELF "
-                      f"file or a packager-generated container")
+        # R3-08: the packager may only rewrite the BYTES of an ELF (strip). A sealed
+        # file that was not an ELF may not change at all, a sealed ELF may not stop
+        # being an ELF, and two build-ids that are both present must agree. The
+        # build-id is still an editable note, so equal ids stay a diagnostic (the
+        # signed inventory is the binding); but different bytes of the wrong KIND,
+        # or a contradicting id, are refused.
+        want = (s.get("gnu_build_id") or attested_ids.get(rel) or "").lower()
+        got = (m.get("gnu_build_id") or "").lower()
+        sealed_elf = bool(s.get("elf")) or bool(want)
+        shipped_elf = bool(m.get("elf")) or bool(got)
+        if not sealed_elf:
+            errors.append(f"archive member {rel} differs from the sealed build output and was not an ELF "
+                          f"in the build (the packager may only strip ELF files)")
+        elif not shipped_elf:
+            errors.append(f"archive member {rel} was an ELF in the build but is not an ELF in the package")
+        elif want and got and want != got:
+            errors.append(f"archive member {rel}: build-id {got[:16]} does not match the sealed build-id "
+                          f"{want[:16]}; a stripped ELF keeps its build-id")
+        elif want and not got:
+            errors.append(f"archive member {rel}: the shipped ELF lost the sealed build-id {want[:16]}")
+        elif want and want == got:
+            diags.append(f"{rel}: stripped/rewritten by the packager; build-id {got[:16]} matches (diagnostic only; "
+                         f"bound by the signed inventory)")
+        else:
+            diags.append(f"{rel}: ELF rewritten by the packager with no build-id to corroborate; "
+                         f"bound by the signed inventory only")
     return errors, diags
 
 
