@@ -13,21 +13,57 @@
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
 #                           [--package-seal <seal.json> --build-provenance <att.json>]
 #                           [--approved-key <fpr> --approved-keyring <ring>]
+#                           [--signed-update-evidence <evidence.json>]
 #                           [--out <evidence.json>] [--keep]
 #
-# Results are recorded with their KIND, and a gate that could not run is recorded
-# BLOCKED with the missing prerequisite — never omitted and never PASS. Promotion
-# treats BLOCKED exactly like FAIL, so an unrunnable gate cannot be skipped by
-# staying silent.
+# --signed-update-evidence takes the document written by
+# `build/scripts/signed_update_evidence.py run` for THIS candidate. It is
+# validated here (gate, evidence kind, producer, candidate SHA-256, age, every
+# required case, and that the predecessor is a promoted release) and becomes the
+# gate's ONE record. Without it the gate is BLOCKED; a fixture rehearsal is
+# BLOCKED too; evidence that is rejected, or that reports a failed case, is FAIL.
 #
-# Exit: 0 every mandatory gate PASSED; 1 a gate FAILED; 2 usage; 3 missing input.
+# --descriptor alone is not evidence: the package-identity gate re-verifies the
+# archive against the signed package seal and checks the seal's and the build
+# attestation's signatures itself, so without --package-seal and
+# --build-provenance (and the approved key and keyring) it cannot PASS. The
+# report names the descriptor's source_revision; promotion refuses a report
+# whose revision is absent or differs from the descriptor's.
+#
+# Results are recorded with their KIND, this command as their PRODUCER and the UTC
+# time each was observed, and a gate that could not run is recorded BLOCKED with
+# the missing prerequisite — never omitted and never PASS. Promotion treats
+# BLOCKED exactly like FAIL, so an unrunnable gate cannot be skipped by staying
+# silent. That includes every pre-ship acceptance gate release/scope-manifest.json
+# assigns to a shipping component. The proxy manager's and the AI assistant's are
+# run by the harnesses under tests/acceptance/ (proxy_leak_gate.py,
+# ai_provider_gate.py), which need Docker and root for the watched namespace and
+# report BLOCKED with the exact prerequisite when they cannot run; a scope gate
+# this command has no harness for is written BLOCKED, by name, rather than left
+# out of the evidence.
+#
+# The gate logs, the egress observer's captures, verdicts and collector control,
+# and the two harnesses' verdicts, captures and fixture logs are kept next to the
+# report, in a directory of their own per run under
+# <archive>.acceptance-evidence/<sha256>/, and the report refers to them by
+# report-relative path. An earlier run's evidence is never deleted.
+#
+# Exit (decided by acceptance_report.py, which writes the report FIRST, for every
+# one of these outcomes):
+#   0  COMPLETE    every gate PASSED — nothing failed, nothing blocked
+#   1  FAILED      a gate FAILED (none blocked), or the evidence was not retained
+#   4  INCOMPLETE  nothing failed, but a gate is BLOCKED — not a pass
+#   5  FAILED and INCOMPLETE (bit 0 = failed, bit 2 = incomplete)
+#   6  the report could not be written
+#   2  usage error; 3 an input could not be used (no gate ran, so no report)
 set -uo pipefail
 
 PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0 SEAL="" PROVENANCE="" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}" APPROVED_RING="${OPENBOOK_PROVENANCE_KEYRING:-}"
+CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0 SIGNED_UPDATE_EVIDENCE=""
+SEAL="" PROVENANCE="" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}" APPROVED_RING="${OPENBOOK_PROVENANCE_KEYRING:-}"
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 
 while [[ $# -gt 0 ]]; do
@@ -39,8 +75,9 @@ while [[ $# -gt 0 ]]; do
     --approved-key) APPROVED_KEY="${2:?}"; shift 2 ;;
     --approved-keyring) APPROVED_RING="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
+    --signed-update-evidence) SIGNED_UPDATE_EVIDENCE="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,58p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -58,17 +95,24 @@ echo "$PROG: sha256    $CAND_SHA"
 
 GATES_JSON="$WORK/gates.jsonl"
 : > "$GATES_JSON"
+# The identity promotion requires on installed-candidate evidence
+# (release/mandatory-gates.json -> evidence_rules.installed-candidate.producer).
+PRODUCER="build/scripts/candidate-acceptance.sh"
 
 record() {
   # record ID STATUS KIND EXIT LOG COMMAND...
   local id="$1" status="$2" kind="$3" code="$4" log="$5"; shift 5
-  python3 - "$GATES_JSON" "$id" "$status" "$kind" "$code" "$log" "$CAND_SHA" "$*" <<'PY'
-import json, sys
-path, gid, status, kind, code, log, sha, cmd = sys.argv[1:9]
+  # OBSERVED_UTC, when set by the caller, is the time the observation was really
+  # made (evidence consumed from another tool); otherwise it is now.
+  python3 - "$GATES_JSON" "$id" "$status" "$kind" "$code" "$log" "$CAND_SHA" "$PRODUCER" "$*" "${OBSERVED_UTC:-}" <<'PY'
+import datetime, json, sys
+path, gid, status, kind, code, log, sha, producer, cmd, observed = sys.argv[1:11]
+observed = observed or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 with open(path, "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"id": gid, "status": status, "kind": kind,
                          "exit_code": int(code), "log": log, "command": cmd,
-                         "candidate_sha256": sha}) + "\n")
+                         "candidate_sha256": sha, "producer": producer,
+                         "observed_utc": observed}) + "\n")
 PY
   printf '  %-34s %s\n' "$id" "$status"
 }
@@ -112,21 +156,27 @@ fi
 # 3. Payload identity, and the chain from the signed build.
 #
 #    The attestation seals the BUILD OUTPUT tree (<objdir>/dist/bin). `mach
-#    package` then TRANSFORMS that tree — loose default prefs and chrome are
-#    packed into omni.ja — so the packaged tree deliberately does not match the
-#    sealed one member for member, and comparing them would always fail. The
-#    chain is: the attestation seals the build output, package.sh verifies the
-#    build output against it before packaging, package.sh records the resulting
-#    archive's content_sha256 in the descriptor, and promote.sh binds every gate
-#    to that hash. So what this gate checks is the descriptor's link to THIS
-#    artifact, plus the payload identity of the unpacked tree.
+#    package` then TRANSFORMS that tree — the launcher and libxul.so are
+#    stripped, loose default prefs and chrome are packed into omni.ja, build
+#    by-products are left behind — so the packaged tree deliberately does not
+#    match the sealed one member for member, and comparing them always fails.
+#    verify_payload.py is therefore NOT given the attestation here: with
+#    --build-provenance it runs exactly that comparison, and it failed every
+#    real candidate. It checks the payload identity of the unpacked tree only.
+#
+#    The chain is: the attestation seals the build output; package.sh verifies
+#    the build output against it before packaging and cuts a PACKAGE SEAL that
+#    inventories every member of the final archive and is pinned to that
+#    attestation's sha256; the release key signs both. The check below
+#    re-verifies THIS archive against the package seal member for member,
+#    authenticates the seal's and the attestation's signatures, and requires
+#    the attestation to be of this version and of the descriptor's revision.
 # ---------------------------------------------------------------------------
 UPSTREAM="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"; UPSTREAM="${UPSTREAM%-*}"
 OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
      --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
-     ${PROVENANCE:+--build-provenance "$PROVENANCE"} \
      >"$LOGS/payload.log" 2>&1; then
   payload_rc=0
 else
@@ -150,9 +200,10 @@ else
   # carry a valid signature from the approved key (review findings 3 and 4).
   python3 -I - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
       "$CANDIDATE" "${SEAL:-}" "${PROVENANCE:-}" "${APPROVED_KEY:-}" "${APPROVED_RING:-}" "$SCRIPT_DIR" \
+      "$UPSTREAM" \
       >>"$LOGS/payload.log" 2>&1 <<'PYD'
 import json, sys
-desc_path, sha, archive, version, cand, seal_path, prov_path, key, ring, scripts = sys.argv[1:11]
+desc_path, sha, archive, version, cand, seal_path, prov_path, key, ring, scripts, upstream = sys.argv[1:12]
 sys.path.insert(0, scripts)
 import build_provenance as bp
 d = json.load(open(desc_path, encoding="utf-8"))
@@ -180,7 +231,14 @@ else:
         ok, why = bp.verify_signature(path, approved_key=key, keyring=ring)
         if not ok:
             problems.append(f"{label} signature not authenticated: {why}")
-    rev = str(att.get("source_revision") or "")
+    # The attestation must be of THIS version and upstream. verify_payload.py used
+    # to assert this as part of a tree comparison that cannot hold for a package.
+    try:
+        bp.assert_identity(att if isinstance(att, dict) else {}, ob_version=version,
+                           upstream_version=upstream)
+    except bp.ProvenanceError as e:
+        problems.append(f"attestation: {e}")
+    rev = str(att.get("source_revision") or "") if isinstance(att, dict) else ""
     if not rev or d.get("source_revision") != rev:
         problems.append("descriptor source_revision does not equal the signed attestation's")
 if problems:
@@ -274,66 +332,152 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 7. The signed N -> N+1 upgrade needs a SECOND signed build and a channel.
+# 7. The signed N -> N+1 upgrade needs a SECOND signed build and a channel, so
+#    it cannot be run from inside this command. Its result comes from
+#    signed_update_evidence.py, and this is the ONLY place it becomes a gate
+#    record: promotion refuses contradictory records for one gate, so a result
+#    filed separately from this report could never be accepted next to it.
 # ---------------------------------------------------------------------------
-record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$LOGS/unpack.log" \
-  "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N"
+SU_LOG="$LOGS/signed-update.log"
+if [[ -z "$SIGNED_UPDATE_EVIDENCE" ]]; then
+  echo "no --signed-update-evidence supplied" > "$SU_LOG"
+  record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$SU_LOG" \
+    "needs a previously published signed build plus the release key: run build/scripts/signed_update_evidence.py run against the published predecessor, then pass its output with --signed-update-evidence"
+else
+  python3 "$SCRIPT_DIR/signed_update_evidence.py" validate \
+    --evidence "$SIGNED_UPDATE_EVIDENCE" --candidate-sha256 "$CAND_SHA" \
+    --mandatory "$REPO_ROOT/release/mandatory-gates.json" \
+    --observed-out "$WORK/signed-update.observed" >"$SU_LOG" 2>&1
+  rc=$?
+  # Keep the document that was judged with the rest of this run's evidence.
+  cp -- "$SIGNED_UPDATE_EVIDENCE" "$LOGS/signed-update-evidence.json" 2>>"$SU_LOG" || true
+  verdict="$(head -n 1 "$SU_LOG")"
+  case "$rc" in
+    0)  OBSERVED_UTC="$(tr -d '[:space:]' < "$WORK/signed-update.observed")" \
+          record signed-update-n-to-n1 PASS installed-candidate 0 "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+    77) record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+    *)  record signed-update-n-to-n1 FAIL installed-candidate "$rc" "$SU_LOG" \
+          "signed_update_evidence.py validate — $verdict" ;;
+  esac
+fi
 
 # ---------------------------------------------------------------------------
-# 8. Emit the evidence, keyed by the candidate hash.
+# 8. The pre-ship acceptance gates of the shipping components.
+#
+#    release/scope-manifest.json gives each INCLUDED component the gates it must
+#    pass in an installed browser (the proxy manager's live leak capture, the AI
+#    assistant's provider/permission integration). They are derived from the
+#    manifest, not listed here, so a gate added to the scope can never be missing
+#    from the evidence.
+#
+#    Each has a harness under tests/acceptance/ that drives the INSTALLED
+#    extension through its own pages, inside a network namespace watched by a
+#    capture sidecar, against local fixtures only (ADR-0046). The harness exits
+#    0 PASS / 1 FAIL / 77 BLOCKED and writes verdict.json plus its captures to
+#    logs/<gate id>/, which is retained with the rest of this run's evidence. A
+#    sub-check that could not be exercised makes the gate BLOCKED, never PASS.
+#    A scope gate with no harness is still written BLOCKED, by name. Nothing
+#    here is inferred from the unit, node:test or Jest suites: those run against
+#    a mocked browser.* API.
 # ---------------------------------------------------------------------------
-python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" "${DESCRIPTOR:-}" <<'PY'
-import json, sys, datetime, os, shutil
-gates_path, out, sha, archive, logs, descriptor_path = sys.argv[1:7]
-# The evidence names the source revision the candidate was built from, taken from
-# the descriptor the candidate shipped with. promote_candidate.py refuses evidence
-# whose revision is absent or differs from the descriptor's (review finding 4).
-source_revision = ""
-if descriptor_path:
-    try:
-        source_revision = str(json.load(open(descriptor_path, encoding="utf-8")).get("source_revision") or "")
-    except (OSError, ValueError):
-        source_revision = ""
-gates = [json.loads(l) for l in open(gates_path, encoding="utf-8") if l.strip()]
-# Logs outlive the work dir so a reviewer can read what actually happened.
-keep = os.path.join(os.path.dirname(os.path.abspath(out)), f"{archive}.acceptance-logs")
-try:
-    shutil.rmtree(keep, ignore_errors=True)
-    shutil.copytree(logs, keep)
-    for g in gates:
-        if g.get("log"):
-            g["log"] = os.path.join(keep, os.path.basename(g["log"]))
-except OSError:
-    pass
-doc = {
-    "manifest_kind": "openbook-candidate-acceptance",
-    "schema_version": 1,
-    "candidate": {"archive": archive, "sha256": sha},
-    "source_revision": source_revision,
-    "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "note": ("Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its "
-             "prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED "
-             "exactly like FAIL, so an unrunnable gate cannot pass by staying silent."),
-    "gates": gates,
+scope_gate_harness() {
+  case "$1" in
+    proxy-live-leak-capture) echo "$REPO_ROOT/tests/acceptance/proxy_leak_gate.py" ;;
+    ai-provider-integration) echo "$REPO_ROOT/tests/acceptance/ai_provider_gate.py" ;;
+    *) echo "" ;;
+  esac
 }
-with open(out, "w", encoding="utf-8") as fh:
-    fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
-fails = [g["id"] for g in gates if g["status"] == "FAIL"]
-blocked = [g["id"] for g in gates if g["status"] == "BLOCKED"]
-print(f"\nacceptance: {len(gates)} gates — "
-      f"{sum(1 for g in gates if g['status'] == 'PASS')} PASS, {len(fails)} FAIL, {len(blocked)} BLOCKED")
-if fails:
-    print("  FAILED:  " + ", ".join(fails))
-if blocked:
-    print("  BLOCKED: " + ", ".join(blocked))
-print(f"acceptance evidence: {out}")
-print(f"acceptance logs:     {keep}")
-sys.exit(1 if fails else 0)
-PY
-rc=$?
-if [[ "$rc" -ne 0 ]]; then
-  echo "$PROG: candidate is NOT acceptable" >&2
-  exit 1
+
+# What the harness's verdict.json says, in one line, and whether it agrees with
+# the exit status: prints "<status>\t<summary>". A harness that exits 0 without
+# a PASS verdict bound to THIS candidate is not believed.
+scope_gate_verdict() {
+  python3 - "$1" "$2" "$CAND_SHA" <<'PYV'
+import json, sys
+path, gate, sha = sys.argv[1:4]
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError) as e:
+    print(f"NONE\tno readable verdict.json ({e.__class__.__name__})"); sys.exit(0)
+if d.get("gate") != gate or d.get("candidate_sha256") != sha:
+    print("NONE\tverdict.json is for another gate or another candidate"); sys.exit(0)
+subs = d.get("subchecks") or []
+parts = []
+if d.get("blocked_reason"):
+    parts.append("BLOCKED: " + str(d["blocked_reason"]))
+for st in ("FAIL", "BLOCKED"):
+    ids = [s.get("id", "?") for s in subs if s.get("status") == st]
+    if ids:
+        parts.append(f"{st}: " + ", ".join(ids))
+npass = sum(1 for s in subs if s.get("status") == "PASS")
+parts.append(f"{npass}/{len(subs)} sub-checks PASS")
+print(str(d.get("status")) + "\t" + "; ".join(parts).replace("\n", " ")[:900])
+PYV
+}
+
+if SCOPE_GATES="$(python3 "$SCRIPT_DIR/promotion_policy.py" \
+      --mandatory "$REPO_ROOT/release/mandatory-gates.json" \
+      --scope "$REPO_ROOT/release/scope-manifest.json" --scope-gates 2>"$LOGS/scope-gates.log")"; then
+  while IFS=$'\t' read -r gate_id component; do
+    [[ -n "$gate_id" ]] || continue
+    grep -q "\"id\": \"$gate_id\"" "$GATES_JSON" && continue
+    harness="$(scope_gate_harness "$gate_id")"
+    if [[ -z "$harness" || ! -f "$harness" ]]; then
+      echo "$gate_id ($component): no installed-candidate harness is wired into this command" \
+        >> "$LOGS/scope-gates.log"
+      record "$gate_id" BLOCKED installed-candidate 77 "$LOGS/scope-gates.log" \
+        "no installed-candidate harness exists for the $component pre-ship gate: it needs a harness that drives the INSTALLED extension in this candidate and observes it from outside the browser (see tests/acceptance/installed-extension-boundary.md)"
+      continue
+    fi
+    glog="$LOGS/$gate_id.log"
+    hname="tests/acceptance/$(basename "$harness")"
+    if [[ ! -x "$BIN" ]]; then
+      echo "no executable <install>/openbook in the candidate" > "$glog"
+      record "$gate_id" BLOCKED installed-candidate 3 "$glog" \
+        "$hname not run: no browser binary in the candidate to drive"
+      continue
+    fi
+    python3 "$harness" --binary "$BIN" --out "$LOGS/$gate_id" --candidate-sha256 "$CAND_SHA" \
+      >"$glog" 2>&1 </dev/null
+    rc=$?
+    IFS=$'\t' read -r vstatus vsummary < <(scope_gate_verdict "$LOGS/$gate_id/verdict.json" "$gate_id")
+    cmd="$hname --binary <install>/openbook ($component, installed) — $vsummary"
+    case "$rc" in
+      0)  if [[ "$vstatus" == "PASS" ]]; then
+            record "$gate_id" PASS installed-candidate 0 "$glog" "$cmd"
+          else
+            echo "the harness exited 0 but its verdict is '$vstatus': not accepted as a pass" >> "$glog"
+            record "$gate_id" FAIL installed-candidate 1 "$glog" "$cmd"
+          fi ;;
+      77) record "$gate_id" BLOCKED installed-candidate 77 "$glog" "$cmd" ;;
+      *)  record "$gate_id" FAIL installed-candidate "$rc" "$glog" "$cmd" ;;
+    esac
+  done <<<"$SCOPE_GATES"
+else
+  # The scope manifest and the mandatory-gate policy disagree. Promotion refuses
+  # on that by itself; say so here too rather than emit evidence that looks whole.
+  cat "$LOGS/scope-gates.log" >&2
+  record promotion-policy-consistency FAIL fixture-integration 1 "$LOGS/scope-gates.log" \
+    "promotion_policy.py --mandatory release/mandatory-gates.json --scope release/scope-manifest.json"
 fi
-echo "$PROG: no gate FAILED. Any BLOCKED gate above still refuses promotion (see docs/PROMOTION.md)."
-exit 0
+
+# ---------------------------------------------------------------------------
+# 9. Emit the evidence, keyed by the candidate hash.
+# ---------------------------------------------------------------------------
+#    acceptance_report.py writes the report for EVERY outcome and returns the
+#    exit status documented at the top of this file.
+python3 "$SCRIPT_DIR/acceptance_report.py" --gates "$GATES_JSON" --out "$OUT" \
+  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS" --egress "$WORK/egress" \
+  ${DESCRIPTOR:+--descriptor "$DESCRIPTOR"}
+rc=$?
+case "$rc" in
+  0) echo "$PROG: COMPLETE — every gate passed for this exact artifact." ;;
+  1) echo "$PROG: candidate is NOT acceptable: a gate FAILED or this run's evidence could not be retained." >&2 ;;
+  4) echo "$PROG: INCOMPLETE — no gate failed, but at least one is BLOCKED. This is not a pass; promotion refuses it (see docs/PROMOTION.md)." >&2 ;;
+  5) echo "$PROG: candidate is NOT acceptable: a gate FAILED, and others are BLOCKED." >&2 ;;
+  6) echo "$PROG: the acceptance report could not be written." >&2 ;;
+  *) echo "$PROG: internal error writing the acceptance report (status $rc)." >&2; rc=1 ;;
+esac
+exit "$rc"

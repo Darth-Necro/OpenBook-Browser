@@ -11,11 +11,17 @@
 #   promote.sh --candidate <artifact> --descriptor <artifact>.manifest.json \
 #              --evidence release/evidence-manifest.json \
 #              --mandatory release/mandatory-gates.json \
+#              --scope release/scope-manifest.json \
 #              --approved-keyring <isolated.gpg> --signing-key <40-hex> \
 #              [--publish-apt <repo dir> [--apt-args "..."]] [--dry-run]
 #
+# --evidence is repeatable: pass the candidate's own <artifact>.acceptance.json
+# (written by candidate-acceptance.sh) and the document recording component-gates.
+#
 # It refuses unless the descriptor, every mandatory gate and the build
-# attestation all bind to the EXACT candidate hash (promote_candidate.py), then
+# attestation all bind to the EXACT candidate hash (promote_candidate.py), and
+# unless the scope manifest's pre-ship acceptance gates are all in the mandatory
+# list (promotion_policy.py — the two cannot drift apart unnoticed), then
 # writes an approval descriptor, signs it with the approved release key, signs
 # the artifact itself, and only then may publish. Generic development signing
 # (sign.sh --purpose dev) is deliberately unable to produce any of this.
@@ -27,14 +33,14 @@ PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" MANDATORY="" KEYRING="" SIGNING_KEY=""
+CANDIDATE="" DESCRIPTOR="" MANDATORY="" SCOPE="" KEYRING="" SIGNING_KEY=""
 # Repeatable: the component gates and the candidate-acceptance results are
 # separate documents and a release needs both.
 EVIDENCE_ARGS=()
 PUBLISH_APT="" APT_ARGS="" DRY_RUN=0
 
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
-usage() { sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,29p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -42,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --evidence) EVIDENCE_ARGS+=(--evidence "${2:?}"); shift 2 ;;
     --mandatory) MANDATORY="${2:?}"; shift 2 ;;
+    --scope) SCOPE="${2:?}"; shift 2 ;;
     --approved-keyring) KEYRING="${2:?}"; shift 2 ;;
     --signing-key) SIGNING_KEY="${2:?}"; shift 2 ;;
     --publish-apt) PUBLISH_APT="${2:?}"; shift 2 ;;
@@ -57,20 +64,27 @@ done
 [[ -f "$CANDIDATE" ]] || die 2 "candidate not found: $CANDIDATE"
 [[ ${#EVIDENCE_ARGS[@]} -gt 0 ]] || EVIDENCE_ARGS=(--evidence "$REPO_ROOT/release/evidence-manifest.json")
 MANDATORY="${MANDATORY:-$REPO_ROOT/release/mandatory-gates.json}"
+SCOPE="${SCOPE:-$REPO_ROOT/release/scope-manifest.json}"
 KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
 [[ -n "$KEYRING" && -f "$KEYRING" ]] \
   || die 2 "--approved-keyring must name an ISOLATED keyring holding only approved keys"
 
 command -v gpg >/dev/null 2>&1 || die 4 "gpg is required to sign the approval"
 
-# 1. The decision. Refuses on any stale/missing/non-PASS evidence.
+# The candidate must be a build of THIS checkout's version: the policy, the scope
+# and the gate definitions being applied are this checkout's.
+OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null || true)"
+[[ -n "$OB_VERSION" ]] || die 2 "cannot read $REPO_ROOT/VERSION"
+
+# 1. The decision. Refuses on any stale/missing/non-PASS/malformed/contradictory
+#    evidence, and on any scope-manifest / mandatory-gate mismatch.
 APPROVAL="${CANDIDATE}.approval.json"
 APPROVED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
-  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" \
+  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" --scope "$SCOPE" \
+  --version "$OB_VERSION" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
-  --version "$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")" \
   --out "$APPROVAL" || exit 1
 
 if [[ "$DRY_RUN" -eq 1 ]]; then

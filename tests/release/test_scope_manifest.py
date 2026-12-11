@@ -6,8 +6,10 @@ Asserts that every representation of the shipping scope AGREES with
 release/scope-manifest.json: VERSION + upstream pin, the enterprise policies
 (included allowed, excluded absent), the packaging script (builds only included
 components), the README (states unavailable capabilities), and the evidence
-manifest (no blanket production-ready flag). A scope change that is not
-reflected everywhere fails here.
+manifest (no blanket production-ready flag), and the promotion policy (every
+pre-ship acceptance gate a shipping component names is a mandatory,
+installed-candidate-only gate, and is on record in the evidence manifest). A
+scope change that is not reflected everywhere fails here.
 
 Run: python3 tests/release/test_scope_manifest.py
 """
@@ -19,6 +21,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "build" / "scripts"))
+import promotion_policy  # noqa: E402  (the one derivation promote.sh and the publisher use)
+
 FAILURES: list[str] = []
 CHECKS = 0
 
@@ -96,6 +101,45 @@ def main() -> int:
     valid_status = {"PASS", "PARTIAL", "FAIL", "NOT_RUN", "BLOCKED"}
     for g in ev.get("gates", []):
         check(g.get("status") in valid_status, f"gate {g.get('id')} has invalid status {g.get('status')!r}")
+
+    # --- pre-ship acceptance gates are ENFORCED, not just declared ------------
+    # The scope manifest names the gates each shipping component must pass in an
+    # installed browser. They were once absent from release/mandatory-gates.json,
+    # so promotion never asked for them. The cross-check is the same function
+    # promote.sh and make-apt-repo.sh call; it fails here, offline, the moment
+    # the two manifests disagree in either direction.
+    mandatory = json.loads(read("release/mandatory-gates.json"))
+    required, _rules, drift = promotion_policy.required_gates(mandatory, scope)
+    for problem in drift:
+        check(False, f"promotion policy: {problem}")
+    scope_gates = {g: c for c in prev["components"]["included"] for g in c.get("acceptance_gates", [])}
+    check(bool(scope_gates), "the scope manifest names no pre-ship acceptance gate for any shipping component")
+    ev_rows: dict[str, list[dict]] = {}
+    for g in ev.get("gates", []):
+        ev_rows.setdefault(g.get("id"), []).append(g)
+    for gid, comp in sorted(scope_gates.items()):
+        check(required.get(gid, {}).get("allowed_kinds") == ["installed-candidate"],
+              f"pre-ship gate {gid!r} of {comp['id']!r} must be mandatory and installed-candidate-only")
+        rows = ev_rows.get(gid, [])
+        check(len(rows) == 1,
+              f"pre-ship gate {gid!r} must have exactly one row in release/evidence-manifest.json "
+              f"(found {len(rows)}) — a gate that is not on record reads as a gate that passed")
+        for row in rows:
+            check(row.get("kind") == "installed-candidate",
+                  f"evidence row for {gid!r} must be installed-candidate evidence, not {row.get('kind')!r}")
+            # The component's status in the scope manifest and the evidence row
+            # must tell the same story: neither may say PASS while the other
+            # says BLOCKED.
+            check(row.get("status") == comp.get("acceptance_status"),
+                  f"{comp['id']}: scope acceptance_status {comp.get('acceptance_status')!r} != "
+                  f"evidence row {gid!r} status {row.get('status')!r}")
+            if row.get("status") == "PASS":
+                check(bool(row.get("candidate_sha256")) and bool(row.get("producer"))
+                      and bool(row.get("observed_utc")),
+                      f"a PASS for {gid!r} must be bound to a candidate hash, a producer and an observation time")
+    for gid in required:
+        check(len(ev_rows.get(gid, [])) == 1,
+              f"mandatory gate {gid!r} must have exactly one row in release/evidence-manifest.json")
 
     # --- included extension source dirs exist -------------------------------
     for eid in inc_ext_ids:

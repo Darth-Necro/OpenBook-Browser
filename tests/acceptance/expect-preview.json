@@ -39,7 +39,7 @@
     "browser.safebrowsing.phishing.enabled": false
   },
   "default_ints": {
-    "network.trr.mode": 2,
+    "network.trr.mode": 3,
     "network.cookie.cookieBehavior": 5
   },
   "probe_prefs": [

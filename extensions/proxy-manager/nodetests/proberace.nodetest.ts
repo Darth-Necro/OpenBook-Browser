@@ -31,7 +31,17 @@ function installMock() {
       }
     },
     webRequest: { onBeforeRequest: { addListener: noop } },
-    proxy: { onRequest: { addListener: noop } }
+    proxy: {
+      onRequest: { addListener: noop },
+      // ADR-0048: the browser-level start-up block, as the real browser reports it.
+      settings: {
+        set: async () => true,
+        get: async () => ({
+          value: { proxyType: "manual", socks: "127.0.0.1:9", socksVersion: 5, proxyDNS: true,
+                   http: "", ssl: "", passthrough: "" }
+        })
+      }
+    }
   };
   // probe HEAD always succeeds immediately.
   (globalThis as unknown as { fetch: unknown }).fetch = async () => ({ ok: true });

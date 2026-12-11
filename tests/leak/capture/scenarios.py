@@ -7,6 +7,14 @@ to be DRIVEN (click a control, fail a proxy mid-session, consent to a provider)
 need automation the harness does not have, and are listed as explicitly NOT RUN
 with the prerequisite rather than quietly omitted — an unlisted scenario reads as
 a scenario that passed.
+
+Since ADR-0048 ("block until chosen") a launch-only scenario observes a browser
+on which no connection mode was ever chosen: the start-up block is in place and
+the expected capture is EMPTY — any packet off the machine is a failure. That
+is a stronger statement about the default state, and a weaker one about normal
+browsing: the background services the policy allows AFTER "Start Browsing"
+(Remote Settings, DoH) are no longer exercised by these scenarios. Observing
+them needs the browser driven through the welcome page, listed below.
 """
 from __future__ import annotations
 
@@ -90,6 +98,12 @@ BROWSER_SCENARIOS = [
 # control (tests/acceptance/marionette_probe.py already speaks it), so these are
 # implementable — they are simply not implemented yet, and must not be reported
 # as passing.
+#
+# This list is about the EGRESS OBSERVER (tests/leak/netns_egress_observer.py),
+# which still only launches the browser. Proxy failure, WebRTC and the consented
+# provider request are driven separately, as their own acceptance gates, by
+# tests/acceptance/proxy_leak_gate.py and ai_provider_gate.py (ADR-0046); those
+# results are never reported through this observer.
 AUTOMATION_GATED = [
     {"id": "proxy-failure-failclosed",
      "why": "traffic must stop when the configured proxy dies mid-session",
@@ -100,8 +114,12 @@ AUTOMATION_GATED = [
     {"id": "webrtc-leak",
      "why": "WebRTC must not reveal a non-proxied address",
      "needs": "a page that starts a peer connection, and a STUN endpoint to observe"},
+    {"id": "normal-mode-background-egress",
+     "why": ("after 'Start Browsing', only the allowed background services and DoH may be "
+             "contacted; launch-only scenarios no longer reach this state (ADR-0048)"),
+     "needs": "Marionette-driven click on the welcome page's Start Browsing"},
     {"id": "resolver-fallback",
-     "why": "a DoH outage must fall back only to the exact configured resolver",
+     "why": "a DoH outage must produce NO plaintext DNS at all (DoH only, ADR-0048)",
      "needs": "a controllable DNS failure inside the namespace"},
     {"id": "extension-restart-crash",
      "why": "routing must stay closed while the proxy extension is restarting",

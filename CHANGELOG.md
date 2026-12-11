@@ -22,6 +22,22 @@ installed add-on activation probe, the locked-pref probe and the built-browser
 dead-pref sweep recorded under 156.0-1 below have not been repeated and are not
 carried forward as 162.0 evidence.
 
+- **Offline until a connection mode is chosen; DNS is DoH-only (ADR-0048).** Two
+  fail-closed defects were found on a locally built, non-promotable 162.0 test
+  candidate (this item, unlike the rest of this entry, rests on a running 162.0
+  browser — a test build, not a release build): a new profile started
+  with a web address made a direct connection and an operating-system DNS lookup before
+  the proxy add-on's block existed, and the DNS-over-HTTPS channel connected directly to
+  the resolver on every start, even while a configured proxy was down. The browser now
+  starts every launch with all traffic pointed at a dead local proxy, lifted by the
+  proxy add-on only for a stored, explicit normal-browsing choice; DNS has no plaintext
+  fallback; and with a proxy expected there is no direct connection to the DoH resolver.
+  **Visible changes:** nothing loads on a new profile until you choose on the welcome
+  page (it is shown again on later starts until you do); if the encrypted resolver is
+  unreachable, pages fail with a DNS error instead of falling back to plaintext DNS;
+  proxy settings typed into Firefox's own Network Settings are reset at the next start;
+  a proxy must be given by IP address; disabling the proxy add-on leaves the browser
+  offline. What was observed on a rebuilt candidate is recorded with the pull request.
 - **Source verification.** `firefox-162.0.source.tar.xz` (822,339,352 bytes, SHA-256
   `a153aa09209517df35a7adf2c74a2b91d10f0a7f39603387e6cd926c3074d635`) was fetched and
   verified by `build/scripts/fetch-verify-upstream.sh`: good signature on `SHA256SUMS`

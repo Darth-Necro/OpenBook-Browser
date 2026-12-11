@@ -79,7 +79,7 @@ CHECKS = 0
 # gate and CI invoke); naming groups runs only those, which is how the per-
 # finding before/after evidence for tester6 was captured. An unknown name is an
 # ERROR, never a silent no-op, and a run that executes zero checks FAILS.
-GROUPS = ("core", "OB6-05", "OB6-13", "OB6-16")
+GROUPS = ("core", "OB6-05", "OB6-13", "OB6-16", "SIGNED-UPDATE")
 SELECT: set[str] = set()
 
 
@@ -299,11 +299,36 @@ def gpg_verify_good(gnupghome: str, sig: Path, signed: Path) -> bool:
 
 # --- candidate approvals (SHARED CONTRACT, schema 1) -----------------------------
 
+def approval_gates(sha: str, *, gate_status: str = "PASS", gate_sha: str | None = None,
+                   omit_gate: str | None = None,
+                   gate_kind: tuple[str, str] | None = None) -> list[dict]:
+    """One entry per gate the CURRENT promotion policy requires, exactly as
+    build/scripts/promote_candidate.py lists them. The publisher derives that set
+    itself (mandatory-gates.json cross-checked against the scope manifest), so a
+    fixture with an invented or shorter list would be refused — which is the
+    point. gate_status / gate_sha corrupt ONE gate; omit_gate drops one;
+    gate_kind=(id, kind) files one gate under another evidence kind."""
+    policy = json.loads((ROOT / "release" / "mandatory-gates.json").read_text())["gates"]
+    victim = "independent-egress-capture"
+    gates = []
+    for gid in sorted(policy):
+        if gid == omit_gate:
+            continue
+        kind = sorted(policy[gid]["allowed_kinds"])[0]
+        if gate_kind and gate_kind[0] == gid:
+            kind = gate_kind[1]
+        gates.append({"id": gid, "kind": kind,
+                      "status": gate_status if gid == victim else "PASS",
+                      "candidate_sha256": (gate_sha or sha) if gid == victim else sha})
+    return gates
+
+
 def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                    signing_identity: str, keyring: Path, allow: str | None = None,
                    version: str | None = None, sha256: str | None = None,
                    classification: str = "release", gate_status: str = "PASS",
-                   gate_sha: str | None = None, tag: str = "") -> Approval:
+                   gate_sha: str | None = None, omit_gate: str | None = None,
+                   gate_kind: tuple[str, str] | None = None, tag: str = "") -> Approval:
     """<candidate>.approval.json + detached ASCII-armored .asc, exactly the
     contract the release workstream emits. Knobs produce the NEGATIVE fixtures."""
     sha = sha256 or sha256_file(deb)
@@ -316,11 +341,8 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                       "source_revision": "80a3710", "build_id": "20260916000000"},
         "signing_identity": signing_identity,
         "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "mandatory_gates": [
-            {"id": "release-gate", "status": "PASS", "kind": "unit", "candidate_sha256": sha},
-            {"id": "installed-candidate-smoke", "status": gate_status,
-             "kind": "installed-candidate", "candidate_sha256": gate_sha or sha},
-        ],
+        "mandatory_gates": approval_gates(sha, gate_status=gate_status, gate_sha=gate_sha,
+                                          omit_gate=omit_gate, gate_kind=gate_kind),
         "classification": classification,
     }
     os.makedirs(dest_dir, exist_ok=True)
@@ -444,7 +466,7 @@ def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> None:
         _t5_09_legacy_layout_migration(priv, pub, signenv)
     if selected("OB6-16"):
         _ob6_16_serving_traversal(priv, pub, pub_ok, signenv)
-    if not selected("OB6-05", "OB6-13"):
+    if not selected("OB6-05", "OB6-13", "SIGNED-UPDATE"):
         return
     kit = _approval_kit(priv, gnupghome)
     if kit is None:
@@ -454,6 +476,130 @@ def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> None:
         _ob6_13_approval_gate(priv, pub, signenv, kit)
     if selected("OB6-05"):
         _ob6_05_newest_only_semantics(priv, pub, signenv, kit)
+    if selected("SIGNED-UPDATE"):
+        _signed_update_tool(priv, pub, signenv, kit, keyid)
+
+
+def _signed_update_tool(priv: str, pub: str, signenv: dict, kit: ApprovalKit, apt_keyid: str) -> None:
+    """build/scripts/signed_update_evidence.py against synthetic packages,
+    disposable keys and repositories the real publisher wrote. The upgrade runs
+    through the real apt-get and dpkg in an isolated root.
+
+    This is a FIXTURE test of the tool. Its packages are inert and its keys are
+    thrown away with the temporary directory, so nothing it writes is evidence
+    for any real candidate — a real candidate has a different SHA-256, and the
+    validator binds the evidence to that."""
+    tool = [sys.executable, str(ROOT / "build" / "scripts" / "signed_update_evidence.py")]
+    if not all(shutil.which(t) for t in ("apt-get", "dpkg", "dpkg-query")):
+        print("  SKIP: apt-get/dpkg unavailable — signed-update tool not exercised", file=sys.stderr)
+        return
+    fresh = {**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": FRESH_PUBLISH_EPOCH}
+    pool_n = os.path.join(priv, "su_n"); os.makedirs(pool_n)
+    pool_n1 = os.path.join(priv, "su_n1"); os.makedirs(pool_n1)
+    d_n = make_deb(pool_n, ver=V1, payload="su-n")
+    shutil.copy2(d_n, pool_n1)
+    d_n1 = make_deb(pool_n1, ver=V2, payload="su-n1")
+    keyring = export_keyring(Path(priv, "su-channel.gpg"), (signenv["GNUPGHOME"], apt_keyid))
+    dev_n, dev_n1, pub_n = (os.path.join(pub, n) for n in ("su_dev_n", "su_dev_n1", "su_consumer_n"))
+    ap_n = kit.approve(d_n, tag=".su")
+    for label, cp in (("N to dev", run(pool_n, dev_n, cwd=priv, env_extra=fresh)),
+                      ("N+1 to dev", run(pool_n1, dev_n1, cwd=priv, env_extra=fresh)),
+                      ("approved N to the consumer suite", run(pool_n, pub_n, cwd=priv, env_extra=fresh, channel=ap_n))):
+        check(cp.returncode == 0, f"SIGNED-UPDATE fixture: publishing {label} succeeds; got {cp.returncode}\n{cp.stderr[-300:]}")
+        if cp.returncode != 0:
+            return
+
+    def tool_run(name: str, *extra: str, repo_n: str = dev_n, suite_n: str = DEV):
+        out = Path(priv, f"su-{name}.json")
+        cp = subprocess.run(
+            tool + ["run", "--candidate", str(d_n1), "--predecessor", str(d_n),
+                    "--repo-predecessor", repo_n, "--suite-predecessor", suite_n,
+                    "--repo-candidate", dev_n1, "--suite-candidate", DEV, "--keyring", str(keyring),
+                    "--out", str(out), "--work", os.path.join(priv, f"su-work-{name}"), *extra],
+            capture_output=True, text=True)
+        return cp, (json.loads(out.read_text()) if out.is_file() else None), out
+
+    def verdict(out: Path, sha: str) -> tuple[int, str]:
+        cp = subprocess.run(tool + ["validate", "--evidence", str(out), "--candidate-sha256", sha],
+                            capture_output=True, text=True)
+        return cp.returncode, cp.stdout.strip()
+
+    wanted = ["predecessor-installed-from-signed-channel", "unsigned-channel-rejected",
+              "mismatched-package-hash-refused", "signed-upgrade-accepted", "downgrade-rejected"]
+
+    # ---- rehearsal: the mechanism works, and can never satisfy the gate -----
+    cp, doc, out = tool_run("rehearsal", "--rehearsal")
+    check(cp.returncode == 0 and doc is not None,
+          f"SIGNED-UPDATE: the rehearsal runs to the end; got {cp.returncode}\n{cp.stdout[-600:]}{cp.stderr[-300:]}")
+    if doc is None:
+        return
+    got = {c["id"]: c["status"] for c in doc["cases"]}
+    for cid in wanted:
+        check(got.get(cid) == "PASS", f"SIGNED-UPDATE rehearsal: case {cid} is PASS (got {got.get(cid)})")
+    check(doc["candidate"]["sha256"] == sha256_file(d_n1) and doc["predecessor"]["sha256"] == sha256_file(d_n),
+          "SIGNED-UPDATE: the evidence is bound to the exact candidate and predecessor bytes")
+    check(doc["rehearsal"] is True and doc["status"] == "REHEARSAL" and doc["predecessor"]["published"] is False,
+          "SIGNED-UPDATE: a rehearsal is stamped as one and claims no published predecessor")
+    logs = Path(priv, "su-work-rehearsal", "logs")
+    text = {p.name: p.read_text() for p in logs.glob("*.log")}
+    check("is not signed" in text.get("2-unsigned-channel.log", ""),
+          "SIGNED-UPDATE: apt itself reports the unsigned repository as not signed")
+    # apt 2.8 names the cause ("Hash Sum mismatch"); apt 3.2 refuses the same
+    # bytes with "Undetermined Error". So: apt must fail to fetch the .deb, must
+    # not name any OTHER cause, and the tool's own line must show that the only
+    # difference from the signed index is the content hash (same size).
+    t3 = text.get("3-mismatched-hash.log", "")
+    check(re.search(r"Failed to fetch \S+\.deb", t3) is not None,
+          "SIGNED-UPDATE: apt itself fails to fetch the altered package")
+    check("Hash Sum mismatch" in t3 or not any(w in t3 for w in (
+              "is not signed", "NO_PUBKEY", "BADSIG", "unexpected size", "Not Found", "404")),
+          "SIGNED-UPDATE: apt names no cause other than the hash for refusing the altered package")
+    m3 = re.search(r"index names sha256 ([0-9a-f]{64}) size (\d+); "
+                   r"the served bytes are sha256 ([0-9a-f]{64}) size (\d+)", t3)
+    check(m3 is not None and m3.group(1) == sha256_file(d_n1) and m3.group(1) != m3.group(3)
+          and m3.group(2) == m3.group(4),
+          "SIGNED-UPDATE: the refused package differs from the signed index in content hash only")
+    check("downgraded" in text.get("5-downgrade.log", ""),
+          "SIGNED-UPDATE: apt itself refuses the downgrade")
+    rc, why = verdict(out, sha256_file(d_n1))
+    check(rc == 77 and why.startswith("BLOCKED") and "REHEARSAL" in why,
+          f"SIGNED-UPDATE: a rehearsal validates to BLOCKED, never PASS (rc={rc}: {why})")
+
+    # ---- without --rehearsal a promoted predecessor is required -------------
+    cp, doc, _ = tool_run("no-approval")
+    check(cp.returncode == 3 and doc is None and "promoted release" in cp.stderr,
+          f"SIGNED-UPDATE: no rehearsal flag and no predecessor approval is refused (exit 3); got {cp.returncode}")
+    args = ("--predecessor-approval", str(ap_n.path), "--approval-keyring", str(kit.keyring))
+    cp, doc, _ = tool_run("dev-predecessor", *args, "--approval-signer", kit.fpr)
+    check(cp.returncode == 3 and doc is None and "'dev'" in cp.stderr,
+          f"SIGNED-UPDATE: a predecessor served only from suite dev is not 'published'; got {cp.returncode}")
+    cp, doc, _ = tool_run("wrong-signer", *args, "--approval-signer", kit.decoy_fpr, repo_n=pub_n, suite_n=CONSUMER)
+    check(cp.returncode == 3 and doc is None and "pinned" in cp.stderr,
+          f"SIGNED-UPDATE: an approval not signed by the pinned key is refused; got {cp.returncode} {cp.stderr[-200:]}")
+    cp, doc, _ = tool_run("decoy-keyring", "--predecessor-approval", str(ap_n.path), "--approval-keyring",
+                          str(kit.keyring_decoy_only), "--approval-signer", kit.fpr, repo_n=pub_n, suite_n=CONSUMER)
+    check(cp.returncode == 3 and doc is None and "does not verify" in cp.stderr,
+          f"SIGNED-UPDATE: an approval that does not verify against the keyring is refused; got {cp.returncode}")
+    ap_other = kit.approve(d_n1, tag=".su-other")
+    cp, doc, _ = tool_run("other-approval", "--predecessor-approval", str(ap_other.path), "--approval-keyring",
+                          str(kit.keyring), "--approval-signer", kit.fpr, repo_n=pub_n, suite_n=CONSUMER)
+    check(cp.returncode == 3 and doc is None and "different artifact" in cp.stderr,
+          f"SIGNED-UPDATE: an approval for another artifact is refused; got {cp.returncode}")
+
+    # ---- the real mode, on fixtures: predecessor promoted and on the consumer suite
+    cp, doc, out = tool_run("published", *args, "--approval-signer", kit.fpr, repo_n=pub_n, suite_n=CONSUMER)
+    check(cp.returncode == 0 and doc is not None and doc["status"] == "PASS" and doc["rehearsal"] is False
+          and doc["predecessor"]["published"] is True
+          and doc["predecessor"]["approval"]["candidate_sha256"] == sha256_file(d_n)
+          and doc["predecessor"]["approval"]["signer"] == kit.fpr,
+          f"SIGNED-UPDATE: with a verified predecessor approval the tool records a PASS for these fixture "
+          f"packages; got {cp.returncode}\n{cp.stdout[-400:]}{cp.stderr[-300:]}")
+    if doc is not None:
+        rc, why = verdict(out, sha256_file(d_n1))
+        check(rc == 0 and why.startswith("PASS"), f"SIGNED-UPDATE: that evidence validates for its own candidate (rc={rc}: {why})")
+        rc, why = verdict(out, sha256_file(d_n))
+        check(rc == 1 and "different artifact" in why,
+              f"SIGNED-UPDATE: …and is rejected for any other artifact (rc={rc}: {why})")
 
 
 def _ob6_13_keyless_channel_policy(priv: str, pub: str, pool: str) -> None:
@@ -873,6 +1019,18 @@ def _ob6_13_approval_gate(priv: str, pub: str, signenv: dict, kit: ApprovalKit) 
         ("wrong candidate.version", kit.approve(deb, version="156.0-9", tag=".wrongver")),
         ("non-PASS mandatory gate", kit.approve(deb, gate_status="FAIL", tag=".gatefail")),
         ("mandatory gate ran against another candidate", kit.approve(deb, gate_sha=other, tag=".gatesha")),
+        # The publisher derives the required gates itself. An approval that is
+        # perfectly signed and internally consistent but does not COVER a
+        # pre-ship gate (issued before the gate became mandatory, or written by
+        # hand) must not publish.
+        ("approval omits the proxy-live-leak-capture gate",
+         kit.approve(deb, omit_gate="proxy-live-leak-capture", tag=".noleak")),
+        ("approval omits the ai-provider-integration gate",
+         kit.approve(deb, omit_gate="ai-provider-integration", tag=".noai")),
+        ("approval omits the signed-update-n-to-n1 gate",
+         kit.approve(deb, omit_gate="signed-update-n-to-n1", tag=".noupd")),
+        ("an installed-candidate gate filed under fixture-integration evidence",
+         kit.approve(deb, gate_kind=("proxy-live-leak-capture", "fixture-integration"), tag=".kind")),
         ("classification developer-preview", kit.approve(deb, classification="developer-preview", tag=".preview")),
         ("signing_identity not in the pinned allowlist", kit.approve(deb, allow=kit.decoy_fpr, tag=".unpinned")),
     ]

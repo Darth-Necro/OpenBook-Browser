@@ -22,7 +22,11 @@
 #     actually signed. Every .deb in --pool must hash to candidate.sha256 (or be
 #     byte-identical to an object already live in this repo), its control
 #     Version must equal candidate.version, classification must be "release",
-#     and every mandatory gate must be PASS against this candidate's hash.
+#     and every mandatory gate must be PASS against this candidate's hash. The
+#     approval must COVER every gate this checkout's promotion policy requires
+#     (release/mandatory-gates.json cross-checked against the scope manifest's
+#     pre-ship gates by promotion_policy.py), each with an allowed evidence kind:
+#     an approval issued under an older, shorter gate list is refused.
 #     Every stanza the published index names must BE the approved candidate.
 #   * --dev-channel publishes ONLY to a suite named 'dev', writes a
 #     DEV-UNPROMOTABLE marker into the snapshot, and refuses consumer suites.
@@ -72,6 +76,11 @@ set -euo pipefail
 PROG="$(basename "$0")"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PIN_SIGNER="$HERE/pin-signer.sh"
+# The promotion policy the publisher re-derives for itself (never an argument: a
+# publisher that could be pointed at a shorter gate list would not be a check).
+PROMOTION_POLICY="$HERE/promotion_policy.py"
+MANDATORY_GATES="$HERE/../../release/mandatory-gates.json"
+SCOPE_MANIFEST="$HERE/../../release/scope-manifest.json"
 POOL="" OUT="" SUITE="stable" SUITE_SET=0 COMPONENT="main" ARCH="amd64"
 APPROVAL="" DEV_CHANNEL=0 ROLLBACK=0
 APPROVAL_KEYRING="${OPENBOOK_APPROVAL_KEYRING:-}"
@@ -274,10 +283,21 @@ if [[ -n "$APPROVAL" ]]; then
   if ! "$PIN_SIGNER" "$_status" "$APPROVAL_SIGNERS" >/dev/null; then
     rm -rf "$_atmp"; refuse "approval signature is not a valid signature by a pinned approval signer"
   fi
+  # The gates an approval must cover are derived HERE, from this checkout's
+  # mandatory-gate policy cross-checked against the scope manifest — not read
+  # from the approval. An approval lists the gates its issuer checked; without
+  # this, one issued before a gate became mandatory (or hand-written with a
+  # single gate) would still publish.
+  if ! python3 "$PROMOTION_POLICY" --mandatory "$MANDATORY_GATES" --scope "$SCOPE_MANIFEST" \
+        >"$_atmp/policy.json" 2>"$_atmp/why"; then
+    why="$(tr '\n' ' ' <"$_atmp/why")"; rm -rf "$_atmp"; refuse "$why"
+  fi
   # Schema + policy: exactly the shared candidate-approval contract (schema 1).
-  if ! python3 - "$APPROVAL" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
+  if ! python3 - "$APPROVAL" "$_atmp/policy.json" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
 import json, re, sys
 path = sys.argv[1]
+with open(sys.argv[2], encoding="utf-8") as fh:
+    policy = json.load(fh)["gates"]
 def fail(m):
     print(f"approval: {m}", file=sys.stderr); sys.exit(1)
 try:
@@ -313,6 +333,17 @@ for i, g in enumerate(gates):
     if g.get("status") != "PASS": fail(f"mandatory gate {gid!r} status is {g.get('status')!r}, not PASS")
     if g.get("kind") not in kinds: fail(f"mandatory gate {gid!r} kind {g.get('kind')!r} not recognised")
     if g.get("candidate_sha256") != sha: fail(f"mandatory gate {gid!r} ran against {g.get('candidate_sha256')!r}, not this candidate ({sha})")
+listed = {}
+for g in gates:
+    if g["id"] in listed: fail(f"mandatory gate {g['id']!r} is listed twice")
+    listed[g["id"]] = g
+for gid in sorted(policy):
+    g = listed.get(gid)
+    if g is None:
+        fail(f"approval does not cover mandatory gate {gid!r} — it was issued under an older or different promotion policy; re-run build/scripts/promote.sh")
+    allowed = policy[gid]["allowed_kinds"]
+    if g["kind"] not in allowed:
+        fail(f"mandatory gate {gid!r} was satisfied by kind {g['kind']!r}; only {sorted(allowed)} may satisfy it")
 print(sha); print(ver); print(ident); print(archive); print(len(gates))
 PY
   then

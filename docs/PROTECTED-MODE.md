@@ -87,10 +87,46 @@ decision is "cancel", the route is a dead loopback SOCKS endpoint
 (`127.0.0.1:9`, `proxyDNS: true`) — never `direct` — so the backstop does not
 depend on the page having been cancelled.
 
-A request is allowed only when **all three** agree: the live intention, the last
-acknowledged *durable* state, and the synchronous safety latch. That is what
-keeps a gate-opening choice (a first-run "browse normally") from routing direct
-during the window before its write is durable.
+A request is allowed only when **all four** agree: the live intention, the last
+acknowledged *durable* state, the synchronous safety latch, and the verified
+browser-level route (below). That is what keeps a gate-opening choice (a
+first-run "browse normally") from routing direct during the window before its
+write is durable.
+
+## The route under the extension (ADR-0048)
+
+Everything above runs inside the extension, and the extension is not there for
+the first seconds of a launch, sees no request Firefox does not show it (the
+DNS-over-HTTPS channel is the observed case), and may not load at all. So the
+browser itself starts **every** launch blocked: `openbook.cfg` makes a SOCKS5
+endpoint on `127.0.0.1:9` (nothing listens; names "resolved" there) the default
+proxy and clears every stored proxy preference, including the extension's own
+change from the previous session.
+
+`src/baseroute.ts` is the only thing that changes it, through
+`browser.proxy.settings`, and it believes only what it reads back:
+
+| State | Browser-level route | Per-request answer (`proxy.onRequest`) |
+|---|---|---|
+| nothing chosen, damaged state, kill switch | the start-up block | the same dead end |
+| proxy mode, healthy | the start-up block | the user's proxy |
+| proxy mode, down / unverified | the start-up block | the dead end |
+| normal browsing (stored, explicit) | `proxyType: "none"` | direct |
+
+The block is lifted only after a normal-browsing choice is durable (first run)
+or has been read from storage (later starts), and is put back **before** a
+change that expects protection is written. A lift that cannot be made or read
+back leaves everything denied and is reported on the welcome page and in the
+popup. `proxy.onRequest` alone could not do this: Firefox returns the default
+proxy when an extension answers `direct`, so a preference-level block cannot be
+turned into a direct connection per request — and it must not be locked, or
+normal browsing could never be chosen.
+
+Consequences worth knowing: in proxy mode the browser's own DoH channel has
+nowhere to go, which is the point (names are resolved by the proxy); a proxy
+given by **hostname** cannot be resolved, so use an IP address; and a profile in
+normal mode cannot load pages requested in the first moments of a start; the
+extension loads them again once the route is open.
 
 ## Revocation is synchronous (OB6-04)
 

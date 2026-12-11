@@ -1,7 +1,14 @@
 {
   "manifest_kind": "openbook-mandatory-gates",
-  "schema_version": 1,
-  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. Consumed by build/scripts/promote_candidate.py; enforced by tests/release/test_promotion.py.",
+  "schema_version": 2,
+  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. A gate carrying scope_component is a pre-ship acceptance gate of that INCLUDED component in release/scope-manifest.json; build/scripts/promotion_policy.py cross-checks the two manifests in both directions and promotion refuses on any mismatch, so the scope's pre-ship requirements and this list cannot drift apart. Consumed by build/scripts/promote_candidate.py and build/scripts/make-apt-repo.sh; enforced by tests/release/test_promotion.py.",
+  "evidence_rules": {
+    "installed-candidate": {
+      "producer": "build/scripts/candidate-acceptance.sh",
+      "max_age_days": 30,
+      "why": "an installed-candidate record must be written by the candidate-acceptance command (never hand-filed from a unit or fixture run) and must carry the UTC time it was observed; evidence older than max_age_days, undated, or dated in the future refuses promotion. 30 days is one upstream Firefox release cycle: a candidate observed longer ago than that is behind on upstream security fixes and its environment-dependent observations (egress, leak capture, signed upgrade) are no longer current."
+    }
+  },
   "gates": {
     "installed-candidate-launch": {
       "why": "the exact artifact installs and the browser starts as an ordinary user",
@@ -22,6 +29,16 @@
     "signed-update-n-to-n1": {
       "why": "an older installed version upgrades to this candidate over the signed channel, and an unsigned or downgraded package is refused",
       "allowed_kinds": ["installed-candidate"]
+    },
+    "proxy-live-leak-capture": {
+      "why": "the fail-closed proxy manager is proven on the INSTALLED browser by packet capture from outside it: no DNS, WebRTC, IPv6 or direct-route bypass at startup, on proxy loss, or while blocked. The unit and node:test suites prove the decision logic against a mocked browser.* API only",
+      "allowed_kinds": ["installed-candidate"],
+      "scope_component": "proxy-manager"
+    },
+    "ai-provider-integration": {
+      "why": "the AI assistant is proven on the INSTALLED browser: no provider contact and no host permission before explicit opt-in, the permission prompt is the browser's own, and no action executes without per-action confirmation. The unit and node:test suites use a fake browser and fake provider",
+      "allowed_kinds": ["installed-candidate"],
+      "scope_component": "ai-sidebar"
     },
     "release-permissions-invariant": {
       "why": "privileged files in the shipped artifact are root-owned and not user-writable (CLAUDE.md invariant 6)",

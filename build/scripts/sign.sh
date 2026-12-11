@@ -147,7 +147,16 @@ case "$TARGET" in
     # absolute path in the file would never match on their machine).
     artifact_dir="$(dirname -- "$ARTIFACT")"
     artifact_name="$(basename -- "$ARTIFACT")"
-    if command -v sha256sum >/dev/null 2>&1; then
+    if [[ "$artifact_name" == "openbook-build-provenance.json" ]]; then
+      # The build attestation is signed IN PLACE inside the sealed tree
+      # (dist/bin). build_provenance.py --verify rejects every member the
+      # attestation does not cover, so a .sha256 sidecar here makes package.sh
+      # refuse the tree it was asked to authenticate (observed building the
+      # 162.0 candidate: "UNEXPECTED member not covered by the attestation:
+      # openbook-build-provenance.json.sha256"). The detached signature already
+      # binds the attestation's bytes; the sidecar is for downloadable archives.
+      echo "$PROG: build attestation: detached signature only (no .sha256 inside the sealed tree)"
+    elif command -v sha256sum >/dev/null 2>&1; then
       echo "$PROG: writing SHA-256 checksum -> ${ARTIFACT}.sha256"
       (cd "$artifact_dir" && sha256sum "$artifact_name" > "${artifact_name}.sha256") \
         || die 6 "sha256sum failed"

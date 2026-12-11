@@ -140,8 +140,10 @@ to one of these, or the settings page refuses it instead of prompting:
 
 ### Local models and OpenBook's proxy protection
 
-Stated, not yet runtime-verified (it is part of the blocked
-`ai-provider-integration` acceptance gate): the local provider talks to a daemon
+Stated, not yet runtime-verified (the `ai-provider-integration` harness,
+`tests/acceptance/ai_provider_gate.py`, runs the assistant with the proxy
+extension in its direct mode and does not exercise this combination): the local
+provider talks to a daemon
 on the loopback interface, and Firefox does not send loopback requests through a
 configured proxy unless `network.proxy.allow_hijacking_localhost` is true —
 OpenBook leaves it at the upstream default (false). The proxy extension's

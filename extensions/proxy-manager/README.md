@@ -24,7 +24,7 @@ controls. It points at *your own* endpoint; it ships no proxy/VPN service.
 | # | Control | Enforced by | Backing pref/policy |
 |---|---|---|---|
 | 1 | **WebRTC** | This extension via `browser.privacy.network` — disables `peerConnectionEnabled` and sets `webRTCIPHandlingPolicy = disable_non_proxied_udp` whenever a proxy is active or the kill-switch is on, so ICE cannot expose the real IP. | (extension-enforced) |
-| 2 | **DNS** | `proxy.onRequest` returns `proxyDNS:true` for SOCKS so DNS resolves at the proxy, not the local OS resolver. | `network.proxy.socks_remote_dns` (autoconfig/policy) |
+| 2 | **DNS** | `proxy.onRequest` returns `proxyDNS:true` for SOCKS so DNS resolves at the proxy, not the local OS resolver. With a proxy expected the browser-level route stays on the loopback dead end (`src/baseroute.ts`), so Firefox's own DoH channel cannot connect direct either. | `network.proxy.socks_remote_dns`, `network.trr.mode` 3 — DoH only, no plaintext fallback (autoconfig/policy) |
 | 3 | **IPv6** | Surfaced as a warning + setting. For a v4-only proxy, native IPv6 can bypass the tunnel; the extension warns. | `network.dns.disableIPv6` (autoconfig/policy) |
 | 4 | **Fail-closed** | A **blocking** `webRequest.onBeforeRequest` listener that CANCELS every request whenever `decideRequest(state).cancel` is true (kill-switch engaged with no usable proxy, or proxy enabled but health-check failing/degraded/unknown). A periodic probe through the proxy flips health. **Never silently falls back to direct.** | (extension-enforced) |
 
@@ -49,6 +49,21 @@ health to `unknown`, so traffic is blocked until the path is re-proven.
 
 The default state is fail-closed: `killSwitch:true`, proxy unconfigured ⇒
 traffic blocked until the user configures and the probe succeeds.
+
+## Block until chosen — the route under the extension (ADR-0048)
+
+The decision above only exists once this extension is running. Before that, and
+if it never runs, the browser's own default route is a dead loopback SOCKS
+endpoint set by `config/autoconfig/openbook.cfg` on every start.
+`src/baseroute.ts` lifts it (`browser.proxy.settings` → `proxyType: "none"`)
+only for a stored, explicit normal-browsing choice, verifies every change by
+reading it back, and re-asserts the block in every other state; routing is
+denied while the verified route is not the one the state calls for.
+`browser.proxy.settings.set()` needs the private-windows permission, granted by
+`policies.json` (`private_browsing: true`). See `docs/PROTECTED-MODE.md`.
+
+Give the proxy as an **IP address** (or `localhost`): with DoH-only DNS and no
+direct DoH while a proxy is expected, a proxy hostname cannot be resolved.
 
 ## Health-check loop
 
@@ -114,10 +129,12 @@ against the ACTUAL registered callbacks:
 
 ## TODO (needs a real Firefox build)
 
-- `tests/leak/` harness: run the browser against a controlled proxy and assert
-  no traffic escapes on WebRTC/DNS/IPv6, **including on tunnel failure** (the
-  fail-closed assertion). That requires Marionette and a built browser, and is
-  out of scope for jest.
+- The installed-browser leak gate exists: `tests/acceptance/proxy_leak_gate.py`
+  drives this extension's popup in a packaged candidate against a local SOCKS
+  fixture, under an external packet capture, and is run by
+  `build/scripts/candidate-acceptance.sh` as `proxy-live-leak-capture`
+  (ADR-0046). It has **not passed**: on the 162.0 candidate it recorded FAIL, and
+  its IPv6-on-the-wire check has never been executed (no host with IPv6).
 - Wire the OS-WireGuard exit-IP verification path (Option 1) — a separate
   surface from this per-profile proxy.
 - The health-check URL is **user-supplied per profile** — OpenBook ships no

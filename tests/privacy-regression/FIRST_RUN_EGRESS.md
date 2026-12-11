@@ -46,9 +46,18 @@ and, by default, denied:
 
 ## Allowlist (deny-by-default)
 
-The default allowlist is **empty** for a pure offline first run. The only
-candidates ever permitted, and only when the corresponding feature is actually
-exercised, are:
+The default allowlist is **empty** for a pure offline first run.
+
+**Since ADR-0048 it is empty without exception until a connection mode is
+chosen.** A fresh profile starts with all traffic pointed at a dead loopback
+proxy, so a first run on which nobody clicks *Start Browsing* or configures a
+proxy must produce **no packet off the machine at all** — no DoH, no Remote
+Settings, no revocation fetch (`release/egress-policy.json`
+`blocked_until_chosen`). Plaintext DNS is never permitted, in any mode: there is
+no fallback resolver.
+
+The candidates below are permitted only **after normal browsing has been
+chosen**, and only when the corresponding feature is actually exercised:
 
 - The configured **DoH resolver** host (e.g. `dns.quad9.net`) — and only if the
   test intentionally triggers a DNS lookup. A bare first run with no navigation

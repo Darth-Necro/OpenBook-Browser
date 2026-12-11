@@ -85,8 +85,15 @@ export class WebRtcEnforcement {
   async onDrift(effectivePeerConnectionEnabled: boolean): Promise<void> {
     const want = this.deps.policyForCurrentState().peerConnectionEnabled;
     if (effectivePeerConnectionEnabled === want) {
-      // Matches desired: still re-assert to be safe, but no forced block.
-      await this.request();
+      // Matches desired: nothing to correct, and NO re-assert. On Firefox 162
+      // BrowserSetting.set() fires onChange even when the effective value does
+      // not change, so re-asserting here answered every echo of our own set()
+      // with another set(): an endless loop in which each request superseded
+      // the one before it, no result was ever recorded, and the control flag
+      // never cleared (observed on the built 162.0 candidate: the proxy stayed
+      // "Blocked — WebRTC peer connection control could not be confirmed").
+      // A request already in flight records its own result; the periodic
+      // probe-driven re-verification remains the backstop.
       return;
     }
     // Drifted away from the required value: block until re-verified, then

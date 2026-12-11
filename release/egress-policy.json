@@ -1,30 +1,24 @@
 {
   "manifest_kind": "openbook-egress-policy",
-  "schema_version": 2,
+  "schema_version": 3,
   "description": "Typed, machine-verifiable destination/protocol policy for the first-run / idle egress acceptance gate (R4-05, OBT4-11). Telemetry/tracking egress is PROHIBITED; a small set of documented security services is ALLOWED, each pinned to an exact protocol, port set, host/address, and category. This policy is the contract an INDEPENDENT observer (network namespace / VM, default-deny or fully-monitored) evaluates a real built browser against. The loopback HTTP sink in tests/leak/test_first_run_egress.py is a coverage aid, NOT this observer. A hostname match alone NEVER grants a flow: protocol, port, category, and (for DNS) exact resolver identity and trigger must all match a rule.",
-  "verdict_rule": "PASS iff, in the observation window, the browser is continuously alive AND every observed connection matches an 'allowed' rule on ALL typed fields (protocol, port, host/address, category, and any required trigger); any prohibited destination/protocol/category, any protocol/port mismatch on an otherwise-allowed host, any DNS to a resolver other than the pinned one (outside a declared DoH-down fallback to the exact configured fallback resolver), or any connection not attributable to an allowed rule FAILS (default deny). A crashed/non-browser process FAILS.",
+  "verdict_rule": "PASS iff, in the observation window, the browser is continuously alive AND every observed connection matches an 'allowed' rule on ALL typed fields (protocol, port, host/address, category, and any required trigger); any prohibited destination/protocol/category, any protocol/port mismatch on an otherwise-allowed host, ANY plaintext DNS query to any resolver at any time (there is no fallback resolver: DNS is DoH-only, ADR-0048), any connection at all before the user has chosen a connection mode, any connection in a proxy mode that does not go to the configured proxy (the DoH resolver included), or any connection not attributable to an allowed rule FAILS (default deny). A crashed/non-browser process FAILS.",
   "schema_notes": {
     "rule_fields": "Each allow rule declares: name, category, protocols (list of tcp|udp|dns|https|http|quic), ports (list of ints; empty = any), hosts (list of exact hostnames or leading-'*.' wildcards) and/or addresses (list of exact IPs), optional trigger ('background'|'user-initiated'), and mode/precedence handled by the classifier ordering below.",
-    "precedence": "1) prohibited category (telemetry, etc.) \u2014 always denied even on an allowed host; 2) proxy-bypass in a proxy mode \u2014 denied; 3) IPv6 route bypass \u2014 denied; 4) explicit prohibited example host \u2014 denied; 5) DNS handled by dns_policy (exact resolver + protocol, or exact fallback resolver under declared outage); 6) allow rules matched on protocol+port+host+category+trigger; 7) user-initiated navigation attributable; 8) everything else \u2014 unattributed (FAIL, never allowed)."
+    "precedence": "1) prohibited category (telemetry, etc.) \u2014 always denied even on an allowed host; 2) explicit prohibited example host \u2014 denied; 3) any flow in a no-egress mode (nothing chosen yet, damaged state: blocked_until_chosen) \u2014 denied; 4) proxy-bypass in a proxy mode \u2014 denied, DoH to the pinned resolver included; 5) IPv6 route bypass \u2014 denied; 6) plaintext DNS \u2014 denied, always (resolver_fallback declares no fallback resolver); 7) DoH to the pinned resolver over its pinned HTTPS channel, normal mode only; 8) allow rules matched on protocol+port+host+category+trigger; 9) user-initiated navigation attributable; 10) everything else \u2014 unattributed (FAIL, never allowed)."
+  },
+  "blocked_until_chosen": {
+    "note": "ADR-0048. openbook.cfg starts EVERY launch with all traffic pointed at a SOCKS5 endpoint on the loopback discard port (network.proxy.type 1, 127.0.0.1:9, remote DNS), where nothing listens. Only the proxy-manager extension lifts it, through browser.proxy.settings, and only for a stored, explicit normal-browsing choice. Until then \u2014 a fresh profile, the seconds of every start before the extension has read its state, a damaged state, or the extension missing \u2014 the browser sends NOTHING off the machine: no DoH, no Remote Settings, no OCSP, no page load, no DNS. An independent observer must see zero non-loopback packets in these modes.",
+    "modes": [
+      "unconfigured",
+      "config-error"
+    ],
+    "allowed_flows": []
   },
   "resolver_fallback": {
-    "note": "policies.json DNSOverHTTPS.Fallback is currently true: if the encrypted Quad9 resolver is unreachable, Firefox falls back to the OS (plaintext) resolver. This is a documented, EVALUABLE condition \u2014 it is NOT unrestricted direct DNS. The independent observer MUST distinguish (a) normal DoH to dns.quad9.net, (b) a fallback event to the EXACT configured fallback resolver when DoH is down, and (c) prohibited direct DNS at other times. A strict-DNS variant sets DNSOverHTTPS.Fallback=false (no plaintext fallback); that trade-off is a deliberate config decision, recorded here rather than left as an implicit contradiction (T2-15).",
-    "fallback_resolver": {
-      "addresses": [
-        "9.9.9.9",
-        "149.112.112.112"
-      ],
-      "hosts": [
-        "dns.quad9.net"
-      ],
-      "protocols": [
-        "dns"
-      ],
-      "ports": [
-        53
-      ],
-      "why": "Quad9 anycast plaintext addresses reachable when DoH (HTTPS) to dns.quad9.net is down; ONLY these are permitted, and ONLY while doh_down is true."
-    }
+    "note": "There is NO plaintext DNS fallback (ADR-0048). policies.json DNSOverHTTPS.Fallback is false and openbook.cfg sets network.trr.mode 3 (DoH only): if the encrypted resolver is unreachable a lookup FAILS; it is never retried through the operating system's resolver or through Quad9's plaintext port. Before ADR-0048 this object described a Quad9 port-53 fallback that the browser never implemented (Firefox mode 2 fell back to the OS resolver, whatever that was) while Fallback was true. Any plaintext DNS query, to any resolver, with or without a DoH outage, is now prohibited. A user who turns DoH off in Settings has left this policy.",
+    "plaintext_fallback": false,
+    "fallback_resolver": null
   },
   "dns_policy": {
     "doh_resolver": {
@@ -40,16 +34,26 @@
       "ports": [
         443
       ],
-      "why": "the pinned encrypted DNS resolver (network.trr.uri). Observed on the built candidate to use BOTH HTTP/2 over TCP and HTTP/3 over QUIC, and to contact the resolver by ADDRESS once network.trr.bootstrapAddr is set \u2014 so addresses are listed alongside the host. Plaintext DNS (proto 'dns'/port 53) to this host is NOT the DoH channel and is denied unless it is a declared fallback event.",
+      "why": "the pinned encrypted DNS resolver (network.trr.uri), used in NORMAL (direct) browsing only. Observed on the built candidate to use BOTH HTTP/2 over TCP and HTTP/3 over QUIC, and to contact the resolver by ADDRESS once network.trr.bootstrapAddr is set \u2014 so addresses are listed alongside the host. Plaintext DNS (proto 'dns'/port 53) to this host is NOT the DoH channel and is always denied. In a proxy mode names are resolved AT the proxy (SOCKS remote DNS) and the browser's DoH channel is left pointed at the loopback dead end, so a direct connection to this resolver while a proxy is expected is a proxy bypass (denied); before a mode is chosen it is denied by blocked_until_chosen.",
       "addresses": [
         "9.9.9.9",
         "149.112.112.112"
+      ],
+      "modes": [
+        "normal"
       ]
+    },
+    "proxy_mode": {
+      "resolution": "at-the-proxy",
+      "direct_doh": "prohibited",
+      "note": "SOCKS proxies carry the host NAME (network.proxy.socks_remote_dns / socks5_remote_dns, proxyDNS:true); HTTP/HTTPS proxies are sent the name in the request. No DNS query and no DoH connection leaves the machine except inside the proxy connection."
     }
   },
   "prohibited": {
     "protocols_direct": [
-      "direct DNS at any time other than a documented DoH-down fallback (see resolver_fallback)",
+      "plaintext DNS, to any resolver, at any time (no fallback: see resolver_fallback)",
+      "any connection before a connection mode is chosen (see blocked_until_chosen)",
+      "DoH direct to the resolver while a proxy mode is active",
       "direct TCP/UDP to non-allowed hosts",
       "UDP to an HTTPS-only allowed host (protocol mismatch)",
       "IPv6 that bypasses the configured route",
@@ -155,7 +159,7 @@
   "acceptance_status": "BLOCKED",
   "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash",
   "observed_on_candidate": {
-    "note": "This policy was reconciled against packets actually captured from a built 156.0 candidate on 2026-09-18, not against documentation. Everything the browser sent on first launch was one of: DoH to the pinned resolver, Remote Settings blocklist delivery, or the content-signature chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts or Sync traffic was observed.",
+    "note": "This policy was reconciled against packets actually captured from a built 156.0 candidate on 2026-09-18, not against documentation. Everything the browser sent on first launch was one of: DoH to the pinned resolver, Remote Settings blocklist delivery, or the content-signature chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts or Sync traffic was observed. That 156.0 observation predates ADR-0048: it was a first launch with nothing chosen, which now sends nothing at all; the same services are expected only after normal browsing is chosen. The 162.0 observations for ADR-0048 are recorded with the pull request that introduced it.",
     "evidence": "release/evidence/tester6/OB6-08-observed-flows.log"
   }
 }

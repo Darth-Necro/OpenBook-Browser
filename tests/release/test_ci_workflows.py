@@ -94,6 +94,8 @@ def code(text: str) -> str:
 CI = read(".github/workflows/ci.yml")
 REL = read(".github/workflows/release.yml")
 EXP = read(".github/workflows/experimental.yml")
+HOSTED_PATH = ".github/workflows/hosted-candidate-acceptance.yml"
+HOSTED = read(HOSTED_PATH)
 GATE = read("build/scripts/release-gate.sh")
 MFSA = read("ci/mfsa-track.sh")
 BUILDDOC = read("docs/BUILD.md")
@@ -107,6 +109,7 @@ WORKFLOWS = {
 }
 
 CI_CODE, REL_CODE, EXP_CODE = code(CI), code(REL), code(EXP)
+HOSTED_CODE = code(HOSTED)
 GATE_CODE, MFSA_CODE, VAULTDF_CODE = code(GATE), code(MFSA), code(VAULTDF)
 
 EXCLUDED = ("vault-ui", "vault-host", "vpn-helper")
@@ -419,6 +422,106 @@ def main() -> int:
     check("GATE-LIST", "tests/release/test_*.py" in GATE and "tests/release/test_*.py" in CI,
           "release-gate.sh and ci.yml must glob tests/release/test_*.py so a NEW release "
           "gate (e.g. tests/release/test_patch_scope.py) is picked up automatically")
+
+    # ---------------- PROV-FIXTURE: the historical-fixture gate ---------------
+    # tests/release/test_build_provenance.py replays a pre-fix implementation
+    # from a committed fixture, so it runs in a source export with no git. The
+    # git cross-check of that fixture is optional locally and MANDATORY in CI.
+    # The test detects GitHub Actions itself, so CI cannot be quietly downgraded
+    # to the content-hash pin by a workflow edit.
+    prov = read("tests/release/test_build_provenance.py")
+    check("PROV-FIXTURE", (ROOT / "tests/release/fixtures/build_provenance_pre_fix.py.txt").is_file(),
+          "the pre-fix provenance fixture must be committed (the clean export has no git history)")
+    check("PROV-FIXTURE", "PRE_FIX_BLOB" in prov and "PRE_FIX_SHA256" in prov and "PRE_FIX_REV" in prov,
+          "test_build_provenance.py must pin the fixture to its source commit, blob id and SHA-256")
+    check("PROV-FIXTURE", re.search(r'os\.environ\.get\("GITHUB_ACTIONS", ""\) == "true"', prov) is not None,
+          "test_build_provenance.py must require the git cross-check under GitHub Actions")
+    for name, wf in (("ci.yml", CI), ("release.yml", REL)):
+        check("PROV-FIXTURE", re.search(r'OPENBOOK_PROVENANCE_REQUIRE_GIT:\s*"?0', code(wf)) is None,
+              f"{name} must not switch the fixture's git cross-check off")
+    check("PROV-FIXTURE", "OPENBOOK_PROVENANCE_REQUIRE_GIT" not in code(GATE),
+          "release-gate.sh must not force the git cross-check: --clean runs in an export with no git")
+
+    # ---------------- HOSTED: the manual build-and-accept evidence workflow ----
+    # ADR-0051. A multi-hour job on a hosted runner that signs with a throwaway
+    # key: it must be impossible to start by accident, hold nothing worth
+    # stealing, publish nothing, and never report an unfinished run as green.
+    check("HOSTED", HOSTED != "", f"{HOSTED_PATH} must exist")
+    hosted_on = block(HOSTED_CODE, "on")
+    triggers = re.findall(r"^  ([A-Za-z_]+):", hosted_on, re.MULTILINE)
+    check("HOSTED", triggers == ["workflow_dispatch"],
+          f"{HOSTED_PATH}: the ONLY trigger may be workflow_dispatch (found {triggers}) — no "
+          "schedule, push or pull_request may start a full build")
+    hosted_perm = [l.strip() for l in block(HOSTED_CODE, "permissions").splitlines() if l.strip()]
+    check("HOSTED", hosted_perm == ["contents: read"],
+          f"{HOSTED_PATH}: top-level permissions must be exactly `contents: read` (found {hosted_perm})")
+    check("HOSTED", len(re.findall(r"^\s*permissions:", HOSTED_CODE, re.MULTILINE)) == 1
+          and re.search(r":\s*write\b", HOSTED_CODE) is None,
+          f"{HOSTED_PATH}: no job may widen the token (one permissions block, nothing `write`)")
+    check("HOSTED", re.search(r"secrets\.|github\.token|GITHUB_TOKEN|GH_TOKEN", HOSTED_CODE) is None,
+          f"{HOSTED_PATH}: must reference no secret and no token — it signs with a key it generates")
+    known_pins = set()
+    for text in WORKFLOWS.values():
+        known_pins.update(re.findall(r"uses:\s*([^\s@]+)@([0-9a-f]{40})", text))
+    hosted_uses = re.findall(r"^\s*(?:- )?uses:\s*(\S+)(.*)$", HOSTED_CODE, re.MULTILINE)
+    check("HOSTED", len(hosted_uses) >= 2, f"{HOSTED_PATH}: expected a checkout and an artifact upload")
+    for ref, rest in hosted_uses:
+        m = re.fullmatch(r"([^\s@]+)@([0-9a-f]{40})", ref)
+        check("HOSTED", m is not None, f"{HOSTED_PATH}: `uses: {ref}` is not pinned to a full commit SHA")
+        check("HOSTED", "#" in rest, f"{HOSTED_PATH}: pin {ref[:40]}… has no version comment")
+        check("HOSTED", m is not None and (m.group(1), m.group(2)) in known_pins,
+              f"{HOSTED_PATH}: {ref} is not an action+SHA the other workflows already pin — a new "
+              "action or a different SHA needs its own review")
+    hosted_jobs = jobs_of(HOSTED)
+    check("HOSTED", len(hosted_jobs) >= 1, f"{HOSTED_PATH}: no job found")
+    for jname, job in hosted_jobs.items():
+        head = job.split("    steps:")[0]
+        t = re.search(r"^    timeout-minutes: *(\d+)\s*$", head, re.MULTILINE)
+        check("HOSTED", t is not None and 0 < int(t.group(1)) <= 360,
+              f"{HOSTED_PATH} {jname}: the job needs timeout-minutes within the hosted limit (360)")
+        check("HOSTED", re.search(r"^    runs-on: *ubuntu-[0-9a-z.]+\s*$", head, re.MULTILINE) is not None,
+              f"{HOSTED_PATH} {jname}: must run on a STANDARD hosted Ubuntu runner (no larger or "
+              "self-hosted label)")
+        n_co = len(re.findall(r"uses: actions/checkout@", job))
+        n_pc = len(re.findall(r"persist-credentials: false", job))
+        check("HOSTED", n_co >= 1 and n_pc == n_co,
+              f"{HOSTED_PATH} {jname}: every checkout must set persist-credentials: false")
+    check("HOSTED", re.search(r"gh release|git tag|git push|softprops|action-gh-release|create-release|"
+                              r"upload-release|gh api", HOSTED_CODE) is None,
+          f"{HOSTED_PATH}: must never create a release or a tag, or push anything")
+    up = re.search(r"uses: actions/upload-artifact@.*\n((?:\s{8,}.*\n)*)", HOSTED_CODE)
+    ret = re.search(r"retention-days: *(\d+)", up.group(1)) if up else None
+    check("HOSTED", HOSTED_CODE.count("uses: actions/upload-artifact@") == 1
+          and ret is not None and int(ret.group(1)) <= 14,
+          f"{HOSTED_PATH}: exactly one artifact upload, with a short retention-days (<= 14)")
+    up_at = idx(HOSTED_CODE, "uses: actions/upload-artifact@")
+    check("HOSTED", up_at != -1 and "always()" in HOSTED_CODE[max(0, up_at - 200):up_at],
+          f"{HOSTED_PATH}: the evidence upload must run with `if: always()`")
+    order = ["ci/ipv6-preflight.sh", "build/scripts/fetch-verify-upstream.sh",
+             "build/scripts/apply-patches.sh", "build/scripts/build.sh", "build/scripts/sign.sh",
+             "build/scripts/package.sh", "build/scripts/candidate-acceptance.sh"]
+    at = [idx(HOSTED_CODE, s) for s in order]
+    check("HOSTED", all(a != -1 for a in at) and at == sorted(at),
+          f"{HOSTED_PATH}: must call the repository's own scripts, in order — IPv6 preflight BEFORE "
+          f"the build, then fetch-verify, patches, build, sign, package, acceptance (found {at})")
+    check("HOSTED", "ci/disposable-signing-key.sh" in HOSTED_CODE
+          and "DISPOSABLE" in HOSTED_CODE and "NOT PROMOTABLE" in HOSTED_CODE,
+          f"{HOSTED_PATH}: the signing key must be generated in the job, and the summary must say "
+          "DISPOSABLE and NOT PROMOTABLE")
+    check("HOSTED", 'exit "$ACCEPT_RC"' in HOSTED_CODE and "continue-on-error" not in HOSTED_CODE,
+          f"{HOSTED_PATH}: the job's result must be candidate-acceptance.sh's exit status, and no "
+          "step may be allowed to fail quietly")
+    check("HOSTED", "build_without_ipv6" in HOSTED_CODE
+          and re.search(r"build_without_ipv6:\n(?:\s+.*\n)*?\s+default: false", HOSTED_CODE) is not None,
+          f"{HOSTED_PATH}: building without IPv6 must be an explicit input that defaults to false")
+    for helper in ("ci/ipv6-preflight.sh", "ci/disposable-signing-key.sh", "ci/acceptance-summary.py"):
+        hp = ROOT / helper
+        check("HOSTED", hp.is_file() and (hp.stat().st_mode & 0o111) != 0,
+              f"{helper} must exist and be executable (the hosted workflow runs it)")
+    check("HOSTED", "ADR-0051" in read("docs/DECISIONS.md") and "ADR-0051" in HOSTED,
+          "ADR-0051 (the narrow amendment of ADR-0020) must exist and the workflow must cite it")
+    check("HOSTED", "hosted-candidate-acceptance.yml" in read("docs/ACCEPTANCE.md"),
+          "docs/ACCEPTANCE.md must tell the maintainer how to run the hosted workflow and read its result")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)

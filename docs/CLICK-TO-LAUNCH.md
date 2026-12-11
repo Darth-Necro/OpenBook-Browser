@@ -43,6 +43,10 @@ present in welcome.html):
 
 - Under Start Browsing: *"Normal browsing is not a VPN and does not hide your IP
   address."*
+- Above the buttons (ADR-0048): *"OpenBook stays offline until you choose one of
+  these."* — literally true: the browser-level start-up block is lifted only by
+  a confirmed choice, and the page is shown again on any later start on which
+  no choice has been made.
 
 **NOT YET IMPLEMENTED / BLOCKED:** the proxy-failure recovery UI (Retry / Edit
 Proxy Settings / explicitly-confirmed Switch to Normal Browsing) as a rendered
