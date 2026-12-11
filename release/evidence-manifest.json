@@ -19,11 +19,11 @@
     "BLOCKED": "could NOT run; the prerequisite is named. Never a pass — build/scripts/promote.sh refuses a BLOCKED mandatory gate exactly as it refuses a FAIL",
     "NOT_RUN": "has not been run against the current pin or candidate; never a pass, refused by promotion exactly like FAIL"
   },
-  "what_changed_this_round": "A real Firefox 156.0 browser was built, packaged and OBSERVED for the first time. Claims that had only ever been checked against configuration files are now checked against the running process (tests/acceptance/marionette_probe.py) and against packets captured from outside it (tests/leak/netns_egress_observer.py with a deliberately-leaking negative control). Three things that looked fine statically were false at runtime: the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, and the DisablePocket policy no longer exists in Firefox 156.",
+  "what_changed_this_round": "Historical (Firefox 156.0 candidate, retained for context only): a real 156.0 browser was built, packaged and observed once; three things that looked fine statically were false at runtime (the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, the DisablePocket policy no longer exists). None of that is evidence for the current pin (162.0): every installed-candidate row below is NOT_RUN or BLOCKED for 162.0.",
   "environment": {
     "python": "3.12",
     "node": "22.22.2",
-    "rust": "1.90.0 (Firefox 156 minimum)",
+    "rust": "1.90.0 (the version recorded on the historical 156.0 build; the 162.0 toolchain is recorded by its own attestation)",
     "docker": "available — used for the pinned build image, the packaging run and the egress capture",
     "firefox_build_host": "this machine, via build/docker/build.linux.Dockerfile",
     "signing_keys": "absent — only disposable, ephemeral keys were used; no verified release is reachable here",
@@ -76,7 +76,7 @@
       "status": "PASS",
       "command": "python3 tests/privacy-regression/test_branding_assets.py",
       "exit_code": 0,
-      "why_it_matters": "the Firefox-156 branding directory is complete and staged, and carries no Mozilla mark",
+      "why_it_matters": "the branding directory is complete and staged, and carries no Mozilla mark",
       "result": "OK branding assets + staging",
       "seconds": 0.0
     },
