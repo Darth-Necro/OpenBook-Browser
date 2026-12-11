@@ -247,6 +247,66 @@ def main() -> int:
                   f"{name}: use the dtolnay/rust-toolchain 1.90.0 branch SHA "
                   "(49fda20b…), not the floating-stable branch SHA")
 
+    # ---------------- (g) token separation, release provenance, no silent skips ----
+    # Review angle 7 (CI-01..CI-06). Parse the jobs rather than grep the file, so a
+    # permission cannot hide in another job's block.
+    # No PyYAML on a hosted runner: split the file into its jobs by indentation.
+    def jobs_of(text: str) -> dict[str, str]:
+        out: dict[str, list[str]] = {}
+        cur = None
+        in_jobs = False
+        for line in code(text).splitlines():
+            if re.match(r"^jobs:\s*$", line):
+                in_jobs = True
+                continue
+            if not in_jobs:
+                continue
+            if line and not line.startswith(" "):
+                break
+            m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+            if m:
+                cur = m.group(1)
+                out[cur] = []
+            elif cur is not None:
+                out[cur].append(line)
+        return {k: "\n".join(v) for k, v in out.items()}
+
+    rel_jobs, ci_jobs = jobs_of(REL), jobs_of(CI)
+    asm, pub = rel_jobs.get("assemble", ""), rel_jobs.get("publish", "")
+    perm = lambda job: dict(re.findall(r"^      (contents|actions): *(\w+)", job.split("    steps:")[0], re.MULTILINE))
+    check("CI-01", asm != "" and perm(asm).get("contents") != "write",
+          "release.yml assemble runs npm and must NOT hold a contents:write token")
+    check("CI-01", pub != "" and perm(pub).get("contents") == "write" and re.search(r"^    environment: release\s*$", pub, re.MULTILINE) is not None,
+          "release.yml publish is the only job with contents:write and sits behind the `release` environment")
+    check("CI-01", sum(1 for n, j in rel_jobs.items() if perm(j).get("contents") == "write") == 1,
+          "exactly one release.yml job may hold contents:write")
+    check("CI-01", not re.search(r"\b(npm|npx|yarn|pnpm|pip|python3?)\b", pub),
+          "release.yml publish must run no package manager or repository code (it holds the write token)")
+    check("CI-01", re.search(r"npm --prefix \"extensions/\$ext\" ci --ignore-scripts", asm) is not None,
+          "release.yml assemble must install dependencies with `npm ci --ignore-scripts`")
+    for jname in ("assemble", "publish", "verify-version"):
+        job = rel_jobs.get(jname, "")
+        n_co = len(re.findall(r"uses: actions/checkout@", job))
+        n_pc = len(re.findall(r"persist-credentials: false", job))
+        check("CI-01", n_co >= 1 and n_pc == n_co,
+              f"release.yml {jname}: every checkout must set persist-credentials: false")
+    ver = rel_jobs.get("verify-version", "")
+    check("CI-02", "ci/mfsa-track.sh --check-pin" in ver,
+          "release.yml verify-version must hard-check that the upstream pin is current")
+    check("CI-02", "merge-base --is-ancestor" in ver and "origin/main" in ver,
+          "release.yml verify-version must require the tag commit to be reachable from main")
+    for name, jobs in (("ci.yml", ci_jobs), ("release.yml", rel_jobs)):
+        check("CI-04", re.search(r'OPENBOOK_REQUIRE_TOOLS: "1"', jobs.get("python-gates", "")) is not None,
+              f"{name} python-gates must set OPENBOOK_REQUIRE_TOOLS=1 so a missing tool fails, not skips")
+    cancel = re.search(r"^  cancel-in-progress: *(.+)$", block(code(CI), "concurrency"), re.MULTILINE)
+    check("CI-03", cancel is not None and cancel.group(1).strip() not in ("true", "True") and "pull_request" in cancel.group(1),
+          "ci.yml must cancel superseded runs for pull requests only, never main or scheduled runs")
+    smoke = re.search(r"^    if: *(.+)$", ci_jobs.get("patch-apply-smoke", ""), re.MULTILINE)
+    check("CI-05", smoke is not None and "schedule" in smoke.group(1),
+          "the patch-apply smoke must also run on the weekly schedule")
+    check("CI-06", re.search(r"reusing an already-installed parser[^\n]*\n[^\n]*gatedeps_blocked=1; blocked=1", GATE_CODE) is not None,
+          "release-gate.sh must record BLOCKED (not only print it) when it reuses an unverified parser")
+
     # ---------------- (f) MFSA feed + hard pin-currency gate ----------------
     check("AUDIT-f", 'FIREFOX_PIN="' not in MFSA_CODE,
           "ci/mfsa-track.sh must NOT duplicate the pin — read it from "

@@ -82,6 +82,25 @@ let stateGeneration = 0;
 let mutationChain: Promise<void> = Promise.resolve();
 /** True once the initial load has run (or been intentionally superseded). */
 let initialized = false;
+/**
+ * Resolves when the INITIAL persisted-state read has been applied (or has failed
+ * closed). Every durable mutation waits on it, so a mutation that races startup
+ * is computed over the LOADED state and can never replace a returning user's
+ * saved configuration with a default-based record (review findings F2/F3).
+ * loadState() never rejects: it fails closed internally.
+ */
+let initialLoad: Promise<void> = Promise.resolve();
+
+/**
+ * Number of proxy CONFIGURATION changes whose commit has not settled. A health
+ * probe must not run while this is non-zero: setProxy bumps the configuration
+ * epoch synchronously, but its commit may be queued behind another slow write,
+ * so the live state can still describe the previous proxy. A probe started in
+ * that window would certify a proxy that was never probed (review finding F4).
+ * Only proxy changes count: a probe also verifies WebRTC enforcement, and that
+ * must keep running while an unrelated write is held open (OB6-04).
+ */
+let pendingConfigChanges = 0;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 /**
  * Exact URL of the probe currently in flight (carries a fresh random nonce),
@@ -274,6 +293,7 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
  */
 function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
+    await initialLoad;
     const next = reduce(committedState);
     const gen = ++stateGeneration;
     state = next;
@@ -313,6 +333,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
  */
 function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
+    await initialLoad;
     const next = reduce(state);
     state = next;
     stateGeneration++;
@@ -445,6 +466,9 @@ function classifyProbe(ok: boolean, errored: boolean): ProbeResult {
 async function runProbe(): Promise<void> {
   if (!state.proxyEnabled || state.proxy === null) {
     return;
+  }
+  if (pendingConfigChanges > 0) {
+    return; // a proxy change is pending: never probe a stale view (F4)
   }
   const checkUrl = state.proxy.checkUrl;
   if (!checkUrl) {
@@ -661,6 +685,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         return errResponse(reason);
       }
       configEpoch++;
+      pendingConfigChanges++;
       if (activeProbeController) activeProbeController.abort();
       const proxy = msg.proxy;
       const proxyEnabled = msg.proxyEnabled;
@@ -691,6 +716,8 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // proxy is configured. In-memory state was rolled back by commit().
         await baseRoute.sync();
         return errResponse(persistError(e));
+      } finally {
+        pendingConfigChanges--;
       }
       stateCorrupt = false;
       // Settle the base route for the state that was actually written (a
@@ -868,7 +895,8 @@ async function reloadPagesBlockedAtStartup(): Promise<void> {
 }
 
 async function init(): Promise<void> {
-  await loadState();
+  initialLoad = loadState();
+  await initialLoad;
   initialized = true;
   // ADR-0048: the browser came up with its start-up block in place. Now that
   // the stored state is known, either keep/verify that block (anything that
