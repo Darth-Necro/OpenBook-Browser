@@ -41,6 +41,8 @@ export class WebRtcEnforcement {
   private desired = 0;
   private applied = 0;
   private chain: Promise<void> = Promise.resolve();
+  /** Outcome of the last turn that WROTE a result (null until one has). */
+  private lastVerified: boolean | null = null;
 
   constructor(private readonly deps: EnforcementDeps) {}
 
@@ -73,6 +75,7 @@ export class WebRtcEnforcement {
     // an old operation can never clear a current failure (R4-04 defect #1).
     if (epoch !== this.desired) return;
     await this.deps.setControlFailed(!ok);
+    this.lastVerified = ok;
     this.applied = epoch;
   }
 
@@ -85,13 +88,25 @@ export class WebRtcEnforcement {
   async onDrift(effectivePeerConnectionEnabled: boolean): Promise<void> {
     const want = this.deps.policyForCurrentState().peerConnectionEnabled;
     if (effectivePeerConnectionEnabled === want) {
-      // Matches desired: still re-assert to be safe, but no forced block.
+      // The effective value is what we need. In the real browser our OWN set()
+      // fires this event again (also when the value did not change), so
+      // answering every matching event with another request() made apply ->
+      // onChange -> request() -> apply a livelock: each new request supersedes
+      // the in-flight one, its result is discarded, and enforcement was never
+      // verified (observed in Firefox 162: 19033 applies in ~25 s,
+      // webRtcControlFailed stuck true, a healthy proxy blocked). A matching
+      // value needs no new apply when a verified result already holds or a
+      // request is already queued/in flight; only an UNVERIFIED idle
+      // controller re-verifies.
+      if (this.isPending || this.lastVerified === true) return;
       await this.request();
       return;
     }
     // Drifted away from the required value: block until re-verified, then
-    // re-apply the required policy.
+    // re-apply the required policy. The apply restores the value, and the
+    // resulting (matching) event is quiescent by the branch above.
     await this.deps.setControlFailed(true);
+    this.lastVerified = false;
     await this.request();
   }
 }

@@ -33,7 +33,13 @@ import {
 import { parseStoredState, connectionMode, unloadableReason } from "./statestore.js";
 import { WebRtcEnforcement } from "./enforcement.js";
 import { installProxyHandler, type RoutingView } from "./proxy.js";
-import { applyWebRtcPolicy, webrtcPolicyFor, stricterWebRtcPolicy, type WebRtcPolicy } from "./leakcontrols.js";
+import {
+  applyWebRtcPolicy,
+  webrtcPolicyFor,
+  stricterWebRtcPolicy,
+  type WebRtcPolicy,
+  type WebRtcApplyDiag
+} from "./leakcontrols.js";
 
 const STORAGE_KEY = "proxyManagerState";
 /** Health-check cadence (ms). */
@@ -426,6 +432,13 @@ function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState):
 // The controller reads the CURRENT state's policy on demand, applies+verifies it
 // via applyWebRtcPolicy, and records the verified/unverified result — but only
 // for the policy required now (stale results discarded).
+/** Last enforcement apply diagnostic + counters, exposed via getState `debug`. */
+let lastApplyDiag: WebRtcApplyDiag | null = null;
+let applyCount = 0;
+let verifiedCount = 0;
+let staleCount = 0;
+let lastControlFailedCall: { failed: boolean; verdict: string } | null = null;
+
 const enforcement = new WebRtcEnforcement({
   policyForCurrentState: () => {
     // Capture the configuration this verification is about. run() is serialized,
@@ -437,7 +450,12 @@ const enforcement = new WebRtcEnforcement({
     enforcementKey = policyKey(policy);
     return policy;
   },
-  applyPolicy: (policy) => applyWebRtcPolicy(policy),
+  applyPolicy: (policy) => {
+    applyCount++;
+    return applyWebRtcPolicy(policy, (d) => {
+      lastApplyDiag = d;
+    });
+  },
   setControlFailed: async (failed: boolean) => {
     // --- SYNCHRONOUS half (OB6-04) — runs OUTSIDE the persistence queue ------
     // The latch and the transient runtime view move in THIS turn, before any
@@ -445,11 +463,14 @@ const enforcement = new WebRtcEnforcement({
     if (failed) {
       // Drift, API failure, or an unsafe effective value: enforcement is NOT
       // verified. Close every protected path now.
+      lastControlFailedCall = { failed, verdict: "unverified" };
       revokeSafety("webrtc-unverified", { webRtcUnverified: true });
     } else if (enforcementKey === policyKey(requiredPolicy())) {
       // A successful verification of the policy REQUIRED NOW — the only thing
       // that may re-open the WebRTC half of the latch.
       webRtcVerifiedKey = enforcementKey;
+      verifiedCount++;
+      lastControlFailedCall = { failed, verdict: "verified" };
       if (state.webRtcControlFailed) {
         state = { ...state, webRtcControlFailed: false };
       }
@@ -457,6 +478,8 @@ const enforcement = new WebRtcEnforcement({
       // The configuration changed while this verification ran: it certifies a
       // configuration that is no longer current. An obsolete success never
       // certifies a new configuration.
+      staleCount++;
+      lastControlFailedCall = { failed, verdict: "stale" };
       revokeSafety("webrtc-verification-stale", { webRtcUnverified: true });
     }
 
@@ -748,6 +771,35 @@ function effectiveStatus(): DisplayStatus {
   return displayStatus(committedState);
 }
 
+/** Diagnostics only. Policy values, level-of-control strings, counters, reason
+ * codes; never endpoints, usernames or URLs. */
+interface DebugInfo {
+  safetyReason: string;
+  required: string;
+  verifiedKey: string | null;
+  enforcementKey: string | null;
+  pathProven: boolean;
+  applyCount: number;
+  verifiedCount: number;
+  staleCount: number;
+  lastControlFailedCall: { failed: boolean; verdict: string } | null;
+  lastApply: WebRtcApplyDiag | null;
+}
+function debugInfo(): DebugInfo {
+  return {
+    safetyReason,
+    required: policyKey(requiredPolicy()),
+    verifiedKey: webRtcVerifiedKey,
+    enforcementKey,
+    pathProven: pathProvenKey !== null,
+    applyCount,
+    verifiedCount,
+    staleCount,
+    lastControlFailedCall,
+    lastApply: lastApplyDiag
+  };
+}
+
 /** Common state fields shared by success and failure responses (NO `ok` key,
  * so spreading it can never overwrite the discriminant — T2-01). */
 function baseResponse(): {
@@ -761,6 +813,8 @@ function baseResponse(): {
   pending: boolean;
   /** The route the registered callbacks currently authorize. */
   route: AuthorizedRoute;
+  /** Extension-side diagnostics (no secrets): why the latch is in its state. */
+  debug: DebugInfo;
 } {
   return {
     state,
@@ -769,7 +823,8 @@ function baseResponse(): {
     corrupt: stateCorrupt,
     init: !initialized ? "loading" : loadFailed ? "failed" : "ready",
     pending: transitionPending(),
-    route: authorizedRoute()
+    route: authorizedRoute(),
+    debug: debugInfo()
   };
 }
 function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
