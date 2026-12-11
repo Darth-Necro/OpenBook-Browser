@@ -771,7 +771,27 @@ def _run_scoped(arc: str, out: str) -> int:
     return pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                     "--version", "162.0-1", "--upstream-version", "162.0",
                     "--scope-manifest", SCOPE, "--out", out, "--release",
-                    "--source-revision", "deadbeef", "--build-provenance", prov, "--provenance-verified"])
+                    "--source-revision", "testrev0000", "--build-provenance", prov, "--provenance-verified"])
+
+
+def test_g1_source_revision_is_the_attested_one() -> None:
+    # F4: the manifest named the packaging checkout's HEAD (7471e02) while the attestation said
+    # 704446c. A revision that disagrees with the attestation is refused; with none given the
+    # attested one is recorded (a release no longer needs the caller to repeat it).
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        build_inert_archive(arc)
+        out = os.path.join(d, "m.json")
+        prov = write_provenance(out + ".prov.json", arc)
+        base = ["--archive", arc, "--target", "linux-x64", "--format", "tar.xz", "--version", "162.0-1",
+                "--upstream-version", "162.0", "--scope-manifest", SCOPE, "--out", out, "--release",
+                "--build-provenance", prov, "--provenance-verified"]
+        _expect(pm_main(base + ["--source-revision", "7471e027"]) == pm.EXIT_VIOLATION,
+                "a source revision that differs from the attestation's must be REFUSED")
+        _expect(not os.path.exists(out), "no manifest is written for a revision mismatch")
+        _expect(pm_main(base) == 0, "a release manifest needs no explicit revision when the attestation has one")
+        _expect(json.load(open(out))["source_revision"] == "testrev0000", "the attested revision is what the manifest records")
+        _expect(pm_main(base + ["--source-revision", "testrev0000"]) == 0, "an agreeing explicit revision is accepted")
 
 
 def test_t3_et_rel_object_rejected() -> None:

@@ -80,9 +80,81 @@ SEAL_EXCLUSIONS = (
     "openbook-build-provenance.json.sig",
 )
 
+# F3 (real 162.0 build): Firefox's build system creates `browser/.purgecaches`
+# and Firefox DELETES it on its first launch (it is the marker that makes the
+# next start purge the startup caches). It is not runtime code and carries no
+# behaviour, but sealing it meant that launching the browser ONCE from dist/bin
+# made `--verify` fail with "sealed member MISSING", so a release could not be
+# packaged after any smoke launch. Exactly this one path is excluded, and only
+# while it is what the marker is: a REGULAR file of at most
+# PURGECACHES_MAX_BYTES (the real one is 1 byte, "\n"). A symlink, a directory
+# or a large file at that path, and the same name anywhere else in the tree, is
+# still sealed like any other member. Nothing else is excluded by this rule.
+PURGECACHES_REL = "browser/.purgecaches"
+PURGECACHES_MAX_BYTES = 16
 
-def _seal_excluded(rel: str) -> bool:
-    return rel in SEAL_EXCLUSIONS or rel.endswith(".manifest.json")
+# F2: symlink target classes recorded in the seal.
+CLASS_ABSOLUTE = "absolute-build-host"   # target is an absolute build-host path
+CLASS_INTERNAL = "relative-internal"     # relative, stays inside the sealed root
+CLASS_ESCAPING = "relative-escaping"     # relative, leaves the sealed root
+
+
+def _seal_excluded(rel: str, st: "os.stat_result | None" = None) -> bool:
+    if rel in SEAL_EXCLUSIONS or rel.endswith(".manifest.json"):
+        return True
+    if rel == PURGECACHES_REL and st is not None:
+        return stat.S_ISREG(st.st_mode) and st.st_size <= PURGECACHES_MAX_BYTES
+    return False
+
+
+def _symlink_class(rel: str, target: str) -> str:
+    if os.path.isabs(target):
+        return CLASS_ABSOLUTE
+    import posixpath
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+    if joined == ".." or joined.startswith("../"):
+        return CLASS_ESCAPING
+    return CLASS_INTERNAL
+
+
+def _resolved_record(full: str) -> dict:
+    """What a symlink currently resolves to, as content, so that a package that
+    DEREFERENCES it (`mach package` copies the target's bytes) can be bound to the
+    seal. Never follows into a directory."""
+    try:
+        st = os.stat(full)  # follows the link
+    except OSError:
+        return {"kind": "dangling"}
+    if stat.S_ISDIR(st.st_mode):
+        return {"kind": "dir"}
+    if not stat.S_ISREG(st.st_mode):
+        return {"kind": "other"}
+    digest, size = _sha256_path(full)
+    rec = {"kind": "file", "sha256": digest, "size": size,
+           "mode": stat.S_IMODE(st.st_mode), "exec": bool(st.st_mode & 0o111),
+           "setuid": bool(st.st_mode & stat.S_ISUID), "setgid": bool(st.st_mode & stat.S_ISGID)}
+    bid = build_id_of_file(full)
+    if bid:
+        rec["gnu_build_id"] = bid
+    with open(full, "rb") as fh:
+        rec["elf"] = fh.read(4) == b"\x7fELF"
+    return rec
+
+
+def reproducible_view(sealed: dict) -> dict:
+    """The sealed inventory with build-host-specific text removed, for comparing two
+    builds. An ABSOLUTE symlink target is the build host's directory layout, not
+    build content, so it is dropped here (the content it resolved to, the target
+    class and every other field are kept). Relative targets are layout inside the
+    product and stay. The attestation itself still carries the absolute target
+    (a retargeted link in the build tree must be detected), so two attestations
+    from different build paths differ in those strings only; compare THIS view."""
+    out: dict = {}
+    for rel, m in sealed.items():
+        if m.get("type") == "symlink" and m.get("target_class") == CLASS_ABSOLUTE:
+            m = {k: v for k, v in m.items() if k != "target"}
+        out[rel] = m
+    return out
 
 
 def seal_tree(root: str) -> dict:
@@ -101,12 +173,15 @@ def seal_tree(root: str) -> dict:
         for name in sorted(dirnames + filenames):
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if _seal_excluded(rel):
-                continue
             st = os.lstat(full)
+            if _seal_excluded(rel, st):
+                continue
             mode = stat.S_IMODE(st.st_mode)
             if stat.S_ISLNK(st.st_mode):
-                members[rel] = {"type": "symlink", "target": os.readlink(full), "mode": mode}
+                target = os.readlink(full)
+                members[rel] = {"type": "symlink", "target": target, "mode": mode,
+                                "target_class": _symlink_class(rel, target),
+                                "resolved": _resolved_record(full)}
             elif stat.S_ISDIR(st.st_mode):
                 members[rel] = {"type": "dir", "mode": mode}
             elif stat.S_ISREG(st.st_mode):
@@ -144,7 +219,7 @@ def compare_inventories(sealed: dict, found: dict, *, label: str = "sealed membe
         want, got = sealed[rel], found[rel]
         # CONTENT and shape must match exactly.
         mismatched = None
-        for field in ("type", "sha256", "size", "target"):
+        for field in ("type", "sha256", "size", "target", "target_class", "resolved"):
             if field in want and want[field] != got.get(field):
                 mismatched = (field, want[field], got.get(field))
                 break
@@ -750,6 +825,8 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
                     entry = {"type": "file", "sha256": h.hexdigest(), "size": n, "mode": mode,
                              "setuid": bool(mode & 0o4000), "setgid": bool(mode & 0o2000),
                              "exec": bool(mode & 0o111)}
+                    if head == b"\x7fELF":
+                        entry["elf"] = True
                     if elf is not None:
                         bid = elf_build_id(bytes(elf))
                         if bid:
@@ -787,6 +864,114 @@ def build_package_inventory(archive: str, provenance_path: str) -> dict:
     }
 
 
+def _check_dereferenced(rel: str, m: dict, s: dict) -> tuple[list[str], list[str], dict]:
+    """F2: the build output has a SYMLINK where `mach package` shipped a regular file
+    (it copies what the link points at). Accept that only when the shipped bytes
+    are the content the seal recorded for the link's target at attestation time.
+
+    Returns (errors, diagnostics, effective_sealed_entry). The effective entry
+    describes the resolved FILE so the caller's permission/exec/setuid checks
+    compare the shipped file with the target it was copied from, not with the
+    link (a link's own mode is always 0777). A symlink the seal records without a
+    resolved content hash (an attestation from before this field), one that
+    resolves to a directory or nothing, or one that escapes the root is refused."""
+    res = s.get("resolved")
+    if not isinstance(res, dict) or res.get("kind") is None:
+        return ([f"archive member {rel} is a file but the build produced a symlink and the attestation "
+                 f"records no resolved content for it (attestation from before the F2 seal format); "
+                 f"regenerate the attestation"], [], s)
+    if res.get("kind") != "file":
+        return ([f"archive member {rel} is a file but the sealed symlink resolves to a {res.get('kind')}, "
+                 f"not a file"], [], s)
+    eff = {"type": "file", "sha256": res.get("sha256"), "size": res.get("size"), "mode": res.get("mode"),
+           "exec": res.get("exec"), "setuid": res.get("setuid"), "setgid": res.get("setgid")}
+    if res.get("gnu_build_id"):
+        eff["gnu_build_id"] = res["gnu_build_id"]
+    note = f"{rel}: dereferenced at packaging (sealed symlink -> {s.get('target_class')})"
+    if m.get("sha256") == res.get("sha256") and m.get("size") == res.get("size"):
+        return ([], [note + "; bytes equal the resolved target recorded in the seal"], eff)
+    # `mach package` also STRIPS ELF files, and it strips the file a link points at
+    # just the same. A stripped ELF cannot hash-match; it may differ only when both
+    # sides are ELF and the build-id (strip keeps the note), where the seal has
+    # one, agrees. Where the target has no build-id there is nothing to
+    # corroborate with, and the signed package inventory is the only binding.
+    if m.get("elf") and res.get("elf"):
+        want, got = (res.get("gnu_build_id") or "").lower(), (m.get("gnu_build_id") or "").lower()
+        if want and got and want != got:
+            return ([f"archive member {rel} (dereferenced ELF) build-id {got[:16]} != sealed target build-id "
+                     f"{want[:16]}"], [], eff)
+        if want and not got:
+            return ([f"archive member {rel} (dereferenced ELF) lost its build-id; the sealed target has "
+                     f"{want[:16]}"], [], eff)
+        how = "build-id matches" if want else "no build-id on the sealed target"
+        return ([], [note + f"; stripped ELF ({how}); bound by the signed inventory"], eff)
+    return ([f"archive member {rel} is a dereferenced copy whose bytes differ from the content the seal "
+             f"recorded for its symlink target"], [], eff)
+
+
+def stage_archive(archive: str, dest: str) -> dict:
+    """Extract a packaged archive into `dest` (the install root: the archive's single
+    top-level directory is stripped) so another package format can ship EXACTLY the
+    tree the tar path ships. Refuses anything archive_inventory() refuses, and any
+    symlink at all (the mach package output is dereferenced; a link in it would be
+    either a build-host path or an escape). Each file is hashed while it is written
+    and must equal the inventory entry computed from the same archive, so the
+    staged bytes are the inventoried bytes. Returns the archive inventory."""
+    import tarfile
+    members, problems = archive_inventory(archive)
+    if problems:
+        raise ProvenanceError("cannot stage the archive: " + "; ".join(problems))
+    if not members:
+        raise ProvenanceError("cannot stage an empty archive")
+    dest = os.path.abspath(dest)
+    os.makedirs(dest, exist_ok=True)
+    dir_modes: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    with tarfile.open(archive, mode="r:*") as tf:
+        for ti in tf:
+            parts, bad = normalize_member_name(ti.name)
+            if bad:
+                raise ProvenanceError(f"unsafe member name {ti.name!r}: {bad}")
+            rel = "/".join(parts[1:])
+            if not rel:
+                continue
+            out = os.path.join(dest, *parts[1:])
+            if os.path.commonpath([dest, os.path.abspath(out)]) != dest:
+                raise ProvenanceError(f"member {rel!r} escapes the staging root")
+            want = members.get(rel)
+            if ti.mode & 0o7000:
+                raise ProvenanceError(f"member {rel!r} has setuid/setgid/sticky bits (0o{ti.mode & 0o7777:o}); "
+                                      f"refusing to stage it")
+            if ti.isdir():
+                os.makedirs(out, exist_ok=True)
+                dir_modes.append((out, ti.mode & 0o755 | 0o500))
+            elif ti.isreg():
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                h = hashlib.sha256()
+                fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as fh:
+                    src = tf.extractfile(ti)
+                    while src:
+                        chunk = src.read(1 << 20)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+                        fh.write(chunk)
+                if not want or h.hexdigest() != want.get("sha256"):
+                    raise ProvenanceError(f"staged {rel!r} does not match the archive inventory")
+                os.chmod(out, ti.mode & 0o777)
+            else:
+                raise ProvenanceError(f"member {rel!r} is a {ti.type!r}; the staged tree is regular files "
+                                      f"and directories only")
+            seen.add(rel)
+    for out, mode in sorted(dir_modes, key=lambda t: -t[0].count(os.sep)):
+        os.chmod(out, mode)
+    missing = sorted(set(members) - seen)
+    if missing:
+        raise ProvenanceError(f"staging did not produce: {', '.join(missing[:5])}")
+    return members
+
+
 def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
     """Relate the post-package members to the signed pre-package seal.
 
@@ -816,6 +1001,25 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
             errors.append(f"UNATTESTED archive member (not in the signed build seal and not a "
                           f"packager-generated file): {rel}")
             continue
+        deref = False
+        if s.get("type") == "symlink":
+            cls = s.get("target_class")
+            if cls == CLASS_ESCAPING:
+                errors.append(f"archive member {rel}: the build output is a symlink that escapes the root "
+                              f"({s.get('target')!r}); it must not ship, as a link or as a copy")
+                continue
+            if m.get("type") == "symlink":
+                if cls == CLASS_ABSOLUTE:
+                    errors.append(f"archive symlink {rel} points at a build-host path; an absolute link "
+                                  f"must be dereferenced at packaging, not shipped")
+                    continue
+            elif m.get("type") == "file":
+                derr, ddiag, s = _check_dereferenced(rel, m, s)
+                errors.extend(derr)
+                diags.extend(ddiag)
+                if derr:
+                    continue
+                deref = True
         if s.get("type") != m.get("type"):
             errors.append(f"archive member {rel} is a {m.get('type')} but the build produced a {s.get('type')}")
             continue
@@ -831,6 +1035,8 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
             errors.append(f"archive member {rel} is group/other-writable (0o{m['mode']:o}) but the build output was not")
         if m.get("type") == "symlink" and s.get("target") != m.get("target"):
             errors.append(f"archive symlink {rel} -> {m.get('target')!r} != built {s.get('target')!r}")
+        if deref:
+            continue  # content already judged against the resolved target above
         if m.get("type") != "file" or s.get("sha256") == m.get("sha256"):
             continue
         if rel in gen:
@@ -945,10 +1151,13 @@ def main(argv=None) -> int:
     sub.add_argument("--verify", action="store_true", help="verify a tree + signature against an attestation")
     sub.add_argument("--emit-package-inventory", action="store_true",
                      help="inventory a packaged archive AFTER packaging (trusted step); SIGN the output (sign.sh)")
+    sub.add_argument("--stage-archive", action="store_true",
+                     help="extract --archive into --stage-into (regular files only; hash-checked while written)")
     sub.add_argument("--verify-package", action="store_true",
                      help="verify an archive against a signed package inventory + the attestation")
     p.add_argument("--archive", help="packaged archive (with --emit-package-inventory/--verify-package)")
     p.add_argument("--package-inventory", help="signed package inventory (with --verify-package)")
+    p.add_argument("--stage-into", help="empty destination directory (with --stage-archive)")
     p.add_argument("--dist", help="dist/install root (with --emit)")
     p.add_argument("--root", help="install tree to verify (with --verify)")
     p.add_argument("--provenance", help="attestation path (with --verify)")
@@ -989,6 +1198,16 @@ def main(argv=None) -> int:
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(inv, indent=2, sort_keys=True) + "\n")
             print(f"build_provenance: wrote {args.out} ({inv['member_count']} members; SIGN IT before use)")
+            return EXIT_OK
+        if args.stage_archive:
+            if not (args.archive and args.stage_into):
+                print("--stage-archive requires --archive --stage-into", file=sys.stderr)
+                return EXIT_USAGE
+            if os.path.exists(args.stage_into) and os.listdir(args.stage_into):
+                print(f"--stage-into {args.stage_into} is not empty", file=sys.stderr)
+                return EXIT_USAGE
+            staged = stage_archive(args.archive, args.stage_into)
+            print(f"build_provenance: staged {len(staged)} members from {os.path.basename(args.archive)}")
             return EXIT_OK
         if args.verify_package:
             if not (args.archive and args.provenance and args.package_inventory):

@@ -399,7 +399,7 @@ def validate_name(name: str, target: str, upstream_version: str, ob_version: str
 def read_archive_identity(path: str, upstream_version: str, scope: dict | None = None,
                           *, build_prov: dict | None = None, ob_version: str | None = None,
                           package_inventory: dict | None = None,
-                          provenance_path: str = "") -> dict:
+                          provenance_path: str = "", build_root: str = "") -> dict:
     """Read metadata WITHOUT extracting; confirm the browser payload identity,
     runtime, hardening, permissions and scope. Same contract as verify_payload.py
     for an on-disk tree. When build_prov is given, the shipped openbook/libxul/
@@ -640,7 +640,7 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         # not account for (extra omni.ja, .so, defaults/pref/*.js ...).
         for _label, _raw, _prefix in (("omni.ja", omni_raw, ""), ("browser/omni.ja", app_omni_raw, "browser/")):
             if _raw:
-                oerr = _check_omni_container(_raw, _prefix, build_prov)
+                oerr = _check_omni_container(_raw, _prefix, build_prov, build_root=build_root)
                 if oerr:
                     raise IdentityError(f"{_label} {oerr}")
         members_now, inv_problems = bp.archive_inventory(path)
@@ -702,11 +702,119 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     }
 
 
-def _check_omni_container(raw: bytes, prefix: str, build_prov: dict) -> str:
+def _manifest_lines(data: bytes) -> list[str]:
+    """The registration lines of a chrome/component manifest: comments and blank
+    lines dropped, surrounding whitespace stripped. This is exactly what the
+    packager keeps when it flattens manifests into an omni.ja."""
+    out = []
+    for ln in data.decode("utf-8", "strict").splitlines():
+        t = ln.strip()
+        if t and not t.startswith("#"):
+            out.append(t)
+    return out
+
+
+# F1: `mach package` does not copy the loose manifests into omni.ja, it FLATTENS
+# them (mozpack's omnijar formatter): every `<dir>/*.manifest` of the build tree
+# (chrome/*.manifest, components/*.manifest) is merged into ONE
+# `<dir>/<dir>.manifest` inside the container, and the container's root
+# `chrome.manifest` is regenerated to reference only those merged files. So the
+# omni entry `chrome.manifest` can never equal the loose `chrome.manifest` of
+# the build, and neither the merged sub-manifests exist as loose files. The
+# declared transformation, verified byte-for-byte here instead of exempted:
+#   root:  "manifest <d>/<d>.manifest\n" for each directory <d> (sorted) that
+#          holds at least one SEALED `<d>/*.manifest` file; and
+#   merged <d>/<d>.manifest: the registration lines (comments/blank lines dropped)
+#          of exactly the sealed `<d>/*.manifest` files, as a multiset (the
+#          packager groups lines by directive, so their order differs).
+# The sealed root manifest is the transformation's source: it must be a sealed
+# file in the build, and, when the build tree is supplied, its lines must be
+# exactly the `manifest <d>/<f>` references to the sealed `<d>/*.manifest`
+# files. Without the build tree only the seal's names are available, so the
+# root manifest is still verified byte-for-byte but the merged files are then
+# bound by the signed package inventory and not re-derived.
+OMNI_ROOT_MANIFEST = "chrome.manifest"
+
+
+def _sealed_manifest_dirs(sealed: dict, prefix: str) -> dict[str, list[str]]:
+    """{<d>: sorted [<f>.manifest ...]} for sealed `<prefix><d>/<f>.manifest` members
+    (one directory level; the packager's own root manifests excluded)."""
+    dirs: dict[str, list[str]] = {}
+    for rel, meta in sealed.items():
+        if not rel.startswith(prefix) or (meta or {}).get("type") not in ("file", "symlink"):
+            continue
+        parts = rel[len(prefix):].split("/")
+        if len(parts) == 2 and parts[1].endswith(".manifest") and parts[1] != OMNI_ROOT_MANIFEST:
+            dirs.setdefault(parts[0], []).append(parts[1])
+    return {d: sorted(v) for d, v in sorted(dirs.items())}
+
+
+def _sealed_content_sha(meta: dict) -> str | None:
+    if meta.get("type") == "file":
+        return meta.get("sha256")
+    return (meta.get("resolved") or {}).get("sha256") if meta.get("type") == "symlink" else None
+
+
+def _check_omni_manifests(zf, prefix: str, sealed: dict, build_root: str) -> str:
+    import collections
+    src = sealed.get(prefix + OMNI_ROOT_MANIFEST)
+    if not src or src.get("type") not in ("file", "symlink"):
+        return (f"has a {OMNI_ROOT_MANIFEST!r} but the build seal has no {prefix + OMNI_ROOT_MANIFEST!r} "
+                f"to derive it from")
+    dirs = _sealed_manifest_dirs(sealed, prefix)
+    want_root = "".join(f"manifest {d}/{d}.manifest\n" for d in dirs).encode()
+    got_root = zf.read(OMNI_ROOT_MANIFEST)
+    if got_root != want_root:
+        return (f"entry {OMNI_ROOT_MANIFEST!r} is not the flattened form of the sealed manifests: "
+                f"expected {want_root!r}, found {got_root[:200]!r}")
+    names = set(zf.namelist())
+    for d in dirs:
+        if f"{d}/{d}.manifest" not in names:
+            return f"entry {OMNI_ROOT_MANIFEST!r} references {d}/{d}.manifest, which the container does not hold"
+    if not build_root:
+        return ""
+
+    def read_sealed(rel: str) -> bytes | str:
+        meta = sealed[rel]
+        path = os.path.join(build_root, rel)
+        try:
+            data = open(path, "rb").read()
+        except OSError as e:
+            return f"cannot read sealed {rel!r} from the build tree: {e}"
+        if hashlib.sha256(data).hexdigest() != _sealed_content_sha(meta):
+            return f"build-tree {rel!r} does not match the seal; refusing to derive the expected manifest from it"
+        return data
+
+    loose_root = read_sealed(prefix + OMNI_ROOT_MANIFEST)
+    if isinstance(loose_root, str):
+        return loose_root
+    want_refs = collections.Counter(f"manifest {d}/{f}" for d, fs in dirs.items() for f in fs)
+    if collections.Counter(_manifest_lines(loose_root)) != want_refs:
+        return (f"the sealed {prefix + OMNI_ROOT_MANIFEST!r} does not reference exactly the sealed "
+                f"<dir>/*.manifest files, so the flattening cannot be attributed to it")
+    for d, fs in dirs.items():
+        expected: list[str] = []
+        for f in fs:
+            data = read_sealed(f"{prefix}{d}/{f}")
+            if isinstance(data, str):
+                return data
+            expected += _manifest_lines(data)
+        got = _manifest_lines(zf.read(f"{d}/{d}.manifest"))
+        if collections.Counter(got) != collections.Counter(expected):
+            extra = sorted((collections.Counter(got) - collections.Counter(expected)).elements())[:3]
+            missing = sorted((collections.Counter(expected) - collections.Counter(got)).elements())[:3]
+            return (f"merged {d}/{d}.manifest differs from the sealed {d}/*.manifest registrations "
+                    f"(extra {extra!r}, missing {missing!r})")
+    return ""
+
+
+def _check_omni_container(raw: bytes, prefix: str, build_prov: dict, build_root: str = "") -> str:
     """An omni.ja is generated by `mach package`, so it is not in the build seal.
     It must still be a real zip container, and any entry that DOES have a loose
     counterpart in the sealed build tree must carry exactly the sealed bytes (so
-    the AutoConfig loader cannot be swapped for a different one inside it).
+    the AutoConfig loader cannot be swapped for a different one inside it). The one
+    entry the packager regenerates, the root `chrome.manifest`, is checked against
+    its declared transformation of the sealed manifests (see above), never skipped.
     Returns "" when acceptable, else the reason."""
     import io as _io
     import zipfile as _zipfile
@@ -719,12 +827,17 @@ def _check_omni_container(raw: bytes, prefix: str, build_prov: dict) -> str:
             for info in zf.infolist():
                 if info.is_dir():
                     continue
+                if info.filename == OMNI_ROOT_MANIFEST:
+                    merr = _check_omni_manifests(zf, prefix, sealed, build_root)
+                    if merr:
+                        return merr
+                    continue
                 counterpart = sealed.get(prefix + info.filename)
                 if counterpart and counterpart.get("type") == "file":
                     if hashlib.sha256(zf.read(info)).hexdigest() != counterpart.get("sha256"):
                         return (f"entry {info.filename!r} differs from the sealed build file "
                                 f"{prefix + info.filename!r}")
-    except (_zipfile.BadZipFile, OSError, RuntimeError) as e:
+    except (_zipfile.BadZipFile, OSError, RuntimeError, UnicodeDecodeError) as e:
         return f"is not a valid zip container: {e}"
     return ""
 
@@ -804,9 +917,6 @@ def build_manifest(args) -> dict:
     # 2. exact name contract (incl. the OpenBook build suffix — T3-07)
     name = os.path.basename(path)
     validate_name(name, args.target, args.upstream_version, args.version)
-    # 3a. release candidates MUST carry provenance — never default it to null (T3-07).
-    if args.release and not args.source_revision:
-        raise IdentityError("release manifest requires --source-revision (provenance); refusing null for a promotable candidate")
     # 3b. release candidates MUST bind to a verified build (OBT4-01): a
     # build-provenance manifest whose recorded hashes match the shipped bytes.
     # Without it, any structurally-valid ELF (a renamed system binary) would be
@@ -817,6 +927,22 @@ def build_manifest(args) -> dict:
         build_prov = bp.load(args.build_provenance)
     elif args.release:
         raise IdentityError("release packaging requires --build-provenance (a signed build-output hash manifest) so the shipped binary is bound to the verified build (OBT4-01); refusing to certify unverified bytes as the browser")
+    # 3a. release candidates MUST carry provenance — never default it to null (T3-07).
+    # The revision is the one the ATTESTATION records (the source the binary was built
+    # from). A caller-supplied --source-revision (package.sh passes the repo HEAD at
+    # packaging time) that disagrees is REFUSED rather than recorded: the real 162.0
+    # build was attested at 704446c but packaged from a checkout at 7471e02, and the
+    # manifest then named a revision the bytes were not built from.
+    source_revision = args.source_revision or ""
+    if build_prov is not None:
+        attested_rev = build_prov.get("source_revision") or ""
+        if source_revision and attested_rev and source_revision != attested_rev:
+            raise IdentityError(f"--source-revision {source_revision[:12]!r} != the build attestation's "
+                                f"source_revision {attested_rev[:12]!r}; a manifest must name the revision "
+                                f"the shipped bytes were built from")
+        source_revision = attested_rev or source_revision
+    if args.release and not source_revision:
+        raise IdentityError("release manifest requires a source revision (provenance); refusing null for a promotable candidate")
     # A release manifest may be emitted ONLY for an attestation whose signature was
     # authenticated against the approved key (package.sh sets --provenance-verified).
     # Hash-binding alone (matching a possibly-unsigned record) is not origin proof —
@@ -854,7 +980,8 @@ def build_manifest(args) -> dict:
     content = read_archive_identity(path, args.upstream_version, scope_obj,
                                     build_prov=build_prov, ob_version=args.version,
                                     package_inventory=inventory,
-                                    provenance_path=getattr(args, "build_provenance", "") or "")
+                                    provenance_path=getattr(args, "build_provenance", "") or "",
+                                    build_root=getattr(args, "build_root", "") or "")
     # 4. content hash (downstream/signing binds to THIS)
     digest = sha256_file(path)
     scope = scope_identity(args.scope_manifest)
@@ -871,7 +998,7 @@ def build_manifest(args) -> dict:
             "version": args.upstream_version,
             "source_digest": args.upstream_digest or None,
         },
-        "source_revision": args.source_revision or None,
+        "source_revision": source_revision or None,
         "binary_target": {
             "expected_arch": ARCH_MARKERS[args.target],
             "application_ini_version": content["application_ini_version"],
@@ -915,6 +1042,7 @@ def main(argv=None) -> int:
     p.add_argument("--package-inventory", default="", help="SIGNED post-packaging member inventory (build_provenance.py --emit-package-inventory + sign.sh). REQUIRED for --release (F1).")
     p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""), help="approved signing key fingerprint that must have signed the inventory")
     p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""), help="ISOLATED keyring holding only approved keys")
+    p.add_argument("--build-root", default="", help="the verified build tree (<objdir>/dist/bin). Optional: lets the omni.ja manifest flattening be re-derived byte-for-byte from the sealed source files instead of bound by the signed inventory alone (F1).")
     p.add_argument("--scope-manifest", default="", help="path to release/scope-manifest.json (optional)")
     p.add_argument("--out", default="", help="manifest output path (default: <archive>.manifest.json)")
     mode = p.add_mutually_exclusive_group()
