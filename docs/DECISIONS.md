@@ -1037,3 +1037,118 @@ checkout paths must not leak into tracked content.
   read "not run" as "passed".
 - **Not changed (later phases):** package-member binding, promotion policy,
   egress-harness collection failures, and the extension state/credential defects.
+
+## ADR-0035 — Track C: extension state is round-trippable and credentials are bound to their endpoint (2026-12-11)
+
+`962aa06` (ai-sidebar).
+
+### Context
+
+Review passes 1, 2 and 5 found that `proxy-manager` could persist states its own
+loader rejects or silently weakens, and that `ai-sidebar` let a credential, an
+acknowledgement and an endpoint drift apart. All of them fail in the direction of
+either destroying the user's saved choice or sending data somewhere the user had
+not agreed to.
+
+### Decision: proxy-manager
+
+1. **The loader never weakens a saved choice.** A kill switch saved under an
+   explicit `normal` choice is kept on reload (it is an explicit blocked state).
+   A `normal` record with no `killSwitch` key keeps its legacy meaning (direct).
+2. **The loader gains one state: a paused proxy** (`connectionChoice: "proxy"`,
+   `proxyEnabled: false`, config present). It keeps the config and ALWAYS blocks;
+   the loader forces the kill switch on whatever was stored. `normal` may carry a
+   saved-but-disabled proxy config; an enabled one is still rejected.
+3. **Every write path is validated with the loader's own rules.**
+   `unloadableReason(next)` (statestore.ts) runs inside `commit` and
+   `persistDerived` before any live-state change or storage write; a state the
+   loader would reject or alter in choice, kill switch, enabled flag or proxy is
+   refused (`invalid-state`). A runtime state therefore cannot differ from what a
+   restart would load.
+4. **"Disable proxy" means pause, never direct.** `setProxy(P, enabled=false)`
+   from a proxy profile pauses (blocked, config kept); from `normal` it saves the
+   config and stays normal; `setProxy(null, *)` removes the config and returns a
+   proxy profile to blocked `unset`; `setProxy(null, true)` is refused
+   (`proxy-required`).
+5. **The way out is explicit.** `chooseNormal` is the single proxy-to-normal path
+   (it keeps the saved proxy config) and is exposed as a button in the popup (en
+   and es) and the options page, so no profile is permanently blocked.
+6. **UI status comes from the routing decision.** `getState` and every reply carry
+   `status` and `mode` derived from `routingDecision()`, the same value both
+   request callbacks use. A new `blocked` and `proxy-paused` mode are added.
+7. **WebRTC and probes across a rollback.** The enforced policy is the stricter of
+   the live and the acknowledged state; enforcement is re-requested on every
+   commit rollback; a failed `setProxy` bumps `configEpoch` and re-proves the
+   restored config so a probe aimed at the pending proxy cannot certify the old
+   one; a probe-health write that fails is rolled back in memory instead of being
+   displayed.
+8. **Messages.** Mutations before the initial load are refused (`not-ready`), and
+   a lone kill-switch toggle is refused after a failed load (`storage-unreadable`),
+   so neither can overwrite the stored config with defaults. Payload types are
+   validated and the proxy object is rebuilt from known fields.
+9. **Private windows.** `manifest.json` declares `incognito: "spanning"` and
+   `config/policies/policies.json` sets `ExtensionSettings` →
+   `proxy-manager@openbook.browser` → `private_browsing: true` (and not for the AI
+   sidebar or the `*` default), because the manifest key alone does not grant
+   private-window access in Firefox. This rests on the documented behaviour of
+   `private_browsing`. **Verified only statically** (`privatewindow.nodetest.ts`).
+   Step 6 of `tests/acceptance/installed-extension-boundary.md` still has to be run
+   on an installed build; nothing here claims it passed.
+
+### Decision: ai-sidebar
+
+1. **The session key is stored as `{ key, origin }`** and handed to a provider only
+   when the stored configuration's endpoint origin matches; otherwise the load
+   reports `mismatch` and the provider has no key. The existing order (key, then
+   record, with rollback) is kept; the binding is what makes the window between
+   the two writes safe. A bare-string value from an older build is not trusted.
+2. **The egress acknowledgement records the origin it was given for**
+   (`acknowledgedOrigin`, optional, enforced when present). Changing the host or
+   provider in the settings page clears the key field and the acknowledgement; a
+   key or acknowledgement carried over without being re-entered is refused at save.
+3. **Allowlist at runtime.** `getActiveProvider` requires the endpoint origin to be
+   in `REMOTE_PROVIDER_ORIGINS` (BYOK) or the loopback pair (Ollama). The constant
+   is pinned equal to `manifest.json` `optional_permissions` by a test.
+4. **Ollama is a service on this computer, not "local only".** A model whose name
+   has a `cloud` segment is `sendsDataOffDevice: true` and needs the egress
+   acknowledgement; copy in en and es no longer says nothing leaves the device or
+   goes to a third party. A name without it is **not proven local** (a local alias
+   of a cloud model is indistinguishable by name); `/api/show` probing was not done.
+5. **Streaming.** SSE is assembled per WHATWG before JSON decode (multi-line `data`,
+   CR/CRLF/LF, comments, BOM, `event`/`id`/`retry` ignored); NDJSON keeps its own
+   line framer. Two documented tolerances: an event whose data is already complete
+   JSON (or `[DONE]`) is dispatched without waiting for the blank line (bounded
+   probing), and an undispatched event at end of input is dispatched. A malformed
+   delimited frame is `StreamError("protocol")`; an unterminated final frame that
+   does not parse remains `interrupted`. Both framers are linear time, total bytes
+   read are capped (default 4x the output cap), `"error": null` / `""` is no error,
+   and provider error text shown in the UI is control-stripped and capped.
+6. **Sidebar load generation.** Only the newest settings read is applied.
+
+### Test expectations deliberately changed
+
+- `proxy-manager/nodetests/txnstaleread.nodetest.ts`: a mutation during the pending
+  initial read is now refused (`not-ready`) instead of racing the load.
+- `ai-sidebar/nodetests/streaming.nodetest.ts`: "malformed and null frames are
+  skipped" now asserts a protocol error with the earlier text kept.
+- `ai-sidebar/nodetests/session-key.nodetest.ts` (two assertions): the session value
+  is `{ key, origin }`.
+- `ai-sidebar/nodetests/l10n.nodetest.ts` OB-L10N-8: the Spanish `status_on_local`
+  string.
+- BYOK fixtures that used `api.example.com` now use an allowlisted host
+  (`registry.nodetest.ts`, jest `registry.test.ts`) so the egress-acknowledgement
+  rule, not the new allowlist, decides the outcome.
+
+### Not changed / limits
+
+- `permissions.contains` is not consulted at provider construction (it is async).
+- The Ollama model name heuristic is conservative, not a proof.
+- Extension disabled, removed or failing to load still leaves no protection
+  (pass 1 F8), and the probe still treats any 2xx as healthy (F10).
+- A redirecting check URL is still never certified; the health-check URL is not
+  normalised to its final location.
+- `tests/acceptance/ai-session-key-firefox.py` and the installed-extension
+  acceptance steps were not run; the session key shape change should be checked
+  there.
+- Evidence is `node:test` and Jest at component level. Nothing was run in an
+  installed OpenBook/Firefox build.
