@@ -191,6 +191,36 @@ revokes every granted host permission (each reported separately). Deleting a
 remembered key from `storage.local` is not secure erasure of the underlying
 database pages.
 
+### Credential identity, ordering and consent (B2)
+
+- **Credential binding.** A credential is a separate, immutable record
+  (`assistantCred.<rev>`: key plus the normalised endpoint identity: provider id,
+  scheme, host, effective port, path). The configuration record (schema v3) holds
+  no key, only `rev`, `credRev` and `identity`. A key is used only when
+  `cred.rev === credRev` and both identities match the configured endpoint; any
+  mismatch means "no key", never a guess. Legacy records whose destination is
+  ambiguous (a bare session key) require re-entry.
+- **One writer.** Every mutation (Save, Disable, Forget, permission
+  reconciliation) is a message to the owner in the background page, run one at a
+  time. A Save carries the revision it was based on and is refused as stale if
+  the configuration moved. Forget and Disable act on the CURRENT committed
+  record and cancel pending Saves, including ones suspended in a permission
+  prompt. Views and the sidebar re-read after every await and never apply an
+  older revision than one already shown.
+- **Failed writes.** A rejected write rolls the staged credential back. If that
+  rollback also fails, the provider is blocked (the status says so) until the
+  next successful Save or Forget.
+- **Locality.** OpenBook cannot verify where a model runs. A local address proves
+  only the local transport. Every provider needs the acknowledgement, which is
+  bound to destination and locality and does not carry over when either changes.
+  Ollama models with a cloud suffix are labelled cloud; all others are labelled
+  unverified. Ollama documents a setting to disable cloud models; OpenBook does
+  not verify that it is set.
+- **Ports.** BYOK accepts the standard HTTPS port only (the CSP and optional
+  permissions are fixed per host); other ports are refused before any permission
+  prompt. The local provider accepts any loopback HTTP port. Requests use
+  `redirect: "error"`.
+
 ## Prompt-injection stance (§7)
 
 **Page content is untrusted input; prompt injection is a live, unsolved attack
@@ -238,8 +268,17 @@ network calls possible are provider calls that happen **after** explicit opt-in
 - `src/actions.ts` — per-action confirmation gate.
 - `src/confirmgate.ts` — the gate's DOM lifecycle (one settle per click,
   symmetric listener cleanup).
-- `src/storage.ts` — storage.local glue: validated reads, non-throwing writes
-  (`SaveResult`), and `forgetSettings`.
+- `src/storage.ts` — the coherent reader (`loadSettingsResult`: record, revision,
+  credential and quarantine marker, re-validated after every await) and the
+  staged-credential primitives the owner uses. Pages never write configuration.
+- `src/owner.ts` — the ONE writer: commands (`begin`, `commit`, `disable`,
+  `forget`, `reconcile`) executed strictly serially.
+- `src/background.ts` — hosts the owner in the extension's background page.
+- `src/ownerclient.ts` — how pages call the owner (fails closed if unreachable).
+- `src/contract.ts` — `checkEndpointContract`: endpoint, allowlist, manifest
+  permission, the appended request URL and the shipped CSP as one contract.
+- `src/providers/urls.ts` — the single place the request path is appended.
+- `src/grants.ts` — optional host-permission bookkeeping (revoke / keep-set).
 - `sidebar.html` / `src/sidebar.ts` — the sidebar UI (disabled-state when off,
   stop control, aborts in flight when the provider changes, request status,
   keyboard handling of the confirmation dialog).
