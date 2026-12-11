@@ -60,7 +60,12 @@ Adding them to the gate lists requires a change to `.github/workflows/ci.yml` an
 
 ### Caveat: `--clean` has no history
 
-`--clean` is the only proof that the gates install their own dependencies. It exports with `git archive`, which contains no history. The one check in `test_build_provenance.py` that loads a pre-fix revision from git (`pre-fix implementation loadable from git`) therefore fails there. That is a real FAIL in the pristine run, not a pass, and the release gate reports it as one. Fixing it needs history in the export or another way to supply the pre-fix revision; that choice belongs to the owner. Use the working-tree run for day-to-day work.
+`--clean` is the only proof that the gates install their own dependencies. It exports `HEAD` with `git archive`, which contains no history, and creates the export directory with `mktemp -d`, which is mode 0700. Two gates therefore FAIL in that run, and the release gate reports both as FAIL:
+
+- `test_build_provenance.py`: the check that loads a pre-fix revision from git (`pre-fix implementation loadable from git`) cannot find it in an export without history (1 of 33 checks).
+- `test_desktop_and_launcher.py`: run as root, it drops to `nobody` to execute the launcher from the export. `nobody` cannot traverse the 0700 directory (`Permission denied`; 2 of 33 checks).
+
+Fixing either one changes the release gate or a test, so it is an owner decision. The working-tree run passes both, because the repository has history and its directories are traversable. Use the working-tree run for day-to-day work.
 
 ## Tier 2: installed-browser acceptance
 
