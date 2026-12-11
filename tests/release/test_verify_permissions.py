@@ -588,6 +588,32 @@ def test_deb_violations_are_rejected_for_the_right_reason() -> None:
     _expect(rc != vrp.EXIT_OK, f"a .deb with no usr/lib/openbook payload is refused (rc={rc})")
 
 
+def test_deb_members_outside_the_allowlist_are_rejected() -> None:
+    """R3-01: etc/cron.d/evil or a conffiles control member are root-owned and 0644, so the old
+    ownership/mode rules passed them. Only the launcher, desktop entry, icons and the payload may
+    exist, and only control/postinst/prerm in the control tarball."""
+    bad = _good_deb_members() + [("./etc/cron.d", "dir", 0o755, 0, "root", b""),
+                                 ("./etc/cron.d/evil", "file", 0o644, 0, "root", b"* * * * * root /x\n")]
+    rc, err = _deb_result(bad)
+    _expect(rc == vrp.EXIT_VIOLATION and "etc/cron.d" in err and "allowlist" in err,
+            f"a root-owned etc/cron.d/evil member is rejected as off the allowlist (rc={rc}: {err[-160:]!r})")
+    ok = _good_deb_members() + [("./usr/share", "dir", 0o755, 0, "root", b""),
+                                ("./usr/share/applications", "dir", 0o755, 0, "root", b""),
+                                ("./usr/share/applications/openbook.desktop", "file", 0o644, 0, "root", b"[Desktop Entry]\n")]
+    rc, err = _deb_result(ok)
+    _expect(rc == vrp.EXIT_OK, f"positive control: the launcher and desktop entry are on the allowlist (rc={rc}: {err[-160:]!r})")
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "openbook-162.0-1-linux-x64.deb")
+        ctl = io.BytesIO()
+        with tarfile.open(fileobj=ctl, mode="w") as tf:
+            for nm in ("control", "conffiles"):
+                ti = tarfile.TarInfo(nm); ti.size = 2; tf.addfile(ti, io.BytesIO(b"x\n"))
+        Path(p).write_bytes(_ar([("debian-binary", b"2.0\n"), ("control.tar.xz", lzma.compress(ctl.getvalue())),
+                                 ("data.tar.xz", _data_tar(_good_deb_members(), "xz"))]))
+        rc = vrp.main(["--archive", p, "--full"])
+        _expect(rc == vrp.EXIT_VIOLATION, f"a DEBIAN/conffiles control member is rejected (rc={rc})")
+
+
 def test_unreadable_deb_fails_but_only_for_being_unreadable() -> None:
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "x.deb")

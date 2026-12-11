@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import test_promotion as tp  # noqa: E402
+import deb_fixture  # noqa: E402
 
 PROMOTE = ROOT / "build" / "scripts" / "promote.sh"
 checks = 0
@@ -53,10 +54,12 @@ def main() -> int:
         (tmp / "att").mkdir()
         tp.ATT.update(tp.make_attestation(tmp / "att"))
         att = tp.ATT
+        chain = deb_fixture.make_chain(tmp / "chain", att)
+        tp.CHAIN.update(chain)
         real_gpg = shutil.which("gpg")
 
         def scenario(name: str, *, swap_during_artifact_sign: bool, evidence_for: bytes, cand_bytes: bytes,
-                     extra=()):
+                     extra=(), env_extra=None):
             d = tmp / name; d.mkdir()
             cand = d / "openbook-156.0-1-linux-x64.deb"
             cand.write_bytes(cand_bytes)
@@ -74,15 +77,26 @@ args="$*"
 if [[ "$args" == *--detach-sign* && "$args" == *{cand.name} && "$args" != *approval* && -n "${{OB_SWAP:-}}" ]]; then
   printf 'SWAPPED-AFTER-APPROVAL' > "{cand}"
 fi
+# M23/M24: tamper with the PRIVATE staged copy (the file sign.sh is asked to sign)
+last="${{@: -1}}"
+if [[ "$*" == *--detach-sign* && -n "${{OB_TAMPER:-}}" ]]; then
+  if [[ "$OB_TAMPER" == pre && "$last" == *.approval.json ]]; then
+    printf 'X' >> "${{last%.approval.json}}"           # before sign.sh runs
+  elif [[ "$OB_TAMPER" == during && "$last" == *{cand.name} && "$last" != *approval* ]]; then
+    printf 'X' >> "$last"                              # while sign.sh is signing
+  fi
+fi
 exec {real_gpg} "$@"
 """)
             shim.chmod(0o755)
             (d / "tmp").mkdir()
             env = {**att["env"], "PATH": f"{bindir}:{os.environ['PATH']}", "TMPDIR": str(d / "tmp")}
+            env.update(env_extra or {})
             if swap_during_artifact_sign:
                 env["OB_SWAP"] = "1"
             cp = subprocess.run(["bash", str(PROMOTE), "--candidate", str(cand), "--descriptor", str(d / "desc.json"),
-                                 "--evidence", str(d / "ev.json"), "--mandatory", str(tp.MANDATORY),
+                                 "--evidence", str(d / "ev.json"),
+                                 "--package-inventory", str(chain["inventory"]), "--deb-inventory", str(chain["deb_inventory"]),
                                  "--provenance", str(att["path"]), "--approved-keyring", str(att["keyring"]),
                                  "--signing-key", att["fpr"],
                                  "--pin-currency", str(d / "pc.json"), "--evidence-signer", att["fpr"],
@@ -90,7 +104,7 @@ exec {real_gpg} "$@"
                                 capture_output=True, text=True, env=env)
             return d, cand, cp
 
-        data = b"approved candidate bytes"
+        data = Path(chain["deb"]).read_bytes()
         # --- positive control -------------------------------------------------
         d, cand, cp = scenario("ok", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data)
         check(cp.returncode == 0, f"POSITIVE CONTROL: an approved candidate is promoted (rc={cp.returncode}: {cp.stderr[-200:]})")
@@ -111,6 +125,17 @@ exec {real_gpg} "$@"
         check(beside == [], f"nothing (no approval, no signature) is left beside a candidate that changed during promotion: {beside}")
         check(cand.read_bytes() == b"SWAPPED-AFTER-APPROVAL", "(the swap really happened in this scenario)")
 
+        # --- M23/M24: sign.sh's own re-hash of the staged copy (defence in depth, asserted by message) --
+        d, cand, cp = scenario("tamper-pre", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               env_extra={"OB_TAMPER": "pre"})
+        check(cp.returncode != 0 and "changed after approval; refusing to sign" in cp.stderr,
+              f"M23: promote.sh passes --expect-sha256, so sign.sh refuses a staged copy altered before signing (rc={cp.returncode}: {cp.stderr[-160:]})")
+        d, cand, cp = scenario("tamper-during", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               env_extra={"OB_TAMPER": "during"})
+        check(cp.returncode != 0 and "changed while it was being signed" in cp.stderr
+              and not Path(str(cand) + ".asc").exists() and not Path(str(cand) + ".approval.json").exists(),
+              f"M24: sign.sh re-hashes after signing and discards the signature (rc={cp.returncode}: {cp.stderr[-160:]})")
+
         # --- evidence from acceptance of bytes A, candidate replaced by B ------
         d, cand, cp = scenario("stale", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=b"different bytes")
         check(cp.returncode == 1, f"a candidate that is not the bytes the gates ran against is refused (rc={cp.returncode})")
@@ -122,6 +147,26 @@ exec {real_gpg} "$@"
         check(cp.returncode == 0 and Path(str(cand) + ".approval.json").is_file()
               and not Path(str(cand) + ".approval.json.asc").exists() and not Path(str(cand) + ".asc").exists(),
               "--dry-run writes the approval only (no approval signature, no artifact signature)")
+
+        # --- R3-02: no flag and no environment variable redefines production approval -----------
+        d, cand, cp = scenario("flag", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               extra=("--mandatory", str(tp.MANDATORY)))
+        check(cp.returncode == 2 and "dev-override-inputs" in cp.stderr,
+              f"promote.sh REFUSES --mandatory without --dev-override-inputs (rc={cp.returncode})")
+        weak = tmp / "weak-env.json"
+        w = json.loads(tp.MANDATORY.read_text()); w["gates"] = {"component-gates": w["gates"]["component-gates"]}
+        weak.write_text(json.dumps(w))
+        d, cand, cp = scenario("env", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data, extra=("--dry-run",),
+                               env_extra={"MANDATORY": str(weak), "SCOPE": str(weak), "POLICY_PINS": str(weak)})
+        appr = json.loads(Path(str(cand) + ".approval.json").read_text()) if Path(str(cand) + ".approval.json").is_file() else {}
+        check(cp.returncode == 0 and appr.get("policy_sha256") == hashlib.sha256(tp.MANDATORY.read_bytes()).hexdigest(),
+              f"ambient MANDATORY/SCOPE/POLICY_PINS variables are ignored: the approval is decided against release/ (rc={cp.returncode})")
+        d, cand, cp = scenario("dev", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               extra=("--dev-override-inputs", "--mandatory", str(tp.MANDATORY)))
+        appr = json.loads(Path(str(cand) + ".approval.json").read_text()) if Path(str(cand) + ".approval.json").is_file() else {}
+        check(cp.returncode == 0 and appr.get("promotable") is False and not Path(str(cand) + ".asc").exists()
+              and not Path(str(cand) + ".approval.json.asc").exists(),
+              f"--dev-override-inputs forces a dry run: non-promotable approval, nothing signed (rc={cp.returncode})")
 
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0

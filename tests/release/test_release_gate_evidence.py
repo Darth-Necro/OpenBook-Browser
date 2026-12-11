@@ -83,6 +83,52 @@ def main() -> int:
         bad = subprocess.run(["bash", str(GATE), "--candidate-sha256", "zz", "--emit-from", str(tmp / "r.tsv"), "0"],
                              capture_output=True, text=True)
         check(bad.returncode == 2, f"a malformed --candidate-sha256 is a usage error (rc={bad.returncode})")
+        # ---- R3-03: the revision and dirtiness are measured from the SOURCE, before the export ----
+        import os, shutil
+        mini = tmp / "mini"
+        (mini / "build/scripts").mkdir(parents=True)
+        shutil.copy(GATE, mini / "build/scripts/release-gate.sh")
+        shutil.copy(ROOT / "build/scripts/source_chain.py", mini / "build/scripts/source_chain.py")
+        (mini / "README.md").write_text("hello\n")
+        genv = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@invalid", "GIT_COMMITTER_NAME": "t",
+                "GIT_COMMITTER_EMAIL": "t@invalid"}
+        def git(*a):
+            return subprocess.run(["git", "-C", str(mini), *a], capture_output=True, text=True, env=genv).stdout.strip()
+        git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "x")
+        head = git("rev-parse", "HEAD")
+        def clean_row():
+            out = tmp / "clean-ev.json"
+            out.unlink(missing_ok=True)
+            env = {k: v for k, v in genv.items() if not k.startswith("OPENBOOK_")}
+            subprocess.run(["bash", str(mini / "build/scripts/release-gate.sh"), "--clean", "--evidence-out", str(out)],
+                           capture_output=True, text=True, env=env, cwd=str(mini), timeout=300)
+            return json.loads(out.read_text())["gates"][0] if out.is_file() else None
+        r0 = clean_row()
+        check(r0 is not None and r0["source_revision"] == head and r0["source_tree_dirty"] is False
+              and r0["source_kind"] == "clean-export" and len(r0.get("exported_tree_sha256") or "") == 64,
+              f"--clean on a clean checkout records the REAL revision, dirty=false and the exported tree hash ({r0 and (r0['source_revision'], r0['source_tree_dirty'])})")
+        (mini / "README.md").write_text("hello, dirtied\n")
+        r1 = clean_row()
+        check(r1 is not None and r1["source_tree_dirty"] is True and r1["source_revision"] == head,
+              f"dirtying a tracked file flips source_tree_dirty to true in the --clean evidence row ({r1 and r1['source_tree_dirty']})")
+        (mini / "README.md").write_text("hello\n")
+        (mini / "untracked.txt").write_text("x\n")
+        r2 = clean_row()
+        check(r2 is not None and r2["source_tree_dirty"] is True, "an untracked file also makes the row dirty")
+        check(r0 and r1 and r0["exported_tree_sha256"] != r1["exported_tree_sha256"], "the exported tree hash differs when the tree differs")
+        ng = tmp / "nogit/build/scripts"; ng.mkdir(parents=True); shutil.copy(GATE, ng / "release-gate.sh")
+        (tmp / "nogit/r.tsv").write_text(f"tests/a.py\tPASS\t0\t{log}\n")
+        subprocess.run(["bash", str(ng / "release-gate.sh"), "--evidence-out", str(tmp / "nogit/ev.json"), "--emit-from",
+                        str(tmp / "nogit/r.tsv"), "0"], capture_output=True, text=True)
+        rb = json.loads((tmp / "nogit/ev.json").read_text())["gates"][0]
+        check(rb["status"] == "BLOCKED" and rb["source_revision"] is None and rb["source_tree_dirty"] is None,
+              f"an all-PASS run whose revision/dirtiness cannot be determined is BLOCKED, not PASS (got {rb['status']})")
+        # no git at all: the revision/dirtiness cannot be determined -> BLOCKED with nulls, never a clean-looking PASS
+        shutil.rmtree(mini / ".git")
+        r3 = clean_row()
+        check(r3 is not None and r3["status"] != "PASS" and r3["source_revision"] is None
+              and r3["source_tree_dirty"] is None and r3["blocked_reasons"],
+              f"a clean export of a tree with no git is never PASS and records null revision/dirtiness (got {r3 and (r3['status'], r3['source_tree_dirty'])})")
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
 

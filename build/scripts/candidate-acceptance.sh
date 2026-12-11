@@ -12,14 +12,19 @@
 #
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
 #                           [--provenance <signed attestation>] [--package-inventory <signed>]
+#                           [--deb-inventory <signed deb inventory>]
 #                           [--approved-keyring <isolated.gpg>] [--approved-key <40-hex>]
-#                           [--update-rehearsal <evidence.json>] [--out <evidence.json>] [--keep]
+#                           [--update-rehearsal <record.json> --evidence-signer <40-hex> ...
+#                            [--evidence-keyring <isolated.gpg>]] [--out <evidence.json>] [--keep]
 #
 # The package-identity-and-seal gate no longer accepts the two booleans a
 # descriptor carries about itself: it re-verifies the attestation signature (and,
-# for an archive, the signed post-packaging inventory) and is BLOCKED when it
-# cannot. The update gate is BLOCKED unless --update-rehearsal names a record of a
-# real N -> N+1 rehearsal bound to this candidate. The egress capture is KEPT next
+# for an archive, the signed post-packaging inventory; for a .deb the signed archive
+# inventory it was staged from AND the signed deb inventory that binds every data and
+# control member, R3-01) and is BLOCKED when it cannot. The update gate is BLOCKED
+# unless --update-rehearsal names a record of a real N -> N+1 rehearsal bound to this
+# candidate, endorsed by a detached signature from an --evidence-signer key (a record
+# anyone can write is not evidence), produced with a verified restart probe. The egress capture is KEPT next
 # to the evidence and its hash and the scenarios that were NOT run are recorded.
 #
 # Results are recorded with their KIND, and a gate that could not run is recorded
@@ -35,7 +40,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
 CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0
-PROVENANCE="" INVENTORY="" APPROVED_KEYRING="${OPENBOOK_PROVENANCE_KEYRING:-}" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}"
+PROVENANCE="" INVENTORY="" DEB_INVENTORY="" EVIDENCE_SIGNERS="" EVIDENCE_KEYRING="" APPROVED_KEYRING="${OPENBOOK_PROVENANCE_KEYRING:-}" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}"
 UPDATE_REHEARSAL=""
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 
@@ -47,6 +52,9 @@ while [[ $# -gt 0 ]]; do
     --keep) KEEP=1; shift ;;
     --provenance) PROVENANCE="${2:?}"; shift 2 ;;
     --package-inventory) INVENTORY="${2:?}"; shift 2 ;;
+    --deb-inventory) DEB_INVENTORY="${2:?}"; shift 2 ;;
+    --evidence-signer) EVIDENCE_SIGNERS="${EVIDENCE_SIGNERS:+$EVIDENCE_SIGNERS,}${2:?}"; shift 2 ;;
+    --evidence-keyring) EVIDENCE_KEYRING="${2:?}"; shift 2 ;;
     --approved-keyring) APPROVED_KEYRING="${2:?}"; shift 2 ;;
     --approved-key) APPROVED_KEY="${2:?}"; shift 2 ;;
     --update-rehearsal) UPDATE_REHEARSAL="${2:?}"; shift 2 ;;
@@ -202,30 +210,45 @@ PYD
           record package-identity-and-seal FAIL fixture-integration "$?" "$LOGS/payload.log" \
             "build_provenance.py --verify-package refused the candidate"
         fi ;;
-      *)
-        if python3 - "$SCRIPT_DIR" "$PROVENANCE" "$DESCRIPTOR" "$APPROVED_KEY" "$APPROVED_KEYRING" >>"$LOGS/payload.log" 2>&1 <<'PYA'
+      *.deb)
+        # R3-01: the deb is bound member for member: the attestation signature, the SIGNED
+        # archive inventory its payload was staged from, and the SIGNED deb inventory
+        # (maintainer scripts, conffiles and non-payload paths included) are all
+        # re-verified, and the deb's own bytes are compared with them.
+        if [[ -z "$INVENTORY" || -z "$DEB_INVENTORY" ]]; then
+          echo "a .deb needs both signed inventories (--package-inventory, --deb-inventory): its data and control members are not bound to the attestation" >> "$LOGS/payload.log"
+          record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
+            "no signed deb inventory: the .deb's members (libraries, maintainer scripts, non-payload paths) are not bound to the signed build"
+        elif python3 - "$SCRIPT_DIR" "$DESCRIPTOR" "$INVENTORY" "$DEB_INVENTORY" "$PROVENANCE" >>"$LOGS/payload.log" 2>&1 <<'PYN'
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import build_provenance as bp
-prov, desc, key, ring = sys.argv[2:6]
-ok, why = bp.verify_signature(prov, approved_key=key, keyring=ring)
-d = json.load(open(desc, encoding="utf-8"))
-want = ((d.get("build_provenance") or {}).get("attestation_sha256") or "").lower()
+desc, inv, dinv, prov = sys.argv[2:6]
+b = (json.load(open(desc, encoding="utf-8")).get("build_provenance") or {})
 bad = []
-if not ok: bad.append(f"attestation signature not authenticated: {why}")
-if want != bp.sha256_file(prov): bad.append("descriptor names a different attestation")
-try: bp.load(prov)
-except bp.ProvenanceError as e: bad.append(str(e))
-for b in bad: print("  -", b)
+if (b.get("package_inventory_sha256") or "").lower() != bp.sha256_file(inv): bad.append("descriptor does not name this archive inventory")
+if (b.get("deb_inventory_sha256") or "").lower() != bp.sha256_file(dinv): bad.append("descriptor does not name this deb inventory")
+if (b.get("attestation_sha256") or "").lower() != bp.sha256_file(prov): bad.append("descriptor names a different attestation")
+for x in bad: print("  -", x)
 sys.exit(1 if bad else 0)
-PYA
+PYN
         then
-          record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
-            "verify_payload.py + descriptor + attestation signature re-verified"
+          if python3 "$SCRIPT_DIR/deb_binding.py" --verify --deb "$CANDIDATE" --package-inventory "$INVENTORY" \
+               --provenance "$PROVENANCE" --deb-inventory "$DEB_INVENTORY" \
+               --approved-key "$APPROVED_KEY" --approved-keyring "$APPROVED_KEYRING" >>"$LOGS/payload.log" 2>&1; then
+            record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
+              "verify_payload.py + descriptor + deb_binding.py --verify (attestation, archive inventory and deb inventory signatures re-verified; every deb member compared)"
+          else
+            record package-identity-and-seal FAIL fixture-integration "$?" "$LOGS/payload.log" \
+              "deb_binding.py --verify refused the .deb (members differ from the signed inventories)"
+          fi
         else
-          record package-identity-and-seal FAIL fixture-integration "$?" "$LOGS/payload.log" \
-            "attestation signature/identity could not be re-verified"
+          record package-identity-and-seal FAIL fixture-integration 1 "$LOGS/payload.log" \
+            "descriptor does not name the supplied inventories / attestation"
         fi ;;
+      *)
+        record package-identity-and-seal FAIL fixture-integration 1 "$LOGS/payload.log" \
+          "unsupported candidate type for a signed-inventory binding" ;;
     esac
   fi
 fi
@@ -353,11 +376,29 @@ fi
 # unsigned package and a downgrade both refused — bound to this candidate's hash.
 # Anything else stays BLOCKED; there is no way to reach PASS by omission.
 if [[ -n "$UPDATE_REHEARSAL" && -f "$UPDATE_REHEARSAL" ]]; then
-  if python3 - "$UPDATE_REHEARSAL" "$CAND_SHA" >"$LOGS/update-rehearsal.log" 2>&1 <<'PYU'
+  if python3 - "$UPDATE_REHEARSAL" "$CAND_SHA" "$SCRIPT_DIR" "$EVIDENCE_SIGNERS" "${EVIDENCE_KEYRING:-$APPROVED_KEYRING}" >"$LOGS/update-rehearsal.log" 2>&1 <<'PYU'
 import hashlib, json, os, sys
-path, sha = sys.argv[1:3]
+path, sha, script_dir, signers, ring = sys.argv[1:6]
+sys.path.insert(0, script_dir)
+import build_provenance as bp
 d = json.load(open(path, encoding="utf-8"))
 bad = []
+# R3-04: the record is written by an unprivileged tool on the machine that ran it; a record
+# anyone can type is not evidence. It must carry a detached signature from an evidence signer.
+if not signers.strip() or not ring:
+    bad.append("no --evidence-signer / keyring: the record's signature cannot be verified, so it is an unendorsed claim")
+else:
+    reasons = []
+    for fpr in [x.strip().upper() for x in signers.split(",") if x.strip()]:
+        ok, why = bp.verify_signature(path, approved_key=fpr, keyring=ring)
+        if ok: break
+        reasons.append(why)
+    else:
+        bad.append("the rehearsal record is not endorsed by any evidence signer (" + (reasons[-1] if reasons else "none") + ")")
+if d.get("result_class") != "staging-rehearsal-NOT-ISOLATED" or d.get("host_risk_accepted") is not True:
+    bad.append("record does not state its result_class/host_risk_accepted (not produced by rehearse-update.py)")
+if d.get("restart_probe_verified") is not True:
+    bad.append("restart_probe_verified is not true: the probe was not shown to satisfy the probe contract (probe-unverified)")
 if d.get("manifest_kind") != "openbook-update-rehearsal": bad.append("manifest_kind is not openbook-update-rehearsal")
 if d.get("status") != "PASS": bad.append(f"rehearsal status is {d.get('status')!r}")
 if (d.get("to") or {}).get("sha256", "").lower() != sha: bad.append("the rehearsal upgraded to a DIFFERENT candidate hash")
@@ -366,7 +407,7 @@ if not f.get("version") or not f.get("sha256"): bad.append("no 'from' build (ver
 if f.get("sha256", "").lower() == sha: bad.append("'from' and 'to' are the same build")
 # The flag list is the one rehearse-update.py emits as REQUIRED; a record from an older or
 # hand-written producer that lacks any of them is not a rehearsal of this protocol.
-if d.get("schema_version") != 2: bad.append("schema_version is not 2 (record not produced by rehearse-update.py)")
+if d.get("schema_version") != 3: bad.append("schema_version is not 3 (record not produced by the current rehearse-update.py)")
 for k in ("repo_signatures_verified", "repo_is_dev_unpromotable", "versions_ordered", "installed_n_from_staging",
           "upgraded_over_signed_channel", "unsigned_package_refused", "wrong_key_refused", "tampered_package_refused",
           "downgrade_refused", "installed_files_match_package", "profile_preserved", "extension_state_preserved",

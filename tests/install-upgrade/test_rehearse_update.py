@@ -22,7 +22,7 @@ def check(ok, msg):
         failures.append(msg)
 
 
-def mkdeb(base, version, probe_ok=True):
+def mkdeb(base, version, probe_ok=True, nonce_ok=True):
     pk = base / f"pk-{version}"
     (pk / "DEBIAN").mkdir(parents=True)
     (pk / "usr/lib/openbook").mkdir(parents=True)
@@ -33,7 +33,9 @@ def mkdeb(base, version, probe_ok=True):
     probe = pk / "usr/lib/openbook/probe"
     probe.write_text('#!/bin/sh\np="$OPENBOOK_REHEARSAL_PROFILE"; [ -f "$p/prefs.js" ] || exit 3\n'
                      + ('' if probe_ok else '[ "$(cat /usr/lib/openbook/VERSION)" = 1.0-1 ] || { echo "{\\"addons\\": []}" > "$p/extensions.json"; }\n')
-                     + 'printf \'OPENBOOK-STATE {"extensions": %s, "protection": %s}\\n\' "$(cat $p/extensions.json)" "$(cat $p/openbook-protection-state.json)"\n')
+                     + ('n="$OPENBOOK_REHEARSAL_NONCE"\n' if nonce_ok else 'n=replayed-nonce\n')
+                     + 'printf \'OPENBOOK-STATE {"browser_started": true, "version": "%s", "nonce": "%s", "extensions": %s, "protection": %s}\\n\' '
+                     '"$(cat /usr/lib/openbook/VERSION)" "$n" "$(cat $p/extensions.json)" "$(cat $p/openbook-protection-state.json)"\n')
     probe.chmod(0o755)
     out = base / f"openbook_{version}_amd64.deb"
     subprocess.run(["dpkg-deb", "--root-owner-group", "-b", str(pk), str(out)], check=True, capture_output=True)
@@ -45,7 +47,9 @@ def sha(p):
 
 
 def run(*args):
-    r = subprocess.run([sys.executable, "-I", str(TOOL), *args], capture_output=True, text=True, timeout=900)
+    flag = [] if "--no-risk-flag" in args else ["--i-accept-host-risk"]
+    args = [a for a in args if a != "--no-risk-flag"]
+    r = subprocess.run([sys.executable, "-I", str(TOOL), *flag, *args], capture_output=True, text=True, timeout=900)
     return r
 
 
@@ -82,6 +86,27 @@ def main():
         check(d["restart_probe_passed"] is None and d["profile_preserved"] is not True or d["restart_probe_passed"] is None,
               "unobserved restart state is recorded as not observed, not as true")
 
+        # R3-04: no explicit host-risk acceptance -> nothing runs (no record, no maintainer script)
+        r = run("--from-deb", str(n), "--to-deb", str(n1), "--out-dir", str(base / "o3b"), "--restart-probe", probe, "--no-risk-flag")
+        check(r.returncode == 2 and not (base / "o3b/update-rehearsal.json").exists() and "i-accept-host-risk" in r.stderr,
+              f"without --i-accept-host-risk the tool refuses to run (rc {r.returncode}) and writes no record")
+
+        # R3-04: a probe is only believed under the contract; a trivial one-liner leaves the run BLOCKED
+        for label, probe_arg in (("a shell one-liner", "python3 -c \"print('OPENBOOK-STATE {}')\""),
+                                 ("a path outside the package", "/bin/true"),
+                                 ("a path with an argument", probe + " --fake")):
+            r = run("--from-deb", str(n), "--to-deb", str(n1), "--out-dir", str(base / "o3c"), "--restart-probe", probe_arg)
+            rec = base / "o3c/update-rehearsal.json"
+            d = json.loads(rec.read_text()) if rec.exists() else {}
+            check(r.returncode == 77 and d.get("status") == "BLOCKED" and d.get("restart_probe_verified") is False
+                  and d.get("restart_probe_passed") is None and any("probe-unverified" in b for b in d.get("blocked_reasons", [])),
+                  f"{label} as --restart-probe is BLOCKED probe-unverified, never PASS (rc {r.returncode}, {d.get('status')})")
+        replay = mkdeb(base, "1.0-4", nonce_ok=False)
+        r = run("--from-deb", str(n), "--to-deb", str(replay), "--out-dir", str(base / "o3d"), "--restart-probe", probe)
+        d = json.loads((base / "o3d/update-rehearsal.json").read_text())
+        check(r.returncode == 77 and d["restart_probe_verified"] is False,
+              f"a probe that does not echo this run's nonce is probe-unverified (rc {r.returncode})")
+
         # positive control
         r = run("--from-deb", str(n), "--to-deb", str(n1), "--out-dir", str(base / "o4"), "--restart-probe", probe,
                 "--expect-from-sha256", sha(n), "--expect-to-sha256", sha(n1))
@@ -92,6 +117,9 @@ def main():
                                         "downgrade_refused", "profile_preserved", "interrupted_upgrade_recovered")),
               "refusals, downgrade, profile preservation and interrupted-upgrade recovery observed")
         check(d["log_sha256"] == sha(base / "o4" / d["log"]), "the log is hash-bound to the record")
+        check(d["result_class"] == "staging-rehearsal-NOT-ISOLATED" and d["host_risk_accepted"] is True
+              and d["restart_probe_verified"] is True and d["schema_version"] == 3 and d["isolation"].startswith("NONE"),
+              "the record states it is NOT isolated and that the probe was verified")
         check(not Path("/usr/lib/openbook").exists(), "the host /usr was not touched")
 
         # a probe that sees the upgrade damage the profile is a FAIL

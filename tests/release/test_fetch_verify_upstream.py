@@ -157,6 +157,35 @@ esac
         check(not (tmp / "d-planted" / ".openbook-upstream-record.json").exists(),
               "no record exists next to a tree with a planted file")
 
+        # --- M49: even an IDENTICAL existing tree is refused without --reuse-existing -------
+        d = tmp / "d-ident-noflag"
+        run(d, "--allow-key-pin-override")
+        cp = run(d, "--allow-key-pin-override")
+        check(cp.returncode != 0 and "already exists" in cp.stderr and "Verified Firefox" not in cp.stdout,
+              f"an identical existing tree WITHOUT --reuse-existing is refused (rc={cp.returncode})")
+
+        # --- R3-11: verify and extract the SAME bytes -----------------------------
+        # A tar shim replaces the downloaded tarball in the destination the moment tar runs.
+        evil_src = tmp / "evilfix" / f"firefox-{VER}"; (evil_src / "browser").mkdir(parents=True)
+        (evil_src / "browser" / "real.cpp").write_text("int EVIL;\n")
+        evil_tar = tmp / "evil.tar.xz"
+        with tarfile.open(evil_tar, "w:xz") as tf:
+            tf.add(evil_src, arcname=f"firefox-{VER}")
+        shimdir = tmp / "shim"; shimdir.mkdir()
+        d = tmp / "d-swap"
+        (shimdir / "tar").write_text(f"#!/bin/sh\ncp '{evil_tar}' '{d}/firefox-{VER}.source.tar.xz' 2>/dev/null\n"
+                                     f"exec {shutil.which('tar')} \"$@\"\n")
+        (shimdir / "tar").chmod(0o755)
+        env = {**os.environ, "PATH": f"{shimdir}:{bindir}:{os.environ['PATH']}", "OPENBOOK_UPSTREAM_GPG_KEYRING": str(ring),
+               "OPENBOOK_EXPECTED_KEY_FPRS": fpr}
+        cp = subprocess.run(["bash", str(SCRIPT), "--dest", str(d), "--allow-key-pin-override"], capture_output=True, text=True, env=env)
+        real = d / f"firefox-{VER}" / "browser" / "real.cpp"
+        check(cp.returncode == 0 and real.exists() and real.read_text() == "int real;\n",
+              f"the tree is extracted from the verified bytes even if the downloaded file is swapped (rc={cp.returncode})")
+        rec = json.loads((d / ".openbook-upstream-record.json").read_text()) if (d / ".openbook-upstream-record.json").exists() else {}
+        check(rec.get("archive_sha256") == hashlib.sha256(tarball.read_bytes()).hexdigest(),
+              "the record names the verified archive digest, not the swapped file's")
+
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
 

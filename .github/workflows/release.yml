@@ -232,8 +232,15 @@ jobs:
     # failing regression MUST prevent release-artifact assembly, not run beside
     # it. The EXCLUDED experimental components are deliberately NOT here — see
     # .github/workflows/experimental.yml.
-    needs: [scope, python-gates, extension-tests, node-logic-tests, pin-currency]
+    needs: [scope, python-gates, extension-tests, node-logic-tests, scheduled-pin-check-fresh, pin-currency]
     runs-on: ubuntu-latest
+    outputs:
+      # R3-12: the hash of SHA256SUMS travels through the job-output channel, NOT
+      # inside the artifact, so draft-release can detect an artifact that was
+      # altered in storage or transit. (A compromised assemble job still defeats
+      # this: it is a transport check, not a second signer. Release signing of
+      # SHA256SUMS stays a maintainer step on hardware.)
+      sums_sha256: ${{ steps.sums.outputs.sha256 }}
     # READ-ONLY. This job runs `npm ci` (dependency install scripts execute
     # third-party code) and builds the artifacts; it must hold no write token.
     # The draft release is created by the separate `draft-release` job below,
@@ -265,7 +272,7 @@ jobs:
           # No Rust toolchain and no cargo-cyclonedx: the preview scope contains
           # ZERO native hosts, so package-components.sh builds no crate and
           # ci/sbom.sh inventories no crate. Installing them was pure latency.
-          build/scripts/package-components.sh --out dist/release --with-sbom
+          build/scripts/package-components.sh --out dist/release --with-sbom --release
       - name: Determinism self-check (re-assemble, byte-identical artifacts)
         run: |
           # Re-assemble into a second directory and require an EXACT match of the
@@ -274,11 +281,18 @@ jobs:
           # `grep -F -f`, so a checksum that changed could still "match" a line
           # containing it. SBOM tools embed timestamps, so the second run is
           # SBOM-free and the SBOM entries are excluded from both sides.
-          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2"
+          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2" --release
           grep -v '\.cdx\.json$' dist/release/SHA256SUMS         | LC_ALL=C sort > "$RUNNER_TEMP/a"
           grep -v '\.cdx\.json$' "$RUNNER_TEMP/release-2/SHA256SUMS" | LC_ALL=C sort > "$RUNNER_TEMP/b"
           diff -u "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"
           echo "deterministic: the XPIs and the settings overlay are byte-identical across independent runs"
+      - name: Record the SHA256SUMS hash as a job output
+        id: sums
+        run: |
+          h="$(sha256sum dist/release/SHA256SUMS | awk '{print $1}')"
+          [[ "$h" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::cannot hash SHA256SUMS"; exit 1; }
+          echo "sha256=$h" >> "$GITHUB_OUTPUT"
+          echo "SHA256SUMS sha256: $h"
       - name: Upload artifact set (always, incl. dry-runs)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -301,11 +315,22 @@ jobs:
       - name: Fetch the assembled artifacts and re-verify them before publishing
         env:
           GH_TOKEN: ${{ github.token }}
+          ASSEMBLED_SUMS_SHA256: ${{ needs.assemble.outputs.sums_sha256 }}
         run: |
           # The artifact crossed a job boundary; check it against the checksums
           # the assembler wrote before it is attached to anything.
           gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name openbook-components --dir dist/release
-          (cd dist/release && sha256sum -c SHA256SUMS)
+          # R3-12: SHA256SUMS itself must be the file the assembler hashed (job output,
+          # a different channel from the artifact), then it must cover EXACTLY the
+          # asset manifest, then every file must match it.
+          got="$(sha256sum dist/release/SHA256SUMS | awk '{print $1}')"
+          if [[ "$got" != "$ASSEMBLED_SUMS_SHA256" ]]; then
+            echo "::error::SHA256SUMS ($got) is not the file the assemble job hashed ($ASSEMBLED_SUMS_SHA256)"; exit 1
+          fi
+          (cd dist/release && sha256sum -c --strict SHA256SUMS)
+          diff <(awk '{print $2}' dist/release/SHA256SUMS | sed 's/^\*//' | LC_ALL=C sort) \
+               <(LC_ALL=C sort dist/release/ASSET-MANIFEST) || {
+            echo "::error::SHA256SUMS does not cover exactly ASSET-MANIFEST"; exit 1; }
       - name: Create DRAFT release with verification notes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -353,7 +378,14 @@ jobs:
           fi
           ASSET_LIST="$(mktemp)"
           { cat dist/release/ASSET-MANIFEST; echo SHA256SUMS; [[ -f dist/release/SHA256SUMS.asc ]] && echo SHA256SUMS.asc; } | LC_ALL=C sort -u > "$ASSET_LIST"
-          UPLOAD_FILES="$(while IFS= read -r a; do [[ -f "dist/release/$a" ]] && printf 'dist/release/%s ' "$a"; done < "$ASSET_LIST")"
+          # An array, never a word-split string: a name is data, not shell syntax. A name
+          # outside a conservative alphabet is refused rather than quoted around.
+          UPLOAD_FILES=()
+          while IFS= read -r a; do
+            [[ -z "$a" ]] && continue
+            [[ "$a" =~ ^[A-Za-z0-9][A-Za-z0-9._+@-]*$ ]] || { echo "::error::unsafe asset name in ASSET-MANIFEST: $a"; exit 1; }
+            [[ -f "dist/release/$a" && ! -L "dist/release/$a" ]] && UPLOAD_FILES+=("dist/release/$a")
+          done < "$ASSET_LIST"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # NEVER overwrite assets on a PUBLISHED release: users may have
             # already verified them. Re-runs may only refresh a draft.
@@ -388,9 +420,9 @@ jobs:
             done < <(comm -23 \
                        <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort) \
                        <(LC_ALL=C sort "$ASSET_LIST"))
-            gh release upload "$tag" $UPLOAD_FILES --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" "${UPLOAD_FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" $UPLOAD_FILES \
+            gh release create "$tag" "${UPLOAD_FILES[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --draft \
               --verify-tag \
@@ -398,3 +430,32 @@ jobs:
               --notes-file "$notes"
           fi
           echo "DRAFT release $tag created. Publish only after docs/RELEASE-CHECKLIST.md is fully checked (incl. installed-candidate acceptance)."
+
+  scheduled-pin-check-fresh:
+    name: The scheduled pin-currency run is alive (last success under 48h)
+    # R3-12. GitHub DISABLES scheduled workflows after 60 days without repository
+    # activity, and a disabled schedule is silent: nothing alerts anyone. This repo
+    # cannot create an owner or an alert route, so the only thing it can do in-repo is
+    # refuse to cut a release unless the daily ci.yml schedule demonstrably ran
+    # successfully within 48 hours. An idle repo that tags a release therefore
+    # discovers a dead schedule HERE, loudly, instead of never.
+    needs: verify-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Last successful scheduled ci.yml run is under 48 hours old
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?event=schedule&status=success&per_page=1" \
+                  --jq '.workflow_runs[0].updated_at // empty')"
+          if [[ -z "$last" ]]; then
+            echo "::error::no successful scheduled ci.yml run exists; the daily pin-currency schedule is not running (re-enable it: Actions > CI > enable workflow)"; exit 1
+          fi
+          age=$(( $(date -u +%s) - $(date -u -d "$last" +%s) ))
+          echo "last successful scheduled pin-currency run: $last (${age}s ago)"
+          if (( age > 172800 )); then
+            echo "::error::the last successful scheduled ci.yml run is older than 48h; the schedule may have been auto-disabled after 60 days of inactivity"; exit 1
+          fi

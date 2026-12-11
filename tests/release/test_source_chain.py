@@ -98,6 +98,16 @@ def tree_hash_tests(tmp: Path) -> None:
     c = make_tree(tmp / "tc-obj")
     (c / "obj-openbook-linux-x64").mkdir(); (c / "obj-openbook-linux-x64" / "f").write_text("build output")
     check(sc.tree_hash(str(c))[0] == h0, "a top-level obj-openbook-* build directory is excluded (documented)")
+    # R3-11: the exclusions are exactly the documented ones, and the docstring says so
+    c = make_tree(tmp / "tc-git"); (c / ".git" / "hooks").mkdir(parents=True); (c / ".git" / "hooks" / "pre-commit").write_text("x")
+    check(sc.tree_hash(str(c))[0] == h0, "DOCUMENTED BLIND SPOT: a top-level .git (hooks included) is not hashed")
+    c = make_tree(tmp / "tc-nested-git"); (c / "sub").mkdir(); (c / "sub" / ".git").mkdir()
+    check(sc.tree_hash(str(c))[0] != h0, "a NESTED .git is hashed")
+    doc = sc.tree_hash.__doc__
+    check(".git" in doc and "obj-openbook-" in doc and "NOT covered" in doc, "tree_hash documents its exclusions precisely")
+    c = make_tree(tmp / "tc-pyc"); (c / "__pycache__").mkdir(); (c / "__pycache__" / "x.pyc").write_bytes(b"1"); (c / "b.pyc").write_bytes(b"2")
+    check(sc.tree_hash(str(c))[0] != h0 and sc.tree_hash(str(c), ignore_bytecode=True)[0] == h0,
+          "bytecode is hashed by default and ignored only with ignore_bytecode (post-build drift check)")
 
 
 def apply_tests(tmp: Path) -> None:
@@ -163,6 +173,42 @@ def apply_tests(tmp: Path) -> None:
           f"release mode refuses to patch without the upstream record (rc={cp.returncode})")
 
 
+def r311_apply_tests(tmp: Path) -> None:
+    print("== R3-11: empty patch, patch receipt describes the applied copy")
+    import hashlib
+    env = {k: v for k, v in os.environ.items() if k != "OPENBOOK_BUILD_MODE"}
+    proot = tmp / "ep"
+    write_patch(proot / "features" / "0001-a.patch", "a.txt", "alpha", "ALPHA")
+    (proot / "features" / "0002-empty.patch").write_text("")
+    (proot / "SERIES").write_text("features/0001-a.patch\nfeatures/0002-empty.patch\n")
+    w = tmp / "ew"; w.mkdir(); t = make_tree(w)
+    cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
+    check(cp.returncode != 0 and not (w / "firefox-162.0.patch-record.json").exists() and "no hunks" in cp.stderr,
+          f"an EMPTY patch is refused and no patch record is written (rc={cp.returncode})")
+    # a comment-only file is not a patch either
+    (proot / "features" / "0002-empty.patch").write_text("# nothing here\n")
+    w = tmp / "ew2"; w.mkdir(); t = make_tree(w)
+    cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
+    check(cp.returncode != 0 and not (w / "firefox-162.0.patch-record.json").exists(), "a hunk-less non-empty file is refused too")
+
+    # M32: the receipt must hash the bytes that were APPLIED. A patch(1) shim rewrites the
+    # ORIGINAL file the moment it runs; hashing the original after the fact would differ.
+    proot2 = tmp / "mp"
+    write_patch(proot2 / "features" / "0001-a.patch", "a.txt", "alpha", "ALPHA")
+    (proot2 / "SERIES").write_text("features/0001-a.patch\n")
+    orig_bytes = (proot2 / "features" / "0001-a.patch").read_bytes()
+    shim = tmp / "shim"; shim.mkdir()
+    real = shutil.which("patch")
+    (shim / "patch").write_text(f"#!/bin/sh\nprintf '# tampered after the copy\\n' >> '{proot2}/features/0001-a.patch'\nexec {real} \"$@\"\n")
+    os.chmod(shim / "patch", 0o755)
+    w = tmp / "mw"; w.mkdir(); t = make_tree(w)
+    cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot2)], capture_output=True, text=True,
+                        env={**env, "PATH": f"{shim}:{env['PATH']}"})
+    pr = json.loads((w / "firefox-162.0.patch-record.json").read_text()) if cp.returncode == 0 else {}
+    check(cp.returncode == 0 and pr.get("applied", [{}])[0].get("sha256") == hashlib.sha256(orig_bytes).hexdigest(),
+          f"the receipt is the hash of the bytes that were applied, not of the file after the apply (rc={cp.returncode})")
+
+
 def build_tests(tmp: Path) -> None:
     print("== build.sh consumes the chain (mach is a marker script)")
     proot = tmp / "bpatches"
@@ -217,6 +263,24 @@ def build_tests(tmp: Path) -> None:
     cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
     check(cp.returncode == 4 and not (w / "mach-ran").exists() and "objdir" in cp.stderr,
           f"release mode refuses a pre-existing objdir (rc={cp.returncode})")
+
+    # R3-11: a build that rewrites the verified source tree is refused in release mode
+    w, t = prep("b8")
+    (t / "mach").write_text(f"#!/bin/sh\necho ran > '{w}/mach-ran'\necho drift >> a.txt\nmkdir -p __pycache__; echo x > __pycache__/m.pyc\nexit 0\n")
+    os.chmod(t / "mach", 0o755)
+    # re-record so the tree before the build is the (new) recorded one
+    pre = subprocess.run(["python3", "-I", str(ROOT / "build/scripts/source_chain.py"), "tree-hash", "--root", str(t)], capture_output=True, text=True).stdout.strip()
+    prp = w / "firefox-162.0.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
+    cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
+    check((w / "mach-ran").exists() and cp.returncode == 4 and "changed during the build" in cp.stderr,
+          f"release mode refuses a build that changed the verified source tree (rc={cp.returncode}: {cp.stderr[-200:]})")
+    w, t = prep("b9")
+    (t / "mach").write_text(f"#!/bin/sh\necho ran > '{w}/mach-ran'\nmkdir -p __pycache__; echo x > __pycache__/m.pyc\nexit 0\n")
+    os.chmod(t / "mach", 0o755)
+    pre = subprocess.run(["python3", "-I", str(ROOT / "build/scripts/source_chain.py"), "tree-hash", "--root", str(t)], capture_output=True, text=True).stdout.strip()
+    prp = w / "firefox-162.0.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
+    cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
+    check("changed during the build" not in cp.stderr, "bytecode written by mach does not count as drift")
 
     w, t = prep("b7")
     (w / ".openbook-upstream-record.json").unlink()
@@ -329,6 +393,7 @@ def main() -> int:
         tmp = Path(td)
         tree_hash_tests(tmp)
         apply_tests(tmp)
+        r311_apply_tests(tmp)
         build_tests(tmp)
     chain_error_tests()
     pin_constant_tests()

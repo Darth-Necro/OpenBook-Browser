@@ -10,14 +10,18 @@
 #
 #   promote.sh --candidate <artifact> --descriptor <artifact>.manifest.json \
 #              --evidence release/evidence-manifest.json \
-#              --mandatory release/mandatory-gates.json \
 #              --provenance <signed openbook-build-provenance.json> \
-#              [--package-inventory <signed archive inventory>] \
-#              [--scope-manifest release/scope-manifest.json] \
-#              --pin-currency <signed pin-currency.json> [--policy-pins release/policy-pins.json] \
+#              [--package-inventory <signed archive inventory>] [--deb-inventory <signed deb inventory>] \
+#              --pin-currency <signed pin-currency.json> \
 #              [--evidence-signer <40-hex> ...] [--evidence-keyring <isolated.gpg>] \
 #              --approved-keyring <isolated.gpg> --signing-key <40-hex> \
 #              [--publish-apt <repo dir> [--apt-args "..."]] [--dry-run]
+#
+# The mandatory-gate policy, the scope manifest and their pins are release/ of THIS
+# checkout: there is no flag and no environment variable that substitutes them
+# (R3-02). A test run may pass --dev-override-inputs --mandatory/--scope-manifest/
+# --policy-pins; that run is forced to --dry-run, signs nothing and writes an approval
+# marked promotable=false that make-apt-repo.sh refuses.
 #
 # It refuses unless the descriptor, every mandatory gate and the build
 # attestation all bind to the EXACT candidate hash (promote_candidate.py), then
@@ -32,13 +36,17 @@ PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" MANDATORY="" KEYRING="" SIGNING_KEY=""
-PROVENANCE="" INVENTORY="" SCOPE=""
+CANDIDATE="" DESCRIPTOR="" KEYRING="" SIGNING_KEY=""
+PROVENANCE="" INVENTORY="" DEB_INVENTORY=""
+# The policy inputs are NOT taken from the environment (an ambient MANDATORY=/POLICY_PINS=
+# used to redefine production approval).
+unset MANDATORY SCOPE POLICY_PINS
+DEV_OVERRIDE=0; DEV_ARGS=()
 # Repeatable: the component gates and the candidate-acceptance results are
 # separate documents and a release needs both.
 EVIDENCE_ARGS=()
 PUBLISH_APT="" APT_ARGS="" DRY_RUN=0
-PIN_CURRENCY="" POLICY_PINS="" EVIDENCE_KEYRING=""
+PIN_CURRENCY="" EVIDENCE_KEYRING=""
 EVIDENCE_SIGNER_ARGS=()
 
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
@@ -49,14 +57,16 @@ while [[ $# -gt 0 ]]; do
     --candidate) CANDIDATE="${2:?}"; shift 2 ;;
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --evidence) EVIDENCE_ARGS+=(--evidence "${2:?}"); shift 2 ;;
-    --mandatory) MANDATORY="${2:?}"; shift 2 ;;
+    --dev-override-inputs) DEV_OVERRIDE=1; DEV_ARGS+=(--dev-override-inputs); shift ;;
+    --mandatory|--scope-manifest|--policy-pins)
+      [[ "$DEV_OVERRIDE" -eq 1 ]] || die 2 "$1 is not a production input (release/ of this checkout defines the policy, scope and pins); a test run must pass --dev-override-inputs BEFORE it, and is then non-promotable"
+      DEV_ARGS+=("$1" "${2:?}"); shift 2 ;;
     --provenance) PROVENANCE="${2:?}"; shift 2 ;;
     --package-inventory) INVENTORY="${2:?}"; shift 2 ;;
-    --scope-manifest) SCOPE="${2:?}"; shift 2 ;;
+    --deb-inventory) DEB_INVENTORY="${2:?}"; shift 2 ;;
     --approved-keyring) KEYRING="${2:?}"; shift 2 ;;
     --signing-key) SIGNING_KEY="${2:?}"; shift 2 ;;
     --pin-currency) PIN_CURRENCY="${2:?}"; shift 2 ;;
-    --policy-pins) POLICY_PINS="${2:?}"; shift 2 ;;
     --evidence-keyring) EVIDENCE_KEYRING="${2:?}"; shift 2 ;;
     --evidence-signer) EVIDENCE_SIGNER_ARGS+=(--evidence-signer "${2:?}"); shift 2 ;;
     --publish-apt) PUBLISH_APT="${2:?}"; shift 2 ;;
@@ -71,8 +81,6 @@ done
   || die 2 "--candidate, --descriptor and --signing-key are required"
 [[ -f "$CANDIDATE" ]] || die 2 "candidate not found: $CANDIDATE"
 [[ ${#EVIDENCE_ARGS[@]} -gt 0 ]] || EVIDENCE_ARGS=(--evidence "$REPO_ROOT/release/evidence-manifest.json")
-MANDATORY="${MANDATORY:-$REPO_ROOT/release/mandatory-gates.json}"
-SCOPE="${SCOPE:-$REPO_ROOT/release/scope-manifest.json}"
 [[ -n "$PROVENANCE" && -f "$PROVENANCE" ]] \
   || die 2 "--provenance <signed build attestation> is required: promotion re-verifies the attestation signature instead of trusting the descriptor"
 KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
@@ -82,7 +90,10 @@ KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
 command -v gpg >/dev/null 2>&1 || die 4 "gpg is required to sign the approval"
 [[ -n "$PIN_CURRENCY" && -f "$PIN_CURRENCY" ]] \
   || die 2 "--pin-currency <signed ci/mfsa-track.sh --result-out file> is required: a release needs a fresh upstream-currency PASS for this candidate's upstream version (no result = BLOCKED)"
-POLICY_PINS="${POLICY_PINS:-$REPO_ROOT/release/policy-pins.json}"
+if [[ "$DEV_OVERRIDE" -eq 1 ]]; then
+  DRY_RUN=1
+  echo "$PROG: !!! --dev-override-inputs: DRY RUN ONLY, nothing will be signed or published, and the approval is NON-PROMOTABLE !!!" >&2
+fi
 # Evidence is endorsed by detached signatures (<file>.asc). Which keys may endorse is
 # stated, not assumed: with none given, the release key itself is the only endorser
 # (the single-maintainer case) and that is said out loud. See docs/PROMOTION.md.
@@ -121,11 +132,12 @@ finalize_outputs() {
 APPROVAL="${CANDIDATE}.approval.json"
 APPROVED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 _inv_args=(); [[ -n "$INVENTORY" ]] && _inv_args=(--package-inventory "$INVENTORY")
+[[ -n "$DEB_INVENTORY" ]] && _inv_args+=(--deb-inventory "$DEB_INVENTORY")
 python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
-  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" --scope-manifest "$SCOPE" \
+  "${EVIDENCE_ARGS[@]}" "${DEV_ARGS[@]}" \
   --provenance "$PROVENANCE" "${_inv_args[@]}" \
-  --policy-pins "$POLICY_PINS" --pin-currency "$PIN_CURRENCY" "${EVIDENCE_SIGNER_ARGS[@]}" \
+  --pin-currency "$PIN_CURRENCY" "${EVIDENCE_SIGNER_ARGS[@]}" \
   --evidence-keyring "${EVIDENCE_KEYRING:-$KEYRING}" \
   --approved-keyring "$KEYRING" --provenance-key "${OPENBOOK_PROVENANCE_PUBKEY:-$SIGNING_KEY}" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
@@ -163,7 +175,7 @@ if [[ -n "$PUBLISH_APT" ]]; then
   # shellcheck disable=SC2086
   OPENBOOK_APPROVAL_KEYRING="$KEYRING" "$SCRIPT_DIR/make-apt-repo.sh" \
     --pool "$(dirname "$CANDIDATE")" --out "$PUBLISH_APT" \
-    --approval "$APPROVAL" $APT_ARGS \
+    --approval "$APPROVAL" --approval-signer "$SIGNING_KEY" $APT_ARGS \
     || die 6 "APT publication failed"
 else
   echo "$PROG: no --publish-apt given; the signed approval and artifact are ready to publish."

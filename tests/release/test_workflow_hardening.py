@@ -53,7 +53,7 @@ def jobs(text: str) -> dict:
 PKG = re.compile(r"\b(npm|npx|yarn|pnpm|pip3?|cargo|gem|bundle)\b")
 
 
-def problems(ci: str, rel: str) -> list:
+def problems(ci: str, rel: str, exp: str = "") -> list:
     out = []
     # schedule: daily
     crons = re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', ci, re.MULTILINE)
@@ -96,6 +96,27 @@ def problems(ci: str, rel: str) -> list:
     dr = rj.get("draft-release", "")
     if not re.search(r"contents:\s*write", code(dr)) or "assemble" not in dr:
         out.append("release.yml has no write-scoped draft-release job that follows assemble")
+    for name, text in (("ci.yml", ci), ("release.yml", rel), ("experimental.yml", exp)):
+        # M40: EVERY action reference is a full 40-hex commit SHA (a tag or branch moves).
+        for m in re.finditer(r"^\s*(?:-\s*)?uses:\s*(\S+)", code(text), re.MULTILINE):
+            ref = m.group(1)
+            if ref.startswith("./"):
+                continue
+            if not re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", ref):
+                out.append(f"{name}: action {ref} is not pinned to a 40-hex commit SHA")
+    for name, text in (("experimental.yml", exp),):
+        for m in re.finditer(r"uses:\s*actions/checkout@\S+[^\n]*\n((?:\s{8,}.*\n)*)", text):
+            if "persist-credentials: false" not in m.group(1):
+                out.append(f"{name}: a checkout keeps the token (persist-credentials not false)")
+    fr = code(rj.get("scheduled-pin-check-fresh", ""))
+    if "172800" not in fr or "event=schedule" not in fr or "actions: read" not in fr or re.search(r"contents:\s*write", fr):
+        out.append("release.yml has no read-only 48h scheduled-run freshness assertion")
+    if "scheduled-pin-check-fresh" not in (re.search(r"needs:\s*(.*)", asm).group(1) if re.search(r"needs:\s*(.*)", asm) else ""):
+        out.append("release.yml assemble does not depend on the scheduled-run freshness assertion")
+    if "ASSEMBLED_SUMS_SHA256" not in code(dr):
+        out.append("release.yml draft-release does not check SHA256SUMS against the assembler's job output")
+    if re.search(r"\$UPLOAD_FILES\b", code(dr)):
+        out.append("release.yml draft-release expands UPLOAD_FILES unquoted")
     for name, text in (("ci.yml", ci), ("release.yml", rel)):
         for m in re.finditer(r"uses:\s*actions/checkout@\S+[^\n]*\n((?:\s{8,}.*\n)*)", text):
             if "persist-credentials: false" not in m.group(1):
@@ -117,12 +138,16 @@ def git_show(rev: str, rel: str) -> str | None:
 
 def main() -> int:
     ci, rel = read(".github/workflows/ci.yml"), read(".github/workflows/release.yml")
-    p = problems(ci, rel)
+    exp = read(".github/workflows/experimental.yml")
+    p = problems(ci, rel, exp)
     check(p == [], f"the workflows satisfy every hardening rule ({p})")
 
     def mutated(label, fn, which="rel", expect=None):
-        c2, r2 = (ci, fn(rel)) if which == "rel" else (fn(ci), rel)
-        got = problems(c2, r2)
+        if which == "exp":
+            got = problems(ci, rel, fn(exp))
+        else:
+            c2, r2 = (ci, fn(rel)) if which == "rel" else (fn(ci), rel)
+            got = problems(c2, r2, exp)
         check(bool(got) and (expect is None or any(expect in g for g in got)), f"{label} is detected ({got[:1]})")
 
     mutated("a weekly schedule", lambda t: t.replace('cron: "17 6 * * *"', 'cron: "17 6 * * 1"'), "ci", "not daily")
@@ -132,9 +157,21 @@ def main() -> int:
     mutated("assemble not waiting for pin-currency", lambda t: t.replace(", pin-currency]", "]"), "rel", "does not depend")
     mutated("assemble holding contents: write", lambda t: t.replace("      contents: read\n", "      contents: write\n", 1), "rel")
     mutated("npm ci with install scripts", lambda t: t.replace('ci --ignore-scripts', 'ci'), "rel", "--ignore-scripts")
-    mutated("npm in the write-scoped job", lambda t: t.replace("(cd dist/release && sha256sum -c SHA256SUMS)",
-                                                              "npm --prefix extensions/x ci\n          (cd dist/release && sha256sum -c SHA256SUMS)"), "rel", "package manager")
+    mutated("npm in the write-scoped job", lambda t: t.replace("(cd dist/release && sha256sum -c --strict SHA256SUMS)",
+                                                              "npm --prefix extensions/x ci\n          (cd dist/release && sha256sum -c --strict SHA256SUMS)"), "rel", "package manager")
     mutated("a checkout that keeps the token", lambda t: t.replace("persist-credentials: false", "persist-credentials: true", 1), "rel", "keeps the token")
+
+    # M40 and R3-12
+    mutated("an unpinned action added to release.yml", lambda t: t.replace("  pin-currency:\n", "  pin-currency:\n    # x\n", 1).replace(
+        "      - name: Upload artifact set (always, incl. dry-runs)\n        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1",
+        "      - name: Upload artifact set (always, incl. dry-runs)\n        uses: actions/upload-artifact@v4"), "rel", "not pinned")
+    mutated("an unpinned action in ci.yml (short sha)", lambda t: t.replace("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/checkout@3d3c42e", 1), "ci", "not pinned")
+    mutated("an unpinned action in experimental.yml", lambda t: t.replace("dtolnay/rust-toolchain@49fda20b3f489226feadfba7767be1db54e2cee1", "dtolnay/rust-toolchain@stable", 1), "exp", "not pinned")
+    mutated("experimental.yml checkout keeps the token", lambda t: t.replace("persist-credentials: false", "persist-credentials: true", 1), "exp", "keeps the token")
+    mutated("no freshness assertion", lambda t: t.replace("172800", "99999999"), "rel", "freshness")
+    mutated("assemble ignores the freshness job", lambda t: t.replace("scheduled-pin-check-fresh, pin-currency]", "pin-currency]"), "rel", "freshness")
+    mutated("SHA256SUMS not checked against the job output", lambda t: t.replace("ASSEMBLED_SUMS_SHA256", "ASSEMBLED_X"), "rel", "job output")
+    mutated("UPLOAD_FILES expanded unquoted", lambda t: t.replace('"${UPLOAD_FILES[@]}" --clobber', '$UPLOAD_FILES --clobber'), "rel", "unquoted")
 
     # the pre-fix workflows (git history required; absent history is stated, not hidden)
     old_ci, old_rel = git_show("e0aa0f7", ".github/workflows/ci.yml"), git_show("e0aa0f7", ".github/workflows/release.yml")

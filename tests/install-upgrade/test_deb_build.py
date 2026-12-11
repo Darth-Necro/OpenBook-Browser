@@ -262,6 +262,25 @@ def test_deb_stages_the_packaged_tree_not_the_raw_dist() -> None:
         man = json.loads(Path(str(deb)[:-4] + ".manifest.json").read_text())
         check(man["source_revision"] == "testrev0000" and man["classification"] == "release",
               "release manifest names the ATTESTED source revision")
+        # R3-01: the deb is bound member for member by a SIGNED deb inventory + the signed archive inventory
+        dist = deb.parent
+        dinv = deb.with_name(deb.name[:-4] + ".deb-inventory.json")
+        arcinv = [p for p in dist.glob("*.inventory.json")]
+        bprov = man.get("build_provenance", {})
+        check(dinv.is_file() and Path(str(dinv) + ".asc").is_file() and len(arcinv) == 1,
+              "package.sh emits and SIGNS a deb inventory next to the .deb (archive inventory also present)")
+        check(dinv.is_file() and bprov.get("deb_inventory_sha256") == __import__("hashlib").sha256(dinv.read_bytes()).hexdigest()
+              and arcinv and bprov.get("package_inventory_sha256") == __import__("hashlib").sha256(arcinv[0].read_bytes()).hexdigest(),
+              "the manifest names both signed inventories by hash")
+        if dinv.is_file() and arcinv:
+            gh = str(Path(src, ".gnupg"))
+            fpr = next(ln.split(":")[9] for ln in subprocess.run(["gpg", "--list-keys", "--with-colons"], capture_output=True, text=True,
+                                                               env={**os.environ, "GNUPGHOME": gh}).stdout.splitlines() if ln.startswith("fpr:"))
+            vr = subprocess.run([sys.executable, "-I", str(ROOT / "build/scripts/deb_binding.py"), "--verify", "--deb", str(deb),
+                                 "--package-inventory", str(arcinv[0]), "--provenance", str(dist / "bin/openbook-build-provenance.json"),
+                                 "--deb-inventory", str(dinv), "--approved-key", fpr,
+                                 "--approved-keyring", str(Path(src, "approved-keys.gpg"))], capture_output=True, text=True, cwd="/")
+            check(vr.returncode == 0, f"deb_binding.py --verify accepts the package.sh output with its signed inventories: {vr.stderr[-300:]}")
 
 
 def test_deb_source_revision_comes_from_the_attestation() -> None:

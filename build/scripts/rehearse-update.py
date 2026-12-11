@@ -6,24 +6,35 @@ Why. The consumer channel may only be fed a candidate that passed `signed-update
 and that gate used to need an already-published N: a circle (see docs/UPDATE-CHANNEL.md).
 This tool breaks it. It builds a development/staging repository (suite `dev`, marked
 DEV-UNPROMOTABLE, signed by a DISPOSABLE key generated for the run) from the exact N and
-N+1 packages, installs N into an isolated environment, writes a disposable profile with
+N+1 packages, installs N into a best-effort (NOT isolated) environment, writes a disposable profile with
 markers, upgrades to N+1 over the signed repository, checks what survived, and writes ONE
 `openbook-update-rehearsal` record. candidate-acceptance.sh turns that record into the
 single `signed-update-n-to-n1` row BEFORE anything is published to consumers.
 
-Isolation. A private mount + pid + network namespace (`unshare`), a chroot whose /usr is an
-OVERLAY of the host's (writes land in a scratch directory; the host /usr is never
-modified), no network (file:// repository only), a scratch /var/lib/dpkg and /etc/apt.
-Nothing touches the host's apt/dpkg state or keys. If the host cannot do this (not root,
-no unshare/overlay/chroot, not a merged-/usr system) the result is BLOCKED (exit 77),
-never PASS.
+Isolation: NONE that is a security boundary (R3-04). The maintainer scripts of BOTH packages
+run as REAL ROOT on this host inside a best-effort container: new mount/pid/net namespaces, a
+chroot, an overlay over /usr, no network, a scratch /var/lib/dpkg and /etc/apt. That keeps an
+honest package from touching the host's apt/dpkg state; it does NOT confine a hostile one. A
+postinst can leave the chroot (os.chroot of a subdirectory then chdir('..') x N, a classic
+breakout the reviewer demonstrated by writing a file on the host), the host /dev is
+rbind-mounted, and root keeps every capability. So: run this only on a disposable host or VM,
+only with packages you built, and it will not start without --i-accept-host-risk. The record
+says so (result_class "staging-rehearsal-NOT-ISOLATED", host_risk_accepted true) and the
+docs do not call it isolated. If the host cannot even build the best-effort environment (not
+root, no unshare/overlay/chroot, not a merged-/usr system) the result is BLOCKED (exit 77).
 
 What a PASS means, and does not. The record is produced by this script on this machine;
 it is evidence a rehearsal ran, bound to the two package hashes, and carries nothing a
 reader can verify without trusting the producer until the record is endorsed by an
-evidence signer (docs/PROMOTION.md). The "restart" is whatever --restart-probe does: the
-tool never launches a browser itself, so without a probe that starts the installed
-browser on the profile and prints `OPENBOOK-STATE <json>` the result is BLOCKED. The
+evidence signer (docs/PROMOTION.md; candidate-acceptance.sh requires that signature). The
+"restart" is whatever --restart-probe does, and a probe is only believed under a contract:
+a SINGLE absolute path under /usr/lib/openbook/ that is a file of the installed package
+(dpkg -L), run before and after the upgrade, which must print `OPENBOOK-STATE <json>` with
+browser_started=true, the installed package version and the per-run nonce this tool passed
+in OPENBOOK_REHEARSAL_NONCE. A shell one-liner, a path outside the package, or a state line
+without those fields leaves the rehearsal BLOCKED with restart_probe_verified=false
+("probe-unverified"): the tool cannot tell a trivial stub from a browser, so it does not
+call that a PASS. The tool never launches a browser itself. The
 staging repository is signed by a throwaway key, so this exercises the apt mechanism
 (signature, hash, version ordering) and NOT the real release key or the consumer repository.
 
@@ -53,6 +64,8 @@ HERE = Path(__file__).resolve().parent
 MAKE_REPO = HERE / "make-apt-repo.sh"
 KIND = "openbook-update-rehearsal"
 STATE_PREFIX = "OPENBOOK-STATE "
+PROBE_ROOT = "/usr/lib/openbook/"
+RESULT_CLASS = "staging-rehearsal-NOT-ISOLATED"
 
 REQUIRED = ("repo_signatures_verified", "repo_is_dev_unpromotable", "versions_ordered", "installed_n_from_staging",
             "upgraded_over_signed_channel", "unsigned_package_refused", "wrong_key_refused",
@@ -79,6 +92,8 @@ class Rehearsal:
         self.log: list[str] = []
         self.flags: dict[str, object] = {k: None for k in REQUIRED}
         self.blocked: list[str] = []
+        self.probe_verified: bool | None = None if a.restart_probe else False
+        self.probe_sha256: dict[str, str | None] = {}
         self.work = Path(tempfile.mkdtemp(prefix="obrh-"))
         self.gnupg = self.work / "gnupg"
         self.gnupg.mkdir(mode=0o700)
@@ -220,11 +235,30 @@ class Rehearsal:
         prof = env_root / "home/rehearsal/profile"
         return {str(p.relative_to(prof)): f"{sha256_file(p)}:{os.stat(p).st_uid}" for p in sorted(prof.rglob("*")) if p.is_file()}
 
-    def probe(self, env_root: Path, label: str) -> tuple[bool, dict | None, str]:
+    def probe_unverified(self, why: str) -> None:
+        self.probe_verified = False
+        msg = f"probe-unverified: {why}"
+        if msg not in self.blocked:
+            self.blocked.append(msg)
+
+    def probe(self, env_root: Path, label: str, pkg: str = "openbook", expect_version: str = "") -> tuple[bool, dict | None, str]:
         if not self.a.restart_probe:
             return False, None, "no --restart-probe"
-        r = self.run_in(env_root, self.repo, shlex.split(self.a.restart_probe),
-                        {"OPENBOOK_REHEARSAL_PROFILE": "/home/rehearsal/profile"})
+        toks = shlex.split(self.a.restart_probe)
+        path = toks[0] if len(toks) == 1 else ""
+        if (not path or not path.startswith(PROBE_ROOT) or any(p in ("", ".", "..") for p in path[1:].split("/"))):
+            self.probe_unverified(f"--restart-probe must be ONE absolute path under {PROBE_ROOT} (got {self.a.restart_probe!r}); "
+                                  f"a shell command line is not a probe contract")
+            return False, None, "probe path rejected"
+        listing = self.run_in(env_root, self.repo, ["dpkg-query", "-L", pkg])
+        if path not in (listing.stdout or "").splitlines():
+            self.probe_unverified(f"{path} is not a file of the installed package {pkg}")
+            return False, None, "probe not packaged"
+        nonce = hashlib.sha256(os.urandom(16)).hexdigest()
+        hsh = self.run_in(env_root, self.repo, ["sha256sum", path])
+        self.probe_sha256[label] = (hsh.stdout or "").split()[0] if hsh.returncode == 0 and hsh.stdout else None
+        r = self.run_in(env_root, self.repo, [path],
+                        {"OPENBOOK_REHEARSAL_PROFILE": "/home/rehearsal/profile", "OPENBOOK_REHEARSAL_NONCE": nonce})
         state = None
         for line in (r.stdout or "").splitlines():
             if line.startswith(STATE_PREFIX):
@@ -234,6 +268,12 @@ class Rehearsal:
                     state = None
         self.say(f"  probe[{label}] rc={r.returncode} state={'yes' if state is not None else 'none'} "
                  f"out_sha256={hashlib.sha256((r.stdout or '').encode()).hexdigest()[:16]}")
+        if isinstance(state, dict):
+            bad = [k for k, want in (("browser_started", True), ("nonce", nonce), ("version", expect_version))
+                   if state.get(k) != want]
+            if bad:
+                self.probe_unverified(f"the {label} probe state does not satisfy the contract (wrong or missing: "
+                                      f"{', '.join(bad)})")
         return r.returncode == 0, state, (r.stderr or "")[-200:]
 
     # ---- the run -------------------------------------------------------------------
@@ -285,7 +325,7 @@ class Rehearsal:
             return "FAIL"
 
         before = self.write_profile(env)
-        ok0, state0, _ = self.probe(env, "before")
+        ok0, state0, _ = self.probe(env, "before", pkg, self.from_ver)
         shutil.copy2(to, pool / to.name)
         self.say("== publish N+1 into the same staging repository")
         self.publish(pool, repo, fpr)
@@ -339,11 +379,16 @@ class Rehearsal:
 
         after = self.profile_hashes(env)
         self.flags["profile_preserved"] = (before == after and bool(before))
-        ok1, state1, perr = self.probe(env, "after")
-        self.flags["restart_probe_passed"] = bool(ok0 and ok1) if self.a.restart_probe else None
+        ok1, state1, perr = self.probe(env, "after", pkg, self.to_ver)
+        if self.a.restart_probe and self.probe_verified is None and state0 is not None and state1 is not None:
+            self.probe_verified = True   # both runs satisfied the probe contract (path, packaged, nonce, version)
+        self.flags["restart_probe_passed"] = (bool(ok0 and ok1) if self.a.restart_probe and self.probe_verified is not False
+                                              else None)
         if not self.a.restart_probe:
             self.blocked.append("no --restart-probe: nothing started the installed browser on the preserved profile, so "
                                 "restart behavior (and profile compatibility) was NOT observed")
+        elif self.probe_verified is False:
+            pass   # blocked with the reason probe_unverified() recorded; a rejected probe is not a failed browser
         elif not (ok0 and ok1):
             self.say(f"  restart probe failed (before ok={ok0}, after ok={ok1}) {perr}")
         if self.a.restart_probe and (state0 is None or state1 is None):
@@ -428,13 +473,17 @@ class Rehearsal:
         self.say(f"RESULT {status}")
         log_path.write_text("\n".join(self.log) + "\n", encoding="utf-8")
         rec = {
-            "manifest_kind": KIND, "schema_version": 2, "status": status,
+            "manifest_kind": KIND, "schema_version": 3, "status": status,
+            "result_class": RESULT_CLASS, "host_risk_accepted": True,
             "from": {"version": getattr(self, "from_ver", None), "sha256": getattr(self, "from_sha", None)},
             "to": {"version": getattr(self, "to_ver", None), "sha256": getattr(self, "to_sha", None)},
             **{k: self.flags[k] for k in REQUIRED},
             "channel": "staging: suite dev, DEV-UNPROMOTABLE, signed by a disposable key (NOT the release key, NOT the consumer repository)",
-            "isolation": "unshare mount+pid+net namespaces, chroot, overlay /usr (host untouched), no network",
+            "isolation": "NONE (not a security boundary): maintainer scripts ran as real root on the host inside "
+                         "unshare mount+pid+net namespaces, a chroot and an /usr overlay; a hostile package can escape",
             "restart_probe": self.a.restart_probe or None,
+            "restart_probe_verified": bool(self.probe_verified) if self.a.restart_probe else False,
+            "restart_probe_sha256": self.probe_sha256,
             "blocked_reasons": self.blocked,
             "log": log_path.name, "log_sha256": sha256_file(log_path),
             "not_implemented": ["kill -9 during unpack or maintainer scripts", "disk-full",
@@ -451,11 +500,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--to-deb", required=True, help="the exact N+1 CANDIDATE package")
     ap.add_argument("--out-dir", required=True, help="where update-rehearsal.json and its log go")
     ap.add_argument("--restart-probe", default="",
-                    help="command run INSIDE the isolated root, before and after the upgrade, that starts the "
-                         "installed browser on $OPENBOOK_REHEARSAL_PROFILE and prints 'OPENBOOK-STATE <json>' "
-                         "({\"extensions\": [...], \"protection\": {...}}); exit 0 = it started and verified")
+                    help="ONE absolute path under /usr/lib/openbook/ that is a file of the installed package, run "
+                         "inside the environment before and after the upgrade: it starts the installed browser on "
+                         "$OPENBOOK_REHEARSAL_PROFILE and prints 'OPENBOOK-STATE <json>' with browser_started=true, "
+                         "version=<installed package version>, nonce=$OPENBOOK_REHEARSAL_NONCE, extensions, protection; "
+                         "exit 0 = it started and verified. Anything else leaves the result BLOCKED (probe-unverified).")
     ap.add_argument("--expect-from-sha256", default=""); ap.add_argument("--expect-to-sha256", default="")
+    ap.add_argument("--i-accept-host-risk", action="store_true",
+                    help="REQUIRED. The maintainer scripts of both packages run as real root on THIS host; the "
+                         "chroot/namespaces here are not a security boundary. Use a disposable host or VM.")
     a = ap.parse_args(argv)
+    if not a.i_accept_host_risk:
+        print("rehearse-update: refusing to run: this tool executes the maintainer scripts of both packages as "
+              "root on THIS host and its chroot/namespaces do not confine a hostile package (a postinst can "
+              "write to the host). Re-run on a disposable host or VM with --i-accept-host-risk.", file=sys.stderr)
+        return 2
     rh = Rehearsal(a)
     try:
         outcome = rh.run()

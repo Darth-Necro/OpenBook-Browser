@@ -21,6 +21,8 @@ build/scripts/promote.sh \
   --candidate  dist/openbook-162.0-1-linux-x64.deb \
   --descriptor dist/openbook-162.0-1-linux-x64.manifest.json \
   --provenance dist/openbook-build-provenance.json \
+  --package-inventory dist/openbook-162.0-1-linux-x64.package-inventory.json \
+  --deb-inventory     dist/openbook-162.0-1-linux-x64.deb-inventory.json \
   --evidence   component-gates.json --evidence candidate.acceptance.json \
   --pin-currency pin-currency.json \
   --approved-keyring /path/to/approved-release-keys.gpg \
@@ -32,6 +34,25 @@ Every `--evidence` document and the `--pin-currency` result needs a detached
 `<file>.asc` from an evidence signer (`gpg --armor --detach-sign -u <key> <file>`).
 The policy and scope files are the checkout's (`release/mandatory-gates.json`,
 `release/scope-manifest.json`) and must match `release/policy-pins.json`.
+
+**There is no override on the production path.** `promote.sh` and
+`promote_candidate.py` take the mandatory-gate policy, scope manifest and pins only
+from the checkout; the environment variables `MANDATORY`, `SCOPE` and `POLICY_PINS`
+are ignored (`promote.sh` unsets them), and `--mandatory`, `--scope-manifest` and
+`--policy-pins` exit 2 ("not production inputs"). The one exception is a test/dev
+flag, `--dev-override-inputs`, which is announced loudly on stderr, forces a dry run,
+and writes an approval with `"promotable": false` and a recorded `dev_override`
+object. `make-apt-repo.sh` refuses any approval that is not `promotable: true` or that
+carries `dev_override`, so such an approval can never be published.
+
+**All inputs are frozen first.** The descriptor, attestation, inventories, evidence
+documents, pin-currency result, policy, scope and pins (with their detached
+signatures) are copied once into a private 0700 directory; each JSON file is read as
+bytes, hashed, and parsed from those same bytes. A writer racing the decision cannot
+make a signature, a digest and the parsed content describe different bytes, and the
+original candidate is re-hashed against the frozen copy at the end. Evidence
+documents are merged order-independently: two signed documents that disagree about a
+gate are refused whichever is named first.
 
 `--dry-run` performs the whole decision and writes the approval without signing
 or publishing anything.
@@ -52,10 +73,32 @@ or publishing anything.
    capture, extension activation, runtime hardening, launch and signed-update
    gates accept `installed-candidate` evidence only.
 
-On success it writes `<candidate>.approval.json`, signs it with the release key,
-signs the artifact through the release path, and only then may publish.
-`make-apt-repo.sh --approval` re-verifies that signed approval itself, so
-publication does not have to trust the process that invoked it.
+4. **The candidate bytes are bound to the signed build chain (R3-01).** An archive
+   (`.tar.xz`) is verified member by member against the signed package inventory,
+   which `seal_consistency` relates to the attestation's seal. A `.deb` is verified by
+   `build/scripts/deb_binding.py` against TWO signed documents: the archive inventory
+   it was staged from (every file under `usr/lib/openbook` must match it byte for
+   byte, and nothing else may be there) and a signed deb inventory
+   (`<deb>.deb-inventory.json`) of every control and data member. The ar container is
+   read strictly (exact member list, one complete xz or gzip stream, zstd only through
+   `dpkg-deb`) and cross-checked against `dpkg-deb --ctrl-tarfile/--fsys-tarfile`, so
+   there is no first-wins/last-wins difference between this reader and dpkg. Outside
+   `usr/lib/openbook` only a narrow allowlist is accepted: `usr/bin/openbook`, the
+   desktop file and hicolor icons; the only maintainer scripts are `postinst` and
+   `prerm`; `conffiles` and anything such as `etc/cron.d/*` are refused. A swapped
+   `libxul.so`, an extra `libevil.so`, a `DEBIAN/postinst` that was not signed, or an
+   `etc/cron.d/evil` fails both `package-identity-and-seal` and
+   `release-permissions-invariant` at acceptance and again at promotion.
+
+On success it writes `<candidate>.approval.json` (with `promotable: true`), signs it
+with the release key, signs the artifact through the release path, and only then may
+publish. `make-apt-repo.sh --approval` re-verifies that signed approval itself, so
+publication does not have to trust the process that invoked it. At publication it also
+enforces approval freshness (`freshness.evidence_max_age_seconds`, future stamps
+refused), the age of the pin-currency result, that the evidence signers recorded in
+the approval are well formed (and a subset of `--evidence-signer` /
+`OPENBOOK_EVIDENCE_SIGNERS` when supplied), the evidence and policy-pins digests
+against the checkout, and, for a `.deb`, the archive and deb inventory hashes.
 
 ## Development signing is a separate act
 
@@ -81,7 +124,7 @@ and a named endorsement. Anything not endorsed below is a claim, not evidence.
 | --- | --- | --- | --- |
 | Upstream record, patch-application record | the build host (`fetch-verify-upstream.sh`, `apply-patches.sh`) | the build-attestation signature (they are embedded) | `release_grade_errors` at packaging and at promotion |
 | Build attestation | `build.sh` on the build host | detached signature, approved provenance key, isolated keyring | `promote_candidate.py` re-verifies; `package.sh` verifies |
-| Package inventory (archives) | the packaging step | same key | re-verified at promotion and acceptance |
+| Package inventory (archives), deb inventory (`.deb`) | the packaging step | same key | re-verified at promotion and acceptance; the inventory records uid, gid, uname and gname per member and the archive's top-level member is judged too |
 | Evidence documents (`component-gates`, candidate acceptance) | `release-gate.sh`, `candidate-acceptance.sh` | detached signature by an **evidence signer** | `promote_candidate.py` (`--evidence-signer`) |
 | Pin-currency result | `ci/mfsa-track.sh --check-pin --release --result-out` | detached signature by an evidence signer | `promote_candidate.py` (`--pin-currency`) |
 | Policy and scope | reviewed commits | `release/policy-pins.json` digests | promotion AND `make-apt-repo.sh` (no environment override) |
@@ -116,6 +159,16 @@ Rules this encodes:
 - **Freshness.** `release/mandatory-gates.json` `freshness` bounds the age of every
   evidence document that supplies a required gate (7 days) and of the pin-currency
   result (24 h); a missing, malformed or future timestamp refuses.
+- **Update rehearsal.** `rehearse-update.py` runs maintainer scripts of the candidate
+  on the HOST (a chroot is not a security boundary), so it makes no isolation claim:
+  the record says `result_class: "staging-rehearsal-NOT-ISOLATED"` and the tool needs
+  `--i-accept-host-risk`. A PASS also needs a restart probe that meets the probe
+  contract (one absolute path under `/usr/lib/openbook/`, owned by the installed
+  package per `dpkg -L`, echoing the nonce and installed version with
+  `browser_started` true); anything else is `probe-unverified` and the acceptance row
+  is BLOCKED. `candidate-acceptance.sh` requires a detached signature by an evidence
+  signer over the rehearsal record (`--evidence-signer`, `--evidence-keyring`); a
+  hand-written record is not a PASS.
 - **Upstream currency (F13).** Promotion needs a signed `openbook-pin-currency` PASS
   whose `pin` and `latest` equal the candidate's upstream version. No result is
   BLOCKED. A lookup that could not be made produces no result (`mfsa-track.sh
@@ -127,7 +180,11 @@ Rules this encodes:
   runs it before assembly; a failure is a failed workflow run. The repository
   configures no other alert route (no issue, mail or chat hook), so notification is
   GitHub's default for failed scheduled runs. Routing it to a named person is an
-  owner action that has not been done here.
+  owner action that has not been done here. GitHub disables scheduled workflows after
+  60 days without repository activity, silently; the only in-repo mitigation is that
+  `release.yml` job `scheduled-pin-check-fresh` fails a release when the last
+  successful scheduled `ci.yml` run (Actions API, read-only token) is older than 48 h.
+  It makes a dead schedule visible at release time; it does not alert anyone sooner.
 - **Frozen candidate.** `promote.sh` copies the candidate once into a private (0700)
   staging directory and decides, signs and publishes that copy; signatures and the
   approval are placed beside the original only if it still hashes to the approved

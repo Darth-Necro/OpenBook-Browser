@@ -375,7 +375,13 @@ publisher refuses to run at all unless exactly one channel is selected.
   `build/scripts/pin-signer.sh` to `--approval-signer` /
   `OPENBOOK_APPROVAL_SIGNERS` (full 40-hex fingerprints only). Then
   `approval.signing_identity` must itself be in that allowlist **and** be the key
-  that actually made the signature; `classification` must be `release`; every
+  that actually made the signature; `promotable` must be true and `dev_override`
+  absent (an approval made with `--dev-override-inputs` is refused); the approval's
+  age must be within `freshness.evidence_max_age_seconds` (no future stamps) and the
+  pin-currency result's within `pin_currency_max_age_seconds`; `policy_pins_sha256`
+  must equal the checkout's pins and, for a `.deb`, the archive and deb inventory
+  hashes must be recorded (`--evidence-signer` / `OPENBOOK_EVIDENCE_SIGNERS`
+  additionally constrains the evidence signers named in the approval); `classification` must be `release`; every
   entry of `mandatory_gates` must be `PASS` with a recognised `kind` and a
   `candidate_sha256` equal to this candidate's; every `.deb` in `--pool` must
   hash to `candidate.sha256` (or be byte-identical to an object already live in
@@ -409,12 +415,16 @@ produced only after consumer publication. The order is now:
    bootstrap policy below).
 2. **Staged rehearsal, BEFORE any consumer publication:**
    `build/scripts/rehearse-update.py --from-deb <N.deb> --to-deb <N+1.deb>
-   --out-dir <dir> --restart-probe <path inside the root>
+   --out-dir <dir> --restart-probe </usr/lib/openbook/...> --i-accept-host-risk
    [--expect-from-sha256 H --expect-to-sha256 H]`. It publishes both packages
    to a **disposable-key, `dev`-suite, `DEV-UNPROMOTABLE`** apt repository
    (`make-apt-repo.sh --dev-channel`; never the release key, never the consumer
-   repository) and, inside an `unshare` mount/pid/net namespace with a chroot
-   and an overlay on `/usr` (host untouched, no network):
+   repository) and runs in an `unshare` mount/pid/net namespace with a chroot
+   and an overlay on `/usr`. **That is NOT an isolation boundary** (a chroot is
+   escapable by a root process, and the maintainer scripts of the candidate run as
+   root on this host), so the tool makes no isolation claim: the record says
+   `result_class: "staging-rehearsal-NOT-ISOLATED"`, and the tool refuses to run
+   without `--i-accept-host-risk`. Run it in a disposable VM. It
    verifies the repository signatures and that both packages are the named
    identities; installs N from the staging repo; creates a disposable profile
    with random markers (extension state, protection state); checks that an
@@ -423,19 +433,27 @@ produced only after consumer publication. The order is now:
    package; runs the restart probe before and after and compares the profile,
    extension and protection state it reports; checks a downgrade is refused;
    and interrupts an upgrade after unpack, then recovers it with
-   `dpkg --configure -a`. It writes ONE `update-rehearsal.json` (schema 2) plus
+   `dpkg --configure -a`. It writes ONE `update-rehearsal.json` (schema 3) plus
    a hash-bound log. Status is PASS only if every observation is `true`; a
    missing prerequisite or no restart probe is **BLOCKED** (exit 77), a
-   contradicting observation is FAIL (exit 1). The restart probe must really
+   contradicting observation is FAIL (exit 1). The restart probe is a contract, not
+   a one-liner: one absolute path under `/usr/lib/openbook/` that is a file of the
+   installed package (`dpkg -L`), which echoes the rehearsal nonce and installed
+   version with `browser_started` true; anything else is `probe-unverified`
+   (`restart_probe_verified: false`) and the record is BLOCKED. The probe must really
    start the built browser on `$OPENBOOK_REHEARSAL_PROFILE` and print
    `OPENBOOK-STATE {json}`; there is no browser build of the current pin, so
    no real-browser rehearsal has been run, and the repository tests use a
    fixture probe (tooling mechanics only).
 3. **Acceptance row:** `candidate-acceptance.sh --update-rehearsal
-   update-rehearsal.json` emits the `signed-update-n-to-n1` row. PASS requires
-   `schema_version` 2, status PASS, every required observation `true`, the
-   record's `to.sha256` equal to the candidate hash, a distinct `from` build and
-   an intact log hash. Anything else is BLOCKED. Omitting the option is BLOCKED.
+   update-rehearsal.json --evidence-signer <40-hex> --evidence-keyring <ring>`
+   emits the `signed-update-n-to-n1` row. PASS requires a detached signature
+   (`update-rehearsal.json.asc`) by an evidence signer, `schema_version` 3,
+   `result_class` `staging-rehearsal-NOT-ISOLATED` with `host_risk_accepted`,
+   `restart_probe_verified` true, status PASS, every required observation `true`,
+   the record's `to.sha256` equal to the candidate hash, a distinct `from` build and
+   an intact log hash. A hand-written record has no such signature and is not a PASS.
+   Anything else is BLOCKED or FAIL. Omitting the option is BLOCKED.
 4. **Promote N+1** (`promote.sh`; the gate is now available and signed
    evidence is endorsed per `docs/PROMOTION.md`), **then publish** to the
    consumer suite with `--approval`. Publishing is the last step; nothing in 2-3
