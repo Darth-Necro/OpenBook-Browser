@@ -14,19 +14,20 @@
 //     the sidebar.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSidebarPage, streamingFetch, flush } from "./harness.js";
+import { openSidebarPage, streamingFetch, flush, activeStore } from "./harness.js";
 
 const KEY = "assistantSettings";
 
-function record(provider: Record<string, unknown>, enabled = true) {
-  return { v: 2, enabled, provider, acknowledgedEgress: true };
+type Prov = { id: "byok" | "ollama"; model: string; baseUrl: string; apiKey?: string };
+function store(provider: Prov, enabled = true, rev = 1): Record<string, unknown> {
+  return activeStore(provider, { enabled, rev });
 }
-const OLLAMA = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
+const OLLAMA: Prov = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
 
 /** Open the sidebar with an active local provider and start a streaming ask. */
 async function startAsk() {
   const sf = streamingFetch();
-  const { doc, fb } = await openSidebarPage({ fetch: sf.fetch, stored: { [KEY]: record(OLLAMA) } });
+  const { doc, fb } = await openSidebarPage({ fetch: sf.fetch, stored: store(OLLAMA) });
   assert.equal(doc.el("composer").hidden, false, "the composer is visible with an active provider");
   doc.el("question").value = "summarise this";
   doc.el("ask").click();
@@ -40,7 +41,7 @@ async function startAsk() {
 test("OB6-STREAM: DISABLING mid-stream aborts the request AND says so", async () => {
   const { doc, fb, sf } = await startAsk();
 
-  fb.data[KEY] = record(OLLAMA, false);
+  fb.data[KEY] = store(OLLAMA, false, 2)[KEY];
   await fb.fireChanged();
   await flush();
 
@@ -58,7 +59,7 @@ test("OB6-STREAM: CHANGING the provider mid-stream aborts the old request", asyn
   const { doc, fb, sf } = await startAsk();
 
   // Same provider id, different endpoint: the old stream must not survive.
-  fb.data[KEY] = record({ ...OLLAMA, baseUrl: "http://127.0.0.1:11434" });
+  fb.data[KEY] = store({ ...OLLAMA, baseUrl: "http://127.0.0.1:11434" }, true, 2)[KEY];
   await fb.fireChanged();
   await flush();
 
@@ -76,7 +77,7 @@ test("OB6-STREAM: CHANGING the provider mid-stream aborts the old request", asyn
 
 test("OB6-STREAM: changing the API KEY mid-stream aborts the old request", async () => {
   const sf = streamingFetch();
-  const byok = {
+  const byok: Prov = {
     id: "byok",
     model: "gpt-4o-mini",
     baseUrl: "https://api.openai.com/v1",
@@ -84,7 +85,7 @@ test("OB6-STREAM: changing the API KEY mid-stream aborts the old request", async
   };
   const { doc, fb } = await openSidebarPage({
     fetch: sf.fetch,
-    stored: { [KEY]: { v: 2, enabled: true, provider: byok, acknowledgedEgress: true } }
+    stored: store(byok)
   });
   doc.el("question").value = "hi";
   doc.el("ask").click();
@@ -93,7 +94,7 @@ test("OB6-STREAM: changing the API KEY mid-stream aborts the old request", async
   await flush();
   assert.equal(doc.el("output").textContent, "a");
 
-  fb.data[KEY] = { v: 2, enabled: true, provider: { ...byok, apiKey: "sk-new" }, acknowledgedEgress: true };
+  Object.assign(fb.data, store({ ...byok, apiKey: "sk-new" }, true, 2));
   await fb.fireChanged();
   await flush();
   assert.ok(sf.cancelled() > 0, "rotating the key must abort the request that used the old one");
@@ -117,6 +118,6 @@ test("OB6-STREAM: the user can STOP an in-flight request from the sidebar", asyn
 
 test("OB6-STREAM: the stop control is hidden when nothing is in flight", async () => {
   const sf = streamingFetch();
-  const { doc } = await openSidebarPage({ fetch: sf.fetch, stored: { [KEY]: record(OLLAMA) } });
+  const { doc } = await openSidebarPage({ fetch: sf.fetch, stored: store(OLLAMA) });
   assert.equal(doc.el("stop").hidden, true, "no request yet -> no stop control");
 });

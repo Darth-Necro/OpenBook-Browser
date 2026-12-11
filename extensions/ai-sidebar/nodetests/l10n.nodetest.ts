@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { openSettingsPage, openSidebarPage, flush, readPkgFile, readManifest, makeGetMessage } from "./harness.js";
+import { openSettingsPage, openSidebarPage, flush, readPkgFile, readManifest, makeGetMessage, activeStore } from "./harness.js";
 import { t, plain } from "../src/i18n.js";
 
 type Entry = { message: string; description?: string; placeholders?: Record<string, { content: string }> };
@@ -100,7 +100,7 @@ test("OB-L10N-7: missing-key fallback follows Firefox: requested locale, then de
 
 test("OB-L10N-8: placeholders substitute exactly (including $ and markup characters in values)", () => {
   const get = makeGetMessage("es");
-  assert.equal(get("status_on_local", "Modelo $1 <x>"), "Estado: ACTIVADO — Modelo $1 <x> (se conecta solo a este equipo).");  // Track C: wording no longer claims "solo local"
+  assert.equal(get("status_on_unverified", "Modelo $1 <x>"), "Estado: ACTIVADO — Modelo $1 <x> (se conecta a este equipo; no se comprueba dónde se ejecuta el modelo).");  // never claims "solo local"
   assert.equal(get("prev_missing", ["A", "localhost"]), "Tu configuración guardada anteriormente (A) no cambió, pero su acceso al host (localhost) ya no está concedido, así que no funcionará hasta que guardes de nuevo.");
 });
 
@@ -133,15 +133,10 @@ test("OB-L10N-10: long strings — Spanish stays within a bounded growth of Engl
 
 // ---- the real page, in both locales ----------------------------------------
 
-const REMEMBERED = {
-  v: 2,
-  enabled: true,
-  provider: { id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key-not-real" },
-  acknowledgedEgress: true
-};
+const REMEMBERED = activeStore({ id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key-not-real" });
 
 test("OB-L10N-11: Spanish page — saved preference, granted permission and observed state stay distinct and correct", async () => {
-  const p = await openSettingsPage({ locale: "es", stored: { [KEY]: REMEMBERED }, granted: ["https://api.openai.com/*"] });
+  const p = await openSettingsPage({ locale: "es", stored: REMEMBERED, granted: ["https://api.openai.com/*"] });
   const active = p.doc.el("active-line").textContent;
   assert.match(active, /^Estado: ACTIVADO — Tu propia clave de API \(compatible con OpenAI\) \(los datos salen de este dispositivo\)\.$/);
   assert.match(p.doc.el("key-state").textContent, /^Preferencia guardada: recordar\./);
@@ -175,7 +170,7 @@ test("OB-L10N-12: English and Spanish report the same outcome for the same failu
     b.doc.el("save").click(); await flush();
     assert.match(b.doc.el("status").textContent, saveFail, loc);
 
-    const c = await openSettingsPage({ locale: loc, stored: { [KEY]: REMEMBERED }, granted: ["https://api.openai.com/*"], faults: { getAllThrows: new Error("getAll unavailable") } });
+    const c = await openSettingsPage({ locale: loc, stored: REMEMBERED, granted: ["https://api.openai.com/*"], faults: { getAllThrows: new Error("getAll unavailable") } });
     c.doc.el("forget").click(); await flush();
     assert.match(c.doc.el("status").textContent, unknown, loc);
     assert.doesNotMatch(c.doc.el("status").textContent, /verified\)|verificado\)/, loc);

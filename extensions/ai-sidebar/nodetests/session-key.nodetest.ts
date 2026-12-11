@@ -138,6 +138,10 @@ test("OB-KEY-4: 'remember' persists across a restart (the explicit alternative)"
 test("OB-KEY-5: switching a REMEMBERED key to session-only removes the persistent copy", async () => {
   const p = await openSettingsPage({ stored: { [KEY]: recordRemembered }, granted: [OPENAI] });
   assert.equal(p.doc.el("key-storage-remember").checked, true, "migrated user sees their existing choice");
+  // A pre-v3 acknowledgement is not carried over (legacy-consent.nodetest.ts):
+  // the person reviews and confirms it before the Save can enable the assistant.
+  p.doc.el("ack-egress").checked = true;
+  p.doc.el("ack-egress").dispatch("change");
   p.doc.el("key-storage-session").checked = true;
   p.doc.el("key-storage-remember").checked = false;
   p.doc.el("save").click();
@@ -162,8 +166,11 @@ test("OB-KEY-6: switching session-only to remember writes the record then drops 
 test("OB-KEY-7: migration — an existing remembered key is preserved, not moved or dropped", async () => {
   const p = await openSettingsPage({ stored: { [KEY]: recordRemembered }, granted: [OPENAI] });
   assert.equal(JSON.stringify(p.fb.data[KEY]), JSON.stringify(recordRemembered), "page open does not rewrite the record");
-  assert.equal(p.doc.el("api-key").value, OLD);
-  assert.match(p.doc.el("active-line").textContent, /Status: ON/);
+  assert.equal(p.doc.el("api-key").value, OLD, "the remembered key is kept, not dropped");
+  // The old acknowledgement does not activate the provider (legacy-consent.nodetest.ts):
+  // the assistant is off until the person reviews and confirms.
+  assert.match(p.doc.el("active-line").textContent, /Status: OFF/);
+  assert.match(p.doc.el("status").textContent, /older version of OpenBook/);
   assert.equal(parseSettings(recordRemembered).settings.keyStorage, "remember");
   assert.equal(parseSettings({ ...recordRemembered, provider: { ...recordRemembered.provider, apiKey: undefined } }).settings.keyStorage, "session");
 });

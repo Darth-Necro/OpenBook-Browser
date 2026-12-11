@@ -260,14 +260,17 @@ const V2_REMEMBERED = {
   acknowledgedEgress: true
 };
 
-test("schedule 11a: a legacy remembered key (key and endpoint in ONE record) keeps working and migrates on the next Save", async () => {
+test("schedule 11a: a legacy remembered key (key and endpoint in ONE record) is kept, stays unused until the consent is re-confirmed, then migrates on that Save", async () => {
   const rec = recordingFetch();
   const a = await openSettingsPage({ stored: { [SETTINGS]: structuredClone(V2_REMEMBERED) }, granted: ["https://api.openai.com/*"] });
   assert.equal(JSON.stringify(a.fb.data[SETTINGS]), JSON.stringify(V2_REMEMBERED), "opening the page does not rewrite the record");
   const s = await newSidebarContext({ fetch: rec.fetch });
   await ask(s.doc);
-  assert.equal(rec.sent[0]!.authorization, `Bearer ${KEY_A}`);
-  a.doc.el("model").value = "gpt-4o"; // a Save in the new format
+  assert.equal(rec.sent.length, 0, "the pre-v3 acknowledgement is not consent for this destination: nothing is sent until it is re-confirmed");
+  assert.equal(a.doc.el("api-key").value, KEY_A, "the remembered key is kept in the form");
+  a.doc.el("model").value = "gpt-4o"; // a Save in the new format, with the acknowledgement given again
+  a.doc.el("ack-egress").checked = true;
+  a.doc.el("ack-egress").dispatch("change");
   a.doc.el("save").click();
   await flush();
   const v3 = a.fb.data[SETTINGS] as Record<string, unknown> & { provider: Record<string, unknown> };
@@ -277,7 +280,7 @@ test("schedule 11a: a legacy remembered key (key and endpoint in ONE record) kee
   assert.equal(creds.length, 1, "it lives in an immutable credential record, bound to its identity");
   assert.equal((a.fb.data[creds[0]!] as { identity: string }).identity, identityOf("byok", OPENAI));
   await ask(s.doc);
-  assert.equal(rec.sent[1]!.authorization, `Bearer ${KEY_A}`, "the same key still reaches the same destination");
+  assert.equal(rec.sent[0]!.authorization, `Bearer ${KEY_A}`, "the same key still reaches the same destination");
 });
 
 test("schedule 11b: a legacy session key (origin only, or a bare string) has an ambiguous destination: re-entry is required, nothing is guessed", async () => {

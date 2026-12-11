@@ -675,6 +675,33 @@ export function configRecord(o: {
   return rec;
 }
 
+/**
+ * The storage contents of a COMMITTED, consented, schema-3 configuration for
+ * `provider`: the configuration record (consent bound to this endpoint and
+ * locality, as the owner writes it) and, when the provider has a key, its
+ * immutable credential record under the same revision (kept as "remember").
+ * Use this to seed an already-active assistant; a pre-v3 record never counts as
+ * consent (see legacy-consent.nodetest.ts).
+ */
+export function activeStore(
+  provider: { id: "byok" | "ollama"; model: string; baseUrl: string; apiKey?: string },
+  o: { enabled?: boolean; rev?: number } = {}
+): Record<string, unknown> {
+  const rev = o.rev ?? 1;
+  const cfg = configRecord({
+    rev,
+    ...(provider.apiKey !== undefined ? { credRev: rev } : {}),
+    baseUrl: provider.baseUrl,
+    model: provider.model,
+    enabled: o.enabled ?? true,
+    providerId: provider.id,
+    keyStorage: provider.apiKey !== undefined ? "remember" : "session"
+  });
+  const out: Record<string, unknown> = { assistantSettings: cfg, assistantRevision: rev };
+  if (provider.apiKey !== undefined) out[`assistantCred.${rev}`] = credRecord(rev, provider.baseUrl, provider.apiKey, provider.id);
+  return out;
+}
+
 /** Send a command to the REAL owner exactly as a page would. */
 export function send(fb: FakeBrowser, cmd: Record<string, unknown>): Promise<import("../src/owner.js").OwnerReply> {
   return (globalThis as unknown as { browser: { runtime: { sendMessage: (m: unknown) => Promise<import("../src/owner.js").OwnerReply> } } }).browser.runtime.sendMessage(cmd);

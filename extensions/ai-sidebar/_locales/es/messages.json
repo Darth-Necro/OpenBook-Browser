@@ -120,15 +120,6 @@
       }
     }
   },
-  "status_on_local": {
-    "message": "Estado: ACTIVADO — $LABEL$ (se conecta solo a este equipo).",
-    "description": "Observed runtime state: active local provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
   "provider_label_ollama": {
     "message": "Ollama (servicio en este equipo)",
     "description": "Display name of the local provider."
@@ -179,7 +170,7 @@
     "message": "Confirma que tus datos saldrán de este dispositivo antes de activar el asistente."
   },
   "host_not_allowlisted": {
-    "message": "Ese host no está en la lista de proveedores permitidos de OpenBook, así que no se puede conceder el acceso. Usa un proveedor de la lista o ejecuta un modelo local con Ollama. No se cambió nada."
+    "message": "Ese host no está en la lista de proveedores permitidos de OpenBook, así que no se puede conceder el acceso. Usa un proveedor de la lista. No se cambió nada."
   },
   "perm_request_failed": {
     "message": "No se pudo solicitar el permiso de host. No se guardó nada. $PREVIOUS$",
@@ -514,10 +505,6 @@
     "message": "Enviando al proveedor remoto…",
     "description": "Status while a remote request is in flight; data leaves the device."
   },
-  "sb_asking_local": {
-    "message": "Consultando el servicio de este equipo…",
-    "description": "Status while a local request is in flight."
-  },
   "sb_off_status": {
     "message": "El asistente está desactivado. Actívalo en la configuración para usarlo.",
     "description": "Shown if Ask is used while off."
@@ -529,15 +516,6 @@
   "sb_provider_remote": {
     "message": "$LABEL$ — los datos salen de este dispositivo",
     "description": "Active-provider line for a remote provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
-  "sb_provider_local": {
-    "message": "$LABEL$ — se conecta a este equipo",
-    "description": "Active-provider line for a local provider.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -674,5 +652,21 @@
         "content": "$1"
       }
     }
+  },
+  "sb_storage_error": {
+    "message": "No se pudo leer la configuración guardada del asistente, así que el asistente no está disponible y no se envió nada. Recarga el panel o inténtalo más tarde.",
+    "description": "Sidebar status when the stored configuration cannot be read (fails closed)."
+  },
+  "sb_cancel_storage": {
+    "message": "No se pudo leer la configuración guardada del asistente; se canceló la solicitud.",
+    "description": "Shown when an in-flight request is cancelled because the stored configuration became unreadable."
+  },
+  "legacy_consent_review": {
+    "message": "Esta configuración la guardó una versión anterior de OpenBook, que registraba una sola confirmación para todos los proveedores. El asistente permanece desactivado hasta que revises el aviso de abajo y lo confirmes para este proveedor y modelo, y guardes.",
+    "description": "Shown after migration of a pre-v3 record that had enabled the assistant: the old acknowledgement is not carried over."
+  },
+  "err_restarted": {
+    "message": "La extensión se reinició o la solicitud de permiso estuvo abierta demasiado tiempo, así que no se guardó nada. Revisa el formulario y guarda de nuevo.",
+    "description": "A Save whose pending permission request the owner no longer knows about (background restart) or whose request expired."
   }
 }

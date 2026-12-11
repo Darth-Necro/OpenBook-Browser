@@ -120,15 +120,6 @@
       }
     }
   },
-  "status_on_local": {
-    "message": "Status: ON — $LABEL$ (connects to this computer only).",
-    "description": "Observed runtime state: active local provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
   "provider_label_ollama": {
     "message": "Ollama (service on this computer)",
     "description": "Display name of the local provider."
@@ -179,7 +170,7 @@
     "message": "Acknowledge that your data will leave this device before enabling."
   },
   "host_not_allowlisted": {
-    "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama. Nothing was changed."
+    "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider. Nothing was changed."
   },
   "perm_request_failed": {
     "message": "Could not request host permission. Nothing was saved. $PREVIOUS$",
@@ -514,10 +505,6 @@
     "message": "Sending to remote provider…",
     "description": "Status while a remote request is in flight; data leaves the device."
   },
-  "sb_asking_local": {
-    "message": "Asking the service on this computer…",
-    "description": "Status while a local request is in flight."
-  },
   "sb_off_status": {
     "message": "Assistant is off. Enable it in settings to use it.",
     "description": "Shown if Ask is used while off."
@@ -529,15 +516,6 @@
   "sb_provider_remote": {
     "message": "$LABEL$ — data leaves this device",
     "description": "Active-provider line for a remote provider.",
-    "placeholders": {
-      "label": {
-        "content": "$1"
-      }
-    }
-  },
-  "sb_provider_local": {
-    "message": "$LABEL$ — connects to this computer",
-    "description": "Active-provider line for a local provider.",
     "placeholders": {
       "label": {
         "content": "$1"
@@ -674,5 +652,21 @@
         "content": "$1"
       }
     }
+  },
+  "sb_storage_error": {
+    "message": "The saved assistant settings could not be read, so the assistant is unavailable and nothing was sent. Reload the panel or try again later.",
+    "description": "Sidebar status when the stored configuration cannot be read (fails closed)."
+  },
+  "sb_cancel_storage": {
+    "message": "The saved assistant settings could not be read; the request was cancelled.",
+    "description": "Shown when an in-flight request is cancelled because the stored configuration became unreadable."
+  },
+  "legacy_consent_review": {
+    "message": "These settings were saved by an older version of OpenBook, which recorded one acknowledgement for every provider. The assistant stays off until you review the notice below and confirm it for this provider and model, then save.",
+    "description": "Shown after migration of a pre-v3 record that had enabled the assistant: the old acknowledgement is not carried over."
+  },
+  "err_restarted": {
+    "message": "The extension restarted or the permission prompt stayed open too long, so nothing was saved. Review the form and save again.",
+    "description": "A Save whose pending permission request the owner no longer knows about (background restart) or whose request expired."
   }
 }

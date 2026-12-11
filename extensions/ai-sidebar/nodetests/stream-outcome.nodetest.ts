@@ -9,11 +9,11 @@
 // did arrive stays on screen and the status says what really happened.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSidebarPage, streamingFetch, flush, type FakeDocument, type StreamFetch } from "./harness.js";
+import { openSidebarPage, streamingFetch, flush, activeStore, type FakeDocument, type StreamFetch } from "./harness.js";
 
 const KEY = "assistantSettings";
-const OLLAMA = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
-const BYOK = { id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "synthetic-key" };
+const OLLAMA = { id: "ollama" as const, model: "llama3.1", baseUrl: "http://localhost:11434" };
+const BYOK = { id: "byok" as const, model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "synthetic-key" };
 
 type Kind = "byok" | "ollama";
 const WIRE: Record<Kind, { text(c: string): string; done: string }> = {
@@ -30,10 +30,7 @@ const WIRE: Record<Kind, { text(c: string): string; done: string }> = {
 /** Open the sidebar, ask, and deliver one valid text frame. */
 async function askWithPartial(kind: Kind): Promise<{ doc: FakeDocument; sf: StreamFetch }> {
   const sf = streamingFetch();
-  const stored =
-    kind === "byok"
-      ? { [KEY]: { v: 2, enabled: true, provider: BYOK, acknowledgedEgress: true } }
-      : { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: true } };
+  const stored = activeStore(kind === "byok" ? BYOK : OLLAMA);
   const { doc } = await openSidebarPage({ fetch: sf.fetch, stored });
   doc.el("question").value = "summarise this";
   doc.el("ask").click();
@@ -142,7 +139,7 @@ test("a stream that ends before ANY text is interrupted, with no claim about par
   const sf = streamingFetch();
   const { doc } = await openSidebarPage({
     fetch: sf.fetch,
-    stored: { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: true } }
+    stored: activeStore(OLLAMA)
   });
   doc.el("question").value = "hi";
   doc.el("ask").click();

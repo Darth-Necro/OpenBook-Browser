@@ -118,8 +118,19 @@ export async function loadSettingsResult(): Promise<SettingsLoad> {
     } catch {
       return storageError();
     }
-    const load = parseSettings(first[SETTINGS_KEY]);
-    load.rev = Math.max(load.rev, counterOf(first[REV_KEY]));
+    let load = parseSettings(first[SETTINGS_KEY]);
+    const counter = counterOf(first[REV_KEY]);
+    if (first[SETTINGS_KEY] !== undefined && load.rev < counter) {
+      // A commit writes the record and the counter in ONE set, so they are
+      // equal after every commit. A counter AHEAD of the record means a Forget
+      // has superseded it (it bumps the counter before removing the record) and
+      // this record is the forgotten configuration, still visible only because
+      // the removal has not landed (or failed). It is never presented as the
+      // committed state, so a reader in that window cannot act on, or Save over,
+      // a configuration the person has already forgotten.
+      load = { settings: { ...DEFAULT_SETTINGS }, problem: null, migrated: false, rev: counter };
+    }
+    load.rev = Math.max(load.rev, counter);
     const fingerprint = JSON.stringify([first[SETTINGS_KEY] ?? null, counterOf(first[REV_KEY])]);
 
     await attachCredential(load);

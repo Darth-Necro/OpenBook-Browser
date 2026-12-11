@@ -5,13 +5,11 @@
 // comes back.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSidebarPage, flush, terminatedBody } from "./harness.js";
+import { openSidebarPage, flush, terminatedBody, activeStore } from "./harness.js";
 
 const KEY = "assistantSettings";
-const rec = (enabled: boolean) => ({
-  v: 2, enabled, acknowledgedEgress: true,
-  provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" }
-});
+const OLLAMA = { id: "ollama" as const, model: "llama3.1", baseUrl: "http://localhost:11434" };
+const rec = (enabled: boolean) => activeStore(OLLAMA, { enabled, rev: enabled ? 1 : 2 })[KEY];
 
 test("an older settings read that lands late does not overwrite a newer one", async () => {
   const { doc, fb } = await openSidebarPage({

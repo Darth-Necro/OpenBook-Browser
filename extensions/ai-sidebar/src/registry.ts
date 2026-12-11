@@ -152,6 +152,13 @@ export interface SettingsLoad {
    * is intact (see owner.ts: a failed rollback leaves the pair unverifiable).
    */
   blocked?: "rollback-failed";
+  /**
+   * True when a record from before consent was bound to an endpoint identity and
+   * locality (schema <3) had enabled the assistant on the strength of a bare
+   * acknowledgement. That acknowledgement is NOT carried over (see parseSettings):
+   * the assistant is off until the person reviews the disclosure and confirms.
+   */
+  consentReview?: boolean;
 }
 
 function isPlainObject(x: unknown): x is Record<string, unknown> {
@@ -296,23 +303,26 @@ export function parseSettings(raw: unknown): SettingsLoad {
   if (typeof rawAckOrigin === "string" && rawAckOrigin !== "") settings.acknowledgedOrigin = rawAckOrigin;
   if (typeof rawAckId === "string" && rawAckId !== "") settings.acknowledgedIdentity = rawAckId;
   if (rawAckLoc === "cloud" || rawAckLoc === "unknown") settings.acknowledgedLocality = rawAckLoc;
-  // Legacy consent was recorded in the SAME record as the endpoint it covered:
-  // bind it to that endpoint's identity (and the locality that applies to it
-  // now) so it is not an unbound grant. A legacy acknowledgement whose origin
-  // names a DIFFERENT endpoint stays bound to that origin and so stays inactive.
+  // Legacy consent is NOT carried over. Before schema 3 the settings page saved
+  // ONE global acknowledgement checkbox whatever provider was selected, so a
+  // stored `acknowledgedEgress: true` says nothing about the destination or the
+  // locality the person is now being sent to (a leftover from an earlier
+  // provider would otherwise activate a cloud-named Ollama model with no
+  // disclosure ever shown). Binding it to the record's current endpoint would
+  // turn a stale checkbox into valid consent, so every provider needs a fresh
+  // acknowledgement after migration; the assistant stays off until then.
+  let consentReview = false;
   if (typeof v !== "number" || v < 3) {
-    if (acknowledgedEgress && provider) {
-      const ep = classifyEndpoint(provider.id, provider.baseUrl ?? "");
-      const originOk = settings.acknowledgedOrigin === undefined || (ep.ok && settings.acknowledgedOrigin === ep.origin);
-      if (ep.ok && originOk) {
-        settings.acknowledgedIdentity = ep.identity;
-        settings.acknowledgedLocality = inferenceLocality(provider.id, provider.model);
-      }
-    }
+    if (acknowledgedEgress && enabled && provider) consentReview = true;
+    settings.acknowledgedEgress = false;
+    delete settings.acknowledgedOrigin;
+    delete settings.acknowledgedIdentity;
+    delete settings.acknowledgedLocality;
   }
   const load: SettingsLoad = { settings, problem: null, migrated, rev };
   if (credRev !== undefined) load.credRev = credRev;
   if (legacyInlineKey) load.legacyInlineKey = true;
+  if (consentReview) load.consentReview = true;
   // The identity the record was committed for must still be the identity of the
   // configuration it holds; a hand-edit that changes only one is not trusted.
   if (typeof rawIdentity === "string" && provider) {
