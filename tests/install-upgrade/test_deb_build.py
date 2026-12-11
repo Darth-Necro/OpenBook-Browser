@@ -117,7 +117,11 @@ def _emit_and_sign(src: str, env: dict) -> None:
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     try:
         p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
-                        source_revision="testrev0000", repo_root=str(ROOT))
+                        source_revision="testrev0000", repo_root=str(ROOT),
+                        # release-grade identity (F4): package.sh refuses an attestation
+                        # that does not identify the source, the builder and the flags
+                        upstream_source_sha256="a" * 64, builder="test-builder",
+                        build_flags=["ac_add_options --disable-telemetry"])
     except bp.ProvenanceError:
         # An intentionally-incomplete negative dist cannot produce an attestation;
         # leave it unsigned so package.sh correctly refuses the release.
