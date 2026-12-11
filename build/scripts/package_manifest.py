@@ -765,9 +765,9 @@ def build_manifest(args) -> dict:
     # 2. exact name contract (incl. the OpenBook build suffix — T3-07)
     name = os.path.basename(path)
     validate_name(name, args.target, args.upstream_version, args.version)
-    # 3a. release candidates MUST carry provenance — never default it to null (T3-07).
-    if args.release and not args.source_revision:
-        raise IdentityError("release manifest requires --source-revision (provenance); refusing null for a promotable candidate")
+    # 3a. release candidates MUST carry provenance — never null (T3-07). The revision
+    # is DERIVED from the authenticated attestation below; --source-revision is only
+    # an optional cross-check and may not contradict it.
     # 3b. release candidates MUST bind to a verified build (OBT4-01): a
     # build-provenance manifest whose recorded hashes match the shipped bytes.
     # Without it, any structurally-valid ELF (a renamed system binary) would be
@@ -778,12 +778,56 @@ def build_manifest(args) -> dict:
         build_prov = bp.load(args.build_provenance)
     elif args.release:
         raise IdentityError("release packaging requires --build-provenance (a signed build-output hash manifest) so the shipped binary is bound to the verified build (OBT4-01); refusing to certify unverified bytes as the browser")
-    # A release manifest may be emitted ONLY for an attestation whose signature was
-    # authenticated against the approved key (package.sh sets --provenance-verified).
-    # Hash-binding alone (matching a possibly-unsigned record) is not origin proof —
-    # that was the tester5 circularity (T5-01).
-    if args.release and not args.provenance_verified:
-        raise IdentityError("release requires an AUTHENTICATED build attestation (--provenance-verified): the attestation's signature must verify against the approved key. An unsigned/self-generated record is developer-only, never a promotable release (T5-01).")
+    # A release manifest may be emitted ONLY when THIS process has authenticated the
+    # build attestation AND the package seal against the approved key, and the final
+    # archive matches the seal member for member. This used to rest on a bare
+    # --provenance-verified command-line flag that anything could pass, and on a GNU
+    # build-id for two files; neither authenticates the shipped bytes (T5-01, review
+    # finding 3). Hash-binding alone (matching a possibly-unsigned record) is not
+    # origin proof: that was the tester5 circularity.
+    authenticated = False
+    approved_key = getattr(args, "approved_key", "") or os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", "")
+    approved_ring = getattr(args, "approved_keyring", "") or os.environ.get("OPENBOOK_PROVENANCE_KEYRING", "")
+    seal_path = getattr(args, "package_seal", "")
+    if build_prov is not None and seal_path:
+        if not os.path.isfile(seal_path):
+            raise IdentityError(f"package seal not found: {seal_path}")
+        try:
+            seal = json.loads(open(seal_path, encoding="utf-8").read())
+        except ValueError as e:
+            raise IdentityError(f"package seal is not valid JSON: {e}")
+        try:
+            errs = bp.verify_package_seal(path, seal, attestation_path=args.build_provenance)
+        except bp.ProvenanceError as e:
+            raise IdentityError(str(e))
+        if errs:
+            raise IdentityError("the archive does not match its package seal: " + "; ".join(errs[:6])
+                                + (f" (+{len(errs) - 6} more)" if len(errs) > 6 else ""))
+        ok_att, why_att = bp.verify_signature(args.build_provenance, approved_key=approved_key,
+                                              keyring=approved_ring)
+        ok_seal, why_seal = bp.verify_signature(seal_path, approved_key=approved_key,
+                                                keyring=approved_ring)
+        authenticated = ok_att and ok_seal
+        if args.release and not authenticated:
+            raise IdentityError(
+                "release requires the build attestation AND the package seal to be signed by the "
+                f"approved key (attestation: {why_att}; seal: {why_seal}). An unsigned or "
+                "self-generated record is developer-only, never a promotable release (T5-01).")
+    elif args.release:
+        raise IdentityError(
+            "release requires --package-seal: a signed inventory of the FINAL archive. Without it "
+            "only a GNU build-id binds two files and every other member is unattested (review "
+            "finding 3). Produce it with build_provenance.py --seal-package and sign it with sign.sh.")
+    # The manifest's revision comes from the verified attestation and may not be
+    # contradicted on the command line (angle 4 F4).
+    att_rev = str((build_prov or {}).get("source_revision") or "")
+    if args.release:
+        if not att_rev:
+            raise IdentityError("the build attestation records no source_revision; refusing a release")
+        if args.source_revision and args.source_revision != att_rev:
+            raise IdentityError(f"--source-revision {args.source_revision[:12]}… contradicts the "
+                                f"attestation's {att_rev[:12]}…")
+        args.source_revision = att_rev
     # 3c. content identity + runtime + hardening + scope, no extraction to disk
     scope_obj = None
     if args.scope_manifest:
@@ -821,8 +865,9 @@ def build_manifest(args) -> dict:
         "scope_manifest": scope,
         "build_provenance": {
             "hash_bound": content.get("build_provenance_verified", False),
-            "authenticated_signature": bool(args.provenance_verified),
-            "verified": bool(args.provenance_verified),
+            "authenticated_signature": authenticated,
+            "verified": authenticated,
+            "package_sealed": bool(seal_path) and build_prov is not None,
             "source_revision": (build_prov or {}).get("source_revision") if build_prov else None,
         },
         "classification": "release" if args.release else "developer-preview",
@@ -842,7 +887,9 @@ def main(argv=None) -> int:
     p.add_argument("--upstream-digest", default="", help="Firefox source tarball SHA-256 (optional)")
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
     p.add_argument("--build-provenance", default="", help="path to the build-provenance attestation (build_provenance.py). REQUIRED for --release: binds shipped bytes to the build (OBT4-01/T5-01).")
-    p.add_argument("--provenance-verified", action="store_true", help="the attestation's signature was authenticated against the approved key (set by package.sh). Only then is the manifest verified=true.")
+    p.add_argument("--package-seal", default="", help="signed inventory of the FINAL archive (build_provenance.py --seal-package + sign.sh). REQUIRED for --release: binds every shipped member, not just two build-ids.")
+    p.add_argument("--approved-key", default="", help="40-hex fingerprint of the approved signing key (default: $OPENBOOK_PROVENANCE_PUBKEY)")
+    p.add_argument("--approved-keyring", default="", help="ISOLATED keyring holding only approved keys (default: $OPENBOOK_PROVENANCE_KEYRING)")
     p.add_argument("--scope-manifest", default="", help="path to release/scope-manifest.json (optional)")
     p.add_argument("--out", default="", help="manifest output path (default: <archive>.manifest.json)")
     mode = p.add_mutually_exclusive_group()

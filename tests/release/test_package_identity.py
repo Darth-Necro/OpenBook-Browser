@@ -258,6 +258,56 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
                 add(tf, f"{top}/{bp.EXT_DIR}/{addon}.xpi", make_xpi(addon))
 
 
+# --- throwaway release key + package-seal signing ------------------------------
+# package_manifest.py authenticates the attestation AND the package seal itself
+# (review finding 3): no bare --provenance-verified flag exists any more. Tests sign
+# with an ephemeral key in an isolated keyring; no production key is ever involved.
+_KEY: dict = {}
+
+
+def _gpg_key() -> dict:
+    if _KEY:
+        return _KEY
+    import atexit
+    home = tempfile.mkdtemp(prefix="obpi-gnupg-")
+    os.chmod(home, 0o700)
+    atexit.register(shutil.rmtree, home, True)
+    base = ["gpg", "--homedir", home, "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]
+    subprocess.run(base + ["--quick-gen-key", "OpenBook Test Release <t@example.invalid>", "ed25519", "sign", "never"],
+                   check=True, capture_output=True)
+    out = subprocess.run(base + ["--list-keys", "--with-colons"], check=True, capture_output=True, text=True).stdout
+    fpr = next(l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:"))
+    ring = os.path.join(home, "approved.gpg")
+    with open(ring, "wb") as fh:
+        fh.write(subprocess.run(base + ["--export", fpr], check=True, capture_output=True).stdout)
+    _KEY.update(base=base, fpr=fpr, ring=ring)
+    return _KEY
+
+
+def sign_file(path: str) -> None:
+    k = _gpg_key()
+    if os.path.exists(path + ".asc"):
+        os.unlink(path + ".asc")
+    subprocess.run(k["base"] + ["-u", k["fpr"] + "!", "--armor", "--detach-sign", "-o", path + ".asc", path],
+                   check=True, capture_output=True)
+
+
+def auth_args(archive: str, prov: str, *, sign_prov: bool = True, sign_seal: bool = True) -> list[str]:
+    """Seal the FINAL archive against `prov`, sign both, and return the manifest args.
+    Call AFTER the attestation is in its final form."""
+    k = _gpg_key()
+    seal_path = prov + ".packageseal.json"
+    seal = bp.build_package_seal(archive, prov)
+    with open(seal_path, "w", encoding="utf-8") as fh:
+        json.dump(seal, fh, sort_keys=True)
+    if sign_prov:
+        sign_file(prov)
+    if sign_seal:
+        sign_file(seal_path)
+    return ["--build-provenance", prov, "--package-seal", seal_path,
+            "--approved-key", k["fpr"], "--approved-keyring", k["ring"]]
+
+
 def run_manifest(archive: str, out: str, *, target="linux-x64",
                  version="162.0-1", upstream="162.0", release=True,
                  provenance=True) -> int:
@@ -268,10 +318,7 @@ def run_manifest(archive: str, out: str, *, target="linux-x64",
         argv += ["--source-revision", "testrev0000"]  # release requires provenance (T3-07)
         if provenance:
             prov = write_provenance(out + ".prov.json", archive, version=version, upstream=upstream)
-            # --provenance-verified models package.sh having authenticated the
-            # attestation signature against the approved key (tested via package.sh
-            # e2e); package_manifest binds bytes to the attestation.
-            argv += ["--build-provenance", prov, "--provenance-verified"]
+            argv += auth_args(archive, prov)
     return pm.main(argv)
 
 
@@ -376,7 +423,7 @@ def test_scope_manifest_identity_recorded() -> None:
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "162.0-1", "--upstream-version", "162.0",
                       "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000",
-                      "--build-provenance", write_provenance(out + ".prov.json", arc), "--provenance-verified"])
+                      *auth_args(arc, write_provenance(out + ".prov.json", arc))])
         _expect(rc == 0, f"valid package with scope manifest must PASS, got rc={rc}")
         if rc == 0:
             m = json.loads(Path(out).read_text())
@@ -478,20 +525,50 @@ def _run_package_sh(src: str) -> subprocess.CompletedProcess:
 
 
 def test_e2e_package_sh_valid() -> None:
+    # Release is a TWO-STEP flow (review finding 3): package.sh builds the archive and
+    # its package seal, then stops (exit 7) until the seal is signed by the release
+    # key; package_manifest.py --release then authenticates attestation + seal and
+    # checks every shipped member against the seal.
     if not HAVE_GPG:
         print("  SKIP: gpg unavailable — cannot authenticate the build attestation for a release e2e")
         return
     with tempfile.TemporaryDirectory() as d:
         src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
         cp = _run_package_sh(src)
-        _expect(cp.returncode == 0, f"package.sh must succeed on a valid inert build; rc={cp.returncode}\n{cp.stderr}")
-        man = os.path.join(src, "obj-openbook-linux-x64", "dist",
-                           "firefox-162.0.en-US.linux-x86_64.manifest.json")
-        _expect(os.path.exists(man), "package.sh must write the provenance manifest")
+        _expect(cp.returncode == 7,
+                f"package.sh must stop at exit 7 awaiting the signed package seal; rc={cp.returncode}\n{cp.stderr}")
+        _expect("seal is not signed" in cp.stderr, "package.sh must say the seal needs signing")
+        dist = os.path.join(src, "obj-openbook-linux-x64", "dist")
+        arc = os.path.join(dist, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        seal = arc + ".packageseal.json"
+        man = os.path.join(dist, "firefox-162.0.en-US.linux-x86_64.manifest.json")
+        _expect(os.path.exists(seal), "package.sh must write the package seal")
+        _expect(not os.path.exists(man), "no release manifest may exist before the seal is signed")
+        gh = os.path.join(src, ".gnupg")
+        env = {**os.environ, "GNUPGHOME": gh,
+               "OPENBOOK_PROVENANCE_PUBKEY": _read_fpr(gh),
+               "OPENBOOK_PROVENANCE_KEYRING": os.path.join(src, "approved-keys.gpg")}
+        subprocess.run(["gpg", "--batch", "--yes", "--armor", "--detach-sign", "-o", seal + ".asc", seal],
+                       env=env, capture_output=True, check=True)
+        prov = os.path.join(dist, "bin", "openbook-build-provenance.json")
+        r = subprocess.run([sys.executable, "-I", str(ROOT / "build" / "scripts" / "package_manifest.py"),
+                            "--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                            "--version", "162.0-1", "--upstream-version", "162.0",
+                            "--build-provenance", prov, "--package-seal", seal,
+                            "--release", "--out", man], capture_output=True, text=True, env=env)
+        _expect(r.returncode == 0, f"release manifest must be produced from a signed seal; rc={r.returncode}\n{r.stderr[-1500:]}")
         if os.path.exists(man):
             m = json.loads(Path(man).read_text())
             _expect(m["version"] == "162.0-1", "manifest carries OpenBook version")
             _expect(m["content_sha256"] and len(m["content_sha256"]) == 64, "manifest carries content hash")
+            _expect(m["build_provenance"]["verified"] is True and m["build_provenance"]["package_sealed"] is True,
+                    "release manifest must record an authenticated, sealed package")
+
+
+def _read_fpr(gnupghome: str) -> str:
+    r = subprocess.run(["gpg", "--list-keys", "--with-colons"], env={**os.environ, "GNUPGHOME": gnupghome},
+                       capture_output=True, text=True)
+    return next((ln.split(":")[9] for ln in r.stdout.splitlines() if ln.startswith("fpr:")), "")
 
 
 def test_e2e_package_sh_unsigned_attestation_refused() -> None:
@@ -582,7 +659,7 @@ def test_macos_name_with_synonym_accepted() -> None:
         build_inert_archive(arc)
         rc = pm.main(["--archive", arc, "--target", "macos-universal", "--format", "tar.xz",
                       "--version", "162.0-1", "--upstream-version", "162.0", "--out", out, "--release", "--source-revision", "testrev0000",
-                      "--build-provenance", write_provenance(out + ".prov.json", arc), "--provenance-verified"])
+                      *auth_args(arc, write_provenance(out + ".prov.json", arc))])
         _expect(rc == 0, f"macos-universal artifact named 'macos' must PASS, got rc={rc}")
 
 
@@ -674,7 +751,7 @@ def _run_scoped(arc: str, out: str) -> int:
     return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                     "--version", "162.0-1", "--upstream-version", "162.0",
                     "--scope-manifest", SCOPE, "--out", out, "--release",
-                    "--source-revision", "deadbeef", "--build-provenance", prov, "--provenance-verified"])
+                    "--source-revision", "testrev0000", *auth_args(arc, prov)])
 
 
 def test_t3_et_rel_object_rejected() -> None:
@@ -865,7 +942,7 @@ def test_obt4_binary_not_matching_provenance_rejected() -> None:
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "162.0-1", "--upstream-version", "162.0",
                       "--out", os.path.join(d, "m.json"), "--release",
-                      "--source-revision", "testrev0000", "--build-provenance", prov, "--provenance-verified"])
+                      "--source-revision", "testrev0000", *auth_args(arc, prov)])
         _expect(rc == pm.EXIT_VIOLATION, f"binary not matching build-provenance must be REJECTED (OBT4-01), got rc={rc}")
 
 
@@ -890,8 +967,7 @@ def _run_with_prov(d: str, arc: str, prov: str) -> int:
     return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                     "--version", "162.0-1", "--upstream-version", "162.0",
                     "--out", os.path.join(d, "m.json"), "--release",
-                    "--source-revision", "testrev0000",
-                    "--build-provenance", prov, "--provenance-verified"])
+                    "--source-revision", "testrev0000", *auth_args(arc, prov)])
 
 
 def test_ob602_stripped_binary_is_accepted_by_build_id() -> None:
@@ -954,7 +1030,7 @@ def test_ob602_libxul_swapped_rejected() -> None:
 
 
 def test_t5_release_requires_authenticated_attestation() -> None:
-    # T5-01: hash-binding alone (an UNSIGNED attestation, no --provenance-verified)
+    # T5-01: hash-binding alone (an UNSIGNED attestation, no signature)
     # must NOT yield a release manifest — an unsigned record is developer-only.
     with tempfile.TemporaryDirectory() as d:
         arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
@@ -963,7 +1039,7 @@ def test_t5_release_requires_authenticated_attestation() -> None:
         rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
                       "--version", "162.0-1", "--upstream-version", "162.0",
                       "--out", os.path.join(d, "m.json"), "--release",
-                      "--source-revision", "testrev0000", "--build-provenance", prov])  # NO --provenance-verified
+                      "--source-revision", "testrev0000", "--build-provenance", prov])  # no seal, no signature
         _expect(rc == pm.EXIT_VIOLATION, f"release with an UNAUTHENTICATED attestation must be REJECTED (T5-01), got rc={rc}")
 
 
@@ -1047,6 +1123,134 @@ def test_obt4_root_owned_non_world_executable_rejected() -> None:
     # cannot run it — must be REJECTED for a shared consumer install.
     _expect(_reject_custom(binary_mode=0o744), "root-owned 0744 (no world-exec) binary must be REJECTED (OBT4-05)")
     _expect(_reject_custom(binary_mode=0o700), "0700 (owner-only) binary must be REJECTED (OBT4-05)")
+
+
+# --- package seal: the shipped archive is bound member for member (finding 3) -------
+def _seal_release(d: str, arc: str, *, prov_edit=None, **auth_kw) -> int:
+    prov = write_provenance(os.path.join(d, "prov.json"), arc)
+    if prov_edit:
+        pj = json.loads(Path(prov).read_text()); prov_edit(pj); Path(prov).write_text(json.dumps(pj))
+    return pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
+                    "--version", "162.0-1", "--upstream-version", "162.0",
+                    "--out", os.path.join(d, "m.json"), "--release",
+                    *auth_args(arc, prov, **auth_kw)])
+
+
+def _repacked(d: str, *, extra=(), binary=ELF_X86_64, libxul=ELF_X86_64) -> tuple[str, str]:
+    """(honest archive, tampered archive): the tamper keeps every attested
+    identity (same GNU build-id) but changes bytes or adds members."""
+    good = os.path.join(d, "good", "firefox-162.0.en-US.linux-x86_64.tar.xz")
+    os.makedirs(os.path.dirname(good))
+    _build_custom(good, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
+    bad = os.path.join(d, "bad", "firefox-162.0.en-US.linux-x86_64.tar.xz")
+    os.makedirs(os.path.dirname(bad))
+    _build_custom(bad, binary=binary, libxul_data=libxul, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
+    if extra:
+        with tarfile.open(bad, "r:xz") as src:
+            members = [(m, src.extractfile(m).read() if m.isreg() else None) for m in src.getmembers()]
+        with tarfile.open(bad, "w:xz") as dst:
+            for m, data in members:
+                dst.addfile(m, io.BytesIO(data) if data is not None else None)
+            for name, data, mode in extra:
+                ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0; ti.mode = mode; ti.size = len(data)
+                dst.addfile(ti, io.BytesIO(data))
+    return good, bad
+
+
+def test_seal_positive_control() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        _expect(_seal_release(d, good) == 0, "an honestly sealed and signed archive must PASS")
+
+
+def test_seal_same_build_id_different_bytes_rejected() -> None:
+    # The review's headline defect: a repack whose launcher / libxul carry the SAME
+    # GNU build-id but different code used to pass because only the build-id bound them.
+    with tempfile.TemporaryDirectory() as d:
+        good, bad = _repacked(d, binary=ELF_X86_64 + b"\x90" * 64, libxul=ELF_X86_64 + b"\xcc" * 64)
+        prov = write_provenance(os.path.join(d, "prov.json"), good)
+        args = auth_args(good, prov)  # seal + signatures describe the HONEST archive
+        _expect(bp.elf_build_id(ELF_X86_64 + b"\x90" * 64) == bp.elf_build_id(ELF_X86_64),
+                "fixture sanity: the tampered binary keeps the attested build-id")
+        rc = pm.main(["--archive", bad, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--out", os.path.join(d, "m.json"), "--release", *args])
+        _expect(rc == pm.EXIT_VIOLATION, f"same-build-id repack must be REJECTED by the package seal, got rc={rc}")
+
+
+def test_seal_extra_members_rejected() -> None:
+    for name, data, mode in [
+        ("firefox/omni.ja", b"PK evil", 0o644),
+        ("firefox/libnss3.so", ELF_X86_64, 0o755),
+        ("firefox/defaults/pref/zzz-evil.js", b'pref("a.b", 1);', 0o644),
+        ("firefox/evil-helper", b"#!/bin/sh\n", 0o755),
+    ]:
+        with tempfile.TemporaryDirectory() as d:
+            good, bad = _repacked(d, extra=[(name, data, mode)])
+            prov = write_provenance(os.path.join(d, "prov.json"), good)
+            args = auth_args(good, prov)
+            rc = pm.main(["--archive", bad, "--target", "linux-x64", "--format", "tar.xz",
+                          "--version", "162.0-1", "--upstream-version", "162.0",
+                          "--out", os.path.join(d, "m.json"), "--release", *args])
+            _expect(rc == pm.EXIT_VIOLATION, f"extra member {name} must be REJECTED by the package seal, got rc={rc}")
+
+
+def test_seal_unsigned_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        _expect(_seal_release(d, good, sign_seal=False) == pm.EXIT_VIOLATION, "an UNSIGNED package seal must be REJECTED")
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        _expect(_seal_release(d, good, sign_prov=False) == pm.EXIT_VIOLATION, "an UNSIGNED attestation must be REJECTED")
+
+
+def test_seal_pinned_to_other_attestation_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        prov = write_provenance(os.path.join(d, "prov.json"), good)
+        args = auth_args(good, prov)
+        pj = json.loads(Path(prov).read_text()); pj["source_revision"] = "otherrev000"; Path(prov).write_text(json.dumps(pj))
+        sign_file(prov)  # a validly signed but DIFFERENT attestation than the seal was cut from
+        rc = pm.main(["--archive", good, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--out", os.path.join(d, "m.json"), "--release", *args])
+        _expect(rc == pm.EXIT_VIOLATION, f"a seal cut from a different attestation must be REJECTED, got rc={rc}")
+
+
+def test_seal_source_revision_contradiction_rejected() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        prov = write_provenance(os.path.join(d, "prov.json"), good)
+        rc = pm.main(["--archive", good, "--target", "linux-x64", "--format", "tar.xz",
+                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--out", os.path.join(d, "m.json"), "--release",
+                      "--source-revision", "deadbeef0000", *auth_args(good, prov)])
+        _expect(rc == pm.EXIT_VIOLATION, f"--source-revision contradicting the attestation must be REJECTED, got rc={rc}")
+
+
+def test_seal_derives_revision_from_attestation() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        good, _ = _repacked(d)
+        _expect(_seal_release(d, good) == 0, "release without --source-revision must derive it from the attestation")
+        m = json.loads(Path(d, "m.json").read_text())
+        _expect(m["source_revision"] == "testrev0000" and m["build_provenance"]["package_sealed"] is True,
+                "manifest revision comes from the verified attestation and records the seal")
+
+
+def test_xpi_wrong_gecko_id_rejected() -> None:
+    # Review angle 8 survivor: a structurally valid XPI whose gecko id is not the one
+    # its file name and the scope manifest promise must never ship as that add-on.
+    for victim in INCLUDED_ADDONS:
+        with tempfile.TemporaryDirectory() as d:
+            arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+            _build_custom(arc, xpis=[(a, make_xpi("evil@example.invalid" if a == victim else a))
+                                     for a in INCLUDED_ADDONS])
+            rc = _run_scoped(arc, os.path.join(d, "m.json"))
+            _expect(rc == pm.EXIT_VIOLATION, f"{victim}.xpi declaring a foreign gecko id must be REJECTED, got rc={rc}")
+    with tempfile.TemporaryDirectory() as d:
+        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        _build_custom(arc, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
+        _expect(_run_scoped(arc, os.path.join(d, "m.json")) == 0, "control: correct gecko ids must PASS the same scoped release")
 
 
 def main() -> int:

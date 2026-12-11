@@ -25,13 +25,15 @@ REUSE_EXISTING=0
 
 # Comma-separated list of accepted signer fingerprints (no spaces).
 # Primary: Mozilla Software Releases <release@mozilla.com>, key 0x61B7B526D98F0353
-# Override via OPENBOOK_EXPECTED_KEY_FPRS for key rotation.
+# An override (OPENBOOK_EXPECTED_KEY_FPRS) re-roots all source trust, so it is
+# honoured ONLY together with the explicit --allow-key-rotation flag. A stray
+# variable in a CI environment must never silently replace the pin.
 DEFAULT_EXPECTED_KEY_FPRS="14F26682D0916CDD81E37B6D61B7B526D98F0353"
-EXPECTED_KEY_FPRS="${OPENBOOK_EXPECTED_KEY_FPRS:-$DEFAULT_EXPECTED_KEY_FPRS}"
+ALLOW_KEY_ROTATION=0
 
 usage() {
   cat <<USAGE
-Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing]
+Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-rotation]
 
   --reuse-existing  Do not re-download files already present in DEST (the
                     tarball, SHA256SUMS, SHA256SUMS.asc); they are still fully
@@ -43,8 +45,14 @@ Environment:
                                  Mozilla release signing keys.
   OPENBOOK_UPSTREAM_DIR          Default destination directory when --dest
                                  is omitted.
-  OPENBOOK_EXPECTED_KEY_FPRS     Optional comma-separated fingerprint allowlist
-                                 (default pins the current Mozilla release key).
+  OPENBOOK_EXPECTED_KEY_FPRS     Comma-separated fingerprint allowlist. Honoured
+                                 ONLY with --allow-key-rotation (a documented
+                                 Mozilla key rotation); otherwise setting it is an
+                                 error. Default pins the current release key.
+
+  --allow-key-rotation  Accept OPENBOOK_EXPECTED_KEY_FPRS in place of the pinned
+                        Mozilla fingerprint. Record the rotation in
+                        docs/DECISIONS.md before using it for a release.
 USAGE
 }
 
@@ -72,6 +80,10 @@ while [[ $# -gt 0 ]]; do
       REUSE_EXISTING=1
       shift
       ;;
+    --allow-key-rotation)
+      ALLOW_KEY_ROTATION=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -90,6 +102,20 @@ require_cmd() {
     exit 127
   fi
 }
+
+if [[ "$ALLOW_KEY_ROTATION" -eq 1 ]]; then
+  if [[ -z "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
+    echo "--allow-key-rotation requires OPENBOOK_EXPECTED_KEY_FPRS (the new fingerprint(s))." >&2
+    exit 2
+  fi
+  EXPECTED_KEY_FPRS="$OPENBOOK_EXPECTED_KEY_FPRS"
+  echo "WARNING: key rotation: trusting ${EXPECTED_KEY_FPRS} instead of the pinned Mozilla key." >&2
+elif [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
+  echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-rotation is not: refusing to change the pinned signer." >&2
+  exit 2
+else
+  EXPECTED_KEY_FPRS="$DEFAULT_EXPECTED_KEY_FPRS"
+fi
 
 require_cmd curl
 require_cmd sha256sum
@@ -119,6 +145,9 @@ OPENBOOK_UPSTREAM_GPG_KEYRING="$(realpath -- "$OPENBOOK_UPSTREAM_GPG_KEYRING")" 
 
 mkdir -p "$DEST_DIR"
 cd "$DEST_DIR"
+# A previous run's record must never vouch for this run's bytes: remove it first and
+# write a new one only after every check below has passed.
+rm -f -- .openbook-verified.json
 
 download() {
   local url="$1"
@@ -153,10 +182,12 @@ fi
 # pinning only the subkey fingerprint rejected a genuine 155.0.1 signature
 # (subkey 827E…7AA3 of primary 14F2…0353) on 2026-09-15. Expired/revoked keys
 # or signatures, short ids, and multiple/malformed VALIDSIG records are refused.
-if ! "$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS"; then
+if ! pin_out="$("$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS")"; then
   echo "Signer is not pinned to the expected Mozilla release key (${EXPECTED_KEY_FPRS})." >&2
   exit 5
 fi
+echo "$pin_out"
+signer_fpr="$(grep -oE '[0-9A-F]{40}' <<<"$pin_out" | head -n 1)"
 
 echo "Verifying source tarball checksum."
 expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' SHA256SUMS)"
@@ -165,10 +196,53 @@ if [[ -z "$expected_line" ]]; then
   exit 4
 fi
 printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | sha256sum --check --strict
+tarball_sha256="$(sha256sum -- "$SOURCE_NAME" | awk '{print $1}')"
+sums_sha256="$(sha256sum -- SHA256SUMS | awk '{print $1}')"
 
+extracted=""
 if [[ "$EXTRACT" -eq 1 ]]; then
   echo "Extracting ${SOURCE_NAME}."
-  tar --no-same-owner --no-same-permissions -xf "$SOURCE_NAME"
+  # Extract into a FRESH directory and move the result into place. Extracting over an
+  # existing tree would leave stale and attacker-planted files beside the verified
+  # ones while this script went on to report "Verified".
+  stage="$(mktemp -d "${DEST_DIR}/.extract.XXXXXX")"
+  trap 'rm -f "$status_file"; rm -rf -- "$stage"' EXIT
+  tar --no-same-owner --no-same-permissions -xf "$SOURCE_NAME" -C "$stage"
+  mapfile -t tops < <(find "$stage" -mindepth 1 -maxdepth 1 -printf '%f\n')
+  if [[ "${#tops[@]}" -ne 1 || ! -d "$stage/${tops[0]}" || -L "$stage/${tops[0]}" ]]; then
+    echo "Tarball must contain exactly one top-level directory; found ${#tops[@]} entries." >&2
+    exit 6
+  fi
+  extracted="${tops[0]}"
+  if [[ ! "$extracted" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
+    echo "Unsafe top-level directory name in tarball: ${extracted}" >&2
+    exit 6
+  fi
+  if [[ -e "$DEST_DIR/$extracted" || -L "$DEST_DIR/$extracted" ]]; then
+    echo "Replacing existing ${extracted}: the tree is rebuilt from the verified tarball (re-apply patches afterwards)."
+    rm -rf -- "${DEST_DIR:?}/$extracted"
+  fi
+  mv -- "$stage/$extracted" "$DEST_DIR/$extracted"
 fi
 
-echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR}."
+# The record is written LAST and atomically: its presence means every check above
+# passed for exactly these bytes. build.sh reads the upstream digest from here rather
+# than from an environment variable anyone can set (review SI-1).
+record_tmp="$(mktemp "${DEST_DIR}/.openbook-verified.XXXXXX")"
+{
+  printf '{\n'
+  printf '  "schema_version": 1,\n'
+  printf '  "firefox_version": "%s",\n' "$FIREFOX_VERSION"
+  printf '  "source_name": "%s",\n' "$SOURCE_NAME"
+  printf '  "tarball_sha256": "%s",\n' "$tarball_sha256"
+  printf '  "sha256sums_sha256": "%s",\n' "$sums_sha256"
+  printf '  "signer_fingerprint": "%s",\n' "$signer_fpr"
+  printf '  "pinned_fingerprints": "%s",\n' "$EXPECTED_KEY_FPRS"
+  printf '  "key_rotation": %s,\n' "$([[ "$ALLOW_KEY_ROTATION" -eq 1 ]] && echo true || echo false)"
+  printf '  "extracted_dir": "%s"\n' "$extracted"
+  printf '}\n'
+} > "$record_tmp"
+chmod 0644 "$record_tmp"
+mv -f -- "$record_tmp" "$DEST_DIR/.openbook-verified.json"
+
+echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR} (record: .openbook-verified.json)."

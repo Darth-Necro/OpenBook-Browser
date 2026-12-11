@@ -180,7 +180,10 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
   let finalProxyEnabled: boolean;
   let finalProxy: ProxyConfig | null;
   if (choice === "normal") {
-    killSwitch = false;
+    // An explicit, durable kill switch is the user's protective choice and must
+    // survive a reload (review finding #1). Only a legacy record that never
+    // stored the flag means plain direct browsing.
+    killSwitch = has("killSwitch") ? killSwitchStored : false;
     finalProxyEnabled = false;
     finalProxy = null;
   } else if (proxy !== null && proxyEnabled) {
