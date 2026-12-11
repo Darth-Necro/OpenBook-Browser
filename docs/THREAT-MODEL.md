@@ -31,7 +31,7 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 | Adversary | Capability | Mitigation |
 |---|---|---|
 | Network attacker | Modifies downloads in transit | HTTPS + Mozilla SHA256 manifest and detached-signature verification (`gpgv`). |
-| Malicious mirror / stale cache | Serves the wrong source tarball | Exact version pin (Firefox 156.0, defined once in `build/scripts/fetch-verify-upstream.sh`) + SHA256 entry matching the requested source path. |
+| Malicious mirror / stale cache | Serves the wrong source tarball | Exact version pin (Firefox 162.0, defined once in `build/scripts/fetch-verify-upstream.sh`) + SHA256 entry matching the requested source path. |
 | Patch drift | Causes silent partial patching | `apply-patches.sh` exits on the first failed patch. |
 | CI misconfiguration | Skips verification / builds wrong target | Matrix workflow runs static checks on every push; full builds are an explicit manual gate. |
 | Supply-chain (deps) | Compromised crate/npm package | Pinned dependencies, lockfiles, per-release SBOM (CycloneDX). |

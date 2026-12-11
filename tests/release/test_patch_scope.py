@@ -53,7 +53,8 @@ SCOPE = ROOT / "release" / "scope-manifest.json"
 TARGET = "browser/installer/package-manifest.in"
 ACTIVE_PATCH = "features/0002-package-openbook-hardening-layer.patch"
 RETIRED_PATCH = "features/0002-register-native-messaging-hosts.patch"
-# Real upstream lines the hunk anchors on (Firefox 156.0, package-manifest.in).
+# Real upstream lines the hunk anchors on (package-manifest.in; identical in
+# Firefox 156.0 and 162.0, re-checked against the verified 162.0 source).
 ANCHOR_BEFORE = "; [Browser Chrome Files]"
 ANCHOR_AFTER = "@RESPATH@/browser/chrome.manifest"
 # The hardening layer that install-config.sh places into dist/ (Build Plan §4).
@@ -268,7 +269,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ob6-09-") as tmp:
         fixture = Path(tmp) / "src"
         (fixture / "browser" / "installer").mkdir(parents=True)
-        # Real upstream neighbourhood of the anchor (Firefox 156.0 lines 222-226).
+        # Real upstream neighbourhood of the anchor (lines 221-226 of the pinned
+        # Firefox 162.0 package-manifest.in).
         (fixture / TARGET).write_text(
             "@RESPATH@/browser/blank.pdf\n#endif\n\n"
             f"{ANCHOR_BEFORE}\n{ANCHOR_AFTER}\n"
