@@ -25,26 +25,37 @@ REUSE_EXISTING=0
 
 # Comma-separated list of accepted signer fingerprints (no spaces).
 # Primary: Mozilla Software Releases <release@mozilla.com>, key 0x61B7B526D98F0353
-# Override via OPENBOOK_EXPECTED_KEY_FPRS for key rotation.
+# A documented key rotation may REPLACE the pin via OPENBOOK_EXPECTED_KEY_FPRS, but
+# only together with --allow-key-pin-override: an ambient environment variable must
+# never silently re-root source trust (an override used to be accepted and left no
+# trace). The override is announced loudly and recorded next to the source.
 DEFAULT_EXPECTED_KEY_FPRS="14F26682D0916CDD81E37B6D61B7B526D98F0353"
-EXPECTED_KEY_FPRS="${OPENBOOK_EXPECTED_KEY_FPRS:-$DEFAULT_EXPECTED_KEY_FPRS}"
+EXPECTED_KEY_FPRS="$DEFAULT_EXPECTED_KEY_FPRS"
+ALLOW_PIN_OVERRIDE=0
 
 usage() {
   cat <<USAGE
-Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing]
+Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-pin-override]
 
   --reuse-existing  Do not re-download files already present in DEST (the
                     tarball, SHA256SUMS, SHA256SUMS.asc); they are still fully
                     signature- and checksum-verified. Idempotent re-runs on a
-                    build host; never skips verification.
+                    build host; never skips verification. The source is always
+                    extracted into a FRESH directory; an existing
+                    firefox-<version>/ must be byte-identical to it or the run is
+                    refused (a planted or stale file never enters the tree).
+  --allow-key-pin-override
+                    Required for OPENBOOK_EXPECTED_KEY_FPRS to take effect. Prints
+                    a loud warning and records the override in DEST.
 
 Environment:
   OPENBOOK_UPSTREAM_GPG_KEYRING  Required path to a GPG keyring containing
                                  Mozilla release signing keys.
   OPENBOOK_UPSTREAM_DIR          Default destination directory when --dest
                                  is omitted.
-  OPENBOOK_EXPECTED_KEY_FPRS     Optional comma-separated fingerprint allowlist
-                                 (default pins the current Mozilla release key).
+  OPENBOOK_EXPECTED_KEY_FPRS     Comma-separated fingerprint allowlist REPLACING the
+                                 compiled-in Mozilla pin. Refused unless
+                                 --allow-key-pin-override is also given.
 USAGE
 }
 
@@ -72,6 +83,10 @@ while [[ $# -gt 0 ]]; do
       REUSE_EXISTING=1
       shift
       ;;
+    --allow-key-pin-override)
+      ALLOW_PIN_OVERRIDE=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -90,6 +105,25 @@ require_cmd() {
     exit 127
   fi
 }
+
+if [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
+  if [[ "$ALLOW_PIN_OVERRIDE" -ne 1 ]]; then
+    echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-pin-override was not given." >&2
+    echo "Refusing: the environment alone may not replace the pinned Mozilla release key." >&2
+    exit 2
+  fi
+  EXPECTED_KEY_FPRS="$OPENBOOK_EXPECTED_KEY_FPRS"
+  {
+    echo "*****************************************************************"
+    echo "* WARNING: the Mozilla signer PIN is OVERRIDDEN for this run.   *"
+    echo "* Accepted signer(s): ${EXPECTED_KEY_FPRS}"
+    echo "* Compiled-in pin   : ${DEFAULT_EXPECTED_KEY_FPRS}"
+    echo "*****************************************************************"
+  } >&2
+elif [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
+  echo "--allow-key-pin-override given but OPENBOOK_EXPECTED_KEY_FPRS is empty; nothing to override." >&2
+  exit 2
+fi
 
 require_cmd curl
 require_cmd sha256sum
@@ -119,6 +153,13 @@ OPENBOOK_UPSTREAM_GPG_KEYRING="$(realpath -- "$OPENBOOK_UPSTREAM_GPG_KEYRING")" 
 
 mkdir -p "$DEST_DIR"
 cd "$DEST_DIR"
+if [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
+  {
+    echo "signer pin overridden at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "accepted=${EXPECTED_KEY_FPRS}"
+    echo "compiled_in=${DEFAULT_EXPECTED_KEY_FPRS}"
+  } > "$DEST_DIR/.openbook-key-pin-override"
+fi
 
 download() {
   local url="$1"
@@ -167,8 +208,33 @@ fi
 printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | sha256sum --check --strict
 
 if [[ "$EXTRACT" -eq 1 ]]; then
-  echo "Extracting ${SOURCE_NAME}."
-  tar --no-same-owner --no-same-permissions -xf "$SOURCE_NAME"
+  echo "Extracting ${SOURCE_NAME} into a fresh directory."
+  # Never extract over an existing tree: tar would leave every file already there
+  # (planted, stale, or from another version) inside the "verified" source. Extract
+  # into an empty scratch directory, then place it, or compare it with what exists.
+  TREE_NAME="firefox-${FIREFOX_VERSION}"
+  scratch="$(mktemp -d "${DEST_DIR%/}/.extract.XXXXXX")"
+  trap 'rm -f "$status_file"; rm -rf "$scratch"' EXIT
+  tar --no-same-owner --no-same-permissions -C "$scratch" -xf "$SOURCE_NAME"
+  mapfile -t _tops < <(find "$scratch" -mindepth 1 -maxdepth 1 -printf '%f\n')
+  if [[ "${#_tops[@]}" -ne 1 || "${_tops[0]}" != "$TREE_NAME" ]]; then
+    echo "Unexpected archive layout: expected exactly ${TREE_NAME}/, got: ${_tops[*]:-<nothing>}" >&2
+    exit 6
+  fi
+  if [[ -e "$DEST_DIR/$TREE_NAME" || -L "$DEST_DIR/$TREE_NAME" ]]; then
+    if [[ "$REUSE_EXISTING" -ne 1 ]]; then
+      echo "Refusing: $DEST_DIR/$TREE_NAME already exists. Remove it, or pass --reuse-existing to have it verified against a fresh extraction." >&2
+      exit 6
+    fi
+    if [[ -L "$DEST_DIR/$TREE_NAME" ]] || ! diff -r --no-dereference -q "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME" >/dev/null 2>&1; then
+      echo "Refusing: the existing $DEST_DIR/$TREE_NAME differs from a fresh, verified extraction (planted, stale or modified files). Remove it and re-run." >&2
+      diff -r --no-dereference -q "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME" 2>&1 | head -10 >&2 || true
+      exit 6
+    fi
+    echo "Existing ${TREE_NAME}/ is identical to a fresh extraction; keeping it."
+  else
+    mv -- "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME"
+  fi
 fi
 
 echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR}."

@@ -11,7 +11,16 @@
 # against its SHA-256 so build/scripts/promote.sh can refuse stale evidence.
 #
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
-#                           [--out <evidence.json>] [--keep]
+#                           [--provenance <signed attestation>] [--package-inventory <signed>]
+#                           [--approved-keyring <isolated.gpg>] [--approved-key <40-hex>]
+#                           [--update-rehearsal <evidence.json>] [--out <evidence.json>] [--keep]
+#
+# The package-identity-and-seal gate no longer accepts the two booleans a
+# descriptor carries about itself: it re-verifies the attestation signature (and,
+# for an archive, the signed post-packaging inventory) and is BLOCKED when it
+# cannot. The update gate is BLOCKED unless --update-rehearsal names a record of a
+# real N -> N+1 rehearsal bound to this candidate. The egress capture is KEPT next
+# to the evidence and its hash and the scenarios that were NOT run are recorded.
 #
 # Results are recorded with their KIND, and a gate that could not run is recorded
 # BLOCKED with the missing prerequisite — never omitted and never PASS. Promotion
@@ -26,6 +35,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
 CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0
+PROVENANCE="" INVENTORY="" APPROVED_KEYRING="${OPENBOOK_PROVENANCE_KEYRING:-}" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}"
+UPDATE_REHEARSAL=""
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 
 while [[ $# -gt 0 ]]; do
@@ -34,7 +45,12 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --provenance) PROVENANCE="${2:?}"; shift 2 ;;
+    --package-inventory) INVENTORY="${2:?}"; shift 2 ;;
+    --approved-keyring) APPROVED_KEYRING="${2:?}"; shift 2 ;;
+    --approved-key) APPROVED_KEY="${2:?}"; shift 2 ;;
+    --update-rehearsal) UPDATE_REHEARSAL="${2:?}"; shift 2 ;;
+    -h|--help) sed -n '4,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -160,12 +176,57 @@ if problems:
 print("descriptor binds this exact artifact to an authenticated build attestation")
 PYD
   chain_rc=$?
-  if [[ "$chain_rc" -eq 0 ]]; then
-    record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
-      "verify_payload.py + descriptor bound to an authenticated attestation"
-  else
+  if [[ "$chain_rc" -ne 0 ]]; then
     record package-identity-and-seal FAIL fixture-integration "$chain_rc" "$LOGS/payload.log" \
       "descriptor does not bind this artifact to a signed build"
+  elif [[ -z "$PROVENANCE" || -z "$APPROVED_KEYRING" || -z "$APPROVED_KEY" ]]; then
+    # The descriptor's booleans are claims it makes about itself. Without the
+    # attestation, the approved key and the isolated keyring the signature cannot
+    # be re-verified here, and an unverified link is not a pass.
+    echo "attestation not re-verified: pass --provenance, --approved-key and --approved-keyring" >> "$LOGS/payload.log"
+    record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
+      "descriptor consistent, but the attestation signature was NOT re-verified (supply --provenance/--approved-key/--approved-keyring)"
+  else
+    case "$CANDIDATE" in
+      *.tar.xz|*.tar.gz|*.tar.bz2)
+        if [[ -z "$INVENTORY" ]]; then
+          echo "an archive needs its signed post-packaging inventory (--package-inventory)" >> "$LOGS/payload.log"
+          record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
+            "no signed package inventory: archive members are not bound to the attestation"
+        elif python3 "$SCRIPT_DIR/build_provenance.py" --verify-package --archive "$CANDIDATE" \
+               --provenance "$PROVENANCE" --package-inventory "$INVENTORY" \
+               --approved-key "$APPROVED_KEY" --approved-keyring "$APPROVED_KEYRING" >>"$LOGS/payload.log" 2>&1; then
+          record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
+            "verify_payload.py + descriptor + build_provenance.py --verify-package (attestation + inventory signatures re-verified)"
+        else
+          record package-identity-and-seal FAIL fixture-integration "$?" "$LOGS/payload.log" \
+            "build_provenance.py --verify-package refused the candidate"
+        fi ;;
+      *)
+        if python3 - "$SCRIPT_DIR" "$PROVENANCE" "$DESCRIPTOR" "$APPROVED_KEY" "$APPROVED_KEYRING" >>"$LOGS/payload.log" 2>&1 <<'PYA'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import build_provenance as bp
+prov, desc, key, ring = sys.argv[2:6]
+ok, why = bp.verify_signature(prov, approved_key=key, keyring=ring)
+d = json.load(open(desc, encoding="utf-8"))
+want = ((d.get("build_provenance") or {}).get("attestation_sha256") or "").lower()
+bad = []
+if not ok: bad.append(f"attestation signature not authenticated: {why}")
+if want != bp.sha256_file(prov): bad.append("descriptor names a different attestation")
+try: bp.load(prov)
+except bp.ProvenanceError as e: bad.append(str(e))
+for b in bad: print("  -", b)
+sys.exit(1 if bad else 0)
+PYA
+        then
+          record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
+            "verify_payload.py + descriptor + attestation signature re-verified"
+        else
+          record package-identity-and-seal FAIL fixture-integration "$?" "$LOGS/payload.log" \
+            "attestation signature/identity could not be re-verified"
+        fi ;;
+    esac
   fi
 fi
 
@@ -226,12 +287,45 @@ fi
 # 6. Independent egress observation of THIS candidate.
 # ---------------------------------------------------------------------------
 OBS="$REPO_ROOT/tests/leak/netns_egress_observer.py"
+EXTRAS="$WORK/extras.json"; echo '{}' > "$EXTRAS"
+extra() { python3 - "$EXTRAS" "$1" "$2" <<'PYX'
+import json, sys
+p, gid, blob = sys.argv[1:4]
+d = json.load(open(p)); d.setdefault(gid, {}).update(json.loads(blob)); json.dump(d, open(p, "w"))
+PYX
+}
 if [[ -x "$BIN" ]]; then
   OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS" --out "$WORK/egress" >"$LOGS/egress.log" 2>&1
   rc=$?
+  # KEEP the capture. $WORK is removed on exit, and the policy requires the
+  # capture to be stored with the artifact hash: a PASS row with nothing behind it
+  # cannot be audited. The scenarios the observer did NOT run are recorded on the
+  # row rather than left in a file nobody reads.
+  if [[ -d "$WORK/egress" ]]; then
+    mkdir -p "$LOGS/egress-evidence" && cp -a "$WORK/egress/." "$LOGS/egress-evidence/" 2>/dev/null || true
+    extra independent-egress-capture "$(python3 - "$WORK/egress" <<'PYE'
+import hashlib, json, os, sys
+root = sys.argv[1]
+h = hashlib.sha256(); n = 0
+for dp, dn, fn in os.walk(root):
+    dn.sort()
+    for f in sorted(fn):
+        p = os.path.join(dp, f); rel = os.path.relpath(p, root)
+        h.update(rel.encode() + b"\0" + hashlib.sha256(open(p, "rb").read()).digest()); n += 1
+nr, ran = [], []
+v = os.path.join(root, "verdicts.json")
+if os.path.isfile(v):
+    d = json.load(open(v))
+    nr = [s.get("id") for s in d.get("not_run", [])]
+    ran = sorted(d.get("scenarios", {}))
+print(json.dumps({"evidence_files": n, "evidence_tree_sha256": h.hexdigest(),
+                  "scenarios_run": ran, "scenarios_not_run": nr}))
+PYE
+)"
+  fi
   case "$rc" in
     0)  record independent-egress-capture PASS installed-candidate 0 "$LOGS/egress.log" \
-          "netns_egress_observer.py (negative control + browser scenarios)" ;;
+          "netns_egress_observer.py (negative control + browser scenarios; capture kept under egress-evidence/)" ;;
     77) record independent-egress-capture BLOCKED installed-candidate 77 "$LOGS/egress.log" \
           "netns_egress_observer.py (prerequisite missing — see log)" ;;
     *)  record independent-egress-capture FAIL installed-candidate "$rc" "$LOGS/egress.log" \
@@ -245,16 +339,57 @@ fi
 # ---------------------------------------------------------------------------
 # 7. The signed N -> N+1 upgrade needs a SECOND signed build and a channel.
 # ---------------------------------------------------------------------------
-record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$LOGS/unpack.log" \
-  "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N"
+# The id is ONE string everywhere (mandatory-gates.json, docs, this row). It is
+# PASS only when --update-rehearsal names a record of a REAL rehearsal — an older
+# published signed build upgraded to THIS candidate over the signed channel, with an
+# unsigned package and a downgrade both refused — bound to this candidate's hash.
+# Anything else stays BLOCKED; there is no way to reach PASS by omission.
+if [[ -n "$UPDATE_REHEARSAL" && -f "$UPDATE_REHEARSAL" ]]; then
+  if python3 - "$UPDATE_REHEARSAL" "$CAND_SHA" >"$LOGS/update-rehearsal.log" 2>&1 <<'PYU'
+import hashlib, json, os, sys
+path, sha = sys.argv[1:3]
+d = json.load(open(path, encoding="utf-8"))
+bad = []
+if d.get("manifest_kind") != "openbook-update-rehearsal": bad.append("manifest_kind is not openbook-update-rehearsal")
+if d.get("status") != "PASS": bad.append(f"rehearsal status is {d.get('status')!r}")
+if (d.get("to") or {}).get("sha256", "").lower() != sha: bad.append("the rehearsal upgraded to a DIFFERENT candidate hash")
+f = d.get("from") or {}
+if not f.get("version") or not f.get("sha256"): bad.append("no 'from' build (version + sha256) — an upgrade needs an older published build")
+if f.get("sha256", "").lower() == sha: bad.append("'from' and 'to' are the same build")
+for k in ("unsigned_package_refused", "downgrade_refused", "upgraded_over_signed_channel"):
+    if d.get(k) is not True: bad.append(f"{k} is not true")
+log = d.get("log")
+if not log or not os.path.isfile(os.path.join(os.path.dirname(path), log)):
+    bad.append("the rehearsal's own log is not present beside the record")
+else:
+    if hashlib.sha256(open(os.path.join(os.path.dirname(path), log), "rb").read()).hexdigest() != (d.get("log_sha256") or ""):
+        bad.append("the rehearsal log does not match its recorded hash")
+for b in bad: print("  -", b)
+sys.exit(1 if bad else 0)
+PYU
+  then
+    record signed-update-n-to-n1 PASS installed-candidate 0 "$LOGS/update-rehearsal.log" \
+      "update rehearsal record bound to this candidate (N -> N+1 over the signed channel; unsigned and downgrade refused)"
+  else
+    record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$LOGS/update-rehearsal.log" \
+      "the supplied update rehearsal record does not establish a real N -> N+1 upgrade of THIS candidate (see log)"
+  fi
+else
+  record signed-update-n-to-n1 BLOCKED installed-candidate 77 "$LOGS/unpack.log" \
+    "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N, then pass --update-rehearsal"
+fi
 
 # ---------------------------------------------------------------------------
 # 8. Emit the evidence, keyed by the candidate hash.
 # ---------------------------------------------------------------------------
-python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" <<'PY'
+python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" "${EXTRAS:-}" <<'PY'
 import json, sys, datetime, os, shutil
 gates_path, out, sha, archive, logs = sys.argv[1:6]
+extras_path = sys.argv[6] if len(sys.argv) > 6 else ""
 gates = [json.loads(l) for l in open(gates_path, encoding="utf-8") if l.strip()]
+extras = json.load(open(extras_path)) if extras_path and os.path.isfile(extras_path) else {}
+for g in gates:
+    g.update(extras.get(g["id"], {}))
 # Logs outlive the work dir so a reviewer can read what actually happened.
 keep = os.path.join(os.path.dirname(os.path.abspath(out)), f"{archive}.acceptance-logs")
 try:

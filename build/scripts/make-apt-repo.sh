@@ -76,6 +76,12 @@ POOL="" OUT="" SUITE="stable" SUITE_SET=0 COMPONENT="main" ARCH="amd64"
 APPROVAL="" DEV_CHANNEL=0 ROLLBACK=0
 APPROVAL_KEYRING="${OPENBOOK_APPROVAL_KEYRING:-}"
 APPROVAL_SIGNERS="${OPENBOOK_APPROVAL_SIGNERS:-}"
+# The REPOSITORY-pinned requirement set the approval must cover: release/mandatory-
+# gates.json UNION the acceptance_gates of every component release/scope-manifest.json
+# ships. Read from the checkout this script lives in (override only for tests), never
+# from the approval, so a 1-gate approval cannot publish.
+GATES_POLICY="${OPENBOOK_GATES_POLICY:-$HERE/../../release/mandatory-gates.json}"
+SCOPE_MANIFEST="${OPENBOOK_SCOPE_MANIFEST:-$HERE/../../release/scope-manifest.json}"
 # Default freshness window: 7 days. Override with --valid-seconds or
 # OPENBOOK_APT_VALID_SECONDS. Must be > 0; publication time + this = Valid-Until.
 VALID_SECONDS="${OPENBOOK_APT_VALID_SECONDS:-604800}"
@@ -275,9 +281,10 @@ if [[ -n "$APPROVAL" ]]; then
     rm -rf "$_atmp"; refuse "approval signature is not a valid signature by a pinned approval signer"
   fi
   # Schema + policy: exactly the shared candidate-approval contract (schema 1).
-  if ! python3 - "$APPROVAL" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
-import json, re, sys
-path = sys.argv[1]
+  if ! python3 - "$APPROVAL" "$HERE" "$GATES_POLICY" "$SCOPE_MANIFEST" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
+import hashlib, json, re, sys
+path, here, policy_path, scope_path = sys.argv[1:5]
+sys.path.insert(0, here)
 def fail(m):
     print(f"approval: {m}", file=sys.stderr); sys.exit(1)
 try:
@@ -313,6 +320,31 @@ for i, g in enumerate(gates):
     if g.get("status") != "PASS": fail(f"mandatory gate {gid!r} status is {g.get('status')!r}, not PASS")
     if g.get("kind") not in kinds: fail(f"mandatory gate {gid!r} kind {g.get('kind')!r} not recognised")
     if g.get("candidate_sha256") != sha: fail(f"mandatory gate {gid!r} ran against {g.get('candidate_sha256')!r}, not this candidate ({sha})")
+# The approval must cover the FULL repository-pinned gate set. A non-empty list of
+# PASS rows with any ids used to be enough, so a one-gate approval published.
+import promote_candidate as pc
+try:
+    with open(policy_path, "rb") as fh: policy_bytes = fh.read()
+    with open(scope_path, "rb") as fh: scope_bytes = fh.read()
+    policy, scope = json.loads(policy_bytes), json.loads(scope_bytes)
+except Exception as e:  # noqa: BLE001
+    fail(f"cannot read the repository-pinned gate policy/scope: {e}")
+bad = pc.policy_problems(policy)
+if bad: fail("repository gate policy unusable: " + "; ".join(bad))
+required = pc.required_gate_ids(policy, scope)
+have = {g["id"]: g for g in gates}
+missing = [r for r in required if r not in have]
+if missing: fail("approval does not cover the full required gate set; missing: " + ", ".join(missing))
+for r in required:
+    allowed = (policy["gates"].get(r) or {}).get("allowed_kinds") or []
+    if allowed and have[r].get("kind") not in allowed:
+        fail(f"mandatory gate {r!r} satisfied by kind {have[r].get('kind')!r}; only {allowed} may satisfy it")
+if doc.get("required_gate_ids") != required:
+    fail("approval.required_gate_ids is not the repository-pinned set (it was decided against a different policy)")
+if doc.get("policy_sha256") != hashlib.sha256(policy_bytes).hexdigest():
+    fail("approval.policy_sha256 does not match the repository's release/mandatory-gates.json")
+if doc.get("scope_manifest_sha256") != hashlib.sha256(scope_bytes).hexdigest():
+    fail("approval.scope_manifest_sha256 does not match the repository's release/scope-manifest.json")
 print(sha); print(ver); print(ident); print(archive); print(len(gates))
 PY
   then

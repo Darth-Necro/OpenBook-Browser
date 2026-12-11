@@ -11,6 +11,9 @@
 #   promote.sh --candidate <artifact> --descriptor <artifact>.manifest.json \
 #              --evidence release/evidence-manifest.json \
 #              --mandatory release/mandatory-gates.json \
+#              --provenance <signed openbook-build-provenance.json> \
+#              [--package-inventory <signed archive inventory>] \
+#              [--scope-manifest release/scope-manifest.json] \
 #              --approved-keyring <isolated.gpg> --signing-key <40-hex> \
 #              [--publish-apt <repo dir> [--apt-args "..."]] [--dry-run]
 #
@@ -28,6 +31,7 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
 CANDIDATE="" DESCRIPTOR="" MANDATORY="" KEYRING="" SIGNING_KEY=""
+PROVENANCE="" INVENTORY="" SCOPE=""
 # Repeatable: the component gates and the candidate-acceptance results are
 # separate documents and a release needs both.
 EVIDENCE_ARGS=()
@@ -42,6 +46,9 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --evidence) EVIDENCE_ARGS+=(--evidence "${2:?}"); shift 2 ;;
     --mandatory) MANDATORY="${2:?}"; shift 2 ;;
+    --provenance) PROVENANCE="${2:?}"; shift 2 ;;
+    --package-inventory) INVENTORY="${2:?}"; shift 2 ;;
+    --scope-manifest) SCOPE="${2:?}"; shift 2 ;;
     --approved-keyring) KEYRING="${2:?}"; shift 2 ;;
     --signing-key) SIGNING_KEY="${2:?}"; shift 2 ;;
     --publish-apt) PUBLISH_APT="${2:?}"; shift 2 ;;
@@ -57,6 +64,9 @@ done
 [[ -f "$CANDIDATE" ]] || die 2 "candidate not found: $CANDIDATE"
 [[ ${#EVIDENCE_ARGS[@]} -gt 0 ]] || EVIDENCE_ARGS=(--evidence "$REPO_ROOT/release/evidence-manifest.json")
 MANDATORY="${MANDATORY:-$REPO_ROOT/release/mandatory-gates.json}"
+SCOPE="${SCOPE:-$REPO_ROOT/release/scope-manifest.json}"
+[[ -n "$PROVENANCE" && -f "$PROVENANCE" ]] \
+  || die 2 "--provenance <signed build attestation> is required: promotion re-verifies the attestation signature instead of trusting the descriptor"
 KEYRING="${KEYRING:-${OPENBOOK_PROVENANCE_KEYRING:-}}"
 [[ -n "$KEYRING" && -f "$KEYRING" ]] \
   || die 2 "--approved-keyring must name an ISOLATED keyring holding only approved keys"
@@ -66,11 +76,19 @@ command -v gpg >/dev/null 2>&1 || die 4 "gpg is required to sign the approval"
 # 1. The decision. Refuses on any stale/missing/non-PASS evidence.
 APPROVAL="${CANDIDATE}.approval.json"
 APPROVED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+_inv_args=(); [[ -n "$INVENTORY" ]] && _inv_args=(--package-inventory "$INVENTORY")
 python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
-  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" \
+  "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" --scope-manifest "$SCOPE" \
+  --provenance "$PROVENANCE" "${_inv_args[@]}" \
+  --approved-keyring "$KEYRING" --provenance-key "${OPENBOOK_PROVENANCE_PUBKEY:-$SIGNING_KEY}" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
   --out "$APPROVAL" || exit 1
+# The bytes the decision was made about. Everything that signs or publishes below
+# re-hashes the candidate and refuses if it is no longer these bytes (TOCTOU).
+APPROVED_SHA256="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["candidate"]["sha256"])' "$APPROVAL")"
+[[ "$(sha256sum "$CANDIDATE" | awk '{print $1}')" == "$APPROVED_SHA256" ]] \
+  || die 6 "candidate changed after the approval decision (sha256 mismatch); nothing was signed"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "$PROG: --dry-run: approval written to $APPROVAL; NOT signing and NOT publishing."
@@ -85,6 +103,7 @@ gpg --batch --yes --local-user "$SIGNING_KEY" --armor --detach-sign \
 # 3. Sign the artifact itself through the release path (never the dev path).
 OPENBOOK_GPG_KEY_ID="$SIGNING_KEY" "$SCRIPT_DIR/sign.sh" \
   --target linux-x64 --artifact "$CANDIDATE" --purpose release \
+  --expect-sha256 "$APPROVED_SHA256" \
   || die 6 "artifact signing failed"
 
 # 4. Publication is the ONLY step allowed to touch the consumer channel, and it

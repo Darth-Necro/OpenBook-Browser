@@ -25,6 +25,8 @@
 #
 # Usage:
 #   verify_release_permissions.py --archive FILE.tar.{xz,bz2,gz}
+#   verify_release_permissions.py --archive FILE.deb      (read via its data.tar; format
+#                                                          is detected from the ar magic)
 #   verify_release_permissions.py --root DIR
 #
 # Exit codes (kept compatible with the previous shell gate):
@@ -35,9 +37,12 @@
 from __future__ import annotations
 
 import argparse
+import io
 import lzma
 import os
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 from dataclasses import dataclass, field
@@ -104,6 +109,16 @@ class Entry:
     uid: int
     gid: int
     linkname: str = ""
+    # Owner NAMES as recorded in the archive. GNU tar run as root WITHOUT
+    # --numeric-owner maps by name when the account exists, so uid 0 with an
+    # uname of "nobody" extracts as a user-owned privileged file (F7). "" is
+    # tolerated (a numeric-only archive); anything but "root" is not.
+    uname: str = ""
+    gname: str = ""
+
+    @property
+    def name_owned_by_non_root(self) -> bool:
+        return self.uname not in ("", "root") or self.gname not in ("", "root")
 
     @property
     def path(self) -> str:
@@ -240,11 +255,137 @@ def inventory_from_archive(path: str) -> Inventory:
                         uid=ti.uid,
                         gid=ti.gid,
                         linkname=ti.linkname or "",
+                        uname=ti.uname or "",
+                        gname=ti.gname or "",
                     )
                 )
     except (tarfile.TarError, OSError, EOFError) as e:
         inv.structural_errors.append(f"cannot read archive: {e}")
     return inv
+
+
+# --- .deb --------------------------------------------------------------------
+# The release-permissions gate used to open every candidate with tarfile, so a
+# .deb (an `ar` archive) was always "cannot read archive" and the
+# release-permissions-invariant gate FAILED for the one artifact the APT channel
+# publishes. A .deb is read through its data.tar member; only an archive that
+# genuinely cannot be read fails.
+AR_MAGIC = b"!<arch>\n"
+DEB_PAYLOAD_ROOT = ("usr", "lib", "openbook")   # where package.sh stages the browser
+_MAX_DEB_BYTES = 2 << 30
+
+
+def is_deb(path: str) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(8) == AR_MAGIC
+    except OSError:
+        return False
+
+
+def _ar_member(path: str, want_prefix: str) -> tuple[Optional[str], Optional[bytes], list[str]]:
+    """Return (name, bytes, problems) of the first ar member whose name starts
+    with want_prefix. Parses the ar container directly; nothing is extracted."""
+    problems: list[str] = []
+    try:
+        size_total = os.path.getsize(path)
+        if size_total > _MAX_DEB_BYTES:
+            return None, None, [f"cannot read archive: .deb larger than {_MAX_DEB_BYTES} bytes"]
+        with open(path, "rb") as fh:
+            if fh.read(8) != AR_MAGIC:
+                return None, None, ["cannot read archive: not an ar archive"]
+            while True:
+                hdr = fh.read(60)
+                if not hdr:
+                    break
+                if len(hdr) < 60 or hdr[58:60] != b"`\n":
+                    return None, None, ["cannot read archive: corrupt ar member header"]
+                name = hdr[0:16].decode("ascii", "replace").strip().rstrip("/")
+                try:
+                    size = int(hdr[48:58].decode("ascii").strip())
+                except ValueError:
+                    return None, None, ["cannot read archive: corrupt ar member size"]
+                if name.startswith(want_prefix):
+                    data = fh.read(size)
+                    if len(data) != size:
+                        return None, None, ["cannot read archive: truncated ar member"]
+                    return name, data, problems
+                fh.seek(size + (size & 1), 1)
+    except OSError as e:
+        return None, None, [f"cannot read archive: {e}"]
+    return None, None, ["cannot read archive: .deb has no data.tar member"]
+
+
+def _deb_data_tar(path: str) -> tuple[Optional[bytes], list[str]]:
+    """The decompressed data.tar of a .deb (xz/gz/bz2/plain natively; zstd via
+    dpkg-deb or zstd when present). Returns (tar bytes, problems)."""
+    name, data, problems = _ar_member(path, "data.tar")
+    if data is None:
+        return None, problems
+    if name.endswith(".zst"):
+        for cmd in (["dpkg-deb", "--fsys-tarfile", path], ["zstd", "-dc"]):
+            if shutil.which(cmd[0]):
+                try:
+                    r = subprocess.run(cmd, input=None if cmd[0] == "dpkg-deb" else data,
+                                       capture_output=True, timeout=300)
+                except (OSError, subprocess.SubprocessError) as e:
+                    problems.append(f"cannot read archive: {cmd[0]} failed: {e}")
+                    continue
+                if r.returncode == 0 and r.stdout:
+                    return r.stdout, []
+                problems.append(f"cannot read archive: {cmd[0]} exited {r.returncode}")
+        return None, problems or ["cannot read archive: zstd data.tar and neither dpkg-deb nor zstd is available"]
+    return data, []   # tarfile "r:*" handles .xz/.gz/.bz2/plain
+
+
+def inventory_from_deb(path: str) -> tuple[Inventory, list[str]]:
+    """Inventory a .deb: the browser payload under usr/lib/openbook is re-rooted
+    so the SAME rules that judge a tarball judge it, and every OTHER data member is
+    returned for the generic ownership/mode checks."""
+    inv = Inventory()
+    extra: list[str] = []
+    raw, problems = _deb_data_tar(path)
+    inv.structural_errors.extend(problems)
+    if raw is None:
+        return inv, extra
+    root_name = DEB_PAYLOAD_ROOT[-1]
+    seen_root = False
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as tf:
+            for ti in tf:
+                try:
+                    parts = normalize_path(ti.name)
+                except PathError as e:
+                    inv.structural_errors.append(str(e))
+                    continue
+                kind = _TAR_KIND.get(ti.type, "other")
+                ent = dict(mode=ti.mode & 0o7777, uid=ti.uid, gid=ti.gid, linkname=ti.linkname or "",
+                           uname=ti.uname or "", gname=ti.gname or "")
+                if parts[:3] == DEB_PAYLOAD_ROOT:
+                    seen_root = True
+                    inv.entries.append(Entry(parts=(root_name, *parts[3:]), kind=kind, **ent))
+                    continue
+                if not parts:
+                    parts = (".",)
+                e = Entry(parts=parts, kind=kind, **ent)
+                label = "/".join(parts)
+                if kind not in ("file", "dir", "symlink"):
+                    extra.append(f"deb member is a special file (kind={kind}): {label}")
+                if e.uid != 0 or e.gid != 0 or e.name_owned_by_non_root:
+                    extra.append(f"deb member not root-owned (uid={e.uid} gid={e.gid} "
+                                 f"uname={e.uname!r} gname={e.gname!r}): {label}")
+                if e.group_or_other_writable and kind != "symlink":
+                    extra.append(f"deb member group/other-writable (mode={oct(e.mode)}): {label}")
+                if e.mode & 0o6000:
+                    extra.append(f"deb member has a setuid/setgid bit (mode={oct(e.mode)}): {label}")
+                if kind == "symlink" and e.linkname.startswith("/") is False and ".." in e.linkname.split("/"):
+                    extra.append(f"deb symlink escapes via '..': {label} -> {e.linkname}")
+    except (tarfile.TarError, OSError, EOFError) as ex:
+        inv.structural_errors.append(f"cannot read archive: {ex}")
+    if not seen_root and not inv.structural_errors:
+        inv.structural_errors.append(
+            f"not an OpenBook .deb: no payload under {'/'.join(DEB_PAYLOAD_ROOT)} (nothing to verify)")
+    return inv, extra
 
 
 def _lstat_kind(st: os.stat_result) -> str:
@@ -393,6 +534,9 @@ def _check_privileged_entry(e: Entry, res: Result) -> None:
         return  # ownership/mode of a non-file is meaningless; type is the failure
     if e.uid != 0 or e.gid != 0:
         res.add(f"privileged entry not root-owned (uid={e.uid} gid={e.gid}): {e.path}")
+    elif e.name_owned_by_non_root:
+        res.add(f"privileged entry owner NAME is not root (uname={e.uname!r} gname={e.gname!r}; "
+                f"extraction as root maps by name): {e.path}")
     if e.group_or_other_writable:
         res.add(f"privileged entry group/other-writable (mode={oct(e.mode)}): {e.path}")
     # Reject setuid/setgid: a setuid-root shipped binary (e.g. the native host)
@@ -537,7 +681,19 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
                 continue
             # resolve the link target relative to the link's parent and ensure
             # it stays within the install root
+            # A tar HARDLINK target is named from the archive root; only a symlink
+            # resolves relative to the link's own directory.
             base_dir = e.parts[:-1]
+            if e.kind == "hardlink":
+                # hardlink names carry the top-level directory as their first component
+                try:
+                    resolved = _resolve_relative((), tgt)
+                except PathError:
+                    res.add(f"{e.kind} target escapes install root: {e.path} -> {e.linkname}")
+                    continue
+                if not resolved or resolved[0] != root:
+                    res.add(f"{e.kind} target escapes install root: {e.path} -> {e.linkname}")
+                continue
             try:
                 resolved = _resolve_relative(base_dir, tgt)
             except PathError:
@@ -557,6 +713,8 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
             if e.kind in ("file", "dir"):
                 if e.uid != 0 or e.gid != 0:
                     res.add(f"payload entry not root-owned (uid={e.uid} gid={e.gid}, {e.kind}): {e.path}")
+                elif e.name_owned_by_non_root:
+                    res.add(f"payload entry owner NAME is not root (uname={e.uname!r} gname={e.gname!r}): {e.path}")
                 if e.group_or_other_writable:
                     res.add(f"payload entry group/other-writable (mode={oct(e.mode)}, {e.kind}): {e.path}")
                 if e.mode & 0o6000:
@@ -625,6 +783,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not os.path.isfile(args.archive):
             print(f"archive does not exist: {args.archive}", file=sys.stderr)
             return EXIT_MISSING
+        if is_deb(args.archive):
+            inv, extra = inventory_from_deb(args.archive)
+            res = validate_inventory(inv, require_all_present=True, full=args.full)
+            for msg in extra:
+                res.add(msg)
+            return _report(res, f"deb {args.archive}")
         inv = inventory_from_archive(args.archive)
         res = validate_inventory(inv, require_all_present=True, full=args.full)
         return _report(res, f"archive {args.archive}")

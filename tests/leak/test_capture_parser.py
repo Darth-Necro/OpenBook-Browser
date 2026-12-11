@@ -98,6 +98,135 @@ def pcap_file(frames: list) -> bytes:
     return out
 
 
+# --- regression fixtures for the findings in the egress review (H1, H2, M1) ----
+
+def pcap_link(frames: list, link: int, *, snaplen: int = 65535, orig_extra: int = 0) -> bytes:
+    out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, snaplen, link)
+    for i, f in enumerate(frames):
+        out += struct.pack("<IIII", 1700000000 + i, 0, len(f), len(f) + orig_extra) + f
+    return out
+
+
+def ipv4_frag(payload: bytes, proto: int, *, offset8: int, more: bool, dst="203.0.113.9") -> bytes:
+    import ipaddress
+    total = 20 + len(payload)
+    flags_frag = (0x2000 if more else 0) | offset8
+    hdr = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total, 7, flags_frag, 64, proto, 0,
+                      ipaddress.IPv4Address("10.0.0.2").packed, ipaddress.IPv4Address(dst).packed)
+    return hdr + payload
+
+
+def judged(frames, **kw):
+    obs = pcap.parse(pcap_file(frames))
+    return obs, pcap.to_flows(obs, **kw)
+
+
+def extra_checks() -> None:
+    # H1: nothing observed must be a PROBLEM, not silence
+    hdr_only = pcap.parse(pcap_file([]))
+    check(any("zero packets" in p for p in hdr_only.problems()),
+          "a header-only capture is reported as a problem (it used to pass as 'nothing sent')")
+    check(hdr_only.link_types == {pcap.LINKTYPE_ETHERNET}, "the link type of an empty capture is still recorded")
+    odd = pcap.parse(pcap_link([b"\x00" * 40], 12))
+    check(any("unknown link type" in p for p in odd.problems()), "an unknown link type is a problem")
+    trunc = pcap.parse(pcap_link([eth(ipv4(udp(b"x" * 10), 17, dst="1.2.3.4"), 0x0800)[:30]], 1, orig_extra=100))
+    check(trunc.truncated == 1 and any("truncated" in p for p in trunc.problems()),
+          "a snaplen-truncated packet is a problem")
+    good = pcap_file([eth(ipv4(udp(b"x"), 17, dst="1.2.3.4"), 0x0800)])
+    tail = pcap.parse(good + struct.pack("<IIII", 1, 0, 9999, 9999) + b"junk")
+    check(tail.corrupt_tail_bytes > 0 and any("could not be parsed" in p for p in tail.problems()),
+          "a corrupt record leaves unparsed bytes that are reported, not silently dropped")
+    check(pcap.parse(good).problems() == [], "a sound capture reports no problems")
+
+    # undecoded L3/L4 protocols become judged flows, never vanish
+    for num, name in ((1, "icmp"), (47, "gre"), (50, "esp"), (132, "sctp"), (4, "ipip"), (99, "ip-99")):
+        obs, flows = judged([eth(ipv4(b"\x08\x00" + b"\x00" * 14, num, dst="203.0.113.5"), 0x0800)])
+        check(len(flows) == 1 and flows[0]["proto"] == name and flows[0]["addr"] == "203.0.113.5",
+              f"IP protocol {num} is kept as a {name} flow instead of being dropped ({flows})")
+    obs = pcap.parse(pcap_file([eth(b"\x00" * 30, 0x88CC)]))
+    check(any("0x88cc" in p for p in obs.problems()), "an unrelated non-IP ethertype is reported as undecoded")
+    arp = pcap.parse(pcap_file([eth(b"\x00" * 28, 0x0806), eth(ipv4(udp(b"x"), 17, dst="1.2.3.4"), 0x0800)]))
+    check(arp.problems() == [], "ARP is ordinary link housekeeping and is not a problem")
+    v6ah = ipv6(b"\x11\x01" + b"\x00" * 10 + udp(b"x", dport=9999), 51, dst="2001:db8::5")
+    obs, flows = judged([eth(v6ah, 0x86DD)])
+    check(len(flows) == 1 and flows[0]["port"] == 9999 and flows[0]["ipv6"],
+          f"IPv6 behind an AH header is attributed to its real transport ({flows})")
+    obs, flows = judged([eth(ipv6(b"\x00" * 24, 50, dst="2001:db8::6"), 0x86DD)])
+    check(len(flows) == 1 and flows[0]["proto"] == "esp", f"IPv6 ESP is a flow, not a drop ({flows})")
+
+    # fragments
+    first = ipv4_frag(udp(b"A" * 8, dport=9999), 17, offset8=0, more=True)
+    rest = ipv4_frag(b"\x00\x35\x00\x35" + b"B" * 12, 17, offset8=2, more=False)
+    obs, flows = judged([eth(first, 0x0800), eth(rest, 0x0800)])
+    protos = sorted(f["proto"] for f in flows)
+    check("ip-fragment" in protos and not any(f["port"] == 53 for f in flows if f["proto"] != "ip-fragment"),
+          f"a non-first fragment is NOT read as a UDP header (its payload bytes forged port 53): {protos}")
+
+    # H2: several names on one endpoint are ALL judged, in either order
+    a, b = tls_client_hello("incoming.telemetry.mozilla.org"), tls_client_hello("firefox.settings.services.mozilla.com")
+    for order in ((a, b), (b, a)):
+        frames = [eth(ipv4(tcp(order[0], sport=40001, dport=443), 6, dst="34.1.2.3"), 0x0800),
+                  eth(ipv4(tcp(order[1], sport=40002, dport=443), 6, dst="34.1.2.3"), 0x0800)]
+        obs, flows = judged(frames)
+        hosts = sorted(f["host"] for f in flows)
+        check(hosts == ["firefox.settings.services.mozilla.com", "incoming.telemetry.mozilla.org"],
+              f"both connections to a shared address are judged, whatever the order ({hosts})")
+    one = [eth(ipv4(tcp(tls_client_hello("allowed.example"), sport=40001), 6, dst="34.1.2.3"), 0x0800),
+           eth(ipv4(tcp(b"\x17\x03\x03", sport=40009), 6, dst="34.1.2.3"), 0x0800)]
+    obs, flows = judged(one)
+    check(sorted(f["host"] for f in flows) == ["allowed.example"],
+          f"a connection with no ClientHello of its own is named from the endpoint, never promoted silently ({flows})")
+    two_dns = [eth(ipv4(udp(dns_response("a.example", "5.5.5.5"), sport=53, dport=40000), 17, src="8.8.8.8", dst="10.0.0.2"), 0x0800),
+               eth(ipv4(udp(dns_response("b.example", "5.5.5.5"), sport=53, dport=40000), 17, src="8.8.8.8", dst="10.0.0.2"), 0x0800),
+               eth(ipv4(tcp(b"\x17\x03", dport=443), 6, dst="5.5.5.5"), 0x0800)]
+    obs, flows = judged(two_dns)
+    check(sorted(f["host"] for f in flows if f["addr"] == "5.5.5.5") == ["a.example", "b.example"],
+          "every DNS name observed for an address is judged, not the last one")
+    forged = eth(ipv4(udp(dns_response("firefox.settings.services.mozilla.com", "6.6.6.6"), sport=40000, dport=53),
+                      17, dst="8.8.8.8"), 0x0800)
+    obs = pcap.parse(pcap_file([forged]))
+    check(obs.dns_answers == {}, "a datagram the subject sends TO port 53 cannot teach the observer a name")
+
+    # M1: exclusions are exact
+    from_6 = [eth(ipv6(udp(b"x", dport=9999), 17, dst=d), 0x86DD) for d in ("::1:2", "::10:1")]
+    obs, flows = judged(from_6)
+    check(len(flows) == 2, f"IPv6 addresses that merely START with '::1' are not loopback ({len(flows)} judged)")
+    obs, flows = judged([eth(ipv6(udp(b"x", dport=9999), 17, dst="::1"), 0x86DD)])
+    check(flows == [], "::1 itself is loopback")
+    for dst in ("169.254.169.254", "224.1.1.1", "239.255.0.1"):
+        obs, flows = judged([eth(ipv4(udp(b"x", dport=80), 17, dst=dst), 0x0800)])
+        check(len(flows) == 1, f"{dst} is judged as egress, not set aside as LAN-scope")
+    obs, flows = judged([eth(ipv6(udp(b"x", dport=80), 17, dst="ff0e::1234"), 0x86DD)])
+    check(len(flows) == 1, "global-scope IPv6 multicast is judged")
+    for dst in ("224.0.0.251", "255.255.255.255"):
+        obs, flows = judged([eth(ipv4(udp(b"x", dport=5353), 17, dst=dst), 0x0800)])
+        check(flows == [], f"{dst} (link-scope) is set aside")
+    for dst in ("fe80::1", "ff02::fb"):
+        obs, flows, = judged([eth(ipv6(udp(b"x", dport=5353), 17, dst=dst), 0x86DD)])
+        check(flows == [], f"{dst} (link-scope) is set aside")
+    obs = pcap.parse(pcap_file([eth(ipv4(udp(b"x", dport=53), 17, dst="172.20.0.5"), 0x0800),
+                                eth(ipv4(udp(b"x", dport=53), 17, dst="172.17.0.1"), 0x0800)]))
+    flows, local = pcap.to_flows(obs, harness_networks=["172.17.0.1/32"], return_local=True)
+    check([f["addr"] for f in flows] == ["172.20.0.5"] and [l["addr"] for l in local] == ["172.17.0.1"],
+          "only the exact harness address is set aside; other 172.x traffic is judged")
+    flows, local = pcap.to_flows(pcap.parse(pcap_file([
+        eth(ipv4(udp(b"x", sport=53, dport=40000), 17, src="8.8.8.8", dst="172.17.0.2"), 0x0800)])),
+        own_addresses=["172.17.0.2"], return_local=True)
+    check(flows == [] and local[0]["scope"] == "inbound-reply", "replies addressed to the subject are recorded, not judged as egress")
+
+    # DNS compression pointer loops must not crash or recurse
+    loop = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\xc0\x0c" + struct.pack("!HH", 1, 1)
+    try:
+        res = pcap._parse_dns(loop)
+        check(True, f"a self-referential DNS compression pointer terminates ({res})")
+    except RecursionError:
+        check(False, "a self-referential DNS compression pointer must not recurse")
+    chain = struct.pack("!HHHHHH", 1, 0x8180, 1, 1, 0, 0) + dns_name("ok.example") + struct.pack("!HH", 1, 1) \
+        + b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4) + bytes([9, 9, 9, 9])
+    res = pcap._parse_dns(chain)
+    check(res and res[1] == [("ok.example", "9.9.9.9")], f"a legitimate compression pointer still resolves ({res})")
+
+
 def main() -> int:
     frames = [
         # plaintext DNS query to a non-pinned resolver, and its answer
@@ -122,9 +251,9 @@ def main() -> int:
     check(obs.link_types == {pcap.LINKTYPE_ETHERNET}, "link type recorded")
     names = [q[1] for q in obs.dns_queries]
     check(names == ["tracker.example.net"], f"DNS query name extracted ({names})")
-    check(obs.dns_answers.get("93.184.216.34") == "tracker.example.net",
+    check(obs.dns_answers.get("93.184.216.34") == {"tracker.example.net"},
           "DNS answer maps the address back to the name it resolved")
-    check(obs.sni.get(("9.9.9.9", 443)) == "dns.quad9.net",
+    check(obs.sni.get(("9.9.9.9", 443)) == {"dns.quad9.net"},
           f"TLS ClientHello SNI extracted ({obs.sni})")
 
     flows = pcap.to_flows(obs)
@@ -179,6 +308,7 @@ def main() -> int:
         except pcap.PcapError:
             check(True, f"{label} is rejected rather than read as an empty capture")
 
+    extra_checks()
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
 

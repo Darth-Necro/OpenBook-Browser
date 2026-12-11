@@ -1,7 +1,7 @@
 {
   "manifest_kind": "openbook-mandatory-gates",
   "schema_version": 1,
-  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. Consumed by build/scripts/promote_candidate.py; enforced by tests/release/test_promotion.py.",
+  "description": "Gates that MUST be PASS, bound to the exact candidate hash, before build/scripts/promote.sh will approve a candidate for the consumer channel. allowed_kinds names the evidence that may satisfy each gate: a unit test can never stand in for an installed-candidate observation. Consumed by build/scripts/promote_candidate.py; enforced by tests/release/test_promotion.py. The REQUIRED set is these gates UNION the acceptance_gates of every component release/scope-manifest.json ships; promote_candidate.py refuses an empty policy, a missing gates key, a rule without allowed_kinds, and a shipped component gate this file has no rule for.",
   "gates": {
     "installed-candidate-launch": {
       "why": "the exact artifact installs and the browser starts as an ordinary user",
@@ -30,6 +30,14 @@
     "package-identity-and-seal": {
       "why": "the artifact matches the signed whole-tree attestation (OB6-02) and carries the expected product identity",
       "allowed_kinds": ["fixture-integration", "installed-candidate"]
+    },
+    "proxy-live-leak-capture": {
+      "why": "the retained proxy-manager's live installed-browser DNS/WebRTC/IPv6/direct-bypass packet capture (the acceptance gate release/scope-manifest.json names for that component); a retained feature ships only after its live gate passes",
+      "allowed_kinds": ["installed-candidate"]
+    },
+    "ai-provider-integration": {
+      "why": "the retained ai-sidebar's installed-browser provider and permission integration, off by default (the acceptance gate release/scope-manifest.json names for that component); a retained feature ships only after its live gate passes",
+      "allowed_kinds": ["installed-candidate"]
     },
     "component-gates": {
       "why": "the offline component suite (privacy/config/packaging/leak/repro gates, node:test, locked npm build+Jest)",

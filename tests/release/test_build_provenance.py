@@ -119,7 +119,8 @@ def gen(mod, root: Path) -> dict:
     return mod.generate(str(root), ob_version="156.0-1", upstream_version="156.0",
                         source_revision="0" * 40, repo_root=str(ROOT),
                         upstream_source_sha256="a" * 64, build_id="20260916172247",
-                        source_date_epoch="1789562946", builder="test")
+                        source_date_epoch="1789562946", builder="test",
+                        build_flags=["ac_add_options --disable-telemetry"])
 
 
 def verify(mod, root: Path, prov: dict) -> list[str]:
@@ -145,6 +146,24 @@ def main() -> int:
         make_dist(dist, ext_dir)
         prov = gen(mod, dist)
         check(not verify(mod, dist, prov), "an untouched tree verifies against its own attestation")
+        # F4: an attestation emitted WITHOUT --release (dirty tree, no upstream
+        # digest, no builder, no flags) must not be accepted for packaging, whatever
+        # flags emitted it.
+        weak = mod.generate(str(dist), ob_version="156.0-1", upstream_version="156.0",
+                            source_revision="0" * 40, repo_root=str(ROOT), source_dirty=True)
+        weak_errs = verify(mod, dist, weak)
+        check(any("release-grade" in e for e in weak_errs),
+              f"a non-release-emitted attestation is refused at verify time ({len(weak_errs)} errors)")
+        for field, label in (("source_dirty", "dirty source tree"), ("builder", "no builder"),
+                             ("build_flags", "no build flags"), ("applied_patches", "no patch receipt")):
+            broken = json.loads(json.dumps(prov))
+            broken[field] = {"source_dirty": True, "builder": "", "build_flags": [], "applied_patches": None}[field]
+            check(any("release-grade" in e for e in verify(mod, dist, broken)),
+                  f"verify_tree refuses an attestation with {label}")
+        noup = json.loads(json.dumps(prov)); noup["upstream"]["source_sha256"] = None
+        check(any("release-grade" in e for e in verify(mod, dist, noup)),
+              "verify_tree refuses an attestation with no upstream source digest")
+
         check(prov.get("sealed_member_count", 0) >= 12,
               f"attestation seals the whole tree ({prov.get('sealed_member_count')} members), not six paths")
 
