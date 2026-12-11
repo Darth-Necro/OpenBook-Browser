@@ -705,6 +705,11 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
                     continue
                 if not resolved or resolved[0] != root:
                     res.add(f"{e.kind} target escapes install root: {e.path} -> {e.linkname}")
+                    continue
+                # It must name a regular file that is actually in the archive.
+                if not any(t.kind == "file" for t in by_path.get(resolved, [])):
+                    res.add(f"hardlink target is not a regular file in the archive: "
+                            f"{e.path} -> {tgt}")
                 continue
             try:
                 resolved = _resolve_relative(base_dir, tgt)
@@ -714,12 +719,6 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
             if not resolved or resolved[0] != root:
                 res.add(f"{e.kind} target escapes install root: {e.path} -> {tgt}")
                 continue
-            if e.kind == "hardlink":
-                # It must name a regular file that is actually in the archive.
-                target_entries = by_path.get(resolved, [])
-                if not any(t.kind == "file" for t in target_entries):
-                    res.add(f"hardlink target is not a regular file in the archive: "
-                            f"{e.path} -> {tgt}")
 
     # 6. FULL-payload integrity (T2-07): every file/dir in the tree — the browser
     #    executable, libraries, bundled extensions, launcher, everything — must be

@@ -374,10 +374,11 @@ def scenario_checks() -> None:
     sys.path.insert(0, str(HERE / "capture"))
     import scenarios  # noqa: F401
     ids = [s["id"] for s in scenarios.BROWSER_SCENARIOS]
-    check(len(set(ids)) == len(ids) == 3, "three distinct scenarios")
-    c1, c2, c3 = (s["command"]("/opt/ob")[2] for s in scenarios.BROWSER_SCENARIOS)
-    norm = lambda t: t.replace("first-launch-idle", "X").replace("returning-profile", "X").replace("ai-disabled-default", "X")
-    check(len({norm(c1), norm(c2), norm(c3)}) == 3,
+    check(len(set(ids)) == len(ids) == 4, "four distinct scenarios (main's newtab-and-preferences added)")
+    by_id = {s["id"]: s["command"]("/opt/ob")[2] for s in scenarios.BROWSER_SCENARIOS}
+    c1, c2, c3, c4 = (by_id[i] for i in ("first-launch-idle", "returning-profile", "ai-disabled-default", "newtab-and-preferences"))
+    norm = lambda t: t.replace("first-launch-idle", "X").replace("returning-profile", "X").replace("ai-disabled-default", "X").replace("newtab-and-preferences", "X")
+    check(len({norm(c1), norm(c2), norm(c3), norm(c4)}) == 4,
           "no two scenarios are the same program under different labels (returning-profile and ai-disabled-default used to be)")
     check(c2.count("launch 1") == 1 and c2.count("launch 2") == 1 and c2.count('P=$(mktemp -d)') == 1,
           "returning-profile creates ONE profile directory and launches it twice")
