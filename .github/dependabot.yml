@@ -3,16 +3,25 @@
 # Dependabot for a supply-chain-critical fork. Lockfiles and toolchains are
 # pinned; Dependabot PROPOSES updates for review and never auto-merges.
 #
-# Three rules shape this file (tester6 audit item j):
+# WHAT THIS FILE DOES NOT TRACK (owned by hand — see CONTRIBUTING.md,
+# "Dependency updates"): the Firefox pin itself (a manual rebase, gated by
+# `ci/mfsa-track.sh --check-pin`), the Rust/rustup versions and Docker base
+# image digests in build/docker/ (they move with the Firefox rebase), and the
+# three EXCLUDED components below (advisories only, via the weekly cargo-audit
+# job in .github/workflows/experimental.yml).
+#
+# Four rules shape this file (tester6 audit item j, plus the cost rule):
 #
 #  1. GROUPED per root. Every root gets one `groups:` entry matching "*", so a
-#     weekly run opens ONE pull request per package root instead of one per
+#     run opens ONE pull request per package root instead of one per
 #     dependency. Ungrouped, a single jest/tsc release fanned out into a dozen
-#     near-identical PRs and the security-relevant bumps drowned in them.
+#     near-identical PRs and the security-relevant bumps drowned in them. The
+#     group name is also what names the affected component in the PR title
+#     ("bump the proxy-manager group ...").
 #
 #  2. SEMVER-MAJOR IGNORED on the extension toolchains. A major TypeScript, jest
 #     or web-ext release is a deliberate migration a human schedules, not a CVE
-#     fix; Dependabot re-proposing it every week is pure noise. Patch and minor
+#     fix; Dependabot re-proposing it every run is pure noise. Patch and minor
 #     updates — where the security fixes actually land — still come through.
 #     Cargo roots are NOT filtered this way: a Rust crate's security fix is
 #     regularly published as a major bump.
@@ -25,24 +34,38 @@
 #     GitHub *security* advisories for these roots are unaffected — they are a
 #     separate setting — and the entries stay here, rather than being deleted,
 #     so this becomes a one-line change when a component graduates.
+#
+#  4. THE CHEAPEST SETTING THAT STILL WORKS. Every root is checked MONTHLY and
+#     may hold ONE open version-update pull request. With rule 1 that is all a
+#     root can produce anyway, so nothing is lost; what goes away is the weekly
+#     re-run. Measured before this change: six Dependabot updater runs every
+#     week, and each rebased update PR re-ran the whole of ci.yml, while the
+#     three PRs they maintained (#64, #65, #67) sat unmerged. The schedule and
+#     the cap govern VERSION updates only — Dependabot security updates are a
+#     repository setting and are not slowed by either.
 version: 2
 updates:
   # --- GitHub Actions (kept SHA-pinned; Dependabot bumps SHA + comment) -------
+  # Affects: every workflow. Relevant tests: the whole of ci.yml runs on the PR.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 1
     groups:
       actions:
         patterns: ["*"]
 
   # --- SHIPPING extension toolchains -----------------------------------------
+  # Affects: the proxy-manager / ai-sidebar XPIs in the preview. Both roots have
+  # devDependencies only (tsc, jest, types): an update changes how the XPI is
+  # built and tested, not what is bundled into it. Relevant tests: ci.yml's
+  # `Extension (<name>)` job (npm ci + build + jest) and the node:test job.
   - package-ecosystem: "npm"
     directory: "/extensions/proxy-manager"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
+      interval: "monthly"
+    open-pull-requests-limit: 1
     groups:
       proxy-manager:
         patterns: ["*"]
@@ -53,8 +76,8 @@ updates:
   - package-ecosystem: "npm"
     directory: "/extensions/ai-sidebar"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
+      interval: "monthly"
+    open-pull-requests-limit: 1
     groups:
       ai-sidebar:
         patterns: ["*"]
@@ -65,6 +88,7 @@ updates:
   # --- The locked parser the offline component gates bootstrap (OB6-07) ------
   # tools/gate-deps holds es-module-lexer ONLY. It never ships; it is installed
   # by `npm ci --prefix tools/gate-deps` before the Python gates run.
+  # Relevant test: tests/install-upgrade/test_component_assembly.py (python-gates).
   - package-ecosystem: "npm"
     directory: "/tools/gate-deps"
     schedule:

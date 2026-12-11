@@ -40,6 +40,7 @@ jobs:
   verify-version:
     name: Tag ↔ VERSION ↔ CHANGELOG consistency (fail hard)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,10 +105,13 @@ jobs:
     name: Shipping scope (release/scope-manifest.json)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         name: Derive the extension matrix/loop from the scope manifest
         run: |
@@ -123,6 +127,7 @@ jobs:
     name: Privacy / leak / packaging / repro gates
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       # A gate that cannot run because a tool is missing must FAIL here, never print
       # SKIP and exit 0 (review CI-04).
@@ -130,6 +135,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # tests/release/test_build_provenance.py replays the PRE-FIX
           # implementation from git to reproduce the original defects; a
           # shallow checkout does not contain it.
@@ -173,12 +179,15 @@ jobs:
     name: Extension (${{ matrix.ext }})
     needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -193,8 +202,11 @@ jobs:
     name: Extension logic (deps-free node:test)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -212,6 +224,7 @@ jobs:
     # .github/workflows/experimental.yml.
     needs: [scope, python-gates, extension-tests, node-logic-tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     # NO write token here (review CI-01): this job runs `npm ci` and `npm run build`,
     # i.e. third-party code, so it gets the workflow-level `contents: read` only and
     # no persisted credentials. The draft release is created by the `publish` job,
@@ -268,6 +281,7 @@ jobs:
     needs: assemble
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Approval gate: configure required reviewers on the `release` environment.
     environment: release
     permissions:

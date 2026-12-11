@@ -25,6 +25,14 @@
 # comment is the REAL tag that SHA carries (verified against the GitHub API).
 # The previous "# v4" on the actions/checkout pin was wrong — that SHA is v7.0.1
 # — which is exactly the kind of drift a pin is supposed to prevent.
+#
+# Token and cost bounds (apply to every job in this file):
+#   * `permissions: contents: read` at workflow level and no job raises it, so
+#     pull-request validation never holds a write-scoped token.
+#   * every checkout sets `persist-credentials: false`: no job pushes, so the
+#     token is not left on disk for `npm ci` lifecycle scripts or test code.
+#   * every job has `timeout-minutes` (the default is 360). The slowest observed
+#     job here is under a minute; the bound only stops a hung run from billing.
 
 name: OpenBook CI
 
@@ -59,10 +67,13 @@ jobs:
   scope:
     name: Shipping scope (release/scope-manifest.json)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - id: read
         name: Derive the extension matrix from the scope manifest
         run: |
@@ -77,6 +88,7 @@ jobs:
   python-gates:
     name: Privacy / leak / packaging / repro gates (Python)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       # A gate that cannot run because a tool is missing must FAIL, never print SKIP
       # and exit 0 (review CI-04).
@@ -84,6 +96,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           # tests/release/test_build_provenance.py replays the PRE-FIX
           # implementation from git to reproduce the original defects; a
           # shallow checkout does not contain it.
@@ -164,12 +177,15 @@ jobs:
     name: Extension (${{ matrix.ext }})
     needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         ext: ${{ fromJSON(needs.scope.outputs.extensions) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -187,8 +203,11 @@ jobs:
     # so these regressions are enforced even when the npm registry is unavailable
     # and cannot be satisfied by deleting a test (a failing assertion fails CI).
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -201,8 +220,11 @@ jobs:
   pin-currency:
     name: Upstream pin is the CURRENT Firefox stable (network)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: LATEST_FIREFOX_VERSION must equal the pin
         run: |
           # HARD gate: if Mozilla has shipped a newer stable, this build is
@@ -231,8 +253,11 @@ jobs:
     # unset secret fails the run on purpose.
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_patch_apply_smoke == 'true') || github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Materialize the Mozilla release signing keyring
         env:
           MOZILLA_RELEASE_KEYRING_B64: ${{ secrets.OPENBOOK_UPSTREAM_GPG_KEYRING_B64 }}

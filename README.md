@@ -5,9 +5,68 @@ LibreWolf / Mullvad Browser / Tor Browser model. OpenBook is **not** a rewrite o
 patch, branding, settings, WebExtension, native-host, build, and release layer over a pinned and
 cryptographically verified upstream Firefox source tarball.
 
-> **Status:** pre-release, under active development. Builds, hardware-backed features, signing, and
-> audits require real build hosts and hardware and are orchestrated by CI / release engineering —
-> they are not run from a developer's interactive session. See `docs/OpenBook-Browser-Build-Plan.md`.
+> **Status: pre-release developer preview — nothing is published yet.** There are no tags, no
+> GitHub releases, no downloadable packages and no live APT repository. Two things work today:
+> verifying the source layer from a clean clone (next section, about two minutes), and building
+> the browser yourself on a suitable build host (`docs/BUILD.md`). Builds, signing and
+> installed-browser acceptance need real build hosts and maintainer hardware; they are not run by
+> hosted CI.
+>
+> - What is tested, on which platform, and what is not: [`docs/SUPPORT-MATRIX.md`](docs/SUPPORT-MATRIX.md)
+> - What stands between today and a downloadable preview: [`docs/NEXT-MILESTONE.md`](docs/NEXT-MILESTONE.md)
+> - Draft release notes for the first candidate: [`docs/RELEASE-NOTES-DRAFT.md`](docs/RELEASE-NOTES-DRAFT.md)
+
+## Start here: verify the source layer
+
+This is the one result a newcomer can reproduce today. It checks the OpenBook layer — hardening
+settings, policies, patch scope, packaging logic, and the two extensions that ship — and says
+nothing about a running browser, because no browser is built.
+
+**You need** (Linux x86-64; other platforms are unverified — see the support matrix):
+`git`, `bash`, Python 3.9 or newer, Node.js 22 with `npm`, network access to the npm registry
+(three locked `npm ci` installs), and the usual packaging tools `dpkg-deb`, `xz`, `zip`, `unzip`,
+`tar` and `gpg`. On Debian/Ubuntu those come from the packages `git`, `python3`, `dpkg`,
+`xz-utils`, `zip`, `unzip`, `tar` and `gnupg`; Node.js 22 comes from wherever you normally get it.
+
+```bash
+git clone https://github.com/Darth-Necro/OpenBook-Browser.git
+cd OpenBook-Browser
+build/scripts/release-gate.sh
+```
+
+It takes one to two minutes and should end like this (the middle is elided; every line is
+`PASS`, `PASS-INTEGRATION`, or the run has failed):
+
+```text
+== Gate dependencies (locked parser for the packaging closure gate) ==
+  PASS-INTEGRATION npm ci --prefix tools/gate-deps (es-module-lexer 2.3.2)
+
+== Offline Python gates (logs: /tmp/openbook-gate.XXXXXX) ==
+  PASS tests/phase0/test_phase0_structure.py
+  PASS tests/privacy-regression/test_autoconfig_hardening.py
+  ...
+== node:test regressions (deps-free) ==
+  # tests 226
+  # pass 226
+  # fail 0
+
+== Shell syntax ==
+  PASS
+
+== Locked extension build + test (strict compiler + Jest) ==
+  PASS-INTEGRATION extensions/proxy-manager (npm ci + build + test)
+  PASS-INTEGRATION extensions/ai-sidebar (npm ci + build + test)
+  ...
+COMPONENT GATES: PASS — component layer only (locked compile + Jest + packaging fixtures).
+Installed-browser acceptance is NOT covered: run build/scripts/candidate-acceptance.sh on a build host.
+```
+
+Anything else is a finding: `COMPONENT GATES: FAIL` names the failing gate and its log file, and
+`BLOCKED` / `INCOMPLETE` mean a gate could not run (usually no npm registry) — neither is a pass.
+Run it as an ordinary user from a directory other users can traverse (a clone under your home
+directory is fine): the launcher test drops privileges when it is run as root and then cannot
+read a checkout inside a private directory. If the result surprises you, file it with the bug
+form — and read [`CONTRIBUTING.md`](CONTRIBUTING.md) if you want to fix it.
 
 ## Preview scope (Linux x64 developer preview)
 
@@ -112,7 +171,7 @@ extensions/  proxy-manager/ ai-sidebar/ vault-ui/ # first-party WebExtensions; v
 native/      vault-host/ vpn-helper/            # Rust native hosts — both EXCLUDED from the preview
 ci/          sbom, repro-diff, MFSA tracking, pipeline docs
 tests/       acceptance/ privacy-regression/ leak/ release/ install-upgrade/ repro/ phase0/ phase1/
-docs/        Build-Plan, THREAT-MODEL, BUILD, SECURITY, DECISIONS (ADR log)
+docs/        Build-Plan, THREAT-MODEL, BUILD, SECURITY, DECISIONS (ADR log), SUPPORT-MATRIX, NEXT-MILESTONE
 release/     scope-manifest.json, evidence-manifest.json, mandatory-gates.json
 ```
 
@@ -133,7 +192,7 @@ python3 tests/repro/test_repro_diff.py
 # Extensions (TypeScript) — proxy-manager is one of the two that actually ship
 npm --prefix extensions/proxy-manager ci && npm --prefix extensions/proxy-manager test
 
-# Everything above at once, the way CI runs it
+# Everything above at once — the same gates CI runs (see "Start here" above)
 build/scripts/release-gate.sh
 ```
 
@@ -167,8 +226,10 @@ gate in `release/mandatory-gates.json` is PASS **for that one artifact hash**, w
 (`docs/PROMOTION.md`). Profile encryption, hardware lockout and VPN acceptance are **not** on
 that list — those capabilities are UNAVAILABLE in this preview, not pending.
 
-To verify a published release: check `SHA256SUMS.asc` against the OpenBook release key, then
-`sha256sum -c SHA256SUMS --ignore-missing`. See `CHANGELOG.md` for what shipped.
+**No release has been published and no release key has been announced**, so there is nothing to
+download or verify yet. Once one is: check `SHA256SUMS.asc` against the OpenBook release key, then
+`sha256sum -c SHA256SUMS --ignore-missing`. `CHANGELOG.md` records what changed, and
+`docs/RELEASE-NOTES-DRAFT.md` is the draft of what the first candidate's notes will say.
 
 ## License
 
@@ -179,6 +240,8 @@ Mozilla trademarks; OpenBook ships its own branding (`branding/`) and no Firefox
 ## Security reporting
 
 See `docs/SECURITY.md` and `.well-known/security.txt`. Do not file public issues for vulnerabilities.
+Ordinary bugs go through the issue form, which asks for the commit, platform and a minimal
+reproduction and tells you what to redact first.
 
 > **There is currently no monitored security contact.** The `Contact:` address in
 > `security.txt` is a placeholder that does not resolve to a mailbox; a report sent there is
