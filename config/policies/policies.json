@@ -8,6 +8,7 @@
     "DisableDefaultBrowserAgent": true,
     "DontCheckDefaultBrowser": true,
     "DisableAppUpdate": true,
+    "ExtensionUpdate": false,
     "DisableSetDesktopBackground": false,
     "DisableProfileImport": false,
     "DisableMasterPasswordCreation": false,
@@ -65,7 +66,7 @@
       "Enabled": true,
       "ProviderURL": "https://dns.quad9.net/dns-query",
       "Locked": false,
-      "Fallback": true
+      "Fallback": false
     },
     "ExtensionSettings": {
       "*": {

@@ -8,7 +8,7 @@
     "precedence": "1) prohibited category (telemetry, etc.) — always denied even on an allowed host; 2) proxy-bypass in a proxy mode — denied; 3) IPv6 route bypass — denied; 4) explicit prohibited example host — denied; 5) DNS handled by dns_policy (exact resolver + protocol, or exact fallback resolver under declared outage); 6) allow rules matched on protocol+port+host+category+trigger; 7) user-initiated navigation attributable; 8) everything else — unattributed (FAIL, never allowed)."
   },
   "resolver_fallback": {
-    "note": "policies.json DNSOverHTTPS.Fallback is currently true: if the encrypted Quad9 resolver is unreachable, Firefox falls back to the SYSTEM resolver (whatever the OS is configured to use, in plaintext). That resolver need not be Quad9. This is a documented, EVALUABLE condition, not unrestricted direct DNS. The independent observer distinguishes (a) normal DoH to dns.quad9.net, (b) a fallback event while DoH is down, and (c) prohibited direct DNS at other times. OBSERVER DECISION (conservative, fail closed): during a declared DoH-down event the observer allows plaintext DNS ONLY to the addresses listed under fallback_resolver, which are the system resolver the acceptance harness configures for the observed namespace (set to the Quad9 anycast pair so the scenario is evaluable). Plaintext DNS to ANY OTHER resolver is judged prohibited even during a DoH-down event: on a real user's machine the system resolver is whatever that machine uses, so this policy does not claim the fallback goes to Quad9 and the gate makes no statement about arbitrary user resolvers. A strict-DNS variant sets DNSOverHTTPS.Fallback=false (no plaintext fallback); that trade-off is a deliberate config decision, recorded here rather than left as an implicit contradiction (T2-15).",
+    "note": "SHIPPED CONFIGURATION (changed by Stream G2a, owner confirmation pending: docs/adr-pending/G2a.md, docs/remediation/owner-actions.md B1): policies.json DNSOverHTTPS.Fallback is false and openbook.cfg sets network.trr.mode 3 (DoH only). There is NO plaintext fallback to the system resolver: when the encrypted Quad9 resolver is unreachable, name resolution fails (localhost and .local still use the native resolver by upstream design) and NO DNS packet may appear on the wire except DoH to the resolver. Why: with the previous mode 2 the real 162.0 browser, resolver unreachable, sent plaintext UDP/53 queries for firefox.settings.services.mozilla.com to the OS resolvers about 3 seconds after launch (Stream F capture, reproduced by Stream G2a: 4 queries in 45 s, 2 flows judged prohibited); after the change the same capture shows 0 DNS packets. OBSERVER DECISION (unchanged, fail closed): the capture pipeline NEVER declares a DoH-down event (tests/leak/capture/pcap.py sets doh_down false for every flow), so ANY plaintext DNS in a capture is judged prohibited, to any resolver and for any name. The fallback_resolver block below is retained ONLY for the strict-DNS opt-out variant (Fallback true / mode 2, a deliberate owner decision) and for the classifier unit tests that pin its boundary: it permits plaintext DNS ONLY to the addresses the acceptance harness itself configured for a namespace in which a DoH-down event was explicitly declared (doh_down true), and plaintext DNS to any other resolver for any unlisted name stays prohibited. It is not a statement about the resolver a user's OS uses.",
     "fallback_resolver": {
       "addresses": [
         "9.9.9.9",
@@ -25,7 +25,12 @@
       ],
       "why": "The system resolver the harness configures for the observed namespace (the Quad9 anycast plaintext pair, so a DoH-down event is evaluable). It is the harness's resolver, not a claim about the resolver a user's OS uses; ONLY these are permitted, and ONLY while doh_down is true."
     },
-    "fallback_kind": "system-resolver"
+    "fallback_kind": "system-resolver",
+    "shipped_default": {
+      "policy": "DNSOverHTTPS {Enabled: true, Fallback: false}",
+      "pref": "network.trr.mode 3 (defaultPref, user-changeable in Settings)",
+      "plaintext_fallback": false
+    }
   },
   "dns_policy": {
     "doh_resolver": {
@@ -50,7 +55,7 @@
   },
   "prohibited": {
     "protocols_direct": [
-      "direct DNS at any time other than a documented DoH-down fallback (see resolver_fallback)",
+      "direct DNS at any time (the shipped configuration is DoH only, so there is no fallback event; the plaintext fallback resolver in resolver_fallback applies only to the opt-out variant and only when a DoH-down event is declared)",
       "direct TCP/UDP to non-allowed hosts",
       "UDP to an HTTPS-only allowed host (protocol mismatch)",
       "IPv6 that bypasses the configured route",
@@ -93,8 +98,9 @@
         443
       ],
       "trigger": "background",
-      "why": "OneCRL revocations and security blocklists, plus the attachment CDN they are served from and the content-signature chain that authenticates them. Observed on the built candidate: the settings host alone is not enough, because the records are fetched from the attachment CDN and verified against content-signature-2. Carries no browsing history and is not telemetry.",
-      "user_disableable": true
+      "why": "Remote Settings, pinned by openbook.cfg to services.settings.server = https://firefox.settings.services.mozilla.com/v2 (locked; on this release channel Utils.sys.mjs ignores any other value anyway). Verified consumers in the 162.0 source: OneCRL/CRLite revocation data and intermediate certificates (security.remote_settings.*), the add-on and graphics blocklists including the add-on blocklist bloom filters (extensions.blocklist.enabled stays ON by decision: an approved security service, delivered through this same host and its attachment CDN, not a separate endpoint), the Mozilla tracking-protection lists (moz-sbrs), the search-engine configuration, and the new-tab wallpaper records. Entry points that contact it with no user action: the startup changesets bundle and the server-root capabilities lookup (services/settings/Utils.sys.mjs fetchChangesetsBundle / baseAttachmentsURL, a request to the settings host followed by one to the attachments CDN), the daily poll (services.settings.poll_interval 86400), and the new-tab wallpaper feed. This is the component behind the DNS query for firefox.settings.services.mozilla.com seen at +3 s in a first-run capture: a same-length capture of the same build with MOZ_REMOTE_SETTINGS_DISABLED=1 in the environment has no DNS packet at all (one run each, not a statistical claim). Search-result categorization (browser.search.serpEventTelemetryCategorization.enabled) used to add a telemetry-only collection and its attachments on this host; it is now locked OFF. The wallpaper collection is NOT a security purpose and rides the approved host; it is recorded here as a known residual, not a security service. Requests carry the user agent and the collection/timestamp being polled, no browsing history. The host names are the only ones expected; DNS for them is resolved through DoH only.",
+      "user_disableable": true,
+      "pinned_by": "openbook.cfg lockPref services.settings.server"
     },
     {
       "name": "safe-browsing-updates",
@@ -110,7 +116,7 @@
         443
       ],
       "trigger": "background",
-      "why": "hash-prefix list updates; no URLs sent. CONDITIONAL: builds without a Google Safe Browsing API key (the default for this repository) disable Safe Browsing entirely, so an observer must see NO traffic to this host. Seeing any is a finding.",
+      "why": "hash-prefix list updates; no URLs sent. UNAVAILABLE in this build: there is no Google Safe Browsing API key, so SafeBrowsing.sys.mjs clears the updateURL and gethashURL of every google* provider (observed in the real 162.0 browser: all three empty), and openbook.cfg locks browser.safebrowsing.{malware,phishing,blockedURIs,downloads,downloads.remote,realTime,globalCache}.enabled OFF. An observer must see NO traffic to these hosts, and none to safebrowsing.google.com or sb-ssl.google.com. Seeing any is a finding. The Mozilla tracking-protection provider (moz-sbrs, served from Remote Settings) shares the pref branch; its gethash host shavar.services.mozilla.com is NOT allowed here and a connection to it would be judged unattributed (not observed in any capture so far).",
       "user_disableable": true,
       "expected_when_unkeyed": "absent"
     },
@@ -156,7 +162,7 @@
   "acceptance_status": "BLOCKED",
   "acceptance_requires": "a built OpenBook binary + an independent network-namespace/VM observer; store the capture with the exact artifact hash, test OS, and this policy's hash",
   "observed_on_candidate": {
-    "note": "This policy was reconciled against packets actually captured from a built 156.0 candidate on 2026-09-18, not against documentation. Everything the browser sent on first launch was one of: DoH to the pinned resolver, Remote Settings blocklist delivery, or the content-signature chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts or Sync traffic was observed.",
+    "note": "This policy was reconciled against packets actually captured from a built 156.0 candidate on 2026-09-18, not against documentation. Everything the browser sent on first launch was one of: DoH to the pinned resolver, Remote Settings blocklist delivery, or the content-signature chain that authenticates it. No telemetry, Normandy, Pocket, Firefox Accounts or Sync traffic was observed. UPDATE 2026-12-11 (162.0, Stream F and G2a, no route, 45 s fresh profile, not the gate): before this change the first run produced 4 plaintext DNS queries for firefox.settings.services.mozilla.com to the OS resolvers (judged prohibited) plus TCP SYNs to 9.9.9.9:443; after it only the SYN to 9.9.9.9:443 (DoH) remains. A daily add-on update check (versioncheck-bg.addons.mozilla.org) was NOT in this window because the timer had not fired; it is switched off by configuration (extensions.update.enabled locked false), not by observation.",
     "evidence": "release/evidence/tester6/OB6-08-observed-flows.log (NOT retained in this repository: observed on a 156.0 candidate and not repeated on 162.0; re-capture before relying on it)"
   }
 }

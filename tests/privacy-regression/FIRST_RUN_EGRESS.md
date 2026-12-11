@@ -69,15 +69,23 @@ observation on a built candidate, and was removed.
   its attachment CDN and content-signature host; certificate revocation (OCSP/CRL);
   and the pinned DoH resolver (`dns.quad9.net`), including its documented bootstrap
   address and QUIC use.
-- **DoH fallback:** `DNSOverHTTPS.Fallback` is `true`, so Firefox may fall back to
-  the **system** resolver when DoH is down. The observer must distinguish normal
-  DoH, a declared fallback event, and prohibited direct DNS at any other time.
-- **Safe Browsing:** conditional. A build with no Google Safe Browsing API key (the
-  default for this repository) disables it, so an observer must see **no** traffic
-  to its hosts; seeing any is a finding. (Earlier text here listed it as expected on
-  a bare first run; that is only true of a keyed maintainer build.)
+- **DoH, no fallback:** `DNSOverHTTPS.Fallback` is `false` and `network.trr.mode` is 3
+  (DoH only), so there is NO plaintext fallback to the system resolver: a first run
+  must show no DNS packet at all except DoH to the pinned resolver (in the real
+  162.0 capture with no route, only a TCP SYN to `9.9.9.9:443`). Any plaintext DNS
+  to any resolver is prohibited; the capture pipeline never declares a DoH-down
+  event. (With the previous mode 2 the same capture showed plaintext queries for
+  `firefox.settings.services.mozilla.com` to the OS resolvers.)
+- **Remote Settings is the only Mozilla host a bare first run may name:** at launch
+  it asks the settings host for the server root and the startup bundle, then the
+  attachment CDN (`release/egress-policy.json` `remote-settings`).
+- **Safe Browsing:** UNAVAILABLE. There is no Google Safe Browsing API key, the
+  `google*` provider URLs are cleared at runtime and the features are locked off, so
+  an observer must see **no** traffic to its hosts (nor `shavar.services.mozilla.com`);
+  seeing any is a finding. (Earlier text here listed it as expected on a bare first
+  run; that is only true of a keyed maintainer build.)
 - **Feature-triggered exceptions** (must NOT appear on a bare no-navigation run):
-  GMP/OpenH264 on WebRTC use, and AMO update checks for user-installed extensions.
+  GMP/OpenH264 on WebRTC use. Background add-on update checks (`versioncheck-bg.addons.mozilla.org`) are switched OFF (`extensions.update.enabled` locked false); a manual "Check for updates" is user-initiated.
 - **Removed (ADR-0018):** the in-app updater is disabled; any `aus*.mozilla.org`
   contact is a hard failure. Updates ship via the signed package channel.
 
