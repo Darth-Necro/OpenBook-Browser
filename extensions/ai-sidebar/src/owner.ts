@@ -83,6 +83,10 @@ export type OwnerCommand =
 export type OwnerFailureCode =
   | "stale"
   | "cancelled"
+  /** The owner has no record of this Save's permission request (the background restarted). */
+  | "restarted"
+  /** The permission request stayed open longer than PENDING_TTL_MS. */
+  | "expired"
   | "invalid"
   | "ack-required"
   | "permission-missing"
@@ -202,7 +206,17 @@ export function createOwner(): Owner {
     }
     if (cmd.token !== undefined && cand.enabled) {
       const p = pending.get(cmd.token);
-      if (!p || p.cancelled) return fail("cancelled", "this save was overtaken by a later change");
+      if (!p) {
+        // Not overtaken by anything: the owner never saw (or no longer holds)
+        // this request, e.g. the background page restarted while the permission
+        // prompt was open. The page says so instead of blaming another window.
+        return fail("restarted", "the extension restarted while this save was waiting");
+      }
+      if (p.cancelled) return fail("cancelled", "this save was overtaken by a later change");
+      // The same lifetime that livePendingOrigins applies to the keep-set holds
+      // at commit, so a request that has aged out is refused whether or not an
+      // earlier command happened to prune it.
+      if (Date.now() - p.at > PENDING_TTL_MS) return fail("expired", "the permission request stayed open too long");
     }
 
     // --- validate the candidate against ONE contract -------------------------
@@ -359,8 +373,22 @@ export function createOwner(): Owner {
       case "forget": {
         cancelAllPending();
         const cur = await loadSettingsResult();
+        if (cur.problem === "storage-error") {
+          // The revision counter cannot be read, so it cannot be bumped safely
+          // (a guess could move it BACKWARDS and re-admit stale writers).
+          // Nothing is changed and the person is told.
+          return {
+            ok: false,
+            code: "write",
+            message: "the stored settings could not be read, so nothing was forgotten",
+            parts: [{ what: "record", detail: "the stored settings could not be read" }],
+            load: cur
+          };
+        }
         const parts: NonNullable<OwnerReply["parts"]> = [];
-        let rev = cur.rev;
+        // The revision is bumped even when the credential scan fails: a Forget
+        // that could not bump would leave every stale page able to Save.
+        let rev = cur.rev + 1;
         try {
           rev = await nextRevision(cur);
         } catch (e) {
@@ -370,6 +398,10 @@ export function createOwner(): Owner {
           // Stale writers are refused from here on, even if a later step fails.
           await browser.storage.local.set({ [REV_KEY]: rev });
           await browser.storage.local.remove(SETTINGS_KEY);
+          // A page that read between the two steps above holds the OLD record at
+          // revision `rev`. Bump once more now that the record is gone, so the
+          // counter is strictly newer than anything such a page can have seen.
+          await browser.storage.local.set({ [REV_KEY]: rev + 1 });
         } catch (e) {
           parts.push({ what: "record", detail: describe(e) });
         }

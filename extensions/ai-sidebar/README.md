@@ -199,14 +199,24 @@ database pages.
   no key, only `rev`, `credRev` and `identity`. A key is used only when
   `cred.rev === credRev` and both identities match the configured endpoint; any
   mismatch means "no key", never a guess. Legacy records whose destination is
-  ambiguous (a bare session key) require re-entry.
+  ambiguous (a bare session key) require re-entry. A pre-v3 acknowledgement was
+  one global checkbox, not consent for a destination and locality, so it is
+  NOT carried over: a migrated record keeps its configuration and key but the
+  assistant stays off, and the settings page asks the person to review and
+  confirm.
 - **One writer.** Every mutation (Save, Disable, Forget, permission
   reconciliation) is a message to the owner in the background page, run one at a
   time. A Save carries the revision it was based on and is refused as stale if
   the configuration moved. Forget and Disable act on the CURRENT committed
   record and cancel pending Saves, including ones suspended in a permission
   prompt. Views and the sidebar re-read after every await and never apply an
-  older revision than one already shown.
+  older revision than one already shown. A storage read that FAILS is not an
+  "older" snapshot to be ignored: the sidebar and the settings page switch to the
+  off baseline (and say the settings could not be read) until a read succeeds, and
+  Ask sends nothing. A Forget that is in progress is visible to readers as no
+  configuration (the counter is ahead of the record) and ends with the counter
+  two ahead, so a page that loaded the forgotten settings can never Save them
+  back.
 - **Failed writes.** A rejected write rolls the staged credential back. If that
   rollback also fails, the provider is blocked (the status says so) until the
   next successful Save or Forget.
@@ -251,8 +261,9 @@ runs without confirmation.
 
 No telemetry. No bundled API key, no bundled provider, no remote SDK. The only
 network calls this extension can make are provider calls that happen **after**
-explicit opt-in (for a local-named Ollama model, to localhost; a `cloud`-named model
-is run off-device by Ollama's hosting service, as described above). This is a
+explicit opt-in (for an Ollama model, to the Ollama service on this computer, which may
+itself forward the request to Ollama's online service; a `cloud`-named model is run
+off-device by that hosting service, as described above). This is a
 statement about the extension, not about the browser: the browser itself still makes
 the approved security-service connections in `release/egress-policy.json`.
 

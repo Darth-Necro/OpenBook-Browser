@@ -383,12 +383,9 @@ export function createSettingsPage(doc: Document): SettingsPage {
       );
       return;
     }
-    const key =
-      provider.inferenceLocality === "unknown"
-        ? "status_on_unverified"
-        : provider.sendsDataOffDevice
-          ? "status_on_remote"
-          : "status_on_local";
+    // Only two localities exist ("cloud", "unknown"): the browser never claims
+    // verified-local inference, so there is no third wording.
+    const key = provider.inferenceLocality === "unknown" ? "status_on_unverified" : "status_on_remote";
     setText("active-line", t(key, providerLabel(provider.id, provider.label)));
   }
 
@@ -398,12 +395,17 @@ export function createSettingsPage(doc: Document): SettingsPage {
    * not put back a configuration that a newer one replaced.
    */
   function applyLoad(load: SettingsLoad, opts: { refill: boolean }): boolean {
-    if (load.rev < viewRev) return false;
+    const unreadable = load.problem === "storage-error";
+    // An UNREADABLE store carries no revision to compare. It is never ignored
+    // (that would leave the previously adopted enabled copy, key included, in
+    // force) and never advances the view revision: the next good read replaces
+    // it. The form the person is typing in is left alone.
+    if (!unreadable && load.rev < viewRev) return false;
     settings = load.settings;
-    viewRev = load.rev;
+    if (!unreadable) viewRev = load.rev;
     blocked = load.blocked;
     sessionKeyState = load.sessionKey ?? null;
-    if (opts.refill) {
+    if (opts.refill && !unreadable) {
       if (settings.provider === null && !settings.enabled) clearForm();
       else fillForm();
     }
@@ -421,6 +423,10 @@ export function createSettingsPage(doc: Document): SettingsPage {
     const refill = busy === 0 && (!initialized || load.rev !== viewRev);
     const changedElsewhere = load.rev !== viewRev && initialized;
     if (!applyLoad(load, { refill })) return;
+    if (load.problem === "storage-error") {
+      setText("status", t(PROBLEM_KEY["storage-error"]));
+      return;
+    }
     if (opts.announce && changedElsewhere && refill) setText("status", t("changed_elsewhere"));
   }
 
@@ -697,7 +703,10 @@ export function createSettingsPage(doc: Document): SettingsPage {
     if (!res.ok) {
       const superseded = res.code === "stale" || res.code === "cancelled";
       if (res.load) applyLoad(res.load, { refill: superseded });
-      const parts = [superseded ? t("err_superseded") : t("save_failed", failureReason(res))];
+      const interrupted = res.code === "restarted" || res.code === "expired";
+      const parts = [
+        superseded ? t("err_superseded") : interrupted ? t("err_restarted") : t("save_failed", failureReason(res))
+      ];
       if (res.release) {
         setRetry(res.release);
         parts.push(
@@ -794,12 +803,14 @@ export function createSettingsPage(doc: Document): SettingsPage {
     }
     if (blocked) setText("status", t("blocked_status"));
     else if (loaded.problem) setText("status", t(PROBLEM_KEY[loaded.problem]));
+    else if (loaded.consentReview) setText("status", t("legacy_consent_review"));
     else if (sessionKeyState === "missing" || sessionKeyState === "mismatch" || sessionKeyState === "unavailable") {
       // A key bound to a different endpoint is as good as no key: say so the same way.
       setText("status", t(sessionKeyState === "unavailable" ? "sessionkey_unavailable_status" : "sessionkey_missing_status"));
     }
     await auditGrants(
       Boolean(loaded.problem) ||
+        Boolean(loaded.consentReview) ||
         Boolean(blocked) ||
         sessionKeyState === "missing" ||
         sessionKeyState === "mismatch" ||

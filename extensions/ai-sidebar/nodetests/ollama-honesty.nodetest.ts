@@ -6,7 +6,7 @@
 // party" / "local only" about the local provider.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSettingsPage, openSidebarPage, flush, readPkgFile, installFakeBrowser, terminatedBody, consented } from "./harness.js";
+import { openSettingsPage, openSidebarPage, flush, readPkgFile, installFakeBrowser, terminatedBody, consented, activeStore } from "./harness.js";
 import { getActiveProvider, identityOf, type AssistantSettings } from "../src/registry.js";
 import { LocalOllamaProvider } from "../src/providers/ollama.js";
 import * as ollamaMod from "../src/providers/ollama.js";
@@ -73,7 +73,7 @@ test("no shipped string claims local-only / nothing sent to a third party (en + 
   const bad = /nothing leaves your device|nothing is sent to any third party|local only|solo local|no se env[ií]a nada a terceros|nada sale de tu dispositivo/i;
   for (const loc of ["en", "es"]) {
     const c = cat(loc);
-    for (const k of ["settings_provider_ollama_option", "settings_local_note", "provider_label_ollama", "status_on_local", "sb_provider_local", "sb_asking_local", "status_on_unverified", "sb_provider_unverified", "sb_asking_unverified", "settings_egress_unknown", "settings_ack_label_unknown"]) {
+    for (const k of ["settings_provider_ollama_option", "settings_local_note", "provider_label_ollama", "status_on_unverified", "sb_provider_unverified", "sb_asking_unverified", "settings_egress_unknown", "settings_ack_label_unknown"]) {
       assert.doesNotMatch(c[k]!.message, bad, `${loc}/${k}: ${c[k]!.message}`);
     }
   }
@@ -129,7 +129,7 @@ test("settings page: changing the model so the kind of disclosure changes clears
 
 test("sidebar: an active cloud-named model is labelled as leaving the device, not as local", async () => {
   const { doc } = await openSidebarPage({
-    stored: { [KEY]: { v: 2, enabled: true, acknowledgedEgress: true, provider: { id: "ollama", model: "gpt-oss:120b-cloud", baseUrl: "http://localhost:11434" } } },
+    stored: activeStore({ id: "ollama", model: "gpt-oss:120b-cloud", baseUrl: "http://localhost:11434" }),
     fetch: (async (url: string) => ({ ok: true, status: 200, body: terminatedBody(url) })) as unknown as typeof fetch
   });
   assert.match(doc.el("provider-label").textContent, /leaves this device/i);

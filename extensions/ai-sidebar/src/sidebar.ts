@@ -137,6 +137,16 @@ export function createSidebarPage(doc: Document): SidebarPage {
    * back an enabled UI or a credential the newer state removed.
    */
   function adopt(load: SettingsLoad): boolean {
+    if (load.problem === "storage-error") {
+      // The stored configuration could not be read at all. The baseline it
+      // carries has no revision to compare, and "the newest thing I could read"
+      // is NOT a safe fallback: it still holds the key and the consent. Fail
+      // closed: switch to the off baseline, but leave the applied revision
+      // alone so the next successful read (rev >= appliedRev) replaces it.
+      settings = load.settings;
+      blocked = undefined;
+      return true;
+    }
     if (load.rev < appliedRev) return false;
     appliedRev = load.rev;
     settings = load.settings;
@@ -282,7 +292,7 @@ export function createSidebarPage(doc: Document): SidebarPage {
     const provider = activeProviderOf(settings, blocked);
     if (!provider) {
       // Off by default: refuse to call anything.
-      setText("status", t("sb_off_status"));
+      setText("status", t(load.problem === "storage-error" ? "sb_storage_error" : "sb_off_status"));
       return;
     }
     if (!question) {
@@ -302,7 +312,7 @@ export function createSidebarPage(doc: Document): SidebarPage {
       "streaming",
       provider.sendsDataOffDevice
         ? t("sb_sending_remote")
-        : t(provider.inferenceLocality === "unknown" ? "sb_asking_unverified" : "sb_asking_local")
+        : t("sb_asking_unverified")
     );
     const req: CompletionRequest = {
       messages: guardedMessages(question, context),
@@ -357,7 +367,9 @@ export function createSidebarPage(doc: Document): SidebarPage {
         gate?.cancel();
         show("copy-response", false);
         askSeq++;
-        cancelInFlight(t("sb_cancel_off"));
+        cancelInFlight(t(load.problem === "storage-error" ? "sb_cancel_storage" : "sb_cancel_off"));
+      } else if (load.problem === "storage-error") {
+        setText("status", t("sb_storage_error"));
       }
     } else if (!sameActiveProvider(prev, settings)) {
       // The provider, endpoint, model, consent or key changed. The in-flight
@@ -380,7 +392,7 @@ export function createSidebarPage(doc: Document): SidebarPage {
         "provider-label",
         provider.sendsDataOffDevice
           ? t("sb_provider_remote", provider.label)
-          : t(provider.inferenceLocality === "unknown" ? "sb_provider_unverified" : "sb_provider_local", provider.label)
+          : t("sb_provider_unverified", provider.label)
       );
     }
   }
