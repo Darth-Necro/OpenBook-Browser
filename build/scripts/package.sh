@@ -256,8 +256,9 @@ fi
 if [[ "$RELEASE_MODE" -eq 1 && "$PROV_VERIFIED" -ne 1 ]]; then
   die 6 "release requires a SIGNED build attestation verified against OPENBOOK_PROVENANCE_PUBKEY in the isolated keyring OPENBOOK_PROVENANCE_KEYRING (T5-01, OB6-01). The packager does not create it — build.sh emits it, sign.sh signs it. Without an authenticated attestation this is a DEV build only (pass --dev)."
 fi
-# Only an authenticated attestation marks the manifest verified=true.
-_verified_arg=(); [[ "$PROV_VERIFIED" -eq 1 ]] && _verified_arg=(--provenance-verified)
+# package_manifest.py authenticates the attestation and the package seal itself
+# (it no longer trusts a flag from this script); PROV_VERIFIED above is only the
+# early fail-fast gate and the .deb manifest input.
 
 # --- per-format orchestration -----------------------------------------------
 # Each branch verifies its prerequisite tool, then runs the packager. The actual
@@ -327,12 +328,32 @@ case "$FORMAT" in
     command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
     OB_MANIFEST="${OB_ARCHIVE%.tar.xz}.manifest.json"
     _dev_flag="--dev"; [[ "$RELEASE_MODE" -eq 1 ]] && _dev_flag="--release"
+
+    # PACKAGE SEAL (review finding 3). `mach package` strips the launcher and
+    # libxul and packs prefs into omni.ja, so the build attestation cannot cover
+    # the shipped archive member for member. Inventory the FINAL archive here; it
+    # must then be SIGNED by the release key before a release manifest can be made.
+    _seal_arg=()
+    OB_SEAL="${OB_ARCHIVE}.packageseal.json"
+    if [[ -f "$OB_PROV" ]]; then
+      python3 "$REPO_ROOT/build/scripts/build_provenance.py" --seal-package "$OB_ARCHIVE" \
+          --provenance "$OB_PROV" --out "$OB_SEAL" \
+        || die 6 "could not inventory the packaged archive into a package seal"
+      _seal_arg=(--package-seal "$OB_SEAL")
+      if [[ "$RELEASE_MODE" -eq 1 && ! -f "${OB_SEAL}.asc" ]]; then
+        echo "$PROG: the archive and its package seal are built, but the seal is not signed yet." >&2
+        echo "$PROG: sign it, then create the release manifest (the archive must not be rebuilt in between):" >&2
+        echo "  OPENBOOK_GPG_KEY_ID=<key> build/scripts/sign.sh --target $TARGET --artifact $OB_SEAL --purpose release" >&2
+        echo "  python3 build/scripts/package_manifest.py --archive $OB_ARCHIVE --target $TARGET --format tar.xz --version $OB_VERSION --upstream-version $UPSTREAM_VERSION --build-provenance $OB_PROV --package-seal $OB_SEAL --scope-manifest $SCOPE_MANIFEST --release --out $OB_MANIFEST" >&2
+        exit 7
+      fi
+    fi
     _scope_arg=(); [[ -f "$SCOPE_MANIFEST" ]] && _scope_arg=(--scope-manifest "$SCOPE_MANIFEST")
     _rev_arg=();   [[ -n "$SRC_REV" ]] && _rev_arg=(--source-revision "$SRC_REV")
     if ! python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
         --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
         --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
-        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
+        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_seal_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
       die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
     fi
     echo "$PROG: manifest written: $OB_MANIFEST"
@@ -359,6 +380,7 @@ case "$FORMAT" in
 
     # Payload: the built browser dist (includes openbook.cfg, defaults/pref/
     # autoconfig.js, distribution/policies.json installed by install-config.sh).
+    umask 022
     cp -a "$dist_dir/." "$INSTALL_ROOT/"
     for rel in openbook.cfg defaults/pref/autoconfig.js distribution/policies.json; do
       [[ -f "$INSTALL_ROOT/$rel" ]] || die 7 "staged payload missing privileged file: $rel"
@@ -426,7 +448,10 @@ PRERM
     # Normalize modes: privileged config/dirs must NOT be group/other-writable
     # (§11). The build dist inherits the dev umask (often 0664/0775); strip all
     # group+other write bits across the staged tree.
-    chmod -R go-w "$BUILDROOT"
+    # ...and a restrictive umask (e.g. 077) must not produce 0700 directories: a
+    # normal user could not even reach /usr/bin/openbook. Grant read/traverse to all,
+    # remove write from group/other.
+    chmod -R u+rwX,go+rX,go-w "$BUILDROOT"
 
     # PRODUCT IDENTITY + SCOPE (T2-06/T2-09): the SAME contract as the tar path.
     # Reject a non-ELF/wrong-arch stub, missing Gecko runtime, wrong product
@@ -454,6 +479,12 @@ PRERM
     OB_DEB="$SOURCE_DIR/$objdir/dist/openbook-$OB_VERSION-linux-x64.deb"
     dpkg-deb --root-owner-group --build "$BUILDROOT" "$OB_DEB" \
       || die 6 "dpkg-deb build failed"
+    # Assert owners and modes on the package that actually ships, not only on the
+    # staging tree it was built from.
+    if ! python3 "$REPO_ROOT/build/scripts/verify_deb_listing.py" "$OB_DEB"; then
+      [[ "$RELEASE_MODE" -eq 1 ]] && die 6 "the built .deb has wrong owners/modes (release blocker)"
+      echo "$PROG: WARNING: the built .deb has wrong owners/modes (--dev). DEV/TEST ONLY." >&2
+    fi
 
     # Classification is passed EXPLICITLY (T2-08) — never inferred from an
     # unexported shell variable that defaults to release.
