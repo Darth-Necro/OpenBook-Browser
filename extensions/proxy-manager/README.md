@@ -90,6 +90,19 @@ invoked, so both were removed. The corroborating, dependency-free runner is:
 
 ## Scope and limits
 
+**Extension-lifetime boundary.** No claim is made before this extension has loaded, after it is
+disabled or removed, in private windows until proven (below), or for non-browser / system traffic.
+
+**Private windows.** The manifest declares `"incognito": "spanning"` and the enterprise policy sets
+`private_browsing: true` for this add-on. Neither proves protection by itself, and an omitted key
+alone would not prove failure either. Acceptance needs
+`browser.extension.isAllowedIncognitoAccess()` from the installed extension, observed private-window
+behavior, and captured traffic (`tests/acceptance/installed-extension-boundary.md`, step 6). That has
+not been run on a current-pin build.
+
+**DNS / DoH.** DoH (Quad9, user-editable) is preferred with a plaintext system-resolver fallback
+(`DNSOverHTTPS.Fallback: true`); it is not DoH-only. See `release/egress-policy.json`.
+
 The fail-closed gate in this extension is **not** a browser-level boundary: it
 is inactive before the background module runs, and it disappears entirely if the
 extension is disabled or removed. Read `docs/PROTECTED-MODE.md` before making

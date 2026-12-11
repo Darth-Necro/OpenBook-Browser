@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 
-# First-run network-egress test (live, CI-only)
+# First-run network-egress test (live, candidate-acceptance)
 
 The static tests in this directory prove the **shipped config** enables no
 telemetry endpoint. They cannot prove that a **real running build** makes no
 unexpected outbound connection — that requires launching the actual browser and
-watching the network. This document specifies that live test, which runs in CI
-against a built OpenBook artifact (it is **not** runnable in this repo, which has
-no build).
+watching the network. This document specifies that live test, which runs at
+**candidate acceptance** (`build/scripts/candidate-acceptance.sh`) against a built
+OpenBook artifact, not in CI and not in this repo's static gates (the repo has no
+build).
 
 This is the operationalization of CLAUDE.md security invariant #1 ("Zero
 telemetry: no unsolicited outbound connections; CI must include first-run egress
@@ -17,8 +18,19 @@ tests") and `docs/OpenBook-Browser-Build-Plan.md` §10.
 
 On the **very first launch** of a fresh profile (the moment Firefox normally
 fires telemetry pings, captive-portal probes, Normandy fetches, etc.), OpenBook
-must make **zero** outbound connections except those on an explicit allowlist.
-Any connection not on the allowlist **fails the build**.
+must make **no connection that the typed egress policy does not allow**. The
+policy is `release/egress-policy.json` (exact protocol, port, host/address,
+category and trigger per rule; default deny). This is **not** "zero outbound
+connections": the approved security services (certificate revocation, Remote
+Settings and its attachment/content-signature hosts, the DoH resolver) may
+connect, and a flow to one of them passes only when it matches its rule on every
+field. Any connection not attributable to an allowed rule **fails the build**.
+
+Observation validity is part of the assertion: the browser must stay alive for
+the whole window and write a profile, and a deliberately leaking negative control
+must prove the collector can see DNS, TCP, UDP and IPv6. A capture of a browser
+that never started (the original first run of this harness: no GTK, wrapper
+exited 0) is **invalid**, never "zero flows".
 
 ## Harness design
 
@@ -46,39 +58,39 @@ and, by default, denied:
 
 ## Allowlist (deny-by-default)
 
-The default allowlist is **empty** for a pure offline first run. The only
-candidates ever permitted, and only when the corresponding feature is actually
-exercised, are:
+The authoritative allowlist is `release/egress-policy.json`; this section only
+summarizes how it is meant to be read. It is **not** empty. Earlier drafts of this
+document said the default allowlist was empty and that a bare first run should not
+contact the DoH resolver; that contradicted both the policy and the only valid
+observation on a built candidate, and was removed.
 
-- The configured **DoH resolver** host (e.g. `dns.quad9.net`) — and only if the
-  test intentionally triggers a DNS lookup. A bare first run with no navigation
-  should not contact it.
-- ~~The app-update check host~~ — **removed (ADR-0018):** the in-app updater is
-  disabled (`policies.json` `DisableAppUpdate:true`, `openbook.cfg` §11) because
-  OpenBook runs no update server and the compiled-in endpoint is Mozilla's.
-  ANY `aus*.mozilla.org` contact is now a hard failure. Updates ship via the
-  signed package channels (ADR-0013).
-- The **documented exceptions** in `openbook.cfg` §12, split by how they fire:
-  - **Startup / background-timer security services — permitted within the settle
-    window even on a no-navigation run, each ONLY to its named host and carrying
-    no browsing history** (the accepted ADR-0018 trade):
-    - Remote Settings / OneCRL — `firefox.settings.services.mozilla.com`
-      (certificate-revocation and security state).
-    - Safe Browsing list updates — the configured Safe Browsing provider host
-      (hash-prefix model, no URLs sent). Safe Browsing is on by default and its
-      list fetch is timer-driven, not navigation-gated, so it legitimately
-      appears on a bare first run. (Reconciled with §12; earlier drafts of this
-      doc contradicted §12 by listing it as a hard failure.)
-  - **Feature-triggered exceptions — must NOT appear on a bare no-navigation run**
-    (only when the feature is actually exercised, and only to its named host):
-    GMP/codec fetches (`aus*`-free Widevine/OpenH264 pull only on demand) and
-    AMO update checks for user-installed extensions.
+- **Startup / background security services** (permitted on a no-navigation run,
+  each only on its typed rule, carrying no browsing history): Remote Settings with
+  its attachment CDN and content-signature host; certificate revocation (OCSP/CRL);
+  and the pinned DoH resolver (`dns.quad9.net`), including its documented bootstrap
+  address and QUIC use.
+- **DoH fallback:** `DNSOverHTTPS.Fallback` is `true`, so Firefox may fall back to
+  the **system** resolver when DoH is down. The observer must distinguish normal
+  DoH, a declared fallback event, and prohibited direct DNS at any other time.
+- **Safe Browsing:** conditional. A build with no Google Safe Browsing API key (the
+  default for this repository) disables it, so an observer must see **no** traffic
+  to its hosts; seeing any is a finding. (Earlier text here listed it as expected on
+  a bare first run; that is only true of a keyed maintainer build.)
+- **Feature-triggered exceptions** (must NOT appear on a bare no-navigation run):
+  GMP/OpenH264 on WebRTC use, and AMO update checks for user-installed extensions.
+- **Removed (ADR-0018):** the in-app updater is disabled; any `aus*.mozilla.org`
+  contact is a hard failure. Updates ship via the signed package channel.
 
-Everything else — `*.telemetry.mozilla.org`, `normandy.*`, any
-`*.services.mozilla.com` host **other than** the named Remote Settings host,
-`detectportal.firefox.com`, any `*.googleapis.com` host **other than** the named
-Safe Browsing provider, `aus*.mozilla.org`, Pocket, snippets, "what's new" —
-appearing in the capture is a **hard failure**.
+Everything else — `*.telemetry.mozilla.org`, `normandy.*`, Firefox Accounts/Sync,
+Pocket, `detectportal.firefox.com`, `aus*.mozilla.org`, snippets, "what's new",
+and any unattributed flow — appearing in the capture is a **hard failure**.
+
+## Evidence status
+
+Only one valid capture has ever been recorded, on a candidate built from the
+previous upstream pin: five connections, every one a security service, with a
+negative control. Its raw captures were not retained. It is historical and is
+**not** evidence for the current pin; the gate is NOT_RUN there.
 
 ## Relationship to the static tests
 
@@ -89,8 +101,8 @@ appearing in the capture is a **hard failure**.
 | **first-run egress (this doc)** | running build | CI, against a built artifact |
 
 The static tests are the fast tripwire that prevents a config regression from
-ever reaching a build; the live egress test is the ground truth that the built
-browser actually stays silent on first run.
+ever reaching a build; the live egress test is the ground truth for what the built
+browser actually sends on first run (approved services only, nothing else).
 
 ## Implementation note (TODO — build host)
 

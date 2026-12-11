@@ -35,8 +35,8 @@ build.
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package
-are not the bytes the build attestation sealed. On the real 156.0 build the
-launcher goes from 727,616 to 578,512 bytes. A hash comparison therefore rejects
+are not the bytes the build attestation sealed. On the real previous-pin build the
+launcher went from 727,616 to 578,512 bytes (a measurement on the previous-pin build; historical, not repeated on the current pin). A hash comparison therefore rejects
 a correct package, and **exempting those members instead leaves the two largest
 and most security-relevant files bound to nothing** — which is how an unrelated
 executable once passed as the browser.
@@ -69,7 +69,11 @@ browser for both the effective value and `prefIsLocked()`.
 **Do not read silence as safety.** An observation of a browser that never started
 looks identical to a browser that sent nothing. The egress harness once reported
 zero connections for every scenario because the subject container had no GTK and
-the browser died on startup while the wrapper exited 0. Two controls now guard
+the browser died on startup while the wrapper exited 0. That first observation was
+**invalid**, not a "zero flows" result; the later valid run on the previous-pin
+candidate saw five security-service connections (encrypted DNS, Remote Settings
+delivery and its content-signature chain). Raw captures were not retained, and none
+of it is acceptance evidence for the current pin. Two controls now guard
 this, and both are required:
 
 - a **negative control** — a deliberately leaking subject — proves the collector
@@ -92,6 +96,21 @@ failure, reconfiguration, WebRTC, resolver fallback, extension restart, a
 consented provider request — are listed in `tests/leak/capture/scenarios.py` as
 NOT RUN with the exact prerequisite. They are listed rather than omitted, because
 an unlisted scenario reads as one that passed.
+
+## Historical results are not current-pin results
+
+Every installed-browser result recorded in this repository (the first-run capture, the active
+add-on and locked-pref probes, the dead-pref sweep, the extension-scope observation) was produced on a
+candidate built from the **previous** upstream pin. None applies to the current pin: each is
+historical, must be re-run on a current-pin candidate, and is never carried forward as a pass.
+
+## Approved services are not "zero connections"
+
+The egress gate's verdict is "every observed connection matches an allowed rule on all typed fields"
+(`release/egress-policy.json`), not "no connections". A first-run capture that shows approved
+security-service flows (revocation, Remote Settings, the DoH resolver) can PASS; one that shows a
+prohibited category or an unattributed flow FAILS. Do not write or accept "zero routable flows" as a
+result; that summary is wrong.
 
 ## What is still out of reach here
 

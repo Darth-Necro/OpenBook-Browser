@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MPL-2.0
+# Public issues are not a vulnerability channel. OWNER-ACCEPTANCE-PENDING: until
+# the owner enables GitHub private vulnerability reporting and names a monitored
+# contact (docs/remediation/owner-actions.md), this link only points at the policy
+# text; it does not promise that a report is received.
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability (read the policy first)
+    url: https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md
+    about: Do not open a public issue for a vulnerability. See the policy for the current (not yet monitored) intake status.

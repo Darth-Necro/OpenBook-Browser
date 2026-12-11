@@ -93,6 +93,13 @@ removed produced the same silence, which no real browser would, and that is what
 exposed it. The harness now fails any scenario whose subject did not stay alive
 and write a profile.
 
+*Correction recorded later (documentation pass):* any summary that says this capture showed
+"zero routable flows" is wrong. The original zero was the invalid observation above; the valid
+run saw the five security-service connections described here. The raw captures were not
+retained (see ADR-0030 below), so only this narrative and `release/tester6-ledger.json`
+survive; the result is historical, tied to the previous-pin candidate, and is not evidence for
+162.0.
+
 The corrected capture then found two real defects. Before DoH could start, the
 browser resolved the resolver's own name through the system resolver **in
 cleartext** — the first thing an encrypted-DNS browser did was leak a lookup;

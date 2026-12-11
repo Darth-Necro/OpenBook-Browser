@@ -40,11 +40,21 @@ artifact, its UI, permissions, native-host registration, and policy entries):
 - **VPN / system-wide kill switch — UNAVAILABLE.** The browser-local proxy is **not a VPN and does
   not hide your IP address**; there is no OS tunnel or system firewall.
 
-Background security services (certificate revocation, Remote Settings security collections, the
-default, user-changeable DoH resolver; DoH is preferred and falls back to the system resolver) are retained because they protect users and are **not** telemetry; they are
-documented in `config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract. Its
-documented exceptions also include add-on update checks for user-installed extensions (AMO) and the
-OpenH264 download that only occurs on WebRTC use.
+**What "zero telemetry" means here (and what it does not).** OpenBook's contract is *no
+telemetry, analytics, crash-reporting, advertising, Sync/Accounts, Pocket or Normandy egress, and no
+connection that the typed policy cannot attribute to an approved purpose*. It is **not** a promise of
+network silence. A small set of security services is approved and may connect on a fresh profile:
+certificate revocation (OCSP/CRL), Remote Settings security collections (with their attachment CDN and
+content-signature host), and the DoH resolver. The authoritative, machine-checked list (exact hosts,
+protocols, ports, triggers and what is prohibited) is [`release/egress-policy.json`](release/egress-policy.json);
+the rationale lives in `config/autoconfig/openbook.cfg`. Add-on update checks for user-installed
+extensions (AMO) and the OpenH264 download (only on WebRTC use) are documented user-triggered exceptions.
+
+**DNS is not DoH-only.** The default resolver is Quad9 (`https://dns.quad9.net/dns-query`) with
+`network.trr.mode` 2 and `DNSOverHTTPS.Fallback: true`: DoH is *preferred*, and if it fails Firefox
+falls back to the **system (plaintext) resolver**. The setting is **editable** by the user
+(`DNSOverHTTPS.Locked: false`). A strict, no-fallback variant is a deliberate configuration decision
+that has not been made; see `docs/remediation/open-claims.md`.
 
 > **Safe Browsing is UNAVAILABLE in this preview.** Firefox only enables malware/phishing
 > protection when the build carries a Google Safe Browsing API key; OpenBook ships none, so the
@@ -52,24 +62,54 @@ OpenH264 download that only occurs on WebRTC use.
 > unlocked so a maintainer build configured with a key works unchanged, but this preview does
 > **not** provide Safe Browsing protection.
 
+## Where the protection stops
+
+Read `docs/PROTECTED-MODE.md` before relying on the proxy manager. In short:
+
+- **Extension lifetime boundary.** The fail-closed routing gate is a WebExtension. It makes **no
+  claim** before the extension has loaded (startup window), after it is disabled or removed (the
+  browser then browses normally and shows no warning), or for non-browser / system traffic
+  (other applications, the OS, anything outside this browser process). Only the pref and policy
+  layers (`openbook.cfg`, `policies.json`) cover the first two situations, and only the settings
+  they actually lock.
+- **Private windows are not proven.** `proxy-manager` declares `"incognito": "spanning"` and the
+  enterprise policy sets `private_browsing: true` for it, but neither the manifest key nor the
+  policy proves protection in a private window. Acceptance requires
+  `browser.extension.isAllowedIncognitoAccess()` in the installed browser **plus** an observed
+  block of private-window traffic **plus** a packet-level capture (see
+  `tests/acceptance/installed-extension-boundary.md`, step 6). None of that has been run on a
+  current-pin build. The AI assistant is not granted private-window access by policy.
+- **Open release-blocking claims** and the owner decisions they need are tracked in
+  `docs/remediation/open-claims.md` and `docs/remediation/owner-actions.md`.
+
 ## What OpenBook is for
 
 - **Zero telemetry and no tracking.** No usage analytics, crash reporters, advertising signals, or
   fingerprinting endpoints. Telemetry reporting is compiled out (`MOZ_TELEMETRY_REPORTING` is
   exported empty); Normandy and Health Report are **not** compiled out — they are neutralized by
-  locked prefs plus patched endpoints. Background security services (certificate revocation,
-  Remote Settings security collections, resolver confirmation) are retained because they protect
-  users and are not telemetry; Safe Browsing is unavailable in this preview (see Preview scope).
-  All of it is documented and auditable in `config/autoconfig/openbook.cfg`.
+  locked prefs plus patched endpoints. Approved security services (certificate revocation,
+  Remote Settings security collections, the DoH resolver) are retained because they protect
+  users and are not telemetry, so the promise is "no telemetry and no unattributed connection",
+  not "no network traffic" (see `release/egress-policy.json`); Safe Browsing is unavailable in this
+  preview (see Preview scope). All of it is documented and auditable in
+  `config/autoconfig/openbook.cfg`.
 
   The first-run egress claim is checked in **two different places, and they are not
   interchangeable**: CI runs the static pref/policy gates, and the **live capture** observes a
   *built* browser from outside it via `build/scripts/candidate-acceptance.sh`
   (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`). The static gates do not
-  substitute for the capture. The capture has been run against the last built candidate
-  (built from the previous upstream pin): zero routable flows on first launch, with a
-  deliberately leaking negative control proving the collector was not blind. It has **not**
-  been re-run on a build of the current pin, because no such build exists yet.
+  substitute for the capture.
+
+  **Historical evidence, previous upstream pin only.** The first observation of that harness
+  reported zero flows, but it was *invalid*: the subject image had no GTK, the browser never
+  launched, and the wrapper still exited 0. A later, valid run against the last built candidate
+  (built from the previous upstream pin) observed **five connections, every one a security
+  service** (encrypted DNS to the pinned resolver, Remote Settings delivery and its
+  content-signature chain), with a deliberately leaking negative control proving the collector was
+  not blind. The raw captures were not retained (only the narrative in
+  `release/tester6-ledger.json` and `CHANGELOG.md` survives), so that result cannot be re-audited
+  and is **not acceptance evidence for the current pin**. The capture has **not** been re-run on a
+  build of the current pin; no such build has been accepted.
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -177,6 +217,9 @@ Mozilla trademarks; OpenBook ships its own branding (`branding/`) and no Firefox
 ## Security reporting
 
 See `docs/SECURITY.md` and `.well-known/security.txt`. Do not file public issues for vulnerabilities.
+**There is currently no monitored private reporting channel**: the `security.txt` contact is a
+labelled placeholder and GitHub private vulnerability reporting is not enabled. Until the owner
+decisions in `docs/remediation/owner-actions.md` are made, a report cannot be promised a response.
 
 ## Funding posture
 

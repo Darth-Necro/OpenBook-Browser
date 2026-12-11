@@ -15,9 +15,11 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 ## Invariants carried into all phases
 
-- No unsolicited telemetry or first-run network egress. Proven by observing a built
-  browser from outside it, never by reading its own prefs — a value in a profile's
-  `prefs.js` says nothing about whether a pref is locked.
+- No telemetry and no unattributed network egress. This is **not** network silence: the approved
+  security services in `release/egress-policy.json` (certificate revocation, Remote Settings
+  security collections, the DoH resolver) may connect. It is to be proven by observing a built
+  browser from outside it, never by reading its own prefs — a value in a profile's `prefs.js` says
+  nothing about whether a pref is locked. No current-pin proof exists (see the Phase 1 row).
 - Source tarballs verified by hash **and** detached signature before patching; patch application
   fails hard on conflict.
 - Privileged config and native-host files are root-owned and not user-writable in release packages.
@@ -40,7 +42,7 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 | Adversary | Capability | Mitigation |
 |---|---|---|
-| Default telemetry / phone-home | Browser emits data without consent | Three distinct layers, not one: telemetry reporting is **compiled out** (`MOZ_TELEMETRY_REPORTING` exported empty); Normandy and Health Report are **not** compiled out but are neutralized by `lockPref` in `openbook.cfg` plus patched endpoints; `policies.json` duplicates the locks (defense in depth). The release-blocking proof is the live first-run egress capture (`build/scripts/candidate-acceptance.sh`, specified in `FIRST_RUN_EGRESS.md`) — CI runs only the static pref/policy gates, which cannot observe traffic. |
+| Default telemetry / phone-home | Browser emits data without consent | Three distinct layers, not one: telemetry reporting is **compiled out** (`MOZ_TELEMETRY_REPORTING` exported empty); Normandy and Health Report are **not** compiled out but are neutralized by `lockPref` in `openbook.cfg` plus patched endpoints; `policies.json` duplicates the locks (defense in depth). The release-blocking proof is the live first-run egress capture (`build/scripts/candidate-acceptance.sh`, specified in `FIRST_RUN_EGRESS.md`) — CI runs only the static pref/policy gates, which cannot observe traffic. The only recorded capture is historical (previous upstream pin; its first run was invalid because the browser never launched, the valid rerun saw five security-service connections, raw captures not retained) and is not evidence for the current pin. |
 | Fingerprinter | Correlates users across sites | `resistFingerprinting` (unlocked default, ADR-0014), `fingerprintingProtection`, tracking protection, cookie partitioning. |
 | Local privilege escalation | Writes privileged JS into a user-writable install dir | **Permissions invariant (§11):** `openbook.cfg` and `defaults/pref/*.js` ship root-owned, not user-writable. Treated as a release blocker. |
 | Pref/policy drift | New upstream pref re-opens a leak | Privacy-regression suite asserts the hardened values; rebased and re-run on every upstream stable. |
@@ -77,11 +79,19 @@ four** controls it is theater:
 | Vector | Adversary capability | Mitigation |
 |---|---|---|
 | WebRTC | ICE candidates expose real IP | `peerConnectionEnabled` / `webRTCIPHandlingPolicy` forced to proxy-only or disabled. |
-| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH preferred (`trr.mode` 2) **with plaintext system-DNS fallback if DoH fails** (not DoH-only). |
+| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH preferred (`trr.mode` 2, Quad9 by default, user-editable) **with plaintext system-DNS fallback if DoH fails** (`DNSOverHTTPS.Fallback: true`; not DoH-only). |
 | IPv6 | v4-only tunnel leaks via v6 | Disable v6 when the tunnel is v4-only; surface a warning. |
 | Fail-open | Tunnel drops, traffic goes direct | Blocking `webRequest` kill-switch cancels all requests when the health-check fails or the kill-switch is engaged; never silent direct fallback. |
 
 The leak suite (`tests/leak/`) must be green on all four vectors including on tunnel failure.
+
+**Extension-lifetime boundary.** The fail-closed gate is a WebExtension (`docs/PROTECTED-MODE.md`).
+The threat model makes **no claim** about: traffic before the extension has loaded; traffic after it
+is disabled or removed (the user is not warned); private windows, until
+`browser.extension.isAllowedIncognitoAccess()`, observed behavior and captured traffic all agree
+(a manifest `incognito` key alone, present or absent, proves neither protection nor failure);
+and traffic from non-browser or system processes, which this feature never touched. Items outside
+the claim are tracked in `docs/remediation/open-claims.md`.
 
 ## Phase 4 — AI sidebar
 
@@ -89,7 +99,7 @@ The leak suite (`tests/leak/`) must be green on all four vectors including on tu
 |---|---|---|
 | Unwanted data exposure | Browsing context sent to a third party | Off by default; local-first (Ollama on localhost); no provider/network/host-permission until explicit opt-in; BYO-key path surfaces the egress implication. |
 | Prompt injection | Malicious page content steers the assistant | Page content is wrapped as untrusted data, not instructions; assistant is read-only by default; **every action requires explicit per-action confirmation**; model output is never auto-executed. |
-| Telemetry creep | Assistant phones home | Zero telemetry; the assistant makes no network call until opt-in (unit-tested), and the first-run egress test (release-gated, feature enabled) is specified to confirm it. |
+| Telemetry creep | Assistant phones home | No telemetry; the assistant makes no network call until opt-in (unit-tested), and the first-run egress test (release-gated, feature enabled) is specified to confirm it. API keys are held in session memory by default or, if the user chooses "remember", in **plaintext** extension storage in an unencrypted profile. |
 
 Prompt injection is a live, unsolved attack class — the mitigation is containment (read-only +
 confirmation), not a claim of prevention.
