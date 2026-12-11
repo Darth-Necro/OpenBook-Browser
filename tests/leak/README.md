@@ -142,7 +142,9 @@ scenario and per run, kept apart on purpose:
 (`tests/lib/result_contract.py`: PASS/FAIL/BLOCKED/SKIP, counts, prerequisites,
 evidence kind, command, identity, log references). Scenarios that need browser
 automation (proxy failure, WebRTC, ...) appear as `SKIP`, required=false: the run
-`PASS` covers the executed scenarios only.
+`PASS` covers the executed scenarios only. This is the ONLY runner that emits the
+contract document; the other runners use the 0/1/77 exit convention (docs/ACCEPTANCE.md,
+"Result contract adoption").
 
 Attribution is per connection (5-tuple, direction, lifecycle): a connection is named
 only by its own ClientHello SNI or by a DNS answer to a question this subject asked

@@ -103,6 +103,39 @@ this, and both are required:
 The first proves the collector works. The second proves the subject ran. Either
 one alone lets silence be misread.
 
+## Result contract adoption (what actually emits `result-contract.json`)
+
+`tests/lib/result_contract.py` defines PASS / FAIL / BLOCKED / SKIP, the exit codes
+(0 / 1 / 77) and a validator. Today exactly ONE runner emits the document:
+`tests/leak/netns_egress_observer.py` (`result-contract.json` in its evidence
+directory). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
+Python test scripts, `marionette_probe.py`) speaks only the exit-code convention
+`0 pass / 1 fail / 77 blocked`; the gate wrappers map 77 to BLOCKED and never to a
+pass, and candidate-acceptance.sh exits 0 only when EVERY gate passed (77 when
+nothing failed but a gate is BLOCKED). Nothing here claims a unified machine-readable
+result across runners. The validator rejects a PASS with passed != executed, a FAIL
+with no reason, duplicate control ids, an installed-candidate PASS with no candidate
+hash and hashed log, and a set that never reports an `expected` required control.
+
+## Egress observer: limits kept on purpose
+
+An allow rule needs the destination NAME and ADDRESS to agree when the rule pins both
+(the DoH resolver rule does), and a flow whose first bytes the capture cannot read
+(non-TLS data, a hello that names nothing, a hello cut by a capture gap, UDP/443 that
+is not shaped like a QUIC Initial, a TCP header whose options hide bytes) is never
+allowed by address alone. Documented limits that remain:
+* a rule that pins HOSTS only (remote-settings, safe-browsing) cannot bind the
+  address to the name: under DoH the resolution is invisible and a TLS 1.3 certificate
+  is encrypted, so an allowed SNI sent to an unrelated address is judged on the name;
+* a QUIC Initial to the pinned resolver is checked for SHAPE only (it is not decrypted);
+* bytes the browser sends after a ClientHello are not inspected;
+* a UDP datagram seen first from the remote is treated as remote-initiated unless the
+  subject answers it with a DNS query, a hello, or a datagram to port 80/443/853;
+* direction for a TCP connection with no SYN captured is "the subject opened it" (fail
+  closed: the subject's data is judged, not set aside);
+* a middle of the capture dropped with honest kernel counters is undetectable (the end
+  canary bounds the tail only).
+
 ## Reading the result
 
 Each gate is `PASS`, `FAIL` or `BLOCKED`, with its command, exit code and log

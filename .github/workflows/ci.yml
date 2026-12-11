@@ -128,13 +128,14 @@ jobs:
             echo "== $t"; python3 "$t"
           done
       - name: Install fakeroot (the .deb build gate needs it; without it test_deb_build.py exits 77 and is NOT green)
-        run: sudo apt-get install -y --no-install-recommends fakeroot
+        run: sudo apt-get install -y --no-install-recommends fakeroot desktop-file-utils
       - name: Desktop-integration + Linux packaging gates
         run: |
           python3 tests/desktop-integration/test_desktop_and_launcher.py
           python3 tests/install-upgrade/test_deb_build.py
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
+          python3 tests/install-upgrade/test_rehearse_update.py
       - name: Leak gates (fail-closed simulation + four-control assertions)
         run: |
           python3 tests/leak/failclosed_sim.py
@@ -145,12 +146,16 @@ jobs:
           python3 tests/leak/test_capture_validity.py
           python3 tests/leak/test_detector_mutations.py
           python3 tests/leak/test_first_run_scaffold.py
+          python3 tests/leak/test_capture_hardening.py
           python3 tests/leak/test_leak_assertions_values.py
           python3 tests/acceptance/test_expectations_are_real_prefs.py
           python3 tests/acceptance/test_marionette_probe.py
+          python3 tests/acceptance/test_marionette_probe_mutations.py
           python3 tests/acceptance/test_private_window_plan.py
       - name: Reproducible-build diff self-test
-        run: python3 tests/repro/test_repro_diff.py
+        run: |
+          python3 tests/repro/test_repro_diff.py
+          python3 tests/repro/test_repro_build.py
       - name: Docker base images are digest-pinned
         run: python3 tests/repro/test_docker_base_pinned.py
       - name: First-run egress scaffold parses and SKIPs cleanly (folded from phase1.yml)

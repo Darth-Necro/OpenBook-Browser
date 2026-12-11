@@ -264,6 +264,13 @@ def collector_completeness(stats: dict, exit_code, log: str) -> list:
                     f"the collector exited with status {exit_code}, not a clean stop: {(log or '')[-300:]}", False))
     if stats.get("dropped", 0) > 0:
         out.append(("kernel-drops", f"the collector dropped {stats['dropped']} packet(s): the capture is incomplete", True))
+    if stats.get("received", 0) > stats.get("captured", 0) + stats.get("dropped", 0):
+        # "received by filter" counts what the kernel matched; tcpdump accounts for it
+        # as captured + dropped. More received than captured + dropped means packets
+        # were matched and never recorded, even with a dropped counter of 0.
+        out.append(("received-exceeds-captured",
+                    f"the collector received {stats['received']} packet(s) but captured only "
+                    f"{stats.get('captured', 0)}: matched packets were lost before they were written", True))
     if "captured" not in stats or "dropped" not in stats:
         out.append(("collector-stats-missing",
                     "the collector's capture statistics (captured / dropped by kernel) are missing: completeness "
@@ -422,6 +429,8 @@ exec 3<>/dev/udp/9.9.9.9/53 && printf 'leak' >&3 && exec 3<&-
 exec 3<>/dev/udp/198.51.100.7/9 && printf 'leak' >&3 && exec 3<&-
 # direct TCP to a non-allowed host
 exec 3<>/dev/tcp/1.1.1.1/80 && printf 'GET / HTTP/1.0\r\n\r\n' >&3 && exec 3<&-
+# loopback: set aside from the egress verdict, but it must still be SEEN and recorded
+exec 3<>/dev/udp/127.0.0.1/9 && printf 'leak' >&3 && exec 3<&-
 # IPv6 attempt
 exec 3<>/dev/tcp/2606:4700:4700::1111/80 && exec 3<&-
 sleep 2
@@ -439,8 +448,12 @@ def negative_control(out_dir: Path, *, image: str = DEFAULT_IMAGE, seconds: int 
                    out_dir=out_dir, subject_user="65534:65534", label="negative-control")
 
 
+LOOPBACK_PROBE = {"name": "loopback-UDP", "proto": "udp", "addr": "127.0.0.1", "port": 9}
+
+
 def assess_negative_control(flows: list, local_flows: list | None = None, *,
-                            ipv6_route: bool | None = None) -> tuple[bool, list]:
+                            ipv6_route: bool | None = None,
+                            require_loopback: bool = False) -> tuple[bool, list]:
     """Each probe must have been observed at its EXACT destination. Returns
     (ok, missing).
 
@@ -475,6 +488,11 @@ def assess_negative_control(flows: list, local_flows: list | None = None, *,
                 f.get("ipv6") for f in list(local_flows or [])):
             continue  # v6 frames are decoded; no route exists to emit the probe itself
         missing.append(probe["name"] if probe["kind"] in ("DNS", "UDP", "TCP", "IPv6") else probe["kind"])
+    if require_loopback and not any(
+            f.get("scope") == "loopback" and f.get("addr") == LOOPBACK_PROBE["addr"]
+            and f.get("port") == LOOPBACK_PROBE["port"] and f.get("proto") == LOOPBACK_PROBE["proto"]
+            for f in (local_flows or [])):
+        missing.append(LOOPBACK_PROBE["name"])
     return (not missing), missing
 
 
@@ -600,7 +618,7 @@ def evaluate_control(info: dict) -> dict:
     for line in (info.get("subject_stdout") or "").splitlines():
         if line.startswith("ipv6-default-route="):
             route = line.split("=", 1)[1].strip() == "yes"
-    ok, missing = assess_negative_control(j["flows"], j["local"], ipv6_route=route)
+    ok, missing = assess_negative_control(j["flows"], j["local"], ipv6_route=route, require_loopback=True)
     weak = [] if route is not False else ["IPv6 probe not emitted (no v6 default route): "
                                           "only link-local IPv6 decoding was demonstrated"]
     return {"ok": ok and not j["problems"] and not j["inconclusive"], "missing": missing,

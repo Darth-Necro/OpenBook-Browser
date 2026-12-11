@@ -663,7 +663,9 @@ def test_observe_exit_codes() -> None:
     and a collector that cannot see its own control is never a pass."""
     from scenarios import BROWSER_SCENARIOS
     probes = [udp_f("8.8.8.8", 53, tp.dns_query("l.example.net"), ts=1.0), udp_f("9.9.9.9", 53, tp.dns_query("l.example.net"), ts=1.1, sport=40001),
-              udp_f("198.51.100.7", 9, b"leak", ts=1.2), tcp_f("1.1.1.1", 80, 40002, PSH, b"GET / HTTP/1.0\r\n\r\n", ts=1.3)]
+              udp_f("198.51.100.7", 9, b"leak", ts=1.2), tcp_f("1.1.1.1", 80, 40002, PSH, b"GET / HTTP/1.0\r\n\r\n", ts=1.3),
+              # the negative control's loopback probe (V3): must be seen and recorded as local
+              udp_f("127.0.0.1", 9, b"leak", ts=1.35, sport=40004)]
     v6 = (T0 + 1.4, tp.eth(tp.ipv6(tp.tcp(b"", sport=40003, dport=80), 6), 0x86DD))
     real = (harness.negative_control, harness.subject_image, harness.capture)
 

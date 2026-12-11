@@ -57,7 +57,7 @@
       "command": "python3 tests/privacy-regression/test_autoconfig_hardening.py",
       "exit_code": 0,
       "why_it_matters": "openbook.cfg locks the privacy baseline",
-      "result": "OK: openbook.cfg hardening verified (173 prefs parsed, 36 checks).",
+      "result": "OK: openbook.cfg hardening verified (173 prefs parsed, 37 checks).",
       "seconds": 0.0
     },
     {
@@ -147,7 +147,7 @@
       "command": "python3 tests/leak/test_capture_parser.py",
       "exit_code": 0,
       "why_it_matters": "the capture pipeline attributes real packets (DNS, SNI, IPv6, QUIC) and rejects malformed captures",
-      "result": "18 checks, 0 failures",
+      "result": "54 checks, 0 failures",
       "seconds": 0.0
     },
     {
@@ -197,7 +197,7 @@
       "command": "python3 tests/release/test_scope_manifest.py",
       "exit_code": 0,
       "why_it_matters": "the scope manifest agrees with VERSION, policies, packaging and docs",
-      "result": "OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (61 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@openbook.browser'] included-native=[]",
+      "result": "OK: scope manifest consistent across VERSION, policies, packaging, README, evidence (77 checks). included-ext=['ai-sidebar@openbook.browser', 'proxy-manager@openbook.browser'] excluded-ext=['vault-ui@openbook.browser'] included-native=[]",
       "seconds": 0.0
     },
     {
@@ -237,7 +237,7 @@
       "command": "python3 tests/release/test_build_provenance.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: the attestation is authenticated against an isolated keyring, and the whole-tree seal detects every mutation",
-      "result": "37 checks, 0 failures",
+      "result": "44 checks, 0 failures",
       "seconds": 0.8
     },
     {
@@ -247,7 +247,7 @@
       "command": "python3 tests/release/test_promotion.py",
       "exit_code": 0,
       "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
-      "result": "25 checks, 0 failures",
+      "result": "81 checks, 0 failures",
       "seconds": 0.7
     },
     {
@@ -257,7 +257,7 @@
       "command": "python3 tests/release/test_package_identity.py",
       "exit_code": 0,
       "why_it_matters": "real tar/xz/gpg fixtures: product identity, the seal, and the release path's refusal of an unauthenticated attestation",
-      "result": "OK: package identity — 75 checks across 57 tests passed.",
+      "result": "OK: package identity — 97 checks across 57 tests passed.",
       "seconds": 1.2
     },
     {
@@ -267,7 +267,7 @@
       "command": "python3 tests/release/test_verify_permissions.py",
       "exit_code": 0,
       "why_it_matters": "the archive/tree permission validator, including containerised required files",
-      "result": "OK: verify_release_permissions — 50 checks across 28 tests passed.",
+      "result": "OK: verify_release_permissions — 60 checks across 28 tests passed.",
       "seconds": 0.1
     },
     {
@@ -297,7 +297,7 @@
       "command": "python3 tests/install-upgrade/test_apt_repo.py",
       "exit_code": 0,
       "why_it_matters": "real dpkg-scanpackages and gpg: newest-only indexing with retained pool objects, approval-gated consumer publication, atomic swap",
-      "result": "OK: apt repo publisher — 164 checks passed.",
+      "result": "OK: apt repo publisher — 179 checks passed.",
       "seconds": 8.3
     },
     {
