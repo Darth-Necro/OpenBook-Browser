@@ -71,7 +71,7 @@ paths for Firefox 162.0. They are structurally valid unified diffs
 (`git apply --stat` clean) and their hunk numbers are reconciled against a
 verified checkout of the pinned tarball — `apply-patches.sh` runs there and
 fails hard on any conflict. The CI job that applies the series (`patch-apply-smoke`
-in `.github/workflows/ci.yml`) runs weekly on a schedule and when started by hand
+in `.github/workflows/ci.yml`) runs daily on a schedule and when started by hand
 with `run_patch_apply_smoke`. It needs the Mozilla keyring secret; an unset secret
 fails the run on purpose. See also `docs/RELEASE-CHECKLIST.md` §3.
 
