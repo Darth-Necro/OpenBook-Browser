@@ -1,3 +1,5 @@
+> Status update (stream E2): this text was merged into `docs/DECISIONS.md` as ADR-0041. The file is kept as the long-form record; where the two differ, `docs/DECISIONS.md` governs.
+
 ## ADR-E (pending number) - Stream E: claims are bounded by the implementation, and the gap is tracked, not reworded (2026-12-11)
 
 Number to be assigned by the lead when merged into `docs/DECISIONS.md`.
