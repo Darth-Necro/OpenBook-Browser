@@ -301,6 +301,23 @@ def main() -> int:
         check(cp.returncode == 1 and "inventory" in cp.stderr,
               f"REFUSES an archive candidate with no signed package inventory (rc={cp.returncode})")
 
+        # sign.sh refuses to sign bytes that are not the approved ones (F8 TOCTOU)
+        art = tmp / "signme.deb"; art.write_bytes(b"approved bytes")
+        sign_env = {**ATT["env"], "OPENBOOK_GPG_KEY_ID": ATT["fpr"]}
+        good_sha = hashlib.sha256(b"approved bytes").hexdigest()
+        art.write_bytes(b"swapped after approval")
+        cp = subprocess.run(["bash", str(ROOT / "build" / "scripts" / "sign.sh"), "--target", "linux-x64",
+                             "--artifact", str(art), "--purpose", "release", "--expect-sha256", good_sha],
+                            capture_output=True, text=True, env=sign_env)
+        check(cp.returncode != 0 and not Path(str(art) + ".asc").exists(),
+              f"sign.sh REFUSES bytes that are not the approved hash and writes no signature (rc={cp.returncode})")
+        art.write_bytes(b"approved bytes")
+        cp = subprocess.run(["bash", str(ROOT / "build" / "scripts" / "sign.sh"), "--target", "linux-x64",
+                             "--artifact", str(art), "--purpose", "release", "--expect-sha256", good_sha],
+                            capture_output=True, text=True, env=sign_env)
+        check(cp.returncode == 0 and Path(str(art) + ".asc").is_file(),
+              f"sign.sh signs the approved bytes (rc={cp.returncode}: {cp.stderr[-120:]})")
+
         # A candidate whose bytes changed after the evidence was produced.
         other = hashlib.sha256(b"tampered").hexdigest()
         cp = run(tmp, descriptor=good_descriptor(other), evidence=good_evidence(other),

@@ -496,6 +496,139 @@ def test_full_mode_rejects_writable_extension() -> None:
     _expect(not res.ok, "world-writable extension must be REJECTED in --full")
 
 
+# --- .deb candidates (F3) -----------------------------------------------------
+# candidate-acceptance runs `verify-release-permissions.sh --archive <candidate>`;
+# the validator opened every candidate with tarfile, so a .deb (an ar archive) was
+# always "cannot read archive" and the gate FAILED for the artifact APT publishes.
+import lzma  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+
+def _data_tar(members, comp="xz") -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as tf:
+        for name, kind, mode, uid, uname, content in members:
+            ti = tarfile.TarInfo(name)
+            ti.mode, ti.uid, ti.gid, ti.uname, ti.gname = mode, uid, uid, uname, uname
+            if kind == "dir":
+                ti.type = tarfile.DIRTYPE
+                tf.addfile(ti)
+            else:
+                ti.size = len(content)
+                tf.addfile(ti, io.BytesIO(content))
+    if comp == "xz":
+        return lzma.compress(raw.getvalue())
+    import gzip
+    return gzip.compress(raw.getvalue())
+
+
+def _ar(members: list[tuple[str, bytes]]) -> bytes:
+    out = b"!<arch>\n"
+    for name, data in members:
+        out += f"{name + '/':<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}".encode() + b"`\n" + data
+        if len(data) & 1:
+            out += b"\n"
+    return out
+
+
+def _deb(path: str, members, comp="xz") -> None:
+    ext = {"xz": "xz", "gz": "gz"}[comp]
+    Path(path).write_bytes(_ar([("debian-binary", b"2.0\n"), ("control.tar.xz", lzma.compress(b"\0" * 1024)),
+                                (f"data.tar.{ext}", _data_tar(members, comp))]))
+
+
+def _good_deb_members(uid=0, uname="root", cfg_mode=0o644):
+    P = "./usr/lib/openbook"
+    return [
+        ("./", "dir", 0o755, 0, "root", b""), ("./usr", "dir", 0o755, 0, "root", b""),
+        ("./usr/lib", "dir", 0o755, 0, "root", b""), (P, "dir", 0o755, 0, "root", b""),
+        (P + "/defaults", "dir", 0o755, 0, "root", b""), (P + "/defaults/pref", "dir", 0o755, 0, "root", b""),
+        (P + "/distribution", "dir", 0o755, 0, "root", b""),
+        (P + "/openbook.cfg", "file", cfg_mode, uid, uname, b"x"),
+        (P + "/defaults/pref/autoconfig.js", "file", 0o644, 0, "root", b"x"),
+        (P + "/distribution/policies.json", "file", 0o644, 0, "root", b"{}"),
+        (P + "/openbook", "file", 0o755, 0, "root", b"\x7fELF"),
+        ("./usr/bin", "dir", 0o755, 0, "root", b""), ("./usr/bin/openbook", "file", 0o755, 0, "root", b"#!/bin/sh\n"),
+    ]
+
+
+def _deb_result(members, comp="xz", *, full=True) -> tuple[int, str]:
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "openbook-162.0-1-linux-x64.deb")
+        _deb(p, members, comp)
+        import contextlib
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            rc = vrp.main(["--archive", p] + (["--full"] if full else []))
+        return rc, err.getvalue()
+
+
+def test_deb_is_readable_and_passes_when_root_owned() -> None:
+    for comp in ("xz", "gz"):
+        rc, err = _deb_result(_good_deb_members(), comp)
+        _expect(rc == vrp.EXIT_OK, f"a root-owned .deb ({comp} data.tar) must PASS, not 'cannot read archive' (rc={rc}: {err[:200]})")
+
+
+def test_deb_violations_are_rejected_for_the_right_reason() -> None:
+    rc, err = _deb_result(_good_deb_members(cfg_mode=0o666))
+    _expect(rc == vrp.EXIT_VIOLATION and "writable" in err, f"a group/other-writable openbook.cfg in a .deb is rejected (rc={rc})")
+    rc, err = _deb_result(_good_deb_members(uid=1000, uname="user"))
+    _expect(rc == vrp.EXIT_VIOLATION and "not root-owned" in err, f"a user-owned privileged file in a .deb is rejected (rc={rc})")
+    bad = _good_deb_members() + [("./usr/share/evil", "file", 0o4755, 0, "root", b"x")]
+    rc, err = _deb_result(bad)
+    _expect(rc == vrp.EXIT_VIOLATION and "setuid" in err, f"a setuid file OUTSIDE the payload root is rejected (rc={rc})")
+    bad = _good_deb_members() + [("./etc/x", "file", 0o644, 1000, "user", b"x")]
+    rc, err = _deb_result(bad)
+    _expect(rc == vrp.EXIT_VIOLATION, f"a user-owned file outside the payload root is rejected (rc={rc})")
+    nopayload = [("./", "dir", 0o755, 0, "root", b""), ("./usr", "dir", 0o755, 0, "root", b""),
+                 ("./usr/bin", "dir", 0o755, 0, "root", b"")]
+    rc, err = _deb_result(nopayload)
+    _expect(rc != vrp.EXIT_OK, f"a .deb with no usr/lib/openbook payload is refused (rc={rc})")
+
+
+def test_unreadable_deb_fails_but_only_for_being_unreadable() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "x.deb")
+        Path(p).write_bytes(b"!<arch>\n" + b"garbage" * 20)
+        rc = vrp.main(["--archive", p, "--full"])
+        _expect(rc == vrp.EXIT_MISSING, f"a corrupt ar file is the 'cannot read' exit (rc={rc})")
+
+
+def test_real_dpkg_deb_is_readable() -> None:
+    if not shutil.which("dpkg-deb"):
+        print("  SKIP: dpkg-deb unavailable (the python-built .deb cases above still ran)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d, "root"); P = root / "usr" / "lib" / "openbook"
+        (P / "defaults" / "pref").mkdir(parents=True); (P / "distribution").mkdir()
+        (P / "openbook.cfg").write_text("x"); (P / "defaults/pref/autoconfig.js").write_text("x")
+        (P / "distribution/policies.json").write_text("{}")
+        (root / "DEBIAN").mkdir()
+        (root / "DEBIAN" / "control").write_text("Package: t\nVersion: 1\nArchitecture: amd64\nMaintainer: t <t@e.invalid>\nDescription: t\n")
+        for pth in [root, *root.rglob("*")]:
+            os.chmod(pth, 0o755 if pth.is_dir() else 0o644)
+        out = os.path.join(d, "t.deb")
+        r = subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), out], capture_output=True)
+        if r.returncode != 0:
+            print(f"  SKIP: dpkg-deb could not build the fixture: {r.stderr[:100]!r}")
+            return
+        rc = vrp.main(["--archive", out, "--full"])
+        _expect(rc == vrp.EXIT_OK, f"a real dpkg-deb package is readable and passes (rc={rc})")
+
+
+def test_tar_owner_names_must_be_root() -> None:
+    # F7: numeric uid/gid 0 with an owner NAME of "nobody" extracts as a user-owned
+    # privileged file under GNU tar as root without --numeric-owner.
+    b = TarBuilder().valid_tree()
+    b._members = [(ti, d) for ti, d in b._members]
+    for ti, _ in b._members:
+        if ti.name.endswith("openbook.cfg"):
+            ti.uname = "nobody"
+    res = run_archive(b)
+    _expect(not res.ok and "NAME" in _reasons(res), f"uid 0 with uname 'nobody' on a privileged file is rejected: {_reasons(res)}")
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:
