@@ -109,12 +109,20 @@ def main() -> int:
         log = rdir / "reh.log"; log.write_text("apt-get upgrade ok\n")
         good = {"manifest_kind": "openbook-update-rehearsal", "status": "PASS",
                 "from": {"version": "162.0-1", "sha256": "11" * 32}, "to": {"version": "162.0-2", "sha256": sha},
-                "unsigned_package_refused": True, "downgrade_refused": True, "upgraded_over_signed_channel": True,
+                "schema_version": 2, "blocked_reasons": [],
+                **{k: True for k in ("repo_signatures_verified", "repo_is_dev_unpromotable", "versions_ordered",
+                                     "installed_n_from_staging", "upgraded_over_signed_channel", "unsigned_package_refused",
+                                     "wrong_key_refused", "tampered_package_refused", "downgrade_refused",
+                                     "installed_files_match_package", "profile_preserved", "extension_state_preserved",
+                                     "protection_state_preserved", "restart_probe_passed", "interrupted_upgrade_recovered")},
                 "log": "reh.log", "log_sha256": hashlib.sha256(log.read_bytes()).hexdigest()}
         for label, mut in (("a different candidate", lambda d: d["to"].update(sha256="22" * 32)),
                            ("an unsigned package that was not refused", lambda d: d.update(unsigned_package_refused=False)),
                            ("a tampered log", lambda d: d.update(log_sha256="0" * 64)),
-                           ("no from-build", lambda d: d.pop("from"))):
+                           ("no from-build", lambda d: d.pop("from")),
+                           ("no profile-preservation observation", lambda d: d.update(profile_preserved=None)),
+                           ("no restart probe pass", lambda d: d.pop("restart_probe_passed")),
+                           ("a pre-v2 schema", lambda d: d.update(schema_version=1))):
             d = json.loads(json.dumps(good)); mut(d)
             (rdir / "r.json").write_text(json.dumps(d))
             g = run(repo, cand, base / "ev2.json", "--update-rehearsal", str(rdir / "r.json"))
