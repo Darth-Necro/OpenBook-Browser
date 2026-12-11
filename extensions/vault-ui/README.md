@@ -115,7 +115,8 @@ npm run lint    # web-ext lint -s dist (best-effort; needs a built dist)
 ## TODO (needs a real Firefox build)
 
 - web-ext / Marionette / Playwright-Firefox integration against a built browser
-  with the native host present (the destructive harness in `tests/native/`).
+  with the native host present (the disposable container harness,
+  `build/docker/vault-harness.Dockerfile`).
 - The lock screen is wired as a normal extension page; the build plan's
   full-screen lock-on-startup gating is an engine/patch concern, not this
   extension alone.
