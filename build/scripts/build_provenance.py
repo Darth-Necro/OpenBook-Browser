@@ -659,12 +659,44 @@ INVENTORY_KIND = "openbook-package-inventory"
 # the pre-package seal. Deliberately tiny: anything else absent from the seal is an
 # UNATTESTED member and is refused. defaults/pref/*.js and *.so are never here.
 PACKAGER_GENERATED = ("omni.ja", "browser/omni.ja", "precomplete", "removed-files")
+# EXACT paths, no globs and no suffix rules. Each is allowed to be ABSENT from the
+# pre-package seal and (if sealed) to differ from it, and nothing more: it must be a
+# regular file, not executable, not setuid/setgid, and `browser/` (the parent of
+# browser/omni.ja) may appear as a directory. The omni.ja members are further
+# checked as zip containers by package_manifest.py. Everything else that differs
+# from, or is missing from, the seal is refused. Not covered, and why: the real
+# `mach package` layout was not available when this list was written, so a layout
+# change fails CLOSED (a new generated file is reported as UNATTESTED) and must be
+# added here deliberately, with a test, after inspecting a real package.
+PACKAGER_GENERATED_TYPE = "file"
 
 _MAX_ELF_BYTES = 1 << 30
 
 
 def sha256_file(path: str) -> str:
     return _sha256_path(path)[0]
+
+
+def normalize_member_name(name: str) -> tuple[list[str], str]:
+    """Split a tar member name into path components, or say why it is unsafe.
+
+    Only leading "./" PREFIXES are dropped. (The previous lstrip("./") removed any
+    run of '.' and '/' characters, so "../firefox/x" became "firefox/x" and was
+    inventoried as a harmless member.) Absolute names, any ".." or "." component and
+    empty components (a//b) are refused rather than normalised away: two spellings
+    of one path are exactly how a duplicate hides."""
+    n = name
+    while n.startswith("./"):
+        n = n[2:]
+    n = n.rstrip("/")
+    if n in ("", "."):
+        return [], ""
+    if n.startswith("/"):
+        return [], "absolute path"
+    parts = n.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return [], "'..', '.' or empty path component"
+    return parts, ""
 
 
 def archive_inventory(path: str) -> tuple[dict, list[str]]:
@@ -681,12 +713,11 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
     try:
         with tarfile.open(path, mode="r:*") as tf:
             for ti in tf:
-                nm = ti.name.lstrip("./").rstrip("/") if ti.name not in (".", "./") else ""
-                if not nm:
+                parts, bad = normalize_member_name(ti.name)
+                if bad:
+                    problems.append(f"unsafe member name {ti.name!r}: {bad}")
                     continue
-                parts = nm.split("/")
-                if ti.name.startswith("/") or ".." in parts:
-                    problems.append(f"unsafe member name {ti.name!r}")
+                if not parts:
                     continue
                 tops.add(parts[0])
                 rel = "/".join(parts[1:])
@@ -774,6 +805,11 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
     attested_ids = {rel: (m or {}).get("gnu_build_id") for rel, m in (prov.get("artifacts") or {}).items()}
     for rel, m in sorted(members.items()):
         s = sealed.get(rel)
+        if rel in gen:
+            if m.get("type") != PACKAGER_GENERATED_TYPE:
+                errors.append(f"packager-generated {rel} is a {m.get('type')}, not a regular file")
+            elif m.get("exec") or m.get("setuid") or m.get("setgid"):
+                errors.append(f"packager-generated {rel} is executable or setuid/setgid")
         if s is None:
             if rel in gen or (m.get("type") == "dir" and rel in gen_dirs):
                 continue
@@ -783,6 +819,16 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
         if s.get("type") != m.get("type"):
             errors.append(f"archive member {rel} is a {m.get('type')} but the build produced a {s.get('type')}")
             continue
+        # Metadata outside the approved transformation. Packaging may re-mode files
+        # (tar normalisation, 0444 -> 0644), so read bits are not compared; what it
+        # may never do is add privilege or write access, or make a file executable.
+        for bit in ("setuid", "setgid"):
+            if m.get(bit) and not s.get(bit):
+                errors.append(f"archive member {rel} gained {bit} after the build")
+        if m.get("type") == "file" and m.get("exec") and s.get("exec") is False:
+            errors.append(f"archive member {rel} became executable after the build")
+        if isinstance(m.get("mode"), int) and m["mode"] & 0o022 and not (isinstance(s.get("mode"), int) and s["mode"] & 0o022):
+            errors.append(f"archive member {rel} is group/other-writable (0o{m['mode']:o}) but the build output was not")
         if m.get("type") == "symlink" and s.get("target") != m.get("target"):
             errors.append(f"archive symlink {rel} -> {m.get('target')!r} != built {s.get('target')!r}")
         if m.get("type") != "file" or s.get("sha256") == m.get("sha256"):
