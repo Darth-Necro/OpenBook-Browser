@@ -277,9 +277,9 @@
    "verified_boundary": "integration-fixture",
    "verified_at_boundary": "production evaluator over synthetic and real-tool fixtures",
    "changed_in": [
+    "4ee8eb2",
     "286020b",
-    "b01d28e",
-    "d26bb66"
+    "b01d28e"
    ],
    "regression_ids": [
     "test_promotion",
@@ -2208,7 +2208,7 @@
    "verified_boundary": "integration-fixture",
    "verified_at_boundary": "production code over fixtures",
    "changed_in": [
-    "f990b94"
+    "b01d28e"
    ],
    "regression_ids": [
     "test_rehearse_update"
