@@ -87,9 +87,12 @@
 
     <button id="save">Save</button>
     <button id="forget" class="secondary">Forget saved settings</button>
+    <button id="retry-revoke" class="secondary" hidden>Retry revoking host access</button>
     <p class="muted">
       “Forget saved settings” deletes the stored record — including any API key
-      — and revokes every host permission the assistant was granted.
+      — and revokes every host permission the assistant was granted. The two
+      results are reported separately, and the revocation is checked against
+      Firefox's actual grants before it is called done.
     </p>
     <p id="status" class="status" aria-live="polite"></p>
 

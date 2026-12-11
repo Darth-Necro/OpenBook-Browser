@@ -736,3 +736,32 @@ checkout paths must not leak into tracked content.
   (303 checks) and the full `tests/release/*.py` + `tests/repro/test_*.py` +
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
+
+## ADR-0031 — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
+
+- **Original behavior (reproduced on b660a8d):** `pruneStaleOrigins()` ignored
+  the boolean returned by `permissions.remove()` and swallowed every
+  exception, so "Forget saved settings" printed "Host access revoked" whenever
+  the record was deleted, whatever Firefox held. Switching provider A -> B
+  pruned A's grant right after B's request was granted and before B's
+  `storage.local.set`; a failed write then pruned *everything* and printed
+  "Nothing was changed" while A's record remained on disk without its grant.
+- **Decision:** all grant changes go through `src/grants.ts`, which verifies
+  against `permissions.getAll()` and returns one of `revoked | nothing |
+  still-granted | unknown`; only the first two may be reported as done.
+  Forget reports record deletion and revocation independently and shows a
+  "Retry revoking host access" control that recomputes what the persisted
+  settings need, so it works after the record is gone and after a page
+  reopen (the page audits grants on open). Enabling a provider is ordered
+  request(new origin) -> commit settings -> prune obsolete; a failed commit
+  releases only origins this attempt acquired, and if the prior grant state
+  was unreadable nothing is released on a guess. A denied request, a
+  non-allowlisted host and a thrown request now change nothing (they
+  previously persisted an *off* record and revoked everything).
+  Disabling is deliberately unchanged in order (revoke first, then write):
+  if the write fails the assistant fails closed, and the message now says so.
+- **Rejected:** prune-then-save (the bug); a try/catch around the old helper
+  (still unverified); revoking "anything not in the old record" on failure
+  (breaks A when B and A share an origin).
+- **Verification level:** real `settings.ts`/`grants.ts` against the fake
+  `browser` in `nodetests/harness.ts`, not a Firefox runtime.

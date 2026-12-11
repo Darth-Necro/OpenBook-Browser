@@ -99,11 +99,28 @@ export interface FakeBrowserOptions {
   failSet?: Error;
   /** Make storage.local.get reject with this error. */
   failGet?: Error;
+  /** permissions.* faults active from the start (page open included). */
+  faults?: PermissionFaults;
   /** Manifest returned by runtime.getManifest (default: the real one). */
   manifest?: unknown;
 }
 
+/** Fault injection for permissions.* (mutable at any point in a test). */
+export interface PermissionFaults {
+  /** remove() resolves false and removes nothing. */
+  removeReturnsFalse?: boolean;
+  /** remove() rejects with this error and removes nothing. */
+  removeThrows?: Error;
+  /** Origins remove() silently refuses to drop (resolves false for a call that includes them). */
+  stickyOrigins?: Set<string>;
+  /** getAll() rejects with this error. */
+  getAllThrows?: Error;
+  /** getAll() rejects only after this many successful calls (counts down). */
+  getAllThrowsAfter?: number;
+}
+
 export interface FakeBrowser {
+  faults: PermissionFaults;
   data: Record<string, unknown>;
   granted: Set<string>;
   log: string[];
@@ -128,7 +145,9 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   let failSet = opts.failSet;
   const manifest = opts.manifest ?? readManifest();
 
+  const faults: PermissionFaults = { ...(opts.faults ?? {}) };
   const fb: FakeBrowser = {
+    faults,
     data,
     granted,
     log,
@@ -187,10 +206,21 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
         const o = [...(p.origins ?? [])];
         removals.push(o);
         log.push(`permissions.remove:${o.join(",")}`);
-        for (const x of o) granted.delete(x);
-        return true;
+        if (faults.removeThrows) throw faults.removeThrows;
+        if (faults.removeReturnsFalse) return false;
+        let all = true;
+        for (const x of o) {
+          if (faults.stickyOrigins?.has(x)) all = false;
+          else granted.delete(x);
+        }
+        return all;
       },
       async getAll() {
+        if (faults.getAllThrows) throw faults.getAllThrows;
+        if (faults.getAllThrowsAfter !== undefined) {
+          if (faults.getAllThrowsAfter <= 0) throw new Error("getAll unavailable");
+          faults.getAllThrowsAfter--;
+        }
         return { origins: [...granted], permissions: ["storage"] };
       }
     },
