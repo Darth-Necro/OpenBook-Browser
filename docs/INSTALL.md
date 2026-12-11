@@ -10,33 +10,48 @@
 > malware/phishing protection when the build carries a Google API key, and
 > OpenBook ships none, so the browser turns it off itself.
 
-## What you can install
+## What you can install today
 
-This preview supports **Linux x86-64 only**. There is no Windows or macOS build.
-Two delivery routes, both graphical after the first step:
+**Nothing is published yet.** As of this revision the project has no tagged
+release, no downloadable `.deb`, no public APT repository endpoint, and no
+published release-signing key or fingerprint. (Checked against the repository's
+releases and tags; see `docs/UPDATE-CHANNEL.md`, "Publication inputs still
+required".) This preview targets **Linux x86-64 only**; there is no Windows or
+macOS build.
 
-### Route 1 — a single `.deb` (no terminal at all)
+The routes, and whether you can use them today:
 
-1. Download the OpenBook `.deb` from the releases page.
-2. Open it in your desktop's graphical installer (double-click, or "Open with
-   Software Install") and click **Install**. You may be asked for your password
-   once — that authorizes installation only, not browsing.
-3. Find **OpenBook Browser** in your Applications menu (search "OpenBook") and
-   click it. Optionally pin it to your dock or taskbar the normal way.
+| Route | Usable today? | Notes |
+|---|---|---|
+| Build it yourself from source | **Yes** (developers) | `docs/BUILD.md`. Produces the same `.deb` the maintainer would publish. It needs a build host and a long Firefox build; it is not an end-user path. |
+| A single `.deb` from the releases page | **No** — none published | Becomes available when the maintainer publishes a release (below). |
+| The signed APT repository | **No** — no endpoint or key published | Becomes available when the maintainer supplies the inputs listed in `docs/UPDATE-CHANNEL.md`. |
 
-You do **not** need programming tools, shell scripts, or a terminal.
+Do **not** follow instructions from anywhere else claiming an OpenBook APT
+address or key fingerprint. The only authoritative source will be this
+repository's `docs/UPDATE-CHANNEL.md`, cross-checked against a second channel
+the maintainer controls (see below).
 
-### Route 2 — the signed APT repository (recommended, gets updates)
+### Route 1 — a single `.deb` (once one is published)
 
-Enrolling in the repository is a one-time setup step that does use a terminal;
-everything afterwards — installing, updating, removing — happens through your
-desktop's normal Software application. The enrollment commands and the release
-key fingerprint are in `docs/UPDATE-CHANNEL.md`. Once enrolled, OpenBook appears
-in your Software app like any other application, and updates arrive with your
-system's other updates.
+1. Download the OpenBook `.deb` and `SHA256SUMS` / `SHA256SUMS.asc` from the
+   releases page, and verify them as described in the README, "Releases".
+2. Open the `.deb` in your desktop's graphical installer and click **Install**.
+   You may be asked for your password once — that authorizes installation only.
+3. Find **OpenBook Browser** in your Applications menu.
 
-Why it is worth the one-time step: APT verifies the repository's signature on
-every update, so you are trusting a key rather than a download link.
+There is no automatic update for this route; install the newer `.deb` the same
+way.
+
+### Route 2 — the signed APT repository (once published; gets updates)
+
+Enrollment is a one-time terminal step; afterwards installing, updating and
+removing go through your Software application. The complete, exact commands
+are in `docs/UPDATE-CHANNEL.md`, "Client enrollment". They use a
+**repository-scoped keyring** (`Signed-By:`), never `apt-key` or `trusted=yes`,
+and they begin by comparing the key's fingerprint with the value the
+maintainer published. **If you cannot confirm the fingerprint from two
+independent places, stop.**
 
 ## Where OpenBook puts things
 
@@ -66,10 +81,11 @@ browser directly. No account, AI key, or proxy subscription is required.
 
 ## Updating
 
-If you enrolled in the APT repository (route 2), updates arrive through your
-system's normal software updater, signature-checked. If you installed the
-standalone `.deb` (route 1), there is no automatic update — download and install
-the newer `.deb` the same way.
+If you enrolled in the APT repository (route 2, once it exists), updates arrive
+through your system's normal software updater, signature-checked. If you
+installed a standalone `.deb` (route 1), there is no automatic update — download
+and install the newer `.deb` the same way. To stop receiving updates from the
+repository, follow "Removing the repository" in `docs/UPDATE-CHANNEL.md`.
 
 Updates preserve your profile, bookmarks, shortcuts and connection choice. See
 `docs/UPDATE-CHANNEL.md`.
