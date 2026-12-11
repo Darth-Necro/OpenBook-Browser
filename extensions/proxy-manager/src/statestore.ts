@@ -183,6 +183,7 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
   let killSwitch: boolean;
   let finalProxyEnabled: boolean;
   let finalProxy: ProxyConfig | null;
+  let finalChoice: ConnectionChoice = choice;
   if (choice === "normal") {
     // Direct browsing stays reachable only from "normal", but a kill switch the
     // user saved under "normal" is an explicit BLOCKED state and must survive a
@@ -204,6 +205,16 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
     killSwitch = killSwitchStored;
     finalProxyEnabled = true;
     finalProxy = proxy;
+  } else if (choice === "unset" && proxy !== null) {
+    // Legacy v1 record (no connectionChoice) with a saved but DISABLED proxy.
+    // Dropping the config would silently destroy it (and the next derived write
+    // would persist the loss). Migrate to the explicit PAUSED state: config
+    // retained, traffic blocked, direct never reachable (whatever killSwitch
+    // was stored); the user re-enables it or explicitly chooses normal.
+    killSwitch = true;
+    finalProxyEnabled = false;
+    finalProxy = proxy;
+    finalChoice = "proxy";
   } else {
     // "unset" with no usable proxy: onboarding, fail-closed (NOT direct).
     killSwitch = true;
@@ -213,7 +224,7 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
 
   const state: ProxyManagerState = {
     schemaVersion: STATE_SCHEMA_VERSION,
-    connectionChoice: choice,
+    connectionChoice: finalChoice,
     proxyEnabled: finalProxyEnabled,
     proxy: finalProxy,
     killSwitch,

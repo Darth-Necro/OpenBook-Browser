@@ -99,6 +99,16 @@ let probeTimer: ReturnType<typeof setInterval> | null = null;
 let activeProbeUrl: string | null = null;
 /** AbortController of the in-flight probe, so a config change can cancel it. */
 let activeProbeController: AbortController | null = null;
+/**
+ * Probe sequence (P2). Each probe that actually measures the path takes the next
+ * number when it starts. A probe's result may CERTIFY or be recorded only while
+ * no newer probe has started: two probes can overlap (the first is past its
+ * fetch, waiting on enforcement, when the second starts), and an older OK
+ * resuming after a newer FAIL must never re-open a path the newer measurement
+ * just closed. A negative result still revokes at once (revocation is always
+ * safe), whichever probe it came from.
+ */
+let probeSeq = 0;
 // --- Certification identity (A2 / N02) --------------------------------------
 // A probe or an enforcement verification certifies one EXACT thing, not "whatever
 // is current when an epoch counter happens to match":
@@ -438,19 +448,21 @@ let applyCount = 0;
 let verifiedCount = 0;
 let staleCount = 0;
 let lastControlFailedCall: { failed: boolean; verdict: string } | null = null;
+/** Durable webRtcControlFailed mirror writes queued/in flight. */
+let mirrorsQueued = 0;
 
 const enforcement = new WebRtcEnforcement({
-  policyForCurrentState: () => {
-    // Capture the configuration this verification is about. run() is serialized,
-    // so this stamp belongs to the apply/report pair that follows it.
-    // The STRICTER of the live (possibly pending) state and the acknowledged
-    // state: a gate-opening choice whose write has not been acknowledged (or
-    // later fails) must never relax WebRTC and then be certified.
-    const policy = requiredPolicy();
-    enforcementKey = policyKey(policy);
-    return policy;
-  },
+  // PURE: the STRICTER of the live (possibly pending) state and the acknowledged
+  // state - a gate-opening choice whose write has not been acknowledged (or
+  // later fails) must never relax WebRTC and then be certified. onDrift also
+  // calls this, so it must have no side effects.
+  policyForCurrentState: () => requiredPolicy(),
   applyPolicy: (policy) => {
+    // Capture the configuration this verification is about, where the apply
+    // happens. run() is serialized and calls policyForCurrentState() and this
+    // back to back with no await between, so the stamp belongs to the
+    // apply/report pair that follows.
+    enforcementKey = policyKey(policy);
     applyCount++;
     return applyWebRtcPolicy(policy, (d) => {
       lastApplyDiag = d;
@@ -484,14 +496,21 @@ const enforcement = new WebRtcEnforcement({
     }
 
     // --- DURABLE mirror (best effort, still serialized through the one owner)
-    const mirror = webRtcVerifiedKey !== policyKey(requiredPolicy());
-    if (committedState.webRtcControlFailed !== mirror) {
+    // The controller no longer serializes applies behind this write (P1), so two
+    // mirror writes can be queued at once. The value is therefore computed when
+    // the write RUNS (the freshest truth), and a write is skipped only when none
+    // is queued and the acknowledged record already agrees.
+    const mirrorNow = (): boolean => webRtcVerifiedKey !== policyKey(requiredPolicy());
+    if (mirrorsQueued > 0 || committedState.webRtcControlFailed !== mirrorNow()) {
+      mirrorsQueued++;
       // In-memory state already governs the gate, so a write failure here must
       // not throw (no user is awaiting this) — but it must not be silent either.
       try {
-        await persistDerived((base) => ({ ...base, webRtcControlFailed: mirror }));
+        await persistDerived((base) => ({ ...base, webRtcControlFailed: mirrorNow() }));
       } catch (e) {
         console.warn("[openbook-proxy] could not persist webRtcControlFailed:", e);
+      } finally {
+        mirrorsQueued--;
       }
     }
   }
@@ -602,6 +621,8 @@ async function runProbe(): Promise<void> {
   let errored = false;
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const seq = ++probeSeq;
+  const newerProbeStarted = (): boolean => seq !== probeSeq;
   activeProbeUrl = probeUrl;
   activeProbeController = controller;
   try {
@@ -638,6 +659,13 @@ async function runProbe(): Promise<void> {
   // Re-verify WebRTC enforcement for the current config BEFORE certifying a
   // path that could permit proxied traffic.
   await enforcement.request();
+  // P2: a newer probe may have started (and failed) while enforcement ran: this
+  // older result must not re-certify what the newer measurement revoked. (Only
+  // one probe can be in its fetch at a time, so a newer probe can start only
+  // after this one's fetch ended, i.e. during THIS await.)
+  if (newerProbeStarted()) {
+    return;
+  }
   // Ownership recheck AFTER the enforcement await (T2-02): the installed
   // configuration could have changed while we probed OR while enforcement ran. A
   // probe of proxy A must NEVER certify a now-current proxy B.
@@ -813,6 +841,8 @@ function baseResponse(): {
   pending: boolean;
   /** The route the registered callbacks currently authorize. */
   route: AuthorizedRoute;
+  /** True only when the EFFECTIVE WebRTC value was read back as the required policy. */
+  webRtcVerified: boolean;
   /** Extension-side diagnostics (no secrets): why the latch is in its state. */
   debug: DebugInfo;
 } {
@@ -824,6 +854,7 @@ function baseResponse(): {
     init: !initialized ? "loading" : loadFailed ? "failed" : "ready",
     pending: transitionPending(),
     route: authorizedRoute(),
+    webRtcVerified: webRtcVerifiedKey !== null && webRtcVerifiedKey === policyKey(requiredPolicy()),
     debug: debugInfo()
   };
 }
@@ -956,7 +987,10 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // dropped, re-probe of whatever is installed).
         return errResponse(persistError(e));
       }
+      // An explicit setProxy replaces the record knowingly: it ends both a
+      // corrupt-record and an unreadable-record state.
       stateCorrupt = false;
+      loadFailed = false;
       await enforcement.request();
       void runProbe();
       return okResponse();
@@ -970,6 +1004,15 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // The saved configuration could not be read; do not overwrite it with a
         // default-derived record. Re-choose explicitly (setProxy / chooseNormal).
         return errResponse("storage-unreadable");
+      }
+      if (stateCorrupt) {
+        // P3: the stored record is corrupt and the in-memory state is a
+        // fail-closed STAND-IN, not the user's record. A lone toggle would write
+        // that stand-in over the record (destroying a saved proxy) and, with the
+        // kill switch off, could open direct. Only an explicit re-choice
+        // (setProxy / chooseNormal), which replaces the record knowingly, may
+        // leave this state.
+        return errResponse("state-corrupt");
       }
       try {
         await commit((base) => ({ ...base, killSwitch }));

@@ -32,7 +32,12 @@ export interface EnforcementDeps {
   applyPolicy: (policy: WebRtcPolicy) => Promise<boolean>;
   /**
    * Record whether WebRTC control is currently UN-verified (failed/pending/
-   * drifted). Persists state.webRtcControlFailed. Must be idempotent.
+   * drifted). CONTRACT: the synchronous effects (closing/opening the routing
+   * latch, the in-memory flag) happen BEFORE this function returns its promise;
+   * the returned promise is only the DURABLE mirror write, which may be slow or
+   * held. The controller therefore never makes an enforcement apply wait for
+   * it (P1): a competing controller flipping peerConnectionEnabled back on must
+   * be corrected without waiting for a storage write. Must be idempotent.
    */
   setControlFailed: (failed: boolean) => Promise<void>;
 }
@@ -58,25 +63,32 @@ export class WebRtcEnforcement {
    */
   request(): Promise<void> {
     const epoch = ++this.desired;
-    const turn = this.chain.then(() => this.run(epoch));
+    // The serialized chain covers apply + the SYNCHRONOUS result only. The
+    // durable mirror write (a promise the result carries) is awaited by this
+    // request's caller but never by the next apply (P1).
+    const stage = this.chain.then(() => this.run(epoch));
     // Keep the chain alive regardless of individual failures.
-    this.chain = turn.catch(() => undefined);
-    return turn;
+    this.chain = stage.then(
+      () => undefined,
+      () => undefined
+    );
+    return stage.then((r) => (r === null ? undefined : r.mirror));
   }
 
-  private async run(epoch: number): Promise<void> {
+  private async run(epoch: number): Promise<{ mirror: Promise<void> } | null> {
     // Superseded before this turn even started: a newer request will apply the
     // newer policy — skip so we don't apply a stale policy or write a stale
     // result.
-    if (epoch !== this.desired) return;
+    if (epoch !== this.desired) return null;
     const policy = this.deps.policyForCurrentState();
     const ok = await this.deps.applyPolicy(policy);
     // A newer request arrived while we awaited: DISCARD this (stale) result so
     // an old operation can never clear a current failure (R4-04 defect #1).
-    if (epoch !== this.desired) return;
-    await this.deps.setControlFailed(!ok);
+    if (epoch !== this.desired) return null;
+    const mirror = this.deps.setControlFailed(!ok);
     this.lastVerified = ok;
     this.applied = epoch;
+    return { mirror };
   }
 
   /**
@@ -105,8 +117,14 @@ export class WebRtcEnforcement {
     // Drifted away from the required value: block until re-verified, then
     // re-apply the required policy. The apply restores the value, and the
     // resulting (matching) event is quiescent by the branch above.
-    await this.deps.setControlFailed(true);
+    // P1: the synchronous half of setControlFailed (latch closed, flag set) runs
+    // NOW; the corrective apply is issued immediately and does NOT wait behind
+    // the durable mirror write, which may be queued behind a held/slow storage
+    // write (WebRTC bypasses webRequest, so "blocked" does not stop a leak: the
+    // value must be restored without waiting for storage).
+    const mirror = this.deps.setControlFailed(true);
     this.lastVerified = false;
-    await this.request();
+    const reassert = this.request();
+    await Promise.all([mirror, reassert]);
   }
 }
