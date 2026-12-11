@@ -115,7 +115,9 @@ def analyse(doc: dict, run=run_script, unverified=None) -> list:
             continue
         stored = counts_in(g.get("result", ""))
         actual = counts_in(out)
-        if stored and not stored <= actual:
+        # Every count the runner reports must be listed in the stored text. A suite whose count depends on
+        # privilege (the root-only uid-drop checks) lists both values, e.g. "206 checks (208 as root)".
+        if stored and not actual <= stored:
             problems.append(f"{gid}: stored result says {sorted(stored)} check(s), the runner reports {sorted(actual)} (stale; run with --refresh)")
     return problems
 
@@ -128,7 +130,7 @@ def refresh(doc: dict) -> int:
             continue
         rc, out = run_script(script)
         stored, actual = counts_in(g.get("result", "")), sorted(counts_in(out))
-        if rc == 0 and stored and not stored <= set(actual) and len(stored) == 1 and len(actual) >= 1:
+        if rc == 0 and stored and not set(actual) <= stored and len(stored) == 1 and len(actual) >= 1:
             new = re.sub(COUNT, lambda m: m.group(0).replace(m.group(1), str(actual[0]), 1), g["result"], count=1)
             g["result"] = new
             n += 1

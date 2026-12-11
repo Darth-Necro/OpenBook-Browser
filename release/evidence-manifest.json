@@ -297,7 +297,7 @@
       "command": "python3 tests/install-upgrade/test_apt_repo.py",
       "exit_code": 0,
       "why_it_matters": "real dpkg-scanpackages and gpg: newest-only indexing with retained pool objects, approval-gated consumer publication, atomic swap",
-      "result": "OK: apt repo publisher — 208 checks passed.",
+      "result": "OK: apt repo publisher — 206 checks passed (208 checks when run as root: two uid-drop checks run only as root).",
       "seconds": 8.3
     },
     {
