@@ -33,6 +33,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chain_fixture  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "build" / "scripts" / "build_provenance.py"
 # Last commit before the OB6-01/OB6-02 rewrite; used to reproduce both defects.
@@ -116,8 +119,11 @@ def make_dist(root: Path, ext_dir: str) -> None:
 
 
 def gen(mod, root: Path) -> dict:
+    # The current module needs the source chain to be release-grade; the pre-fix
+    # module (loaded from git to reproduce the old defects) predates it.
+    chain = chain_fixture.generate_kwargs(upstream_version="156.0") if hasattr(mod, "sc") else {}
     return mod.generate(str(root), ob_version="156.0-1", upstream_version="156.0",
-                        source_revision="0" * 40, repo_root=str(ROOT),
+                        source_revision="0" * 40, **({"repo_root": str(ROOT)} | chain),
                         upstream_source_sha256="a" * 64, build_id="20260916172247",
                         source_date_epoch="1789562946", builder="test",
                         build_flags=["ac_add_options --disable-telemetry"])
@@ -336,16 +342,20 @@ def main() -> int:
         # Release mode: an incomplete identity is fatal, not a warning.
         def release_gen(**kw):
             args = dict(ob_version="156.0-1", upstream_version="156.0", source_revision="0" * 40,
-                        repo_root=str(repo), upstream_source_sha256="a" * 64,
-                        builder="build-host-1", build_flags=["--disable-eme"], release=True)
+                        upstream_source_sha256="a" * 64,
+                        builder="build-host-1", build_flags=["--disable-eme"], release=True,
+                        **chain_fixture.generate_kwargs(upstream_version="156.0", repo_root=str(repo)))
             args.update(kw)
             return mod.generate(str(bdist), **args)
 
         check(bool(release_gen()), "a complete release identity is accepted")
-        for label, kw in (("missing upstream source digest", {"upstream_source_sha256": ""}),
+        for label, kw in (("missing upstream source digest (and no record to take it from)",
+                           {"upstream_source_sha256": "", "upstream_record": None, "patch_record": None}),
                           ("missing builder identity", {"builder": ""}),
                           ("missing effective build flags", {"build_flags": []}),
-                          ("a dirty source tree", {"source_dirty": True})):
+                          ("a dirty source tree", {"source_dirty": True}),
+                          ("no source chain (env-supplied digest only)",
+                           {"upstream_record": None, "patch_record": None})):
             try:
                 release_gen(**kw)
                 check(False, f"release mode must REFUSE {label}")

@@ -17,6 +17,7 @@ Cases (each negative case failed on the unmodified script):
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -106,6 +107,28 @@ esac
         check((d / ".openbook-key-pin-override").is_file()
               and fpr in (d / ".openbook-key-pin-override").read_text(), "the pin override is recorded in the destination")
 
+        # --- the chain record: what was verified, in a form the build consumes ---
+        sys.path.insert(0, str(ROOT / "build" / "scripts"))
+        import source_chain as sc
+        recp = d / ".openbook-upstream-record.json"
+        check(recp.is_file(), "a verified run writes .openbook-upstream-record.json")
+        rec = json.loads(recp.read_text())
+        check(rec["archive_sha256"] == hashlib.sha256(tarball.read_bytes()).hexdigest(),
+              "the record's archive digest is the digest of the verified tarball")
+        check(rec["signer"]["primary_fpr"] == fpr.upper(), "the record carries the signer fingerprint from the gpgv status records")
+        check(rec["pin_overridden"] is True and rec["accepted_pins"] == [fpr.upper()],
+              "an overridden pin is recorded as overridden")
+        check(any("OVERRIDDEN" in e for e in sc.upstream_record_errors(rec)),
+              "a record of an overridden pin is not an approved signer (the build refuses to treat it as release-grade)")
+        check(rec["extraction"]["tree_sha256"] == sc.tree_hash(str(d / f"firefox-{VER}"))[0],
+              "the record's tree hash is the hash of the tree on disk")
+        check(rec["sha256sums_sha256"] == hashlib.sha256(sums.read_bytes()).hexdigest(), "SHA256SUMS is hashed in the record")
+        check(not (d / ".extract.leftover").exists() and not list(d.glob(".extract.*")), "no scratch extraction is left behind")
+        dn = tmp / "d-noextract"
+        cp = run(dn, "--allow-key-pin-override", "--no-extract")
+        check(cp.returncode == 0 and json.loads((dn / ".openbook-upstream-record.json").read_text())["extraction"] is None,
+              "--no-extract records no tree hash (so it cannot link a tree to the archive)")
+
         # --- planted file in a pre-existing tree --------------------------------
         d = tmp / "d-planted"
         (d / f"firefox-{VER}" / "browser").mkdir(parents=True)
@@ -129,6 +152,10 @@ esac
         (d / f"firefox-{VER}" / "browser" / "real.cpp").write_text("int tampered;\n")
         cp = run(d, "--allow-key-pin-override", "--reuse-existing")
         check(cp.returncode != 0, f"--reuse-existing over a MODIFIED tree REFUSES (rc={cp.returncode})")
+        check(not (d / ".openbook-upstream-record.json").exists(),
+              "a refused run removes the record: no record is left beside a tree that was not verified")
+        check(not (tmp / "d-planted" / ".openbook-upstream-record.json").exists(),
+              "no record exists next to a tree with a planted file")
 
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0

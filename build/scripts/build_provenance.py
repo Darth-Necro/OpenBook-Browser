@@ -49,6 +49,9 @@ import subprocess
 import tempfile
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import source_chain as sc  # noqa: E402
+
 PROVENANCE_KIND = "openbook-build-provenance"
 SCHEMA_VERSION = 2
 
@@ -223,8 +226,6 @@ def patch_receipt(repo_root: str) -> dict:
             "patches/SERIES is missing — the applied-patch order cannot be recorded, so the "
             "build identity would not identify the build (OB6-10)")
     entries: list[dict] = []
-    h = hashlib.sha256()
-    h.update(b"openbook-patch-series-v2\n")
     with open(series_path, encoding="utf-8") as fh:
         for raw in fh:
             line = raw.split("#", 1)[0].strip()
@@ -238,11 +239,11 @@ def patch_receipt(repo_root: str) -> dict:
             digest = hashlib.sha256(data).hexdigest()
             idx = len(entries)
             entries.append({"index": idx, "path": line, "sha256": digest})
-            # Position is part of the hash, so reversing SERIES changes it.
-            h.update(f"{idx}\0{line}\0{digest}\n".encode())
     if not entries:
         raise ProvenanceError("patches/SERIES lists no patches — refusing to record an empty transformation")
-    return {"order": entries, "sha256": h.hexdigest()}
+    # Position is part of the hash, so reversing SERIES changes it. One definition
+    # (source_chain.series_receipt_sha256) serves the intended and the applied list.
+    return {"order": entries, "sha256": sc.series_receipt_sha256(entries)}
 
 
 def _patch_set_sha256(repo_root: str) -> str:
@@ -307,7 +308,9 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
              upstream_source_sha256: str = "", build_id: str = "",
              source_date_epoch: str = "", builder: str = "",
              build_flags: list | None = None, release: bool = False,
-             mozconfig: str = "", source_dirty: bool = False) -> dict:
+             mozconfig: str = "", source_dirty: bool = False,
+             upstream_record: dict | None = None, patch_record: dict | None = None,
+             source_tree_sha256: str = "") -> dict:
     """Hash the FULL security-relevant inventory under a build/dist root and record
     the build identity. Run ONLY by build.sh at the trusted-build boundary."""
     if not source_revision:
@@ -322,6 +325,21 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         build_id_note = ""
     build_id = actual_build_id or build_id
     receipt = patch_receipt(repo_root) if repo_root else None
+    if upstream_record is not None:
+        # The digest comes from what fetch-verify-upstream.sh verified. An explicit
+        # value that disagrees is a contradiction, not an override.
+        rec_digest = upstream_record.get("archive_sha256")
+        if upstream_source_sha256 and upstream_source_sha256.lower() != rec_digest:
+            raise ProvenanceError(
+                f"upstream digest {upstream_source_sha256[:12]}… disagrees with the verified upstream "
+                f"record ({str(rec_digest)[:12]}…)")
+        upstream_source_sha256 = rec_digest or ""
+    mozconfig_sha = (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
+                     if mozconfig and os.path.isfile(mozconfig) else None)
+    source_chain = None
+    if upstream_record is not None and patch_record is not None:
+        source_chain = sc.make_chain(upstream_record, patch_record,
+                                     source_tree_sha256=source_tree_sha256, mozconfig_sha256=mozconfig_sha)
     builder = builder or os.environ.get("OPENBOOK_BUILDER") or ""
     if release:
         # OB6-10: release-mode identity gaps are FATAL, never a warning.
@@ -338,6 +356,8 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
             missing.append("applied-patch receipt (no repo root)")
         if source_dirty:
             missing.append("a CLEAN source tree (the working tree has uncommitted changes)")
+        if source_chain is None:
+            missing.append("the source chain (upstream record + patch-application record)")
         if missing:
             raise ProvenanceError(
                 "release build identity is incomplete: " + "; ".join(missing) +
@@ -383,8 +403,10 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         # order produced this build (reversing SERIES changes patch_set_sha256).
         "applied_patches": receipt["order"] if receipt else None,
         "source_dirty": bool(source_dirty),
-        "mozconfig_sha256": (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
-                             if mozconfig and os.path.isfile(mozconfig) else None),
+        "mozconfig_sha256": mozconfig_sha,
+        # fetch-verify-upstream.sh -> apply-patches.sh -> build.sh, in one place
+        # (source_chain.py). None for a development build; never release-grade.
+        "source_chain": source_chain,
         "build_id_note": build_id_note or None,
         "source_revision": source_revision,
         "build_id": build_id or None,
@@ -617,6 +639,7 @@ def release_grade_errors(prov: dict) -> list[str]:
         gaps.append("effective build flags are empty")
     if not prov.get("build_id"):
         gaps.append("build_id is empty")
+    gaps.extend(sc.chain_errors(prov))
     return gaps
 
 
@@ -892,6 +915,9 @@ def main(argv=None) -> int:
     p.add_argument("--build-id", default="")
     p.add_argument("--source-date-epoch", default="")
     p.add_argument("--builder", default="")
+    p.add_argument("--upstream-record", default="", help="fetch-verify-upstream.sh record (with --emit)")
+    p.add_argument("--patch-record", default="", help="apply-patches.sh record (with --emit)")
+    p.add_argument("--source-tree-sha256", default="", help="tree hash verified immediately before the build")
     p.add_argument("--release", action="store_true",
                    help="release mode: an incomplete build identity is FATAL (OB6-10)")
     p.add_argument("--source-dirty", action="store_true",
@@ -953,7 +979,12 @@ def main(argv=None) -> int:
                             release=args.release,
                             source_dirty=args.source_dirty,
                             mozconfig=args.mozconfig,
-                            build_flags=_effective_build_flags(args.build_flag_file))
+                            build_flags=_effective_build_flags(args.build_flag_file),
+                            upstream_record=json.loads(open(args.upstream_record, encoding="utf-8").read())
+                            if args.upstream_record else None,
+                            patch_record=json.loads(open(args.patch_record, encoding="utf-8").read())
+                            if args.patch_record else None,
+                            source_tree_sha256=args.source_tree_sha256)
             text = json.dumps(prov, indent=2, sort_keys=True)
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")

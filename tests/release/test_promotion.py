@@ -30,6 +30,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "build" / "scripts"))
 import build_provenance as bp  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import chain_fixture  # noqa: E402
 PROMOTE = ROOT / "build" / "scripts" / "promote_candidate.py"
 MANDATORY = ROOT / "release" / "mandatory-gates.json"
 KEY = "A" * 40
@@ -51,7 +53,7 @@ def check(cond: bool, msg: str) -> None:
 ATT: dict = {}
 
 
-def make_attestation(base: Path) -> dict:
+def make_attestation(base: Path, *, chain: bool = True, mutate=None) -> dict:
     home = base / "gnupg"; home.mkdir(mode=0o700)
     env = {**os.environ, "GNUPGHOME": str(home)}
     gpg = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]
@@ -68,9 +70,13 @@ def make_attestation(base: Path) -> dict:
     (dist / "openbook.cfg").write_text("//x\n")
     (dist / "defaults" / "pref" / "autoconfig.js").write_text("//y\n")
     (dist / "distribution" / "policies.json").write_text("{}")
+    extra = (chain_fixture.generate_kwargs(upstream_version="156.0") if chain
+             else {"repo_root": str(ROOT), "upstream_source_sha256": "a" * 64})
     prov = bp.generate(str(dist), ob_version="156.0-1", upstream_version="156.0",
-                       source_revision="b" * 40, repo_root=str(ROOT), upstream_source_sha256="a" * 64,
+                       source_revision="b" * 40, **extra,
                        builder="test-builder", build_flags=["ac_add_options --x"])
+    if mutate:
+        mutate(prov)
     path = base / "openbook-build-provenance.json"
     path.write_text(json.dumps(prov))
     subprocess.run(gpg + ["--armor", "--detach-sign", "-u", fpr, "-o", str(path) + ".asc", str(path)],
@@ -292,6 +298,29 @@ def main() -> int:
         other = make_attestation_key(tmp / "other")
         cp = run(tmp, descriptor=good_descriptor(digest), evidence=ev, att={**ATT, "fpr": other})
         check(cp.returncode == 1, f"REFUSES an attestation not signed by the approved key (rc={cp.returncode})")
+        # A SIGNED-but-weaker attestation (the signature verifies; the record itself is
+        # not release-grade) must not promote: strictness is enforced where the record
+        # is CONSUMED, not only where it was emitted.
+        def weaker(label, fn=None, chain=True):
+            wd = tmp / f"weak-{abs(hash(label))}"; wd.mkdir()
+            att2 = make_attestation(wd, chain=chain, mutate=fn)
+            d2 = good_descriptor(digest)
+            d2["build_provenance"]["attestation_sha256"] = att2["sha"]
+            cp2 = run(tmp, descriptor=d2, evidence=ev, att=att2)
+            check(cp2.returncode == 1 and "release-grade" in cp2.stderr,
+                  f"REFUSES a validly SIGNED but weaker attestation: {label} (rc={cp2.returncode}: {cp2.stderr.strip()[-110:]})")
+        weaker("no source chain (digest from the environment only)", chain=False)
+        weaker("source tree dirty", lambda p: p.update(source_dirty=True))
+        weaker("no builder", lambda p: p.update(builder=""))
+        weaker("no build flags", lambda p: p.update(build_flags=[]))
+        weaker("patch receipt differs from what was applied",
+               lambda p: p.update(applied_patches=list(reversed(p["applied_patches"]))))
+        weaker("upstream digest differs from the verified archive",
+               lambda p: p["upstream"].update(source_sha256="c" * 64))
+        # positive control for the same path: the strong attestation still approves
+        cp = run(tmp, descriptor=good_descriptor(digest), evidence=ev)
+        check(cp.returncode == 0, "the complete, signed attestation still approves (positive control)")
+
         # an archive candidate needs its signed post-packaging inventory
         tar_desc = good_descriptor(hashlib.sha256(b"not-a-real-tar").hexdigest())
         tar_desc["archive"] = "openbook-156.0.en-US.linux-x86_64.tar.xz"; tar_desc["format"] = "tar.xz"

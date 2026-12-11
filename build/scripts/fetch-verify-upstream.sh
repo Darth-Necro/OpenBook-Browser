@@ -130,6 +130,7 @@ require_cmd sha256sum
 require_cmd gpgv
 require_cmd awk
 require_cmd sed
+require_cmd python3
 if [[ "$EXTRACT" -eq 1 ]]; then
   require_cmd tar
 fi
@@ -207,6 +208,23 @@ if [[ -z "$expected_line" ]]; then
 fi
 printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | sha256sum --check --strict
 
+# The chain record (build/scripts/source_chain.py): archive digest, SHA256SUMS hashes,
+# signer fingerprints from the gpgv status records, pin state and the hash of the
+# FRESHLY extracted tree. apply-patches.sh and build.sh consume it, and the build
+# attestation embeds it, so the digest in the attestation is the one verified here
+# and not a value taken from the environment. A stale record is removed first so a
+# failed run can never leave an earlier run's record next to this run's tree.
+RECORD_OUT="$DEST_DIR/.openbook-upstream-record.json"
+rm -f -- "$RECORD_OUT"
+_pin_flag=0; [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]] && _pin_flag=1
+write_record() {  # write_record EXTRACTED_TREE_DIR_OR_EMPTY
+  python3 -I "$SCRIPT_DIR/source_chain.py" upstream-record --version "$FIREFOX_VERSION" \
+    --archive "$SOURCE_NAME" --sums SHA256SUMS --sums-asc SHA256SUMS.asc --status-file "$status_file" \
+    --accepted-pins "$EXPECTED_KEY_FPRS" --pin-overridden "$_pin_flag" \
+    --extracted-tree "${1:-}" --tree-name "firefox-${FIREFOX_VERSION}" --out "$RECORD_OUT" || {
+      echo "Could not write the upstream record." >&2; exit 6; }
+}
+
 if [[ "$EXTRACT" -eq 1 ]]; then
   echo "Extracting ${SOURCE_NAME} into a fresh directory."
   # Never extract over an existing tree: tar would leave every file already there
@@ -235,6 +253,14 @@ if [[ "$EXTRACT" -eq 1 ]]; then
   else
     mv -- "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME"
   fi
+  # Hash the tree as it sits on disk NOW (identical to the fresh extraction by
+  # construction: moved from it, or diff -r equal to it). Written only after every
+  # refusal above, so a refused run never leaves a record next to a tree.
+  write_record "$DEST_DIR/$TREE_NAME"
 fi
 
-echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR}."
+if [[ "$EXTRACT" -ne 1 ]]; then
+  write_record ""
+  echo "NOTE: --no-extract: the record carries no tree hash, so it cannot link a tree to this archive." >&2
+fi
+echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR} (record: ${RECORD_OUT})."

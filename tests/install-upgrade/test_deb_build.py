@@ -25,6 +25,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "build" / "scripts"))
 import build_provenance as bp  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import chain_fixture  # noqa: E402
 HAVE_GPG = shutil.which("gpg") is not None
 FAILURES: list[str] = []
 CHECKS = 0
@@ -117,10 +119,10 @@ def _emit_and_sign(src: str, env: dict) -> None:
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     try:
         p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
-                        source_revision="testrev0000", repo_root=str(ROOT),
-                        # release-grade identity (F4): package.sh refuses an attestation
-                        # that does not identify the source, the builder and the flags
-                        upstream_source_sha256="a" * 64, builder="test-builder",
+                        source_revision="testrev0000",
+                        # release-grade identity (F4 + source chain): package.sh refuses an
+                        # attestation that does not identify the source, the builder and the flags
+                        **chain_fixture.generate_kwargs(), builder="test-builder",
                         build_flags=["ac_add_options --disable-telemetry"])
     except bp.ProvenanceError:
         # An intentionally-incomplete negative dist cannot produce an attestation;
