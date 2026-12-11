@@ -766,13 +766,13 @@ def build_connections(packets: list, own=()) -> list:
     inbound reply and hide it). It is decided, in order, by:
       1. TCP flags: a pure SYN's sender is the initiator, a SYN-ACK's sender is the
          responder;
-      2. ownership (`own`, the subject's addresses): with no SYN seen, the subject
-         is taken to be the initiator - a remote-first ACK is not an inbound
-         connection, and the subject's data after it is judged;
-      3. evidence the subject acted as a client: if the subject sends a ClientHello
+      2. evidence the subject acted as a client (needs `own`, the subject's addresses): if the subject sends a ClientHello
          - or, for TCP, payload it never answered a SYN to produce, or, for UDP, a
          datagram to a resolver/web port - on a connection the REMOTE appears to
          have opened, the connection is re-oriented and judged outbound.
+    A tuple the capture sees ONLY from the remote (a stray ACK/RST, an outside probe)
+    stays remote-initiated and is recorded as set aside: nothing the subject sent is
+    hidden by that, because any subject payload on it re-orients it (rule 2).
     Without `own` (no subject addresses known) rule 1 and the first packet decide."""
     own = {str(a) for a in own}
     conns: list = []
@@ -793,8 +793,6 @@ def build_connections(packets: list, own=()) -> list:
                 c = None
         if c is None:
             src_init = not synack
-            if own and p.proto == "tcp" and not pure_syn and not synack and p.dst in own and p.src not in own:
-                src_init = False        # no SYN seen: the subject is the client
             a, ap, b, bp = (p.src, p.sport, p.dst, p.dport) if src_init else (p.dst, p.dport, p.src, p.sport)
             c = Connection(proto=p.proto, init_addr=a, init_port=ap, resp_addr=b,
                            resp_port=bp, ipv6=p.ipv6, first_ts=p.ts, last_ts=p.ts, other=p.other,

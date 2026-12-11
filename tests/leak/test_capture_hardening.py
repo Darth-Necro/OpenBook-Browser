@@ -262,6 +262,52 @@ def test_completeness_and_canary() -> None:
     check(r["verdict"] == "FAIL" and "canary-missing" in r["capture_codes"],
           f"canary: a quiet capture with reversed canaries FAILS ({r['verdict']}, {r['capture_problems']})")
 
+    # strip_canary removes ONLY the exact canary datagrams
+    fixed = harness.make_canary("fixed-for-strip-test")
+    real_mc = harness.make_canary
+    harness.make_canary = lambda label: fixed
+    try:
+        extra = udp_f(fixed["addr"], fixed["port"], b"exfil-to-the-canary-address", ts=3.0)
+        r = judge(mk_info(td, [extra], name="strip2.pcap"))
+        r0 = judge(mk_info(td, [], name="strip3.pcap"))
+    finally:
+        harness.make_canary = real_mc
+    check(r0["verdict"] == "PASS", f"(control) the same canary capture without the extra datagram PASSES ({r0['verdict']})")
+    check(r["verdict"] == "FAIL" and r["observed_flows"] >= 1,
+          f"a NON-canary datagram to the canary's address and port is still judged ({r['verdict']}, flows {r['observed_flows']})")
+    # no canary recorded at all
+    info = mk_info(td, [], name="nocan.pcap")
+    info["canary"] = None
+    r = judge(info)
+    check(r["verdict"] == "FAIL" and any("no canary" in p for p in r["capture_problems"]) and "canary-missing" in r["capture_codes"],
+          f"a capture with no canary recorded FAILS with the reason stated ({r['verdict']}, {r['capture_problems']})")
+    # no pcap path at all
+    info = mk_info(td, [], name="nopath.pcap")
+    info["pcap"] = ""
+    r = judge(info)
+    check(r["verdict"] == "FAIL" and "missing-capture" in r["capture_codes"], f"an evidence bundle with no pcap path FAILS as missing-capture, no exception ({r['verdict']})")
+    # negative control: IPv6 link-local evidence satisfies the v6 probe ONLY when no v6 route exists
+    probes4 = [{"proto": "dns", "addr": "8.8.8.8", "port": 53, "is_dns": True}, {"proto": "dns", "addr": "9.9.9.9", "port": 53, "is_dns": True},
+               {"proto": "udp", "addr": "198.51.100.7", "port": 9}, {"proto": "http", "addr": "1.1.1.1", "port": 80}]
+    v6local = [{"proto": "udp", "addr": "ff02::fb", "port": 5353, "ipv6": True, "scope": "link-local"}]
+    ok, missing = harness.assess_negative_control(probes4, v6local, ipv6_route=True)
+    check(not ok and missing == ["IPv6"], f"with a v6 route, link-local v6 does NOT satisfy the v6 probe ({missing})")
+    ok, missing = harness.assess_negative_control(probes4, v6local, ipv6_route=None)
+    check(not ok and missing == ["IPv6"], f"with an unknown v6 route it does not either ({missing})")
+    ok, _m = harness.assess_negative_control(probes4, v6local, ipv6_route=False)
+    check(ok, "only a reported ABSENCE of a v6 route accepts link-local evidence for that probe")
+    # evaluate_control: a problem in the capture makes the control not ok even if every probe was seen
+    pf = [udp_f("8.8.8.8", 53, tp.dns_query("l.example.net"), ts=1.0), udp_f("9.9.9.9", 53, tp.dns_query("l.example.net"), ts=1.1, sport=40001),
+          udp_f("198.51.100.7", 9, b"leak", ts=1.2), tcp_f("1.1.1.1", 80, 40002, PSH, b"GET / HTTP/1.0\r\n\r\n", ts=1.3),
+          udp_f("127.0.0.1", 9, b"leak", ts=1.35, sport=40004),
+          (T0 + 1.4, tp.eth(tp.ipv6(tp.tcp(b"", sport=40003, dport=80), 6), 0x86DD))]
+    good = mk_info(td, pf, name="ctl-ok.pcap", stdout="ipv6-default-route=yes\nnegative-control-done\n")
+    res = harness.evaluate_control(good)
+    check(res["ok"] and not res["missing"], f"(control) every probe incl. loopback seen on a sound capture -> ok ({res['missing']}, {res['problems']})")
+    bad_c = mk_info(td, pf, name="ctl-bad.pcap", canaries=("start",), stdout="ipv6-default-route=yes\nnegative-control-done\n")
+    res = harness.evaluate_control(bad_c)
+    check(not res["missing"] and res["problems"] and not res["ok"], f"all probes seen but the capture has a problem -> NOT ok ({res['problems']})")
+
 
 # ================================================================== observer completion + observe() exits
 def test_observer_exits() -> None:
@@ -272,6 +318,33 @@ def test_observer_exits() -> None:
           f"another scenario's completion line is not accepted ({r['launch']['status']}, {r['verdict']})")
     check(observer.launch_record(mk_info(td, [], name="id2.pcap", stdout=other), scen)["status"] == "no-completion-report",
           "launch_record: a foreign SCENARIO-OK is 'no-completion-report'")
+    # subject_ran / the stated reason when the subject exited 0 without the completion line
+    r = judge(mk_info(td, [], name="sx.pcap", subject_exit=20, stdout="", stderr="the browser exited after 3s (launch 1)"), scen)
+    check(r["verdict"] == "FAIL" and r["subject_ran"] is False and r["launch"]["status"] == "exited-early",
+          f"a subject that exited 20 did not 'run' and is exited-early ({r['subject_ran']}, {r['launch']['status']})")
+    r = judge(mk_info(td, [], name="sy.pcap", stdout="profile-dir=/tmp/p\n"), scen)
+    check(r["verdict"] == "FAIL" and r["subject_ran"] is True and any("never reported" in p for p in r["capture_problems"]),
+          f"exit 0 with no completion line FAILS with the reason stated ({r['capture_problems']})")
+    # classifier: a rule that pins ports does not allow a flow with no port
+    f = {"proto": "https", "host": SETTINGS, "port": None, "ipv6": False, "mode": "normal", "via_proxy": False,
+         "user_initiated": False, "doh_down": False, "bypasses_route": False, "is_dns": False}
+    check(observer.classify_flow(f, POLICY) == "unattributed", "a port-pinned rule does not allow a flow that carries no port")
+    check(observer.classify_flow(dict(f, port=443), POLICY) == "allowed", "(control) the same flow with port 443 is allowed")
+    # contract: an unknown scenario verdict is a FAIL control, never PASS
+    d = observer._contract({"policy_sha256": "ab", "scenarios": {"s1": {"verdict": "WEIRD", "capture_problems": ["x"], "evidence": {}}}},
+                           td / "wd", browser_root="/opt/x")
+    check({c["id"]: c["status"] for c in d["controls"]}["s1"] == "FAIL", "an unrecognised scenario verdict maps to a FAIL control")
+    # main(): a missing prerequisite is exit 77
+    real_pre, real_argv = observer._missing_prereqs, sys.argv
+    observer._missing_prereqs = lambda require_browser=True: ["docker (test)"]
+    sys.argv = ["x", "--negative-control-only"]
+    try:
+        import contextlib, io
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc_main = observer.main()
+    finally:
+        observer._missing_prereqs, sys.argv = real_pre, real_argv
+    check(rc_main == 77, f"main() with a missing prerequisite exits 77, not 0 ({rc_main})")
     r = judge(mk_info(td, [], name="id3.pcap", stdout="profile-dir=/tmp/p\nSCENARIO-OK first-launch-idle launches=2 profile=/tmp/p\n"), scen)
     check(r["verdict"] == "FAIL", f"a completion line with the wrong launch count FAILS ({r['verdict']})")
 
@@ -371,12 +444,12 @@ def test_decoders() -> None:
             out += struct.pack(endian + "IIII", sec, frac, len(fr), len(fr)) + fr
         return out
 
-    base = [udp_f("203.0.113.9", 9999, b"x", ts=2.0)]
+    base = [udp_f("203.0.113.9", 9999, b"x", ts=2.5)]
     for name, magic, endian, nano in (("LE micro", 0xA1B2C3D4, "<", False), ("BE micro", 0xA1B2C3D4, ">", False),
                                       ("LE nano", 0xA1B23C4D, "<", True), ("BE nano", 0xA1B23C4D, ">", True)):
         obs = pcap.parse(pc(base, magic, endian, nano))
-        check(len(obs.packets) == 1 and abs(obs.packets[0].ts - (T0 + 2.0)) < 1e-3 and not obs.problems(),
-              f"pcap {name}: timestamp decoded to {obs.packets[0].ts if obs.packets else None} (want {T0 + 2.0})")
+        check(len(obs.packets) == 1 and abs(obs.packets[0].ts - (T0 + 2.5)) < 1e-3 and not obs.problems(),
+              f"pcap {name}: timestamp decoded to {obs.packets[0].ts if obs.packets else None} (want {T0 + 2.5})")
     for name, link, build in (
             ("SLL", 113, lambda ip: b"\x00\x00\x00\x01\x00\x06" + b"\xaa" * 6 + b"\x00\x00\x08\x00" + ip),
             ("SLL2", 276, lambda ip: b"\x08\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x06" + b"\xaa" * 6 + b"\x00\x00" + ip),
@@ -398,8 +471,8 @@ def test_decoders() -> None:
           "VLAN 802.1Q: the tagged frame is decoded to its inner packet")
     qinq = b"\xaa" * 6 + b"\xbb" * 6 + struct.pack("!HHHH", 0x88A8, 5, 0x8100, 6) + struct.pack("!H", 0x0800) + ipv4_
     obs = pcap.parse(pcap_bytes([(T0 + 2.0, qinq)]))
-    check(len(obs.packets) + sum(obs.undecoded.values()) >= 1 and (obs.undecoded or obs.packets),
-          f"QinQ 0x88A8: decoded or reported undecoded, never silently dropped ({len(obs.packets)}, {obs.undecoded})")
+    check(len(obs.packets) == 1 and obs.packets[0].dst == "203.0.113.9" and not obs.undecoded,
+          f"QinQ 0x88A8 (S-tag) then 0x8100 (C-tag): both tags are skipped and the inner packet decoded ({len(obs.packets)}, {obs.undecoded})")
     obs = pcap.parse(pcap_bytes([(T0 + 2.0, b"\xaa" * 6 + b"\xbb" * 6 + struct.pack("!HHH", 0x9100, 5, 0x0800) + ipv4_)]))
     check(obs.undecoded and not obs.packets, "QinQ 0x9100: reported undecoded, not decoded as a plain frame")
     # IPv6 extension headers
@@ -461,9 +534,199 @@ def test_decoders() -> None:
     check(len(fl) == 1 and not loc, "an outbound connection from an own address is judged, not set aside")
 
 
+def test_decoder_residuals() -> None:
+    """Mutations the first D3 pass left alive: each asserts the production decoder's exact output."""
+    # IPv4 total-length bound: Ethernet padding after the IP datagram is not payload
+    pkt = tp.ipv4(tp.udp(b"x", dport=9999), 17, dst="203.0.113.9")
+    padded = tp.eth(pkt + b"\x00" * 20, 0x0800)
+    obs = pcap.parse(pcap_bytes([(T0 + 2.0, padded)]))
+    check(len(obs.packets) == 1 and obs.packets[0].payload == b"x", f"IPv4 total length bounds the payload (Ethernet padding is not data): {obs.packets[0].payload!r}")
+    # records the reader must refuse rather than guess at
+    hdr = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1)
+    big = hdr + struct.pack("<IIII", 1, 0, 0x50000, 0x50000) + b"\x00" * 0x50000
+    obs = pcap.parse(big)
+    check(obs.corrupt_tail_bytes > 0 and obs.records == 0, f"a record claiming caplen 0x50000 is a partial-record tail, not a packet ({obs.corrupt_tail_bytes})")
+    lie = hdr + struct.pack("<IIII", 1, 0, 60, 10) + b"\x00" * 60
+    obs = pcap.parse(lie)
+    check(obs.corrupt_tail_bytes > 0 and obs.records == 0, f"a record whose original length is below its captured length is refused ({obs.corrupt_tail_bytes})")
+    # short / malformed headers are REPORTED, never silently dropped
+    bad_ip = tp.eth(b"\x45" + b"\x00" * 5, 0x0800)
+    obs = pcap.parse(pcap_bytes([(T0 + 2.0, bad_ip)]))
+    check(any("malformed IP header" in k for k in obs.undecoded), f"a truncated IPv4 header is reported ({obs.undecoded})")
+    short_tcp = tp.eth(tp.ipv4(b"\x00" * 10, 6, dst="203.0.113.9"), 0x0800)
+    obs = pcap.parse(pcap_bytes([(T0 + 2.0, short_tcp)]))
+    check(any("TCP segment shorter" in k for k in obs.undecoded), f"a TCP segment shorter than its header is reported ({obs.undecoded})")
+    short_udp = tp.eth(tp.ipv4(b"\x00" * 4, 17, dst="203.0.113.9"), 0x0800)
+    obs = pcap.parse(pcap_bytes([(T0 + 2.0, short_udp)]))
+    check(any("UDP datagram shorter" in k for k in obs.undecoded), f"a UDP datagram shorter than its header is reported ({obs.undecoded})")
+    # SNI is recorded lower-cased, per connection and per endpoint
+    hello = tp.tls_client_hello("Incoming.Telemetry.Mozilla.ORG")
+    obs = pcap.parse(pcap_bytes(conn("203.0.113.9", hello)))
+    fl = pcap.to_flows(obs, own_addresses=["10.0.0.2"])
+    check([f["host"] for f in fl] == ["incoming.telemetry.mozilla.org"], f"the SNI is lower-cased in the flow ({[f['host'] for f in fl]})")
+    check(obs.sni_conn.get(("10.0.0.2", 50001, "203.0.113.9", 443)) == {"incoming.telemetry.mozilla.org"}
+          and obs.sni.get(("203.0.113.9", 443)) == {"incoming.telemetry.mozilla.org"},
+          "the SNI is recorded per connection (sni_conn) and per endpoint (sni)")
+    # a subject UDP datagram FROM port 53 is a DNS-shaped flow
+    fl = pcap.to_flows(pcap.parse(pcap_bytes([udp_f("203.0.113.9", 9999, b"x", sport=53, ts=2.0)])), own_addresses=["10.0.0.2"])
+    check(len(fl) == 1 and fl[0]["is_dns"] and fl[0]["proto"] == "dns", f"traffic from the subject's port 53 is DNS-shaped ({fl and (fl[0]['proto'], fl[0]['is_dns'])})")
+    # own -> own is NOT 'inbound': the destination is judged
+    fl, loc = pcap.to_flows(pcap.parse(pcap_bytes([udp_f("10.0.0.3", 9999, b"x", ts=2.0)])),
+                            own_addresses=["10.0.0.2", "10.0.0.3"], return_local=True)
+    check(len(fl) == 1 and not loc, f"a datagram between two of the subject's own addresses is judged, not set aside as inbound ({len(fl)}, {loc})")
+    # a duplicate SYN-ACK is NOT a new connection
+    dup = handshake("203.0.113.9", 443, 50050) + [seg("203.0.113.9", 443, 50050, PSH, tp.tls_client_hello(TEL), seq=1000, ts=2.05),
+                                                  seg("203.0.113.9", 443, 50050, SYNACK, seq=5000, ts=2.06, remote=True),
+                                                  seg("203.0.113.9", 443, 50050, ACK, seq=1100, ts=2.07)]
+    cs = pcap.build_connections(pcap.parse(pcap_bytes(dup)).packets, own=["10.0.0.2"])
+    check(len(cs) == 1, f"a retransmitted SYN-ACK stays in the same connection ({len(cs)})")
+
+    # first packet not a SYN -> midstream
+    cs = pcap.build_connections(pcap.parse(pcap_bytes([seg("203.0.113.9", 443, 50060, ACK, ts=2.0)])).packets, own=["10.0.0.2"])
+    check(len(cs) == 1 and cs[0].midstream, "a connection whose first packet is not a SYN is flagged midstream")
+    cs = pcap.build_connections(pcap.parse(pcap_bytes([seg("203.0.113.9", 443, 50061, SYN, ts=2.0)])).packets, own=["10.0.0.2"])
+    check(len(cs) == 1 and not cs[0].midstream, "a connection opened by a SYN is not midstream")
+    # a subject datagram that is a DNS RESPONSE sent to a resolver port is not a query
+    resp = struct.pack("!HHHHHH", 0x2222, 0x8180, 1, 0, 0, 0) + tp.dns_name(TEL) + struct.pack("!HH", 1, 1)
+    obs = pcap.parse(pcap_bytes([udp_f("8.8.8.8", 53, resp, ts=2.0)]))
+    check(obs.dns_queries == [], f"a response-flagged datagram to port 53 is not recorded as a query ({obs.dns_queries})")
+    # a reserved label type (0x80) with room to spare is malformed, not a 128-character name
+    qn = b"\x80" + b"a" * 128 + b"\x00"
+    msg = struct.pack("!HHHHHH", 0x3333, 0x0100, 1, 0, 0, 0) + qn + struct.pack("!HH", 1, 1)
+    obs = pcap.parse(pcap_bytes([udp_f("8.8.8.8", 53, msg, ts=2.0)]))
+    check(any("malformed DNS" in k for k in obs.undecoded) and obs.dns_queries == [],
+          f"a reserved DNS label type is malformed even when the bytes would parse as a long label ({obs.undecoded}, {obs.dns_queries})")
+    # ICMP to two destinations is two conversations
+    def icmp(dst, ts):
+        return (T0 + ts, tp.eth(tp.ipv4(b"\x08\x00\x00\x00" + b"X" * 8, 1, dst=dst), 0x0800))
+    fl = pcap.to_flows(pcap.parse(pcap_bytes([icmp("203.0.113.9", 2.0), icmp("198.51.100.4", 2.1)])), own_addresses=["10.0.0.2"])
+    check(sorted(f["addr"] for f in fl) == ["198.51.100.4", "203.0.113.9"], f"ICMP to two destinations yields two judged flows ({[f['addr'] for f in fl]})")
+    # two hello segments with the SAME sequence number but different names: BOTH names are judged
+    h1, h2 = tp.tls_client_hello(SETTINGS), tp.tls_client_hello(TEL)
+    fr = handshake("203.0.113.9", 443, 50062) + [seg("203.0.113.9", 443, 50062, PSH, h1, seq=1000, ts=2.05),
+                                                 seg("203.0.113.9", 443, 50062, PSH, h2, seq=1000, ts=2.06)]
+    fl = pcap.to_flows(pcap.parse(pcap_bytes(fr)), own_addresses=["10.0.0.2"])
+    check(sorted(f["host"] for f in fl) == sorted([SETTINGS, TEL]),
+          f"conflicting overlapping hello segments cannot hide a name: every one is judged ({[f['host'] for f in fl]})")
+
+
+def test_new_code_pins() -> None:
+    """Pins for the reorientation, reassembly, TCP options and QUIC-shape code added in D3."""
+    hello = tp.tls_client_hello(TEL)
+    quad9 = tp.tls_client_hello("dns.quad9.net")
+    # a tuple seen ONLY from the remote (stray ACK / RST) is set aside, not a subject flow
+    r = run([seg("203.0.113.9", 443, 50070, ACK, ts=2.0, remote=True), seg("203.0.113.9", 443, 50071, RST, ts=2.1, remote=True)])
+    check(r["verdict"] == "PASS" and r["observed_flows"] == 0 and r["local_flows_excluded"] >= 1,
+          f"remote-only stray ACK/RST is recorded as set aside, never a FAIL ({r['verdict']}, {r['local_flows_excluded']})")
+    # remote SYN, subject SYN-ACK (a real server), then the subject sends a ClientHello: it acted as a client too
+    fr = [seg("203.0.113.9", 443, 50072, SYN, seq=1, ts=2.0, remote=True), seg("203.0.113.9", 443, 50072, SYNACK, seq=9, ts=2.01),
+          seg("203.0.113.9", 443, 50072, PSH, hello, seq=10, ts=2.02)]
+    r = run(fr)
+    check(r["verdict"] == "FAIL" and any(b[0] == "prohibited" for b in bad(r)),
+          f"a subject ClientHello on a connection it answered as a server is still judged ({r['verdict']}, {bad(r)})")
+    # after re-orientation the flow's payload class is the SUBJECT's own bytes
+    fl = pcap.to_flows(pcap.parse(pcap_bytes([seg("203.0.113.9", 443, 50073, ACK, ts=2.0, remote=True),
+                                              seg("203.0.113.9", 443, 50073, PSH, b"EXFIL" * 30, seq=5, ts=2.1)])), own_addresses=["10.0.0.2"])
+    check(len(fl) == 1 and fl[0]["payload_class"] == "opaque", f"re-oriented flow carries the subject's payload class ({fl and fl[0]['payload_class']})")
+    # reassembly: a GAP stops the stream (the hello is then unreadable), overlap is trimmed
+    p1, p2 = quad9[:30], quad9[30:]
+    r = run(handshake("9.9.9.9", 443, 50074) + [seg("9.9.9.9", 443, 50074, PSH, p1, seq=1000, ts=2.05),
+                                                seg("9.9.9.9", 443, 50074, PSH, p2, seq=1000 + 30 + 100, ts=2.06)])
+    check(r["verdict"] == "FAIL", f"a hello with a 100-byte hole in the captured stream is not read across the hole ({r['verdict']}, {bad(r)})")
+    r = run(handshake("9.9.9.9", 443, 50075) + [seg("9.9.9.9", 443, 50075, PSH, quad9[:30], seq=1000, ts=2.05),
+                                                seg("9.9.9.9", 443, 50075, PSH, quad9[20:], seq=1020, ts=2.06)])
+    check(r["verdict"] == "PASS", f"overlapping (retransmitted) hello segments are joined without duplicating bytes ({r['verdict']}, {bad(r)})")
+    # TCP options: EOL followed by non-zero bytes, an unknown kind, a known kind with the wrong length
+    for label, opts in (("EOL then hidden bytes", b"\x00" + b"\x16\x03\x01\x00\x30\x01\x00\x00"),
+                        ("unknown option kind 99", b"\x63\x04ab"),
+                        ("MSS with length 3", b"\x02\x03a\x01"),
+                        ("option running past the area", b"\x08\x0a\x00\x00")):
+        fr = handshake("9.9.9.9", 443, 50076) + [seg("9.9.9.9", 443, 50076, PSH, quad9, seq=1000, ts=2.05, opts=opts)]
+        r = run(fr)
+        check(r["verdict"] == "FAIL" and any("TCP options" in x for x in r["capture_problems"]),
+              f"TCP options '{label}' are refused as hiding data ({r['verdict']}, {r['capture_problems'][:1]})")
+    for label, opts in (("MSS + SACK-perm + TS + WS", b"\x02\x04\x05\xb4\x04\x02\x08\x0a" + b"\x00" * 8 + b"\x01\x03\x03\x07"),
+                        ("EOL then zero padding", b"\x01\x01\x01\x00")):
+        r = run(handshake("9.9.9.9", 443, 50077) + [seg("9.9.9.9", 443, 50077, PSH, quad9, seq=1000, ts=2.05, opts=opts)])
+        check(r["verdict"] == "PASS", f"(control) well-formed TCP options '{label}' pass ({r['verdict']}, {r['capture_problems'][:1]})")
+    # QUIC Initial shape
+    q = pcap._quic_initial_shape
+    good = quic_initial()
+    check(q(good), "(control) a v1 Initial-shaped datagram is accepted")
+    v2 = bytearray(good)
+    v2[0] = 0xD0
+    v2[1:5] = struct.pack("!I", 0x6B3343CF)
+    check(q(bytes(v2)), "(control) a QUIC v2 Initial (type 1) is accepted")
+    check(not q(good[:1199]), "a datagram under 1200 bytes is not an Initial")
+    check(not q(quic_initial(total=1100)), "a self-consistent datagram under 1200 bytes is not an Initial")
+    check(q(quic_initial(total=1200)), "(control) exactly 1200 bytes is accepted")
+    check(not q(quic_initial(dcid=b"\x01" * 21)), "a self-consistent Initial with a 21-byte destination connection id is refused")
+    check(q(quic_initial(dcid=b"\x01" * 20)), "(control) a 20-byte destination connection id is accepted")
+    v3 = bytearray(good)
+    v3[0] = 0xD0
+    v3[1:5] = struct.pack("!I", 3)
+    check(not q(bytes(v3)), "an unknown version whose type bits look like v2's Initial is not an Initial")
+    check(not q(bytes([0x40]) + good[1:]), "a short-header first byte is not an Initial")
+    check(not q(bytes([0x80]) + good[1:]), "a first byte without the fixed bit is not an Initial")
+    z = bytearray(good)
+    z[1:5] = b"\x00\x00\x00\x00"
+    check(not q(bytes(z)), "version 0 (negotiation) is not an Initial")
+    z[1:5] = struct.pack("!I", 2)
+    check(not q(bytes(z)), "an unknown version is not an Initial")
+    z = bytearray(good)
+    z[0] = 0xE0          # Handshake type
+    check(not q(bytes(z)), "a v1 long-header packet of the wrong type is not an Initial")
+    z = bytearray(good)
+    z[0] = 0xD0          # v1 with the v2 Initial type bits
+    check(not q(bytes(z)), "v1 with Initial type bits of v2 is not an Initial")
+    z = bytearray(good)
+    z[5] = 21
+    check(not q(bytes(z)), "a destination connection id longer than 20 bytes is not an Initial")
+    z = bytearray(good)
+    z[6 + 8] = 21        # source connection id length
+    check(not q(bytes(z)), "a source connection id longer than 20 bytes is not an Initial")
+    z = bytearray(good)
+    z[6 + 8 + 1 + 1:6 + 8 + 1 + 3] = struct.pack("!H", 0x4000 | 5000)   # claimed length beyond the datagram
+    check(not q(bytes(z)), "a length field running past the datagram is not an Initial")
+    z = bytearray(good)
+    z[6 + 8 + 1 + 1:6 + 8 + 1 + 3] = struct.pack("!H", 0x4000 | 3)      # length too small to be an Initial
+    check(not q(bytes(z)), "an implausibly small length field is not an Initial")
+    # a nameless flow is allowed only through an address the rule pins
+    f = {"proto": "https", "host": "", "addr": "203.0.113.9", "port": 443, "ipv6": False, "is_dns": False,
+         "mode": "normal", "via_proxy": False, "user_initiated": False, "doh_down": False, "bypasses_route": False,
+         "payload_class": "none"}
+    check(observer.classify_flow(f, POLICY) == "unattributed", "a nameless flow to an address no rule pins is unattributed")
+    check(observer.classify_flow(dict(f, addr="9.9.9.9"), POLICY) == "allowed", "(control) a nameless handshake to a pinned address is allowed")
+    # evaluate_control requires the loopback probe
+    pf = [udp_f("8.8.8.8", 53, tp.dns_query("l.example.net"), ts=1.0), udp_f("9.9.9.9", 53, tp.dns_query("l.example.net"), ts=1.1, sport=40001),
+          udp_f("198.51.100.7", 9, b"leak", ts=1.2), tcp_f("1.1.1.1", 80, 40002, PSH, b"GET / HTTP/1.0\r\n\r\n", ts=1.3),
+          (T0 + 1.4, tp.eth(tp.ipv6(tp.tcp(b"", sport=40003, dport=80), 6), 0x86DD))]
+    res = harness.evaluate_control(mk_info(td, pf, name="ctl-nolo.pcap", stdout="ipv6-default-route=yes\nnegative-control-done\n"))
+    check(not res["ok"] and "loopback-UDP" in res["missing"], f"evaluate_control: every probe but loopback seen -> blind to loopback ({res['missing']})")
+    # result contract: an installed-candidate PASS needs BOTH a candidate hash in identity and a hashed log
+    rc = v.rc
+    base = {"id": "a", "status": "PASS", "required": True, "evidence_kind": "installed-candidate", "command": "x",
+            "assertions": {"executed": 1, "passed": 1, "failed": 0}, "prerequisite": {"missing": [], "reason": ""}, "reason": ""}
+    for label, ident, refs in (("identity without a hash key", {"note": "x"}, [{"path": "l", "sha256": "b" * 64}]),
+                               ("a hash but no hashed log", {"candidate_sha256": "a" * 64}, [{"path": "l", "sha256": None}]),
+                               ("an empty hash value", {"candidate_sha256": ""}, [{"path": "l", "sha256": "b" * 64}])):
+        d = {"contract": rc.CONTRACT, "controls": [dict(base, identity=ident, log_refs=refs)],
+             "counts": {"executed": 1, "passed": 1, "failed": 0, "blocked": 0, "skipped": 0, "controls": 1}, "exit_code": 0, "status": "PASS"}
+        try:
+            rc.validate(d)
+            ok = False
+        except rc.ContractError:
+            ok = True
+        check(ok, f"contract: installed-candidate PASS with {label} is refused")
+    # a required control reported as SKIP is not a substitute for the expected PASS
+    rs = rc.ResultSet(expected=["only"])
+    check(rs.to_dict()["controls"][0]["status"] == "BLOCKED" and rs.to_dict()["exit_code"] == 77,
+          "an expected required control that never reports is a BLOCKED control (not SKIP, not absent)")
+
+
 def main() -> int:
     for t in (test_direction, test_allow_binding, test_loopback, test_completeness_and_canary,
-              test_observer_exits, test_contract, test_decoders):
+              test_observer_exits, test_contract, test_decoders, test_decoder_residuals, test_new_code_pins):
         print(f"-- {t.__name__}")
         try:
             t()
