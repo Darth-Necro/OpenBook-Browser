@@ -35,6 +35,19 @@ def verdict(**flow):
     return obs.classify_flow(flow, POLICY)
 
 
+# A policy that DOES declare a plaintext fallback resolver — what release/
+# egress-policy.json said before ADR-0048. The shipped policy declares none; this
+# keeps the classifier's exact-identity matching for a declared fallback tested.
+FALLBACK_POLICY = json.loads(json.dumps(POLICY))
+FALLBACK_POLICY["resolver_fallback"] = {"fallback_resolver": {
+    "addresses": ["9.9.9.9", "149.112.112.112"], "hosts": ["dns.quad9.net"],
+    "protocols": ["dns"], "ports": [53]}}
+
+
+def fb_verdict(**flow):
+    return obs.classify_flow(flow, FALLBACK_POLICY)
+
+
 def main() -> int:
     # === OBT4-11 regressions: each of these was WRONGLY granted (or wrongly
     # rejected) by the old host-only classifier and MUST now be correct. ===
@@ -60,10 +73,25 @@ def main() -> int:
     check(verdict(proto="dns", host="8.8.8.8", addr="8.8.8.8", port=53,
                   mode="normal", doh_down=True) == "prohibited",
           "OBT4-11 D3: DoH-down fallback to an arbitrary resolver must be prohibited")
-    # (D3 allowed boundary) doh_down + the EXACT configured fallback address is allowed.
+    # (D3 boundary, classifier) a policy that DECLARES a fallback resolver allows
+    # exactly that identity under an outage...
+    check(fb_verdict(proto="dns", host="", addr="9.9.9.9", port=53,
+                     mode="normal", doh_down=True) == "allowed",
+          "OBT4-11 D3: with a DECLARED fallback, DoH-down DNS to that exact resolver (9.9.9.9) is allowed")
+    check(fb_verdict(proto="dns", host="8.8.8.8", addr="8.8.8.8", port=53,
+                     mode="normal", doh_down=True) == "prohibited",
+          "OBT4-11 D3: with a DECLARED fallback, an arbitrary resolver is still prohibited")
+    # ...and the SHIPPED policy declares none (ADR-0048): plaintext DNS to Quad9
+    # during a DoH outage is prohibited like any other plaintext DNS.
     check(verdict(proto="dns", host="", addr="9.9.9.9", port=53,
-                  mode="normal", doh_down=True) == "allowed",
-          "OBT4-11 D3: DoH-down fallback to the exact configured resolver (9.9.9.9) is allowed")
+                  mode="normal", doh_down=True) == "prohibited",
+          "ADR-0048: the shipped policy has NO plaintext fallback — DoH-down DNS to 9.9.9.9:53 is prohibited")
+    check(POLICY["resolver_fallback"].get("fallback_resolver") is None
+          and POLICY["resolver_fallback"].get("plaintext_fallback") is False,
+          "ADR-0048: release/egress-policy.json declares no fallback resolver")
+    pol = json.loads((ROOT / "config" / "policies" / "policies.json").read_text())["policies"]
+    check(pol["DNSOverHTTPS"].get("Fallback") is False,
+          "ADR-0048: policies.json DNSOverHTTPS.Fallback is false, as the egress policy states")
 
     # (D4) A flow tagged category 'telemetry' on an ALLOWED host. Was wrongly Allowed.
     check(verdict(proto="https", host="firefox.settings.services.mozilla.com", port=443,
@@ -110,18 +138,47 @@ def main() -> int:
     check(verdict(proto="dns", host="1.1.1.1", addr="1.1.1.1", port=53, mode="normal") == "prohibited",
           "direct DNS to a non-configured resolver must be prohibited")
 
-    # DoH up vs down for the fallback resolver: allowed only when doh_down.
-    check(verdict(proto="dns", host="", addr="149.112.112.112", port=53,
-                  mode="normal", doh_down=True) == "allowed",
-          "DoH-down fallback to the 2nd configured resolver address is allowed")
-    check(verdict(proto="dns", host="", addr="9.9.9.9", port=53,
-                  mode="normal", doh_down=False) == "prohibited",
-          "the fallback address is NOT allowed when DoH is up (doh_down boundary)")
-
+    # DoH up vs down for a DECLARED fallback resolver: allowed only when doh_down.
+    check(fb_verdict(proto="dns", host="", addr="149.112.112.112", port=53,
+                     mode="normal", doh_down=True) == "allowed",
+          "declared fallback: DoH-down DNS to the 2nd declared resolver address is allowed")
+    check(fb_verdict(proto="dns", host="", addr="9.9.9.9", port=53,
+                     mode="normal", doh_down=False) == "prohibited",
+          "declared fallback: the address is NOT allowed when DoH is up (doh_down boundary)")
     # Fallback wrong port: even the right resolver on a non-declared port denied.
-    check(verdict(proto="dns", host="", addr="9.9.9.9", port=5353,
-                  mode="normal", doh_down=True) == "prohibited",
-          "fallback resolver on a non-declared port must be prohibited (port boundary)")
+    check(fb_verdict(proto="dns", host="", addr="9.9.9.9", port=5353,
+                     mode="normal", doh_down=True) == "prohibited",
+          "declared fallback: a non-declared port must be prohibited (port boundary)")
+    # Shipped policy: none of these is ever allowed.
+    for addr in ("9.9.9.9", "149.112.112.112"):
+        for down in (True, False):
+            check(verdict(proto="dns", host="", addr=addr, port=53, mode="normal", doh_down=down) == "prohibited",
+                  f"ADR-0048: plaintext DNS to {addr} is prohibited (doh_down={down})")
+
+    # ADR-0048 strict DoH + proxy DNS: DoH direct to the resolver is a normal-mode
+    # flow only. With a proxy expected it is a bypass; via the proxy it is not DoH
+    # the observer can see at all (it is inside the tunnel).
+    check(verdict(proto="https", host="dns.quad9.net", addr="9.9.9.9", port=443,
+                  mode="proxy-active", via_proxy=False) == "prohibited",
+          "ADR-0048: a direct DoH connection to Quad9 while a proxy is active is prohibited")
+    check(verdict(proto="https", host="", addr="9.9.9.9", port=443,
+                  mode="proxy-blocked", via_proxy=False) == "prohibited",
+          "ADR-0048: a direct DoH connection to Quad9 while the proxy is down/blocked is prohibited")
+
+    # ADR-0048 block until chosen: before a mode is chosen NOTHING is allowed —
+    # not DoH, not a security service, not a user navigation.
+    for mode in ("unconfigured", "config-error"):
+        check(verdict(proto="https", host="dns.quad9.net", addr="9.9.9.9", port=443, mode=mode) == "prohibited",
+              f"ADR-0048: DoH before a mode is chosen is prohibited (mode={mode})")
+        check(verdict(proto="https", host="firefox.settings.services.mozilla.com", port=443,
+                      mode=mode) == "prohibited",
+              f"ADR-0048: Remote Settings before a mode is chosen is prohibited (mode={mode})")
+        check(verdict(proto="https", host="example.com", port=443, mode=mode,
+                      user_initiated=True) == "prohibited",
+              f"ADR-0048: a page load before a mode is chosen is prohibited (mode={mode})")
+    check(verdict(proto="https", host="firefox.settings.services.mozilla.com", port=443,
+                  mode="normal") == "allowed",
+          "the same security service is allowed once normal browsing is chosen (boundary)")
 
     # Background security service: allowed on declared proto/port; denied on wrong port.
     check(verdict(proto="https", host="safebrowsing.googleapis.com", port=443, mode="normal") == "allowed",

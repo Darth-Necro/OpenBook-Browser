@@ -11,6 +11,12 @@
 //   4. FAIL-CLOSED — a BLOCKING webRequest.onBeforeRequest listener that cancels
 //      every request whenever decideRequest(state).cancel is true, plus a
 //      periodic health-check that flips health and re-evaluates.
+//   5. BASE ROUTE (ADR-0048) — the browser starts every launch with all traffic
+//      pointed at a dead loopback proxy (AutoConfig). baseroute.ts lifts that
+//      block, through browser.proxy.settings, ONLY for a loaded, durable,
+//      explicit normal-browsing choice, and keeps/re-asserts it in every other
+//      state. Routing is denied whenever the verified base route is not the one
+//      the current state calls for.
 //
 // Persisted state is validated + migrated by statestore.parseStoredState — a
 // missing state is a fresh profile (fail-closed), a corrupt state blocks (never
@@ -32,6 +38,7 @@ import { parseStoredState, connectionMode } from "./statestore.js";
 import { WebRtcEnforcement } from "./enforcement.js";
 import { installProxyHandler, type RoutingView } from "./proxy.js";
 import { applyWebRtcPolicy, webrtcPolicyFor } from "./leakcontrols.js";
+import { BaseRouteController, wantedBaseRoute, type ProxySettingsApi } from "./baseroute.js";
 
 const STORAGE_KEY = "proxyManagerState";
 /** Health-check cadence (ms). */
@@ -170,6 +177,22 @@ function protectionExpected(s: ProxyManagerState): boolean {
 }
 
 /**
+ * The browser-level route under this extension (ADR-0048): the start-up block
+ * unless every view of the state — the live intention, the last durable state,
+ * and the corruption flag — says the user chose normal browsing and nothing
+ * expects protection. `inPlace` is part of routingDecision(): a route that is
+ * unverified, mid-change, or not what the state wants denies everything.
+ */
+const baseRoute = new BaseRouteController(
+  () =>
+    (browser.proxy as unknown as { settings?: ProxySettingsApi } | undefined)?.settings,
+  () =>
+    wantedBaseRoute(
+      stateCorrupt || protectionExpected(state) || protectionExpected(committedState)
+    )
+);
+
+/**
  * IMMEDIATE, SYNCHRONOUS safety revocation (OB6-04). Deliberately NOT routed
  * through `mutationChain`: it completes before any storage await, so a queued
  * unrelated write can never delay it.
@@ -199,10 +222,11 @@ function revokeSafety(reason: string, opts: { webRtcUnverified?: boolean } = {})
  * callbacks — webRequest.onBeforeRequest and proxy.onRequest — are answered from
  * this one value, so they can never disagree about the same request.
  *
- * A request is allowed only when ALL THREE agree:
+ * A request is allowed only when ALL FOUR agree:
  *   1. the live intention (`state`) allows it,
  *   2. the last ACKNOWLEDGED durable state (`committedState`) allows it, and
- *   3. the synchronous safety latch is open for the current configuration.
+ *   3. the synchronous safety latch is open for the current configuration, and
+ *   4. the browser-level base route is verified to be the one this state wants.
  *
  * (1)+(2) keep a gate-OPENING change from routing direct before its durable
  * acknowledgement: while an explicit "normal" is pending or has failed,
@@ -217,7 +241,12 @@ function routingDecision(): RoutingView {
     // Protection is expected but this configuration is not currently certified:
     // deny. Normal/direct browsing is not a protected path (see above).
     (!currentlyCertified() &&
-      (protectionExpected(state) || protectionExpected(committedState)));
+      (protectionExpected(state) || protectionExpected(committedState))) ||
+    // ADR-0048: the browser-level route is not (yet) verified to be the one
+    // this state calls for — still the start-up block while direct browsing is
+    // wanted (nothing would load anyway), or anything but the start-up block
+    // while protection is expected (the DoH channel could go direct). Deny.
+    !baseRoute.inPlace;
   return { cancel: blocked, proxy: state.proxy, proxyEnabled: state.proxyEnabled };
 }
 
@@ -539,6 +568,9 @@ async function runProbe(): Promise<void> {
 function startProbeLoop(): void {
   if (probeTimer) clearInterval(probeTimer);
   probeTimer = setInterval(() => {
+    // Re-verify the browser-level route too (ADR-0048): a proxy typed into
+    // Settings mid-session changes it without telling this extension.
+    void baseRoute.sync();
     void runProbe();
   }, PROBE_INTERVAL_MS);
 }
@@ -578,7 +610,21 @@ function onBeforeRequest(
   if (isProbeRequest({ url: details.url, tabId: details.tabId }, activeProbeUrl)) {
     return { cancel: false };
   }
-  return { cancel: routingDecision().cancel };
+  const cancel = routingDecision().cancel;
+  // ADR-0048: remember top-level pages refused while this session is still
+  // starting up, so a profile that turns out to have chosen normal browsing
+  // gets them loaded once the route is open (see reloadPagesBlockedAtStartup).
+  // Bounded, in memory only, and dropped as soon as start-up settles.
+  if (
+    cancel &&
+    !startupSettled &&
+    details.type === "main_frame" &&
+    details.tabId >= 0 &&
+    (startupRefused.has(details.tabId) || startupRefused.size < STARTUP_REFUSED_MAX)
+  ) {
+    startupRefused.set(details.tabId, details.url);
+  }
+  return { cancel };
 }
 
 function installFailClosed(): void {
@@ -599,8 +645,20 @@ type PopupMessage =
 
 /** Common state fields shared by success and failure responses (NO `ok` key,
  * so spreading it can never overwrite the discriminant — T2-01). */
-function baseResponse(): { state: ProxyManagerState; mode: ReturnType<typeof connectionMode>; corrupt: boolean } {
-  return { state, mode: connectionMode(state, stateCorrupt), corrupt: stateCorrupt };
+function baseResponse(): {
+  state: ProxyManagerState;
+  mode: ReturnType<typeof connectionMode>;
+  corrupt: boolean;
+  /** False while the browser-level route is not the one this state calls for
+   * (ADR-0048); everything is denied until it is. */
+  routeInPlace: boolean;
+} {
+  return {
+    state,
+    mode: connectionMode(state, stateCorrupt),
+    corrupt: stateCorrupt,
+    routeInPlace: baseRoute.inPlace
+  };
 }
 function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
   return { ok: true, ...baseResponse() };
@@ -631,6 +689,10 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       if (activeProbeController) activeProbeController.abort();
       const proxy = msg.proxy;
       const proxyEnabled = msg.proxyEnabled;
+      // ADR-0048: put the start-up block back BEFORE the new intention exists,
+      // so leaving direct browsing never has a moment where a proxy is expected
+      // and the browser-level route is still open.
+      await baseRoute.close();
       try {
         // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
         // proxy write started while another mutation is pending composes on the
@@ -652,24 +714,35 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       } catch (e) {
         // Not durably saved: report failure so the caller does not believe the
         // proxy is configured. In-memory state was rolled back by commit().
+        await baseRoute.sync();
         return errResponse(persistError(e));
       } finally {
         pendingConfigChanges--;
       }
       stateCorrupt = false;
+      // Settle the base route for the state that was actually written (a
+      // cleared proxy in normal mode goes back to direct; anything else keeps
+      // the block). Unverified => routing stays denied; say so.
+      const routeOk = await baseRoute.sync();
       await enforcement.request();
       void runProbe();
-      return okResponse();
+      return routeOk ? okResponse() : errResponse("base-route-unverified");
     }
     case "setKillSwitch": {
       const killSwitch = msg.killSwitch;
+      // Turning the kill switch ON expects protection: close the browser-level
+      // route first (ADR-0048). Turning it off re-opens it only after the
+      // durable write, below.
+      if (killSwitch) await baseRoute.close();
       try {
         await commit((base) => ({ ...base, killSwitch }));
       } catch (e) {
+        await baseRoute.sync();
         return errResponse(persistError(e));
       }
+      const routeOk = await baseRoute.sync();
       await enforcement.request();
-      return okResponse();
+      return routeOk ? okResponse() : errResponse("base-route-unverified");
     }
     case "chooseNormal": {
       // Explicit first-run choice: normal/direct browsing with hardening. This
@@ -680,6 +753,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       // ok:false so the welcome page stays visible with a retry — a fresh user
       // who "chose normal" but whose choice was NOT saved must not be told it
       // succeeded (a restart would forget it and fail closed).
+      const firstChoice = committedState.connectionChoice === "unset" && !stateCorrupt;
       try {
         // Reducer against the acknowledged durable baseline (T5-03): if a proxy
         // write is pending/failed concurrently, the normal choice is only
@@ -699,10 +773,20 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         return errResponse(persistError(e));
       }
       stateCorrupt = false;
+      // ADR-0048: only NOW — after the choice is durable — lift the browser's
+      // start-up block. If it cannot be lifted (or the lift cannot be read
+      // back) the browser stays blocked and the welcome page is told, so it
+      // stays open with the error instead of closing on a browser that cannot
+      // load anything.
+      const routeOk = await baseRoute.sync();
       await enforcement.request();
-      return okResponse();
+      // First choice on this profile: no web page can have loaded yet, so any
+      // web tab is one that failed against the start-up block. Load it now.
+      if (routeOk && firstChoice && !routingDecision().cancel) void reloadPagesBlockedAtStartup();
+      return routeOk ? okResponse() : errResponse("direct-route-unavailable");
     }
     case "probeNow":
+      await baseRoute.sync();
       await runProbe();
       return okResponse();
     default:
@@ -744,16 +828,21 @@ installDriftListener();
 // First-run welcome (T2-04): on fresh install, open the local welcome surface so
 // the user makes the explicit Start Browsing / Configure Proxy choice. Guarded
 // and feature-detected; failure here never affects the fail-closed gate.
+let welcomeOpened = false;
+/** Open the welcome page at most once per session. Never affects the gate. */
+function openWelcomeOnce(): void {
+  if (welcomeOpened) return;
+  welcomeOpened = true;
+  try {
+    void browser.tabs?.create?.({ url: browser.runtime.getURL("welcome.html") });
+  } catch (e) {
+    console.warn("[openbook-proxy] could not open welcome page:", e);
+  }
+}
 function installWelcomeOnFirstRun(): void {
   try {
     browser.runtime.onInstalled?.addListener?.((details: { reason?: string }) => {
-      if (details && details.reason === "install") {
-        try {
-          void browser.tabs?.create?.({ url: browser.runtime.getURL("welcome.html") });
-        } catch (e) {
-          console.warn("[openbook-proxy] could not open welcome page:", e);
-        }
-      }
+      if (details && details.reason === "install") openWelcomeOnce();
     });
   } catch (e) {
     console.warn("[openbook-proxy] onInstalled unavailable:", e);
@@ -761,10 +850,74 @@ function installWelcomeOnFirstRun(): void {
 }
 installWelcomeOnFirstRun();
 
+/** True once start-up has settled; nothing is remembered for replay after it. */
+let startupSettled = false;
+/** tabId -> URL of top-level pages this extension refused during start-up. */
+const startupRefused = new Map<number, string>();
+const STARTUP_REFUSED_MAX = 64;
+
+/**
+ * Load again the pages that were requested before the start-up block was lifted
+ * (ADR-0048). Runs once, right after the first lift of a session in normal
+ * mode, when no web page can have loaded yet. Two kinds of casualty:
+ *   * pages THIS extension refused (cancelled in onBeforeRequest): the tab is
+ *     left blank, so the URL is taken from `startupRefused`;
+ *   * pages requested before this extension's listener existed: they hit the
+ *     browser-level block and show a proxy error, so the tab still carries its
+ *     URL and is simply reloaded.
+ * Best effort: it never affects the gate, and every load it starts goes through
+ * the same routing decision as any other request.
+ */
+async function reloadPagesBlockedAtStartup(): Promise<void> {
+  const refused = new Map(startupRefused);
+  startupRefused.clear();
+  for (const [tabId, url] of refused) {
+    try {
+      await browser.tabs.update(tabId, { url });
+    } catch (e) {
+      console.warn("[openbook-proxy] could not load a page refused at start-up:", e);
+    }
+  }
+  try {
+    const tabs = (await browser.tabs?.query?.({})) ?? [];
+    for (const tab of tabs) {
+      if (tab.id === undefined || tab.discarded || refused.has(tab.id)) continue;
+      if (typeof tab.url !== "string" || !/^https?:/i.test(tab.url)) continue;
+      try {
+        await browser.tabs.reload(tab.id);
+      } catch (e) {
+        console.warn("[openbook-proxy] could not reload a tab blocked at start-up:", e);
+      }
+    }
+  } catch (e) {
+    console.warn("[openbook-proxy] could not list tabs to reload after start-up:", e);
+  }
+}
+
 async function init(): Promise<void> {
   initialLoad = loadState();
   await initialLoad;
   initialized = true;
+  // ADR-0048: the browser came up with its start-up block in place. Now that
+  // the stored state is known, either keep/verify that block (anything that
+  // expects protection, or no choice yet) or lift it (a durable, explicit
+  // normal choice). Until this resolves, routingDecision() denies everything.
+  await baseRoute.sync();
+  // ADR-0048: with no choice made the browser is offline by design, on every
+  // start — not only the first. Show the page where the choice is made, so a
+  // user who closed it last time is not left with a browser that loads nothing
+  // and no explanation.
+  if (state.connectionChoice === "unset" && !stateCorrupt) openWelcomeOnce();
+  // A profile that chose normal browsing starts blocked like every other and
+  // was only just opened: pages asked for before this point (a link handed over
+  // by another application, restored tabs) hit the start-up block and show a
+  // proxy error. Load them again now that the route is open.
+  startupSettled = true;
+  if (baseRoute.verified === "direct" && !routingDecision().cancel) {
+    void reloadPagesBlockedAtStartup();
+  } else {
+    startupRefused.clear();
+  }
   // Verify WebRTC enforcement for the loaded state before proving the path.
   await enforcement.request();
   // Prove the path NOW rather than trusting persisted health. Until this
@@ -789,3 +942,5 @@ export function getCommittedState(): ProxyManagerState { return committedState; 
 export function wouldCancel(): boolean { return routingDecision().cancel; }
 /** Test-only: why the synchronous safety latch is currently closed. */
 export function safetyDenyReason(): string { return currentlyCertified() ? "" : safetyReason; }
+/** Test-only: the browser-level route last verified (ADR-0048), or null. */
+export function verifiedBaseRoute(): string | null { return baseRoute.verified; }

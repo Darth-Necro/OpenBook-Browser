@@ -23,6 +23,9 @@ interface StateResponse {
   ok: boolean;
   state?: ProxyManagerState;
   error?: string;
+  /** False while the browser-level route is not the one the state calls for
+   * (ADR-0048): everything is blocked, whatever the state alone would say. */
+  routeInPlace?: boolean;
 }
 
 /**
@@ -48,23 +51,26 @@ async function command(
     return;
   }
   if (res && res.ok) {
-    if (res.state) render(res.state);
+    if (res.state) render(res.state, res.routeInPlace !== false);
     setText("form-error", "");
   } else {
-    if (res && res.state && !keepForm) render(res.state);
+    if (res && res.state && !keepForm) render(res.state, res.routeInPlace !== false);
     setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
   }
 }
 
-function render(state: ProxyManagerState): void {
-  // Status pill.
-  const status = displayStatus(state);
+function render(state: ProxyManagerState, routeInPlace = true): void {
+  // Status pill. A browser-level route that is not in place blocks everything
+  // (ADR-0048), so it is never shown as direct or protected.
+  const status = routeInPlace ? displayStatus(state) : "blocked";
   const statusEl = byId("status");
   if (statusEl) statusEl.className = `status status-${status}`;
   const statusText: Record<typeof status, string> = {
     protected: t("status_protected"),
     "proxied-dns-local": t("status_partial"),
-    blocked: state.webRtcControlFailed
+    blocked: !routeInPlace
+      ? t("status_blocked_route")
+      : state.webRtcControlFailed
       ? t("status_blocked_webrtc")
       : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
         ? t("status_blocked_nocheck")

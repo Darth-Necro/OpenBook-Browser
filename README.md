@@ -44,6 +44,23 @@ Background security services (certificate revocation, Remote Settings security c
 pinned DoH resolver) are retained because they protect users and are **not** telemetry; they are
 documented in `config/autoconfig/openbook.cfg` and separated from the zero-telemetry contract.
 
+**Offline until you choose (ADR-0048).** OpenBook starts every launch with all traffic pointed at
+a dead local proxy. On a new profile nothing loads and nothing is sent — not even the services
+above — until you pick **Start Browsing** (normal, direct browsing) or **Configure Proxy** on the
+welcome page. That choice is remembered; on later starts the block is lifted only after the
+bundled proxy add-on has loaded and read it, and it stays in place whenever a proxy is expected.
+If that add-on is disabled or removed, the browser stays offline. Proxy settings entered in
+Firefox's own *Settings → Network Settings* are reset at the next start; configure the proxy in
+OpenBook Proxy.
+
+**DNS is encrypted or it fails (ADR-0048).** Names are resolved over DNS-over-HTTPS only
+(Quad9 by default, changeable in Settings). There is **no plaintext fallback**: if the encrypted
+resolver cannot be reached — a captive portal, a network that blocks it — pages fail with a DNS
+error instead of the lookup being sent in the clear. With a proxy active, names are resolved by
+the proxy and the browser makes no direct connection to the DoH resolver; **configure the proxy
+by IP address** (or `localhost`), because a proxy *hostname* cannot be resolved without sending a
+DNS lookup outside the proxy, which this mode forbids.
+
 > **Safe Browsing is UNAVAILABLE in this preview.** Firefox only enables malware/phishing
 > protection when the build carries a Google Safe Browsing API key; OpenBook ships none, so the
 > browser disables it at runtime (verified against the built candidate). The prefs stay on and
@@ -91,7 +108,9 @@ These are enforced across all phases and are release blockers if violated. See `
    revocation are permitted and documented — Safe Browsing is unavailable in this preview). The
    live first-run egress capture is a release-blocking **candidate-acceptance** gate
    (`build/scripts/candidate-acceptance.sh`), not a CI gate; CI runs the static gates.
-2. Proxy/VPN fails **closed** — tunnel loss blocks traffic, never silent direct fallback.
+2. Proxy/VPN fails **closed** — tunnel loss blocks traffic, never silent direct fallback; the
+   browser is offline from every start until the stored connection choice is verified, and DNS
+   has no plaintext fallback (ADR-0048).
 3. Erasure = cryptographic erasure (invalidate keys); deletion/overwrite is not the guarantee.
 4. Lockout counters hardware-enforced (TPM 2.0 / Secure Enclave) where available; otherwise a strong
    Argon2id passphrase is required and the weaker guarantee is labeled.
