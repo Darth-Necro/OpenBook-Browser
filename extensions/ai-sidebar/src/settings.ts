@@ -19,11 +19,29 @@ import {
   type SettingsProblem,
   DEFAULT_SETTINGS,
   classifyEndpoint,
-  getActiveProvider
+  type KeyStorage,
+  getActiveProvider,
+  originsFor
 } from "./registry.js";
+import {
+  type RevokeOutcome,
+  snapshotGrants,
+  revokeAllExcept,
+  revokeOrigins,
+  isVerifiedClean,
+  describeRevoke,
+  originList
+} from "./grants.js";
 import { type ProviderConfig } from "./providers/provider.js";
 import { DEFAULT_OLLAMA_BASE_URL, DEFAULT_OLLAMA_MODEL } from "./providers/ollama.js";
-import { loadSettingsResult, saveSettings, forgetSettings } from "./storage.js";
+import {
+  type SaveResult,
+  loadSettingsResult,
+  saveSettings,
+  forgetSettings,
+  sessionStorageAvailable
+} from "./storage.js";
+import { t, applyI18n } from "./i18n.js";
 
 function byId<T extends HTMLElement = HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -37,18 +55,66 @@ function show(id: string, visible: boolean): void {
   if (el) el.hidden = !visible;
 }
 
+/** Observed runtime state of a session-only key, from the last load. */
+let sessionKeyState: "present" | "missing" | "unavailable" | null = null;
+
 /** What is PERSISTED right now (not what the form currently shows). */
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
 
-/** Safe, value-free explanations for an unreadable persisted record. */
-const PROBLEM_TEXT: Record<SettingsProblem, string> = {
-  "corrupt-record":
-    "Your saved assistant settings were not in a recognised format, so the assistant stayed off. Re-enter them and save.",
-  "unsupported-version":
-    "Your saved assistant settings were written by a newer version of OpenBook, so the assistant stayed off.",
-  "storage-error":
-    "Saved assistant settings could not be read from browser storage, so the assistant stayed off."
+/** Safe, value-free explanations for an unreadable persisted record (message keys). */
+const PROBLEM_KEY: Record<SettingsProblem, string> = {
+  "corrupt-record": "problem_corrupt",
+  "unsupported-version": "problem_unsupported",
+  "storage-error": "problem_storage"
 };
+
+/** The reason text for a failed storage operation, localized; never contains a key. */
+function failureReason(res: Extract<SaveResult, { ok: false }>): string {
+  switch (res.code) {
+    case "no-session-storage":
+      return t("err_no_session_storage");
+    case "session-set":
+      return t("err_session_set", res.message);
+    case "forget":
+      return (res.parts ?? [])
+        .map((p) => t(p.what === "record" ? "err_record_forget" : "err_session_forget", p.detail))
+        .join("; ");
+    default:
+      return res.message;
+  }
+}
+
+function warningText(res: SaveResult): string {
+  return res.ok && res.warning ? ` ${t("key_note", t("warn_session_clear", res.warning.detail))}` : "";
+}
+
+/** Localized text for a refused endpoint (the registry's English `message` is the diagnostic form). */
+function endpointText(providerId: string, rawUrl: string, reason: string, fallback: string): string {
+  const local = providerId === "ollama";
+  switch (reason) {
+    case "provider":
+      return t("ep_provider");
+    case "empty":
+      return t("ep_empty");
+    case "unparseable":
+      return local ? t("ep_unparse_local", DEFAULT_OLLAMA_BASE_URL) : t("ep_unparse_remote");
+    case "credentials":
+      return t("ep_credentials");
+    case "scheme":
+      return local ? t("ep_scheme_local") : t("ep_scheme_remote");
+    case "host": {
+      let host = "";
+      try {
+        host = new URL(rawUrl.trim()).hostname;
+      } catch {
+        /* unreachable: "host" is only returned for a parseable URL */
+      }
+      return t("ep_host_local", host);
+    }
+    default:
+      return fallback;
+  }
+}
 
 /**
  * True when every requested origin is covered by a host pattern the manifest
@@ -71,24 +137,43 @@ function originsAreDeclared(origins: string[]): boolean {
 }
 
 /**
- * Remove every granted optional host origin that is NOT in `keep`. Used to
- * enforce least privilege: switching providers/endpoints, disabling the
- * assistant, or failing to persist a change must not leave a stale grant
- * (including a legacy broad all-https-hosts grant from an older build) in
- * place. Best-effort; a failure never widens access. Does not require a user
- * gesture (only permissions.request does).
+ * Origins the PERSISTED settings need right now: the one endpoint of an active
+ * provider, nothing otherwise.
  */
-async function pruneStaleOrigins(keep: string[]): Promise<void> {
-  try {
-    const all = await browser.permissions.getAll();
-    const granted = all.origins ?? [];
-    const stale = granted.filter((o) => !keep.includes(o));
-    if (stale.length > 0) {
-      await browser.permissions.remove({ origins: stale });
-    }
-  } catch {
-    /* best effort — never fail open */
-  }
+function neededOrigins(s: AssistantSettings): string[] {
+  if (getActiveProvider(s) === null || !s.provider) return [];
+  return originsFor(s.provider.id, s.provider.baseUrl ?? "");
+}
+
+/**
+ * Last grant list read from Firefox, or null when it could not be read. The
+ * Save handler needs "what was granted before this attempt" at the moment the
+ * click arrives, and `permissions.request()` must be the first asynchronous
+ * call in that handler (Firefox only honours it inside a user-input handler),
+ * so the answer has to already be in hand. Refreshed on page open, after every
+ * grant change this page makes, and on permissions.onAdded/onRemoved.
+ */
+let grantCache: string[] | null = null;
+
+async function refreshGrantCache(): Promise<void> {
+  const snap = await snapshotGrants();
+  grantCache = snap.ok ? snap.origins : null;
+}
+
+/**
+ * Show or hide the "Retry revoking host access" control from a revoke outcome.
+ * A retry never depends on the saved settings still existing: it recomputes
+ * what the PERSISTED settings (possibly none) need and revokes the rest.
+ */
+function setRetry(outcome: RevokeOutcome | null): void {
+  show("retry-revoke", outcome !== null && !isVerifiedClean(outcome));
+}
+
+async function onRetryRevoke(): Promise<void> {
+  const outcome = await revokeAllExcept(neededOrigins(settings));
+  await refreshGrantCache();
+  setRetry(outcome);
+  setText("status", describeRevoke(outcome));
 }
 
 function readForm(): { providerId: string; cfg: ProviderConfig } {
@@ -108,6 +193,11 @@ function readForm(): { providerId: string; cfg: ProviderConfig } {
   return { providerId, cfg };
 }
 
+/** The key-storage choice currently selected. Neither selected means "session": the safe default. */
+function readKeyStorage(): KeyStorage {
+  return byId<HTMLInputElement>("key-storage-remember")?.checked ? "remember" : "session";
+}
+
 function refreshProviderFields(): void {
   const providerId = byId<HTMLSelectElement>("provider")?.value ?? "";
   const isByok = providerId === "byok";
@@ -115,12 +205,106 @@ function refreshProviderFields(): void {
   show("egress-warning", isByok);
   // The local-only reassurance is shown for Ollama.
   show("local-note", providerId === "ollama");
+  renderKeyState();
+}
+
+/**
+ * Three different things are shown, never blended: the saved PREFERENCE (where
+ * a key is to be kept), whether a key is currently HELD, and — on the status
+ * line elsewhere — the observed runtime state of the assistant.
+ */
+function renderKeyState(): void {
+  const el = byId("key-state");
+  if (!el) return;
+  const isByok = settings.provider?.id === "byok";
+  if (!isByok) {
+    el.textContent = "";
+    return;
+  }
+  const hasKey = !!settings.provider?.apiKey;
+  if (settings.keyStorage === "session") {
+    el.textContent = !sessionStorageAvailable()
+      ? t("keystate_session_unavailable")
+      : hasKey
+        ? t("keystate_session_held")
+        : t("keystate_session_missing");
+  } else {
+    el.textContent = hasKey ? t("keystate_remember_saved") : t("keystate_remember_none");
+  }
 }
 
 /** Put the enable checkbox back to the value that is actually persisted. */
 function syncEnabledCheckbox(): void {
   const el = byId<HTMLInputElement>("enabled");
   if (el) el.checked = settings.enabled;
+}
+
+/**
+ * What the page holds after a successful commit. A session-only key survives a
+ * commit only while the assistant is enabled (storage.ts discards it otherwise),
+ * so the in-memory copy and the form follow what storage actually kept.
+ */
+function adoptCommitted(candidate: AssistantSettings): AssistantSettings {
+  const adopted: AssistantSettings = { ...candidate };
+  if (adopted.provider && adopted.keyStorage === "session" && !adopted.enabled) {
+    adopted.provider = { ...adopted.provider };
+    delete adopted.provider.apiKey;
+    setValue("api-key", "");
+  }
+  sessionKeyState = adopted.keyStorage === "session" && adopted.provider?.apiKey ? "present" : sessionKeyState;
+  return adopted;
+}
+
+/**
+ * Tell the user whether the PREVIOUS configuration survived a failed attempt.
+ * Only claims what was observed: the persisted record is `settings` (adopted
+ * only after a successful write) and the host grant is re-read from Firefox.
+ */
+async function describePrevious(): Promise<string> {
+  const provider = getActiveProvider(settings);
+  if (!provider) return t("prev_none");
+  const label = providerLabel(provider.id, provider.label);
+  const needed = neededOrigins(settings);
+  const snap = await snapshotGrants();
+  if (!snap.ok) return t("prev_unchecked", label);
+  const missing = needed.filter((o) => !snap.origins.includes(o));
+  return missing.length === 0 ? t("prev_ok", label) : t("prev_missing", [label, originList(missing)]);
+}
+
+/** Localized display name of a provider (falls back to the provider's own English label). */
+function providerLabel(id: string, fallback: string): string {
+  const key = `provider_label_${id}`;
+  const msg = t(key);
+  return msg === key ? fallback : msg;
+}
+
+/**
+ * Persist a configuration that turns the assistant OFF. Host access is
+ * relinquished FIRST (fail closed — if the write then fails, the assistant has
+ * no access rather than access with no record of why), then the record is
+ * written, and the two outcomes are reported separately.
+ */
+async function saveDisabled(candidate: AssistantSettings, okMessage: string): Promise<void> {
+  const outcome = await revokeAllExcept([]);
+  await refreshGrantCache();
+  setRetry(outcome);
+  const host = describeRevoke(outcome) + (isVerifiedClean(outcome) ? "" : ` ${t("retry_hint")}`);
+  const res = await saveSettings(candidate);
+  if (!res.ok) {
+    setText(
+      "status",
+      `${t("save_failed", failureReason(res))} ${t(
+        getActiveProvider(settings) ? "unchanged_setting_enabled" : "unchanged_setting"
+      )} ${host}`
+    );
+    syncEnabledCheckbox();
+    renderActiveLine();
+    return;
+  }
+  settings = adoptCommitted(candidate);
+  renderActiveLine();
+  renderKeyState();
+  setText("status", (isVerifiedClean(outcome) ? okMessage : `${okMessage} ${host}`) + warningText(res));
 }
 
 async function onEnableChange(): Promise<void> {
@@ -130,33 +314,22 @@ async function onEnableChange(): Promise<void> {
     await onSave();
     return;
   }
-  // Disabling: relinquish host access FIRST (fail closed — if the write then
-  // fails, the assistant has no access rather than access with no record of
-  // why), then persist.
-  await pruneStaleOrigins([]);
-  const candidate: AssistantSettings = { ...settings, enabled: false };
-  const res = await saveSettings(candidate);
-  if (!res.ok) {
-    setText(
-      "status",
-      `Could not save settings: ${res.message}. Host access was revoked, but the saved setting is unchanged — try again.`
-    );
-    syncEnabledCheckbox();
-    renderActiveLine();
-    return;
-  }
-  settings = candidate;
-  setText("status", "Assistant disabled. No provider will be contacted.");
-  renderActiveLine();
+  await saveDisabled(
+    { ...settings, enabled: false },
+    t("disabled_ok")
+  );
 }
 
 async function onSave(): Promise<void> {
+  // NOTE: everything up to `permissions.request` below is synchronous. Firefox
+  // only grants a request made inside a user-input handler; an `await` first
+  // would forfeit the gesture.
   const enabledWanted = byId<HTMLInputElement>("enabled")?.checked ?? false;
   const acknowledgedEgress = byId<HTMLInputElement>("ack-egress")?.checked ?? false;
   const { providerId, cfg } = readForm();
 
   if (!providerId) {
-    setText("status", "Pick a provider.");
+    setText("status", t("pick_provider"));
     syncEnabledCheckbox();
     return;
   }
@@ -166,7 +339,7 @@ async function onSave(): Promise<void> {
   // access to an endpoint we would then refuse to use.
   const endpoint = classifyEndpoint(providerId, cfg.baseUrl ?? "");
   if (!endpoint.ok) {
-    setText("status", endpoint.message);
+    setText("status", endpointText(providerId, cfg.baseUrl ?? "", endpoint.reason, endpoint.message));
     syncEnabledCheckbox();
     renderActiveLine();
     return;
@@ -174,15 +347,12 @@ async function onSave(): Promise<void> {
 
   if (providerId === "byok") {
     if (!cfg.apiKey || !cfg.model) {
-      setText("status", "BYOK needs a base URL, API key, and model name.");
+      setText("status", t("byok_needs_fields"));
       syncEnabledCheckbox();
       return;
     }
     if (enabledWanted && !acknowledgedEgress) {
-      setText(
-        "status",
-        "Acknowledge that your data will be sent to that endpoint before enabling."
-      );
+      setText("status", t("ack_required"));
       syncEnabledCheckbox();
       return;
     }
@@ -191,109 +361,124 @@ async function onSave(): Promise<void> {
   const candidate: AssistantSettings = {
     enabled: enabledWanted,
     provider: cfg,
-    acknowledgedEgress
+    acknowledgedEgress,
+    keyStorage: readKeyStorage()
   };
-  // Set when a fail-closed branch has already explained itself, so the generic
-  // "saved" message does not overwrite the reason.
-  let explained = false;
 
-  // Request the optional host permission only when actually enabling, and only
-  // the ONE origin this endpoint needs.
-  if (enabledWanted) {
-    const origins = [endpoint.origin];
-    if (!originsAreDeclared(origins)) {
-      // A valid endpoint, but not in OpenBook's curated provider allowlist, so
-      // it cannot be granted under least privilege. Fail closed with a clear
-      // explanation instead of an opaque rejection.
-      setText(
-        "status",
-        "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama."
-      );
-      candidate.enabled = false;
-      explained = true;
-    } else {
-      try {
-        // Request FIRST while the click's user-gesture is still fresh (Firefox
-        // requires permissions.request inside a user input handler).
-        const granted = await browser.permissions.request({ origins });
-        if (!granted) {
-          setText(
-            "status",
-            "Host permission was denied; the assistant stays off until it is granted."
-          );
-          candidate.enabled = false;
-          explained = true;
-        } else {
-          // Least privilege: drop previously-granted origins we no longer need.
-          await pruneStaleOrigins(origins);
-        }
-      } catch {
-        candidate.enabled = false;
-        explained = true;
-        setText("status", "Could not request host permission; staying off.");
-      }
-    }
-  }
-  if (!candidate.enabled) {
-    // Nothing should hold host access while the assistant is off.
-    await pruneStaleOrigins([]);
+  if (!enabledWanted) {
+    await saveDisabled(candidate, t("saved_off"));
+    return;
   }
 
-  const res = await saveSettings(candidate);
-  if (!res.ok) {
-    // NOTHING was persisted. Do not claim otherwise, and do not leave a grant
-    // behind for a state that does not exist.
-    await pruneStaleOrigins([]);
-    setText("status", `Could not save settings: ${res.message}. Nothing was changed.`);
+  // ---- Switching to (or re-saving) an ENABLED provider -----------------------
+  // Transaction order, so a failure at any step leaves the previous working
+  // configuration (persisted record + the grant it needs) intact:
+  //   1. request ONLY the new origin (adds a grant; removes nothing),
+  //   2. commit the new settings,
+  //   3. only then drop grants the committed settings no longer need.
+  // A failure at 1 changes nothing. A failure at 2 releases only what step 1
+  // acquired. A failure at 3 is reported and retryable; the commit stands.
+  const origin = endpoint.origin;
+  if (!originsAreDeclared([origin])) {
+    setText("status", t("host_not_allowlisted"));
     syncEnabledCheckbox();
     renderActiveLine();
     return;
   }
 
-  settings = candidate;
+  const heldBefore = grantCache; // read now, synchronously
+  let granted: boolean;
+  try {
+    // Request FIRST while the click's user-gesture is still fresh.
+    granted = await browser.permissions.request({ origins: [origin] });
+  } catch {
+    setText("status", t("perm_request_failed", await describePrevious()));
+    syncEnabledCheckbox();
+    renderActiveLine();
+    return;
+  }
+  if (!granted) {
+    setText("status", t("perm_denied", await describePrevious()));
+    syncEnabledCheckbox();
+    renderActiveLine();
+    return;
+  }
+  // Acquired by THIS attempt = granted now but not held before it. If the prior
+  // state is unknown we cannot tell, and revoking something that may be the
+  // previous provider's grant would break it, so we do not.
+  const acquired = heldBefore !== null && !heldBefore.includes(origin) ? [origin] : [];
+
+  const res = await saveSettings(candidate);
+  if (!res.ok) {
+    const parts = [t("save_failed", failureReason(res))];
+    if (acquired.length > 0) {
+      const rb = await revokeOrigins(acquired);
+      setRetry(rb);
+      parts.push(isVerifiedClean(rb) ? t("save_failed_released") : `${describeRevoke(rb)} ${t("retry_hint")}`);
+    } else if (heldBefore === null) {
+      parts.push(t("save_failed_unknown_before"));
+    }
+    await refreshGrantCache();
+    parts.push(await describePrevious());
+    setText("status", parts.join(" "));
+    syncEnabledCheckbox();
+    renderActiveLine();
+    return;
+  }
+
+  // Committed. Now, and only now, drop grants the new settings do not need.
+  settings = adoptCommitted(candidate);
   renderActiveLine();
+  renderKeyState();
+  const outcome = await revokeAllExcept(neededOrigins(settings));
+  await refreshGrantCache();
+  setRetry(outcome);
+  const keyNote = warningText(res);
+  const cleanup = isVerifiedClean(outcome)
+    ? keyNote
+    : ` ${t("saved_cleanup_failed", [describeRevoke(outcome), keyNote])}`;
   if (getActiveProvider(settings) !== null) {
     // The only place this is printed, and only when it is true.
-    setText("status", "Assistant enabled.");
-  } else if (!explained) {
-    setText(
-      "status",
-      enabledWanted
-        ? "Saved, but the assistant stays off: that configuration does not produce a usable provider."
-        : "Saved. The assistant is off; no provider will be contacted."
-    );
+    setText("status", `${t("assistant_enabled")}${cleanup}`);
+  } else {
+    setText("status", `${t("saved_but_off")}${cleanup}`);
   }
   syncEnabledCheckbox();
 }
 
 async function onForget(): Promise<void> {
-  await pruneStaleOrigins([]);
+  // The two halves are independent and reported independently: deleting the
+  // record says nothing about whether Firefox still holds the grant, and a
+  // revoked grant says nothing about the record.
+  const outcome = await revokeAllExcept([]);
   const res = await forgetSettings();
-  if (!res.ok) {
-    setText("status", `Could not remove the saved settings: ${res.message}.`);
-    return;
+  if (res.ok) {
+    settings = { ...DEFAULT_SETTINGS };
+    clearForm();
+    refreshProviderFields();
+    renderActiveLine();
   }
-  settings = { ...DEFAULT_SETTINGS };
-  clearForm();
-  refreshProviderFields();
-  renderActiveLine();
-  setText(
-    "status",
-    "Saved settings removed, including any stored API key. Host access revoked."
-  );
+  await refreshGrantCache();
+  setRetry(outcome);
+  const record = res.ok ? t("forget_record_ok") : t("forget_record_failed", failureReason(res));
+  const host = describeRevoke(outcome) + (isVerifiedClean(outcome) ? "" : ` ${t("retry_hint_forget")}`);
+  setText("status", `${record} ${host}`);
 }
 
 function renderActiveLine(): void {
   const provider = getActiveProvider(settings);
   if (!provider) {
-    setText("active-line", "Status: OFF — no provider active, no network calls.");
+    const waitingForKey =
+      settings.enabled &&
+      settings.provider?.id === "byok" &&
+      settings.keyStorage === "session" &&
+      !settings.provider.apiKey;
+    setText("active-line", t(waitingForKey ? "status_off_waiting_key" : "status_off"));
     return;
   }
   setText(
     "active-line",
-    provider.sendsDataOffDevice
-      ? `Status: ON — ${provider.label} (data leaves this device).`
-      : `Status: ON — ${provider.label} (local only).`
+    t(provider.sendsDataOffDevice ? "status_on_remote" : "status_on_local", providerLabel(provider.id, provider.label))
   );
 }
 
@@ -313,11 +498,17 @@ function clearForm(): void {
   setValue("model", "");
   setValue("base-url", "");
   setValue("api-key", "");
+  setChecked("key-storage-session", true);
+  setChecked("key-storage-remember", false);
 }
 
 function fillForm(): void {
   setChecked("enabled", settings.enabled);
   setChecked("ack-egress", settings.acknowledgedEgress);
+  setChecked("key-storage-session", settings.keyStorage === "session");
+  setChecked("key-storage-remember", settings.keyStorage === "remember");
+  const sessionRadio = byId<HTMLInputElement>("key-storage-session");
+  if (sessionRadio) sessionRadio.disabled = !sessionStorageAvailable();
   if (settings.provider) {
     setValue("provider", settings.provider.id);
     setValue("model", settings.provider.model);
@@ -326,13 +517,46 @@ function fillForm(): void {
   }
 }
 
+/**
+ * On page open, compare Firefox's actual grants with what the saved settings
+ * need, so a grant left behind by an earlier failure (or one that cannot be
+ * read) is shown rather than assumed absent.
+ */
+async function auditGrants(keepStatus: boolean): Promise<void> {
+  const snap = await snapshotGrants();
+  grantCache = snap.ok ? snap.origins : null;
+  if (!snap.ok) {
+    setRetry({ kind: "unknown", detail: snap.detail });
+    if (!keepStatus) setText("status", t("audit_unknown", snap.detail));
+    return;
+  }
+  const needed = neededOrigins(settings);
+  const stale = snap.origins.filter((o) => !needed.includes(o));
+  if (stale.length === 0) {
+    setRetry(null);
+    return;
+  }
+  setRetry({ kind: "still-granted", remaining: stale, detail: "found on page open" });
+  if (!keepStatus) {
+    setText("status", t("audit_stale", originList(stale)));
+  }
+}
+
 async function init(): Promise<void> {
+  applyI18n();
   const loaded = await loadSettingsResult();
   settings = loaded.settings;
+  sessionKeyState = loaded.sessionKey ?? null;
   fillForm();
   refreshProviderFields();
   renderActiveLine();
-  if (loaded.problem) setText("status", PROBLEM_TEXT[loaded.problem]);
+  if (loaded.problem) setText("status", t(PROBLEM_KEY[loaded.problem]));
+  else if (sessionKeyState === "missing" || sessionKeyState === "unavailable") {
+    setText("status", t(sessionKeyState === "unavailable" ? "sessionkey_unavailable_status" : "sessionkey_missing_status"));
+  }
+  await auditGrants(Boolean(loaded.problem) || sessionKeyState === "missing" || sessionKeyState === "unavailable");
+  browser.permissions.onAdded?.addListener(() => void refreshGrantCache());
+  browser.permissions.onRemoved?.addListener(() => void refreshGrantCache());
   byId<HTMLSelectElement>("provider")?.addEventListener("change", refreshProviderFields);
   byId<HTMLInputElement>("enabled")?.addEventListener("change", () => {
     void onEnableChange();
@@ -342,6 +566,9 @@ async function init(): Promise<void> {
   });
   byId<HTMLButtonElement>("forget")?.addEventListener("click", () => {
     void onForget();
+  });
+  byId<HTMLButtonElement>("retry-revoke")?.addEventListener("click", () => {
+    void onRetryRevoke();
   });
 }
 

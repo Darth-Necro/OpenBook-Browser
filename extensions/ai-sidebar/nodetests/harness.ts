@@ -18,7 +18,26 @@ export class FakeEl {
   textContent = "";
   hidden = false;
   private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly attrs = new Map<string, string>();
+  /** Set by FakeDocument so focus() can move document.activeElement. */
+  owner: { activeElement: FakeEl | null } | null = null;
   constructor(public readonly id: string) {}
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs.get(name) ?? null;
+  }
+  focus(): void {
+    if (this.owner) this.owner.activeElement = this;
+  }
+  /** Dispatch a keydown; returns true if a listener called preventDefault(). */
+  keydown(key: string, shiftKey = false): boolean {
+    let prevented = false;
+    const ev = { type: "keydown", key, shiftKey, target: this, preventDefault: () => { prevented = true; } };
+    for (const cb of [...(this.listeners.get("keydown") ?? [])]) cb(ev);
+    return prevented;
+  }
   addEventListener(type: string, cb: Listener): void {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type)!.add(cb);
@@ -43,6 +62,8 @@ export async function flush(rounds = 8): Promise<void> {
 }
 
 export class FakeDocument {
+  /** The focused element (null stands for <body>: focus was dropped). */
+  activeElement: FakeEl | null = null;
   private els = new Map<string, FakeEl>();
   private readonly listeners = new Map<string, Set<Listener>>();
   constructor(private readonly ids: string[]) {
@@ -51,6 +72,8 @@ export class FakeDocument {
   /** Fresh elements (a "new page"); DOMContentLoaded listeners are kept. */
   reset(): void {
     this.els = new Map(this.ids.map((id) => [id, new FakeEl(id)]));
+    for (const el of this.els.values()) el.owner = this;
+    this.activeElement = null;
   }
   getElementById(id: string): FakeEl | null {
     return this.els.get(id) ?? null;
@@ -89,6 +112,8 @@ export function readManifest(): Record<string, unknown> {
 }
 
 export interface FakeBrowserOptions {
+  /** UI locale for browser.i18n (default "en"). Messages come from the SHIPPED _locales files. */
+  locale?: string;
   /** Initial storage.local contents. */
   stored?: Record<string, unknown>;
   /** Initially granted optional origins. */
@@ -99,11 +124,37 @@ export interface FakeBrowserOptions {
   failSet?: Error;
   /** Make storage.local.get reject with this error. */
   failGet?: Error;
+  /** Initial storage.session contents (memory-only area). */
+  session?: Record<string, unknown>;
+  /** Simulate a browser WITHOUT storage.session. */
+  noSessionStorage?: boolean;
+  /** Make storage.session.set reject with this error. */
+  failSessionSet?: Error;
+  /** permissions.* faults active from the start (page open included). */
+  faults?: PermissionFaults;
   /** Manifest returned by runtime.getManifest (default: the real one). */
   manifest?: unknown;
 }
 
+/** Fault injection for permissions.* (mutable at any point in a test). */
+export interface PermissionFaults {
+  /** remove() resolves false and removes nothing. */
+  removeReturnsFalse?: boolean;
+  /** remove() rejects with this error and removes nothing. */
+  removeThrows?: Error;
+  /** Origins remove() silently refuses to drop (resolves false for a call that includes them). */
+  stickyOrigins?: Set<string>;
+  /** getAll() rejects with this error. */
+  getAllThrows?: Error;
+  /** getAll() rejects only after this many successful calls (counts down). */
+  getAllThrowsAfter?: number;
+}
+
 export interface FakeBrowser {
+  /** Contents of storage.session. */
+  session: Record<string, unknown>;
+  setFailSessionSet(err: Error | undefined): void;
+  faults: PermissionFaults;
   data: Record<string, unknown>;
   granted: Set<string>;
   log: string[];
@@ -117,6 +168,36 @@ export interface FakeBrowser {
   setFailSet(err: Error | undefined): void;
 }
 
+/**
+ * browser.i18n.getMessage as Firefox implements it, over the SHIPPED catalogs:
+ * the requested locale first, then default_locale ("en"), else "" (the caller
+ * `t()` then shows the key). Substitutions fill $1..$9 inside each placeholder's
+ * `content`, and `$NAME$` in the message is replaced by that content
+ * (case-insensitive); `$$` is a literal dollar.
+ */
+export function makeGetMessage(locale: string, extraCatalogs?: Record<string, Record<string, unknown>>) {
+  type Entry = { message: string; placeholders?: Record<string, { content: string }> };
+  const load = (loc: string): Record<string, Entry> =>
+    (extraCatalogs?.[loc] as Record<string, Entry> | undefined) ??
+    (JSON.parse(readPkgFile(`_locales/${loc}/messages.json`)) as Record<string, Entry>);
+  const primary = load(locale);
+  const fallback = locale === "en" ? primary : load("en");
+  return (key: string, subs?: string | string[]): string => {
+    const entry = primary[key] ?? fallback[key];
+    if (!entry) return "";
+    const list = subs === undefined ? [] : Array.isArray(subs) ? subs : [subs];
+    const ph = new Map(
+      Object.entries(entry.placeholders ?? {}).map(([n, v]) => [
+        n.toLowerCase(),
+        v.content.replace(/\$([1-9])/g, (_m, d: string) => list[Number(d) - 1] ?? "")
+      ])
+    );
+    return entry.message.replace(/\$\$|\$([A-Za-z0-9_@]+)\$/g, (m, name?: string) =>
+      m === "$$" ? "$" : ph.get((name ?? "").toLowerCase()) ?? m
+    );
+  };
+}
+
 /** Install `globalThis.browser`; returns handles for assertions. */
 export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   const data: Record<string, unknown> = { ...(opts.stored ?? {}) };
@@ -128,7 +209,15 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   let failSet = opts.failSet;
   const manifest = opts.manifest ?? readManifest();
 
+  const session: Record<string, unknown> = { ...(opts.session ?? {}) };
+  let failSessionSet = opts.failSessionSet;
+  const faults: PermissionFaults = { ...(opts.faults ?? {}) };
   const fb: FakeBrowser = {
+    session,
+    setFailSessionSet(err) {
+      failSessionSet = err;
+    },
+    faults,
     data,
     granted,
     log,
@@ -164,6 +253,27 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
           delete data[key];
         }
       },
+      ...(opts.noSessionStorage
+        ? {}
+        : {
+            session: {
+              async get(key: string) {
+                log.push(`storage.session.get:${key}`);
+                return key in session ? { [key]: session[key] } : {};
+              },
+              async set(obj: Record<string, unknown>) {
+                log.push(`storage.session.set:${Object.keys(obj).join(",")}`);
+                if (failSessionSet) throw failSessionSet;
+                Object.assign(session, obj);
+                for (const cb of [...changedListeners]) cb(obj, "session");
+              },
+              async remove(key: string) {
+                log.push(`storage.session.remove:${key}`);
+                delete session[key];
+                for (const cb of [...changedListeners]) cb({}, "session");
+              }
+            }
+          }),
       onChanged: {
         addListener(cb: (changes: unknown, area: string) => void) {
           changedListeners.push(cb);
@@ -187,12 +297,27 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
         const o = [...(p.origins ?? [])];
         removals.push(o);
         log.push(`permissions.remove:${o.join(",")}`);
-        for (const x of o) granted.delete(x);
-        return true;
+        if (faults.removeThrows) throw faults.removeThrows;
+        if (faults.removeReturnsFalse) return false;
+        let all = true;
+        for (const x of o) {
+          if (faults.stickyOrigins?.has(x)) all = false;
+          else granted.delete(x);
+        }
+        return all;
       },
       async getAll() {
+        if (faults.getAllThrows) throw faults.getAllThrows;
+        if (faults.getAllThrowsAfter !== undefined) {
+          if (faults.getAllThrowsAfter <= 0) throw new Error("getAll unavailable");
+          faults.getAllThrowsAfter--;
+        }
         return { origins: [...granted], permissions: ["storage"] };
       }
+    },
+    i18n: {
+      getMessage: makeGetMessage(opts.locale ?? "en"),
+      getUILanguage: () => opts.locale ?? "en"
     },
     runtime: {
       getManifest() {
@@ -218,6 +343,29 @@ export function throwingFetch(): { fetch: typeof fetch; hits: () => number } {
 }
 
 /**
+ * A response body that carries NO text and ends the way the provider behind
+ * `url` really ends a stream: its terminal signal (`"done": true` for Ollama's
+ * /api/chat, `data: [DONE]` for an OpenAI-compatible endpoint). For tests that
+ * only care about the REQUEST: a body that merely stops would be reported,
+ * correctly, as an interrupted response.
+ */
+export function terminatedBody(url: string): unknown {
+  const marker = url.endsWith("/api/chat") ? '{"done":true}\n' : "data: [DONE]\n\n";
+  let sent = false;
+  return {
+    getReader: () => ({
+      read: async () => {
+        if (sent) return { value: undefined, done: true };
+        sent = true;
+        return { value: new TextEncoder().encode(marker), done: false };
+      },
+      cancel: async () => undefined,
+      releaseLock: () => undefined
+    })
+  };
+}
+
+/**
  * A streaming fake fetch whose body reader blocks until the test releases it.
  * Captures the RequestInit the provider passed (signal, redirect, ...) and
  * rejects the pending read with an AbortError when the signal aborts — the
@@ -228,23 +376,28 @@ export interface StreamFetch {
   calls: Array<{ url: string; init: RequestInit }>;
   /** Push a chunk to the pending/next read. */
   push(chunk: string): void;
-  /** Finish the stream normally. */
+  /** End the body cleanly (EOF). Says nothing about the provider being done. */
   end(): void;
+  /** Fail the pending/next read, as a dropped connection does. */
+  fail(err: unknown): void;
   cancelled: () => number;
 }
 export function streamingFetch(): StreamFetch {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const enc = new TextEncoder();
   let cancelled = 0;
-  const queue: Array<{ value?: Uint8Array; done: boolean }> = [];
+  type Item = { value?: Uint8Array; done: boolean; error?: unknown };
+  const queue: Item[] = [];
   let waiter: ((r: { value?: Uint8Array; done: boolean }) => void) | null = null;
   let rejecter: ((e: unknown) => void) | null = null;
-  const deliver = (item: { value?: Uint8Array; done: boolean }) => {
+  const deliver = (item: Item) => {
     if (waiter) {
       const w = waiter;
+      const r = rejecter;
       waiter = null;
       rejecter = null;
-      w(item);
+      if ("error" in item) r?.(item.error);
+      else w(item);
     } else queue.push(item);
   };
   const f = (async (url: string, init: RequestInit) => {
@@ -265,7 +418,10 @@ export function streamingFetch(): StreamFetch {
         return {
           read(): Promise<{ value?: Uint8Array; done: boolean }> {
             if (signal?.aborted) return Promise.reject(abortErr());
-            if (queue.length > 0) return Promise.resolve(queue.shift()!);
+            if (queue.length > 0) {
+              const item = queue.shift()!;
+              return "error" in item ? Promise.reject(item.error) : Promise.resolve(item);
+            }
             return new Promise((resolve, reject) => {
               waiter = resolve;
               rejecter = reject;
@@ -288,6 +444,7 @@ export function streamingFetch(): StreamFetch {
     calls,
     push: (chunk) => deliver({ value: enc.encode(chunk), done: false }),
     end: () => deliver({ value: undefined, done: true }),
+    fail: (err) => deliver({ done: false, error: err }),
     cancelled: () => cancelled
   };
 }

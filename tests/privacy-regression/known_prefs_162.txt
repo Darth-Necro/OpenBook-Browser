@@ -1,4 +1,4 @@
-# OpenBook — preference-name allowlist for the pinned Firefox 156.0 upstream.
+# OpenBook — preference-name allowlist for the pinned Firefox 162.0 upstream.
 # SPDX-License-Identifier: MPL-2.0
 #
 # WHAT THIS IS
@@ -11,10 +11,10 @@
 #   no-op: it reads as protection in review and in the .cfg, but Firefox never
 #   consults it. The 156 re-pin found 24 such dead prefs in openbook.cfg,
 #   including `identity.fxa.enabled` (the Firefox Accounts kill switch — the
-#   real 156 name is `identity.fxaccounts.enabled`). Nothing caught them because
+#   real name is `identity.fxaccounts.enabled`). Nothing caught them because
 #   no test compared the names against upstream.
 #
-# HOW IT WAS DERIVED (sweep of 2026-09-18, Firefox 156.0)
+# HOW IT WAS DERIVED
 #   Oracle files in the pinned source tree:
 #     modules/libpref/init/all.js
 #     modules/libpref/init/StaticPrefList.yaml
@@ -24,13 +24,37 @@
 #   reads or writes it (a runtime-created pref); a name with no product-code
 #   reference anywhere is DEAD and must not appear in openbook.cfg.
 #
-#   The sweep was ALSO run against the real built browser
-#   (obj-openbook-linux-x64/dist/bin, BuildID 20260916172247) rather than only
-#   the source tree: 25 dead prefs before, 0 after. Evidence:
-#   release/evidence/tester6/P-d-realbuild-before.log and P-d-realbuild.log.
-#   One documented exception, app.update.background.scheduling.enabled: it is a
-#   real 156 pref but its consumer (BackgroundUpdate.sys.mjs) is compiled out by
-#   --disable-updater, so it appears in no shipped file.
+#   SWEEP OF 2026-12-10, Firefox 162.0 (SOURCE TREE ONLY). Run against the
+#   signature- and checksum-verified firefox-162.0.source.tar.xz, with the
+#   verified 156.0 tree as the reference:
+#     * 6 names that were live in 156 are dead in 162 and were removed from the
+#       cfg and from this list (test_autoconfig_hardening.py DEAD_IN_162):
+#       browser.partnerlink.attributionURL,
+#       extensions.webcompat-reporter.enabled,
+#       extensions.webcompat-reporter.newIssueEndpoint,
+#       toolkit.coverage.endpoint.base, toolkit.coverage.opt-out,
+#       toolkit.telemetry.updatePing.enabled.
+#     * 5 names were added for surfaces that are new or newly on in 162:
+#       browser.ai.control.speechRecognition,
+#       browser.ai.control.generatedWidgets,
+#       media.webspeech.recognition.enable,
+#       browser.widgets.generated.enabled, browser.widgets.generated.endpoint.
+#     * Every remaining name is declared in an oracle file (152 of the 173) or
+#       referenced by product code. network.trr.bootstrapAddr is read through a
+#       macro (netwerk/dns/TRRService.cpp: TRR_PREF("bootstrapAddr")), so a
+#       literal search for the full name finds nothing; it is live.
+#   NOT YET DONE FOR 162: the sweep against a BUILT browser. No OpenBook 162.0
+#   build exists at the time of this commit, so the stronger check below has
+#   not been repeated. Run release/evidence/tester6/P-d-realbuild_check.py
+#   against the first 162.0 build before treating this list as build-verified.
+#
+#   SWEEP OF 2026-09-18, Firefox 156.0 (source tree AND built browser). The
+#   sweep was also run against the real built browser
+#   (obj-openbook-linux-x64/dist/bin, BuildID 20260916172247): 25 dead prefs
+#   before, 0 after. One documented exception found there still applies,
+#   app.update.background.scheduling.enabled: it is a real pref but its
+#   consumer (BackgroundUpdate.sys.mjs) is compiled out by --disable-updater,
+#   so it appears in no shipped file.
 #
 # RE-PIN PROCEDURE (do this deliberately on every upstream bump)
 #   1. Re-run the sweep against the new source tree.
@@ -47,11 +71,13 @@ beacon.enabled
 breakpad.reportURL
 browser.aboutwelcome.enabled
 browser.ai.control.default
+browser.ai.control.generatedWidgets
 browser.ai.control.linkPreviewKeyPoints
 browser.ai.control.pdfjsAltText
 browser.ai.control.sidebarChatbot
 browser.ai.control.smartTabGroups
 browser.ai.control.smartWindow
+browser.ai.control.speechRecognition
 browser.ai.control.translations
 browser.crashReports.unsubmittedCheck.autoSubmit2
 browser.crashReports.unsubmittedCheck.enabled
@@ -78,7 +104,6 @@ browser.newtabpage.activity-stream.showSponsored
 browser.newtabpage.activity-stream.showSponsoredTopSites
 browser.newtabpage.activity-stream.showWeather
 browser.newtabpage.activity-stream.telemetry
-browser.partnerlink.attributionURL
 browser.preferences.moreFromMozilla
 browser.region.network.url
 browser.region.update.enabled
@@ -121,6 +146,8 @@ browser.urlbar.suggest.searches
 browser.urlbar.suggest.trending
 browser.urlbar.trending.featureGate
 browser.vpn_promo.enabled
+browser.widgets.generated.enabled
+browser.widgets.generated.endpoint
 captivedetect.canonicalURL
 datareporting.healthreport.service.enabled
 datareporting.healthreport.uploadEnabled
@@ -141,8 +168,6 @@ extensions.ml.enabled
 extensions.sideloadScopes
 extensions.systemAddon.update.enabled
 extensions.systemAddon.update.url
-extensions.webcompat-reporter.enabled
-extensions.webcompat-reporter.newIssueEndpoint
 extensions.webextensions.restrictedDomains
 geo.enabled
 geo.provider.network.url
@@ -153,6 +178,7 @@ media.eme.enabled
 media.gmp-manager.updateEnabled
 media.gmp-widevinecdm.enabled
 media.peerconnection.ice.default_address_only
+media.webspeech.recognition.enable
 network.IDN_show_punycode
 network.captive-portal-service.enabled
 network.connectivity-service.enabled
@@ -203,8 +229,6 @@ signon.formlessCapture.enabled
 startup.homepage_override_url
 startup.homepage_welcome_url
 startup.homepage_welcome_url.additional
-toolkit.coverage.endpoint.base
-toolkit.coverage.opt-out
 toolkit.telemetry.archive.enabled
 toolkit.telemetry.bhrPing.enabled
 toolkit.telemetry.enabled
@@ -213,6 +237,5 @@ toolkit.telemetry.newProfilePing.enabled
 toolkit.telemetry.server
 toolkit.telemetry.shutdownPingSender.enabled
 toolkit.telemetry.unified
-toolkit.telemetry.updatePing.enabled
 ui.new-webcompat-reporter.enabled
 webgl.disabled

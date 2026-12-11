@@ -56,11 +56,16 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
   sponsored or remote suggestions; no per-keystroke suggestion egress. The lock
   is load-bearing, not cosmetic — see "Locked is not optional" below. The 156
   key is `OnlineEnabled`; `ImproveSuggest` is the deprecated spelling.
-- `AIControls` (`Default: {Value: "blocked", Locked: true}`) — the Firefox 156
+- `AIControls` (`Default: {Value: "blocked", Locked: true}`) — the upstream
   control for every built-in AI feature: sidebar chatbot, translations, PDF alt
   text, smart tab groups, link-preview key points and Smart Window. `Default`
   applies to any feature without its own key, so an AI feature added by a future
   upstream release is blocked on the next re-pin instead of shipping enabled.
+  That is exactly what happened at the 162 re-pin: Firefox 162 added the
+  `SpeechRecognition` and `CustomWidgets` keys (`browser.ai.control.speechRecognition`
+  / `.generatedWidgets`), and the 162 handler resolves a feature with no key of
+  its own to `Default` (`param[key] ?? defaultItem` in `Policies.sys.mjs`), so
+  both were already blocked and locked without a policy change.
   Mirrors the locked `browser.ai.control.*` block in the `.cfg`.
 - `DisableRemoteImprovements: true` + `UserMessaging.FirefoxLabs: false` — these
   disallow the `NimbusRollouts` and `FirefoxLabs` features. Nimbus is what lets

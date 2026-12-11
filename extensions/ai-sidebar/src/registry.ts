@@ -27,13 +27,25 @@ export interface AssistantSettings {
    * before the provider is usable. MUST default to false.
    */
   acknowledgedEgress: boolean;
+  /**
+   * WHERE a BYOK API key is kept. This is a saved PREFERENCE (it says nothing
+   * about whether a key is currently held):
+   *   "session"  — only in `storage.session` (memory; gone at browser exit,
+   *                extension reload or disable). NEVER written to storage.local.
+   *   "remember" — in storage.local, in plain text (the pre-existing behaviour).
+   * Defaults to "session" for a new setup.
+   */
+  keyStorage: KeyStorage;
 }
+
+export type KeyStorage = "session" | "remember";
 
 /** The canonical off-by-default settings. No provider, disabled, no egress ack. */
 export const DEFAULT_SETTINGS: AssistantSettings = {
   enabled: false,
   provider: null,
-  acknowledgedEgress: false
+  acknowledgedEgress: false,
+  keyStorage: "session"
 };
 
 /** Provider ids this build knows how to construct. */
@@ -71,6 +83,13 @@ export interface SettingsLoad {
   problem: SettingsProblem | null;
   /** True when an older/unversioned record was upgraded in place. */
   migrated: boolean;
+  /**
+   * Observed runtime state of a session-only key (set by storage.ts, not by
+   * parseSettings): "present" | "missing" (nothing in memory, e.g. after a
+   * restart) | "unavailable" (this browser has no storage.session). Absent when
+   * the key is not session-only.
+   */
+  sessionKey?: "present" | "missing" | "unavailable";
 }
 
 function isPlainObject(x: unknown): x is Record<string, unknown> {
@@ -154,13 +173,40 @@ export function parseSettings(raw: unknown): SettingsLoad {
   const provider = parseProviderConfig(raw["provider"]);
   if (provider === undefined) return failClosed("corrupt-record");
 
-  return { settings: { enabled, provider, acknowledgedEgress }, problem: null, migrated };
+  // Key storage preference. A record that predates the choice and holds a key
+  // keeps that key where it is ("remember"): migration must not silently
+  // discard a working credential or silently move it. Without a key, the safer
+  // "session" default applies.
+  const rawKs = raw["keyStorage"];
+  let keyStorage: KeyStorage;
+  if (rawKs === undefined) {
+    keyStorage = provider?.apiKey ? "remember" : "session";
+    if (provider?.apiKey) migrated = true;
+  } else if (rawKs === "session" || rawKs === "remember") {
+    keyStorage = rawKs;
+  } else {
+    return failClosed("corrupt-record");
+  }
+  // A session-only record must never carry a persisted key. If one is present
+  // (hand-edited or corrupted) it is IGNORED here and the next save rewrites
+  // the record without it; the live key comes from storage.session only.
+  if (keyStorage === "session" && provider?.apiKey !== undefined) {
+    delete provider.apiKey;
+    migrated = true;
+  }
+
+  return { settings: { enabled, provider, acknowledgedEgress, keyStorage }, problem: null, migrated };
 }
 
 /** The record to persist. */
 export function toStoredSettings(s: AssistantSettings): StoredSettings {
   const provider = s.provider === null ? null : { ...s.provider };
   // Never persist keys that carry no value — in particular a stale apiKey.
+  const keyStorage: KeyStorage = s.keyStorage === "remember" ? "remember" : "session";
+  // The single choke point that keeps a session-only key out of storage.local:
+  // whatever the caller passes, the persisted record has no apiKey unless the
+  // user chose "remember".
+  if (provider && keyStorage === "session") delete provider.apiKey;
   if (provider) {
     if (provider.baseUrl === undefined || provider.baseUrl === "") delete provider.baseUrl;
     if (provider.apiKey === undefined || provider.apiKey === "") delete provider.apiKey;
@@ -169,7 +215,8 @@ export function toStoredSettings(s: AssistantSettings): StoredSettings {
     v: SETTINGS_SCHEMA_VERSION,
     enabled: s.enabled === true,
     provider,
-    acknowledgedEgress: s.acknowledgedEgress === true
+    acknowledgedEgress: s.acknowledgedEgress === true,
+    keyStorage
   };
 }
 

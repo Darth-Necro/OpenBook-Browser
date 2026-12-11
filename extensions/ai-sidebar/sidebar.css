@@ -79,4 +79,24 @@ button.secondary { background: transparent; color: var(--accent); }
 }
 .status { font-size: 0.82rem; color: var(--muted); min-height: 1rem; margin-top: 0.4rem; }
 .active-line { font-weight: 600; font-size: 0.85rem; margin: 0.5rem 0; }
+/* Per-action confirmation: a real modal layer, so what aria-modal promises to
+   assistive technology is also true on screen and for the pointer. */
+.action-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.9rem;
+  background: rgba(0, 0, 0, 0.5);
+}
+.action-confirm-dialog {
+  width: 100%;
+  max-width: 24rem;
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.action-confirm-dialog h2 { margin-top: 0; }
 [hidden] { display: none !important; }
