@@ -11,8 +11,17 @@ a scenario that passed.
 from __future__ import annotations
 
 
-def _launch(profile_suffix: str, seconds: int, extra: list | None = None):
-    """Run the browser for `seconds` and FAIL if it was not alive throughout.
+def _launch(profile_suffix: str, seconds: int, extra: list | None = None, *,
+            runs: int = 1, urls: list | None = None):
+    """Run the browser and FAIL if it was not alive throughout.
+
+    `runs` launches the browser that many times in SEQUENCE against ONE profile
+    directory, each for `seconds`. The first version made a fresh `mktemp -d` per
+    scenario, so "returning-profile" was a second NEW profile and the background
+    services that only start after a first run (blocklist / remote-settings
+    refresh, update checks) were never observed. `urls` are opened as tabs; the
+    default `about:blank` never touches the new-tab page or about:preferences, the
+    two surfaces that carry the sponsored/remote-content code paths.
 
     An observation of a browser that never started is indistinguishable from a
     browser that sent nothing — and the first version of this harness made
@@ -22,20 +31,24 @@ def _launch(profile_suffix: str, seconds: int, extra: list | None = None):
     wrapper now polls the process for the whole window and exits non-zero the
     moment it is gone, so a dead subject can never look like a clean run.
     """
+    page_args = " ".join(urls or ["about:blank"])
+
     def build(browser_root: str) -> list:
         return ["bash", "-lc",
                 f"set -u; P=$(mktemp -d); chmod 777 \"$P\"; "
-                f"{browser_root}/openbook -headless -no-remote -profile \"$P\" "
-                f"{' '.join(extra or [])} about:blank > /tmp/browser.log 2>&1 & "
-                f"BP=$!; "
-                f"for i in $(seq 1 {seconds}); do sleep 1; "
-                f"  if ! kill -0 $BP 2>/dev/null; then "
-                f"    echo \"SCENARIO FAILED: the browser exited after ${{i}}s\" >&2; "
-                f"    tail -20 /tmp/browser.log >&2; exit 20; fi; done; "
-                f"if [ ! -s \"$P/prefs.js\" ] && [ ! -d \"$P/cache2\" ]; then "
-                f"  echo 'SCENARIO FAILED: the browser wrote no profile — it did not really start' >&2; "
-                f"  tail -20 /tmp/browser.log >&2; exit 21; fi; "
-                f"kill $BP 2>/dev/null; sleep 2; "
+                f"for run in $(seq 1 {runs}); do "
+                f"  {browser_root}/openbook -headless -no-remote -profile \"$P\" "
+                f"  {' '.join(extra or [])} {page_args} > /tmp/browser.log 2>&1 & "
+                f"  BP=$!; "
+                f"  for i in $(seq 1 {seconds}); do sleep 1; "
+                f"    if ! kill -0 $BP 2>/dev/null; then "
+                f"      echo \"SCENARIO FAILED: the browser exited after ${{i}}s (run $run)\" >&2; "
+                f"      tail -20 /tmp/browser.log >&2; exit 20; fi; done; "
+                f"  if [ ! -s \"$P/prefs.js\" ] && [ ! -d \"$P/cache2\" ]; then "
+                f"    echo 'SCENARIO FAILED: the browser wrote no profile — it did not really start' >&2; "
+                f"    tail -20 /tmp/browser.log >&2; exit 21; fi; "
+                f"  kill $BP 2>/dev/null; sleep 2; "
+                f"done; "
                 f"echo scenario-{profile_suffix}-ok"]
     return build
 
@@ -50,17 +63,26 @@ BROWSER_SCENARIOS = [
     },
     {
         "id": "returning-profile",
-        "why": ("a second launch of the same profile — background services that only start after "
-                "first run (blocklist/remote-settings refresh) appear here, not on first launch"),
-        "seconds": 45,
-        "command": _launch("returning", 45),
+        "why": ("the SAME profile launched twice in sequence: background services that only "
+                "start after first run (blocklist/remote-settings refresh, update checks) "
+                "appear on the second launch, not the first"),
+        "seconds": 45 * 2 + 20,  # two sequential runs of 45s plus the 2s stop each, with margin
+        "command": _launch("returning", 45, runs=2),
+    },
+    {
+        "id": "newtab-and-preferences",
+        "why": ("the new-tab page and about:preferences opened on a fresh profile: sponsored "
+                "tiles, Merino/weather, discovery-stream and remote-content fetches start only "
+                "when these pages load, so an about:blank launch cannot see them"),
+        "seconds": 60,
+        "command": _launch("newtab-prefs", 60, urls=["about:newtab", "about:preferences"]),
     },
     {
         "id": "ai-disabled-default",
-        "why": ("the assistant is off by default; observing a default launch proves no provider "
-                "endpoint is contacted before opt-in"),
+        "why": ("the assistant is off by default; a default launch with its sidebar page open "
+                "proves no provider endpoint is contacted before opt-in"),
         "seconds": 45,
-        "command": _launch("ai-off", 45),
+        "command": _launch("ai-off", 45, urls=["about:addons"]),
     },
 ]
 

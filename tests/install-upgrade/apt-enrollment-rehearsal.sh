@@ -51,6 +51,10 @@ URL="http://127.0.0.1:$PORT"; KEYRING=/etc/apt/keyrings/openbook-rehearsal.gpg; 
 echo "== 1. verify the fingerprint BEFORE trusting the key"
 SHOWN="$(gpg --show-keys --with-colons "$W/release-key.asc" | awk -F: '/^fpr/{print $10; exit}')"
 [[ "$SHOWN" == "$FPR" ]] && ok "downloaded key fingerprint equals the published one" || bad "fingerprint mismatch"
+# Signed-By trusts EVERY key in the keyring, and the fingerprint above is only the first
+# one: a file with a second, unchecked key would be trusted as fully as the verified one.
+NPUB="$(gpg --show-keys --with-colons "$W/release-key.asc" | grep -c '^pub:' || true)"
+[[ "$NPUB" == "1" ]] && ok "the key file contains exactly one key" || bad "the key file contains $NPUB keys, expected exactly 1"
 
 echo "== 2. repository-scoped keyring + deb822 source (no apt-key, no trusted-keyring)"
 install -d -m 0755 /etc/apt/keyrings

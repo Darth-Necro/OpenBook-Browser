@@ -36,10 +36,8 @@ from pathlib import Path
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MISSING = 0, 1, 2, 3
 
 APPROVAL_KIND = "openbook-candidate-approval"
-# Anything that is not an affirmative PASS refuses. Listed explicitly so a new
-# status string cannot be silently treated as success.
-NON_PASS = {"FAIL", "FAILED", "SKIP", "SKIPPED", "NOT_RUN", "NOT-RUN", "NOTRUN",
-            "BLOCKED", "PARTIAL", "INCOMPLETE", "UNKNOWN", ""}
+# Only the exact string "PASS" is an affirmative status; every other value (any
+# case, any new word) refuses, so no status string can be silently treated as success.
 
 
 def sha256_file(path: Path) -> str:
@@ -95,18 +93,31 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
     for g in evidence.get("gates", []):
         if isinstance(g, dict) and g.get("id"):
             gates[g["id"]] = g
-    for gate_id, rule in (mandatory.get("gates") or {}).items():
+    # The policy is the contract. An empty, missing or malformed one would make the
+    # loop below approve anything, so it is itself a refusal (review finding 4).
+    policy = mandatory.get("gates")
+    if not isinstance(policy, dict) or not policy:
+        refusals.append("the mandatory-gate policy defines no gates, so it cannot gate anything")
+        policy = {}
+    for gate_id, rule in policy.items():
+        rule = rule if isinstance(rule, dict) else {}
         allowed_kinds = set(rule.get("allowed_kinds") or [])
+        if not allowed_kinds:
+            refusals.append(
+                f"mandatory gate {gate_id!r} names no allowed_kinds, so any kind of evidence "
+                f"(a unit test included) would satisfy it")
+            continue
         g = gates.get(gate_id)
         if g is None:
             refusals.append(f"mandatory gate {gate_id!r} is absent from the evidence manifest")
             continue
-        status = str(g.get("status", "")).upper()
-        if status in NON_PASS or status != "PASS":
+        # Exact match. Normalising case would turn 'pass' or 'Pass' written by a
+        # hand-edited or foreign document into a PASS.
+        if g.get("status") != "PASS":
             refusals.append(f"mandatory gate {gate_id!r} status is {g.get('status')!r}, not PASS")
             continue
         kind = str(g.get("kind", ""))
-        if allowed_kinds and kind not in allowed_kinds:
+        if kind not in allowed_kinds:
             refusals.append(
                 f"mandatory gate {gate_id!r} was satisfied by kind {kind!r}; this gate may only be "
                 f"satisfied by {sorted(allowed_kinds)} (a unit test cannot stand in for an "
@@ -155,7 +166,8 @@ def main(argv=None) -> int:
                          "release needs both. A gate appearing in more than one must agree.")
     ap.add_argument("--mandatory", required=True, help="release/mandatory-gates.json")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
-    ap.add_argument("--version", default="")
+    ap.add_argument("--version", required=True,
+                    help="the OpenBook version being promoted; the descriptor must name exactly this")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
     ap.add_argument("--out", default="", help="where to write the approval (default: <candidate>.approval.json)")
     args = ap.parse_args(argv)
@@ -173,15 +185,26 @@ def main(argv=None) -> int:
     descriptor = load_json(Path(args.descriptor), "descriptor")
     evidence = {"gates": []}
     seen: dict[str, dict] = {}
+    want_rev = str(descriptor.get("source_revision") or "")
     for src in args.evidence:
         doc = load_json(Path(src), "evidence manifest")
+        # Evidence must say which source it was produced from, and it must be the
+        # source the descriptor was built from. Without this, hand-written or stale
+        # PASS records bound only to a hash anyone can copy would be accepted.
+        doc_rev = str(doc.get("source_revision") or "")
+        if not doc_rev or not want_rev or doc_rev != want_rev:
+            print(f"promote: REFUSED — evidence document {src} names source revision "
+                  f"{doc_rev[:12] or '<none>'}…, the descriptor names {want_rev[:12] or '<none>'}…",
+                  file=sys.stderr)
+            return EXIT_REFUSED
         for g in doc.get("gates", []):
             if not isinstance(g, dict) or not g.get("id"):
                 continue
             gid = g["id"]
             prev = seen.get(gid)
-            if prev is not None and (prev.get("status"), prev.get("candidate_sha256")) != \
-                    (g.get("status"), g.get("candidate_sha256")):
+            if prev is not None and (prev.get("status"), prev.get("kind"),
+                                     prev.get("candidate_sha256")) != \
+                    (g.get("status"), g.get("kind"), g.get("candidate_sha256")):
                 # Two documents disagree about the same gate. Refusing is the only
                 # safe reading: taking either one would be choosing the answer.
                 print(f"promote: REFUSED — evidence documents disagree about gate {gid!r}: "
