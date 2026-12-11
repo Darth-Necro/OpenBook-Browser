@@ -50,13 +50,24 @@ they block any release that ships those components.
    reading a profile's `prefs.js`.
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
    fallback. The offline leak suite (logic simulation, configuration assertions, the extension's
-   unit tests against a mocked browser) passes in CI. The proof on an **installed** browser — a
+   unit tests against a mocked browser) passes in CI. Two properties hold below the
+   proxy extension, at the preference level (ADR-0048): **block until chosen** — AutoConfig starts
+   every launch with all traffic pointed at a dead loopback SOCKS endpoint, lifted only by the
+   proxy extension and only for a stored, explicit normal-browsing choice, so a missing or
+   not-yet-started extension means an offline browser, not a direct one; and **strict DoH** —
+   `network.trr.mode` 3 / `DNSOverHTTPS.Fallback: false`, no plaintext DNS fallback, and no direct
+   connection to the DoH resolver while a proxy is expected (names resolve at the proxy).
+   The start-up block is a default that the extension may change, not a lock: an extension or
+   local software with the same privileges could change it too. It closes the start-up window and
+   the extension-failed case; it is not a defence against code already running in the profile.
+   The proof on an **installed** browser — a
    packet capture showing no DNS/WebRTC/IPv6/direct bypass — is the mandatory promotion gate
    `proxy-live-leak-capture` (`release/mandatory-gates.json`), run by
    `tests/acceptance/proxy_leak_gate.py` from `candidate-acceptance.sh`. It has **not passed** on
-   any candidate: on the 162.0 test-key build it recorded **FAIL** (direct connections during
-   first-launch start-up and to the DoH bootstrap resolver; the extension never certified a working
-   proxy) and its IPv6-on-the-wire check was BLOCKED for want of a host with IPv6 — see ADR-0046.
+   any candidate: on the first 162.0 test-key build, which predates ADR-0048, it recorded **FAIL**
+   (direct connections during first-launch start-up and to the DoH bootstrap resolver; the
+   extension never certified a working proxy) and its IPv6-on-the-wire check was BLOCKED for want
+   of a host with IPv6 — see ADR-0046.
    `build/scripts/promote.sh` refuses to promote without a PASS. In the preview this
    is browser-local proxy routing, not a VPN and not a system-wide kill switch.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or

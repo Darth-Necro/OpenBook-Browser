@@ -1227,7 +1227,8 @@ checkout paths must not leak into tracked content.
 > merged on 2026-12-10, and ADR-0034 to ADR-0038 above were assigned on `main`
 > while the release-enforcement branch was open. That branch's decisions
 > therefore start at ADR-0039, and its 162.0 build record, first numbered 0038,
-> is ADR-0049. ADR-0047 and ADR-0048 are not defined in this file.
+> is ADR-0049. ADR-0047 and ADR-0048 were assigned on the fail-closed branch
+> (merged afterwards) and are placed in number order, after ADR-0046.
 
 ## ADR-0039 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
 
@@ -1613,6 +1614,125 @@ checkout paths must not leak into tracked content.
   fixtures, no browser) and the stub-harness cases in
   `tests/release/test_candidate_acceptance.py`; both run under
   `build/scripts/release-gate.sh`.
+
+## ADR-0047 — Proxy manager: a matching `peerConnectionEnabled` change no longer re-asserts (2026-12-11)
+
+- **Context:** On the built Firefox 162.0 candidate the proxy manager never left
+  "Blocked — WebRTC peer connection control could not be confirmed", even with a
+  healthy SOCKS fixture. `BrowserSetting.set()` on 162 fires `onChange` when the
+  effective value does not change; `WebRtcEnforcement.onDrift` answered a
+  matching value with a new `request()`, whose `set()` produced another echo.
+  Each request superseded the previous one, so no result was ever recorded.
+  It failed closed, but proxying was unusable. Number 0047 follows the numbers
+  reserved by the open release-enforcement branch (0038–0046).
+- **Decision:** `onDrift` returns without re-asserting when the observed value
+  already equals the required one. A diverging value still blocks first and
+  re-asserts. The periodic probe-driven re-verification is unchanged.
+- **Evidence:** `extensions/proxy-manager/nodetests/enforcement.nodetest.ts`
+  models the 162 echo; 2 of its tests fail on the previous code and all 124
+  node tests pass with the change. Installed-candidate evidence is recorded in
+  the pull request, not here.
+
+## ADR-0048 — Block until chosen, and DNS-over-HTTPS only (2026-12-11)
+
+- **Context:** The `proxy-live-leak-capture` gate, run against a locally built
+  162.0 test candidate, failed four sub-checks on two defects.
+  1. *Start-up window.* A fresh profile started with URLs on the command line
+     made a direct TCP connection to the site and an operating-system resolver
+     query about two seconds after launch, before the proxy extension's blocking
+     listener existed. Everything the extension enforces starts when the
+     extension does.
+  2. *DoH around the block.* Firefox's DNS-over-HTTPS channel connected
+     directly to `9.9.9.9:443` after every launch, including with the configured
+     proxy down and the popup showing "Blocked": the extension is not asked
+     about that channel. Separately, `DNSOverHTTPS.Fallback` was `true`
+     (`network.trr.mode` 2), so an unreachable resolver meant plaintext DNS to
+     whatever resolver the OS had; `release/egress-policy.json` described a
+     Quad9 port-53 fallback the browser never implemented.
+- **Decision (owner):**
+  - **A. Block until chosen.** The browser itself starts every launch offline.
+    `openbook.cfg` makes a SOCKS5 endpoint on `127.0.0.1:9` (the discard port;
+    nothing listens; names resolved "at the proxy") the default proxy and
+    `clearPref`s every proxy preference on every start. Only proxy-manager
+    changes it (`src/baseroute.ts`, `browser.proxy.settings`), to
+    `proxyType: "none"`, and only for a stored, explicit normal-browsing choice
+    — after the choice is durable on first run, after it has been read on later
+    starts. In every other state (nothing chosen, proxy mode, kill switch,
+    damaged state) it verifies or re-asserts the block. Routing is denied while
+    the route read back from the browser is not the one the state calls for.
+    The welcome page is shown on any start with no choice made.
+  - **B. Strict DoH, proxy DNS.** `DNSOverHTTPS.Fallback: false` and
+    `network.trr.mode` 3: no plaintext DNS, ever. With a proxy expected the
+    browser-level route stays on the dead end, so the DoH channel has nowhere
+    to connect; names are resolved by the proxy (`proxyDNS` / SOCKS remote DNS,
+    unchanged). In normal browsing DoH to the pinned resolver is unchanged.
+- **Why this mechanism (what was read in the 162.0 source and then observed):**
+  - `proxy.onRequest` cannot lift a preference-level proxy:
+    `ProxyChannelFilter.createProxyInfoFromData` returns the *default* proxy
+    when an extension answers `direct`. Observed: with the block in place and
+    the extension answering `direct`, pages failed with `proxyConnectFailure`.
+  - Therefore the block must not be `lockPref`: `proxy.settings` writes user
+    values, which a lock makes ineffective, and normal browsing could never be
+    chosen. It is a default, re-applied each start. AutoConfig runs from
+    `Preferences::FinishInitializingUserPrefs`, after `prefs.js` is read, so
+    the `clearPref` wins over the value the extension left behind. Observed:
+    after a session that ended on `proxyType: "none"`, the next launch read
+    `network.proxy.type` 1 before any extension call and sent nothing.
+  - `proxy.settings.set()` requires the private-windows permission
+    (`ext-proxy.js`); `policies.json` grants it
+    (`ExtensionSettings[…].private_browsing: true`). `levelOfControl` reads
+    `not_controllable` for the whole setting because `socks_remote_dns` is
+    locked, yet `set()` works; the code ignores `levelOfControl` and compares
+    the value it reads back.
+  - The DoH channel does honour the preference-level proxy. Observed: with the
+    block in place no packet went to `9.9.9.9` at start-up, in proxy mode, with
+    the proxy down, or after a restart, and the SOCKS fixture logged no CONNECT
+    for the resolver. No preference the extension cannot reach was needed.
+  - Rejected: switching `network.trr.mode` per mode (no extension API sets it);
+    routing DoH through the user's proxy via `proxy.settings` (traffic the
+    extension never sees would then follow an unverified proxy); a locked
+    block plus `proxy.onRequest` (cannot express `direct`, above).
+- **Consequences (user-visible):**
+  - A new profile loads nothing and sends nothing — including Remote Settings
+    and revocation fetches — until a mode is chosen.
+  - If the DoH resolver is unreachable (captive portal, filtered network),
+    pages fail with a DNS error. There is no automatic fallback; the user can
+    change or disable DoH in Settings, knowingly.
+  - Disabling or removing proxy-manager leaves the browser offline.
+  - Proxy settings typed into Firefox's *Network Settings* are reset at the
+    next start. The proxy is configured in OpenBook Proxy.
+  - In proxy mode a proxy given by **hostname** cannot be resolved (no direct
+    DoH, no plaintext DNS). Use an IP address. This follows from the decision;
+    the options page does not yet say so or reject a hostname.
+  - A normal-mode profile's pages requested in the first moments of a start
+    hit the block; once the route is open the extension loads them again (the
+    top-level URLs it refused itself, and web tabs showing the proxy error).
+    The same is done after the first choice on a new profile.
+- **Limits:**
+  - The block is a default the extension may change, so anything with the same
+    privileges (another extension granted `proxy` and private-window access,
+    local software editing the profile mid-session) can change it too. It
+    closes the start-up window and the extension-absent case; it is not a
+    boundary against code already running in the profile. The extension
+    re-verifies the route on its 15-second timer, not continuously.
+  - Loopback destinations are not sent through the block
+    (`network.proxy.allow_hijacking_localhost` is left at its default), by
+    design: nothing leaves the machine, and the local AI provider and
+    automation need loopback.
+  - The launch-only scenarios of the independent egress capture now observe a
+    browser that sends nothing (classified as mode `unconfigured`: any packet
+    fails). They no longer exercise normal-mode background egress; that needs
+    the browser driven through the welcome page and is listed as not run
+    (`tests/leak/capture/scenarios.py`).
+- **Evidence:** unit level — `nodetests/baseroute*.nodetest.ts` (lift only
+  after a durable choice, kept in every protected state, re-blocked before a
+  protecting change, unverifiable lift reported and denied, restart),
+  `tests/privacy-regression/test_autoconfig_hardening.py` and
+  `test_policy_cfg_agreement.py` (block is default, cleared each start, not
+  locked; mode 3 on both layers; the private-windows grant),
+  `tests/leak/test_egress_classifier.py` (no fallback resolver; nothing
+  allowed before a choice; direct DoH in a proxy mode prohibited).
+  Installed-candidate evidence is recorded in the pull request, not here.
 
 ## ADR-0049 — First 162.0 build: two harness defects fixed, candidate recorded, not promotable (2026-12-11)
 

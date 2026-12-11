@@ -55,6 +55,31 @@ def test_pocket_agree() -> None:
         "pref (Pocket was retired upstream), so the call is a silent no-op")
 
 
+def test_strict_doh_agree() -> None:
+    """ADR-0048: DNS-over-HTTPS ONLY, on both layers. The policy
+    {Enabled:true, Fallback:false} makes Firefox set network.trr.mode 3; the cfg
+    must say 3 too. Fallback:true (mode 2) re-sends every name to the operating
+    system's plaintext resolver whenever the encrypted one is unreachable."""
+    doh = POLICIES.get("DNSOverHTTPS", {})
+    assert doh.get("Enabled") is True, "policy must enable DNS-over-HTTPS"
+    assert doh.get("Fallback") is False, (
+        "policy DNSOverHTTPS.Fallback must be false: no plaintext DNS fallback (ADR-0048)")
+    assert cfg_sets("network.trr.mode", "3"), "cfg must set network.trr.mode 3 (DoH only)"
+    assert not cfg_sets("network.trr.mode", "2"), "cfg must not set the plaintext-fallback mode 2"
+
+
+def test_proxy_manager_may_lift_the_startup_block() -> None:
+    """browser.proxy.settings.set() refuses an extension that is not allowed in
+    private windows (ext-proxy.js). Without this grant proxy-manager could never
+    lift the cfg's start-up block and normal browsing would be impossible; with
+    it, its fail-closed listeners also cover private windows."""
+    ext = POLICIES.get("ExtensionSettings", {}).get("proxy-manager@openbook.browser", {})
+    assert ext.get("private_browsing") is True, (
+        "policies.json must grant proxy-manager private_browsing: true")
+    assert cfg_sets("network.proxy.type", "1"), "cfg must ship the start-up block (network.proxy.type 1)"
+    assert not re.search(r'lockPref\(\s*"network\.proxy\.type"', CFG), "the start-up block must not be locked"
+
+
 def test_firefox_accounts_agree() -> None:
     """The FxA kill switch must be real on BOTH layers. openbook.cfg locked
     `identity.fxa.enabled`, which is not a Firefox pref name — so only the
