@@ -26,6 +26,26 @@ removed from the preview artifact; **DOCUMENTED** bounded-claim correction;
 
 Evidence pointers name the gate that proved the fix; run them from the repo root.
 
+## Historical-evidence correction (first-run egress, N09)
+
+Earlier summaries of this history, the README and the pipeline doc said the first-run egress capture
+showed "zero routable flows". That summary is corrected here and must not be repeated:
+
+- The **original first observation was invalid.** The subject image had no GTK, the browser exited on
+  startup, and the wrapper still exited 0, so every scenario recorded zero flows and "passed". Silence
+  from a browser that never ran is not evidence of silence.
+- A **later valid run** (browser alive, profile written, negative control seeing DNS/TCP/UDP/IPv6)
+  against the same previous-pin candidate observed **five connections, all security services**:
+  encrypted DNS to the pinned resolver, Remote Settings delivery, and its content-signature chain.
+  No telemetry, Normandy, Pocket, Accounts/Sync or crash-report traffic appeared.
+- **Availability limits:** the raw captures and command transcripts were not retained (they were removed
+  as redundant with the ledger narrative); only the prose in `release/tester6-ledger.json` and
+  `CHANGELOG.md` survives. The candidate identity is recorded in `release/evidence-manifest.json`
+  (`independent-egress-capture`, previous-pin candidate). It was **not** re-run on the current pin.
+- Every installed-browser result from that era (the capture, the active add-on probe, the locked-pref
+  probe, the dead-pref sweep, the add-on scope observation) is **historical and not applicable to the
+  current pin**. This is a correction of a summary, not new acceptance.
+
 ## R4 — first remediation round
 
 | ID | Pri | Disposition | Evidence |

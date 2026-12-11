@@ -1,0 +1,42 @@
+{
+  "manifest_kind": "openbook-gate-manifest",
+  "schema_version": 1,
+  "how_to_read_this": "The ONE authoritative list of offline Python gate scripts. tests/release/test_gate_manifest.py proves every entry (and every glob match) is run by BOTH .github/workflows/ci.yml and build/scripts/release-gate.sh, and by .github/workflows/release.yml, and that every test_*.py in the tree is either listed here, matched by a glob, or excluded below with a reason. Adding a gate means adding it here AND to the three runners; forgetting any of them fails that test.",
+  "globs": [
+    "tests/privacy-regression/test_*.py",
+    "tests/release/test_*.py"
+  ],
+  "scripts": [
+    "tests/phase0/test_phase0_structure.py",
+    "tests/phase1/test_phase1_config.py",
+    "tests/desktop-integration/test_desktop_and_launcher.py",
+    "tests/install-upgrade/test_deb_build.py",
+    "tests/install-upgrade/test_component_assembly.py",
+    "tests/install-upgrade/test_apt_repo.py",
+    "tests/install-upgrade/test_rehearse_update.py",
+    "tests/install-upgrade/test_ext_dist_fresh.py",
+    "tests/leak/test_egress_classifier.py",
+    "tests/leak/failclosed_sim.py",
+    "tests/leak/leak_assertions.py",
+    "tests/leak/test_leak_assertions_values.py",
+    "tests/leak/test_capture_parser.py",
+    "tests/leak/test_egress_observer_logic.py",
+    "tests/leak/test_capture_validity.py",
+    "tests/leak/test_detector_mutations.py",
+    "tests/leak/test_first_run_scaffold.py",
+    "tests/leak/test_capture_hardening.py",
+    "tests/acceptance/test_expectations_are_real_prefs.py",
+    "tests/acceptance/test_marionette_probe.py",
+    "tests/acceptance/test_marionette_probe_mutations.py",
+    "tests/acceptance/test_private_window_plan.py",
+    "tests/repro/test_repro_diff.py",
+    "tests/repro/test_docker_base_pinned.py",
+    "tests/repro/test_repro_build.py"
+  ],
+  "excluded": [
+    {
+      "path": "tests/leak/test_first_run_egress.py",
+      "reason": "specification scaffold, not a gate: needs an installed browser. ci.yml runs it with OPENBOOK_BIN empty and asserts it exits 77 so the missing coverage stays visible; release-gate.sh does not run it."
+    }
+  ]
+}

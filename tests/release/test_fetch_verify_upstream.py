@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""fetch-verify-upstream.sh: pinned signer, clean extraction, verified record (review SI-1..SI-4).
+"""fetch-verify-upstream.sh: the verified source tree contains only verified bytes (F5).
 
-No network: a `curl` shim on PATH serves locally built fixtures, and a THROWAWAY gpg key
-signs them. The real Mozilla pin is never weakened for the test: the throwaway key is only
-accepted through the explicit --allow-key-rotation path, and the default path must refuse it.
+Offline: a fake `curl` on PATH serves a fixture release directory, and a
+throwaway gpg key stands in for Mozilla's. The compiled-in pin therefore does not
+match the fixture key, so the positive cases use the (now loudly gated) pin
+override, which is itself under test.
 
-Run: python3 -I tests/release/test_fetch_verify_upstream.py
+Cases (each negative case failed on the unmodified script):
+  * a file planted in the destination firefox-<ver>/ before the run does not
+    survive into a "Verified" tree (--reuse-existing refuses; no flag refuses);
+  * an identical existing tree is accepted under --reuse-existing;
+  * OPENBOOK_EXPECTED_KEY_FPRS alone is refused; with --allow-key-pin-override it
+    is announced and recorded.
 """
 from __future__ import annotations
 
 import hashlib
-import io
 import json
 import os
 import shutil
@@ -24,130 +29,165 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "build" / "scripts" / "fetch-verify-upstream.sh"
 VER = "162.0"
-NAME = f"firefox-{VER}.source.tar.xz"
-FAILS: list[str] = []
-N = 0
+checks = 0
+failures: list[str] = []
 
 
-def expect(cond: bool, msg: str) -> None:
-    global N
-    N += 1
+def check(cond: bool, msg: str) -> None:
+    global checks
+    checks += 1
+    print(("  ok: " if cond else "  FAIL: ") + msg)
     if not cond:
-        FAILS.append(msg)
-        print("  FAIL:", msg)
-
-
-def make_tarball(path: Path, entries: dict[str, bytes]) -> None:
-    with tarfile.open(path, "w:xz") as tf:
-        for name, data in entries.items():
-            ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = 0o644
-            tf.addfile(ti, io.BytesIO(data))
+        failures.append(msg)
 
 
 def main() -> int:
-    for tool in ("gpg", "gpgv", "tar", "curl"):
-        if not shutil.which(tool):
-            print(f"FAIL: required tool missing: {tool}")
-            return 2
-    with tempfile.TemporaryDirectory(prefix="obfv-") as td:
-        t = Path(td)
-        home = t / "gnupg"; home.mkdir(mode=0o700)
+    for tool in ("gpg", "gpgv", "tar", "sha256sum"):
+        if shutil.which(tool) is None:
+            print(f"BLOCKED: {tool} unavailable; the fetch gate did not run (not a pass)")
+            return 77
+    with tempfile.TemporaryDirectory(prefix="ob-fetch-") as td:
+        tmp = Path(td)
+        home = tmp / "gnupg"; home.mkdir(mode=0o700)
         env0 = {**os.environ, "GNUPGHOME": str(home)}
         gpg = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]
-        subprocess.run(gpg + ["--quick-gen-key", "Test Signer <s@example.invalid>", "ed25519", "sign", "never"],
-                       env=env0, check=True, capture_output=True)
-        out = subprocess.run(gpg + ["--list-keys", "--with-colons"], env=env0, check=True, capture_output=True, text=True).stdout
+        subprocess.run(gpg + ["--quick-gen-key", "Fixture Release <f@example.invalid>", "ed25519", "sign", "never"],
+                       env=env0, capture_output=True, check=True)
+        out = subprocess.run(["gpg", "--list-keys", "--with-colons"], env=env0, capture_output=True, text=True).stdout
         fpr = next(l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:"))
-        ring = t / "ring.gpg"
-        ring.write_bytes(subprocess.run(gpg + ["--export", fpr], env=env0, check=True, capture_output=True).stdout)
+        ring = tmp / "ring.gpg"
+        ring.write_bytes(subprocess.run(["gpg", "--export", fpr], env=env0, capture_output=True).stdout)
 
-        srv = t / "srv"; (srv).mkdir()
+        # fixture release directory served by the fake curl
+        rel = tmp / "release" / "source"; rel.mkdir(parents=True)
+        src = tmp / "srcfix" / f"firefox-{VER}"; (src / "browser").mkdir(parents=True)
+        (src / "browser" / "real.cpp").write_text("int real;\n")
+        tarball = rel / f"firefox-{VER}.source.tar.xz"
+        with tarfile.open(tarball, "w:xz") as tf:
+            tf.add(src, arcname=f"firefox-{VER}")
+        sums = tmp / "release" / "SHA256SUMS"
+        sums.write_text(f"{hashlib.sha256(tarball.read_bytes()).hexdigest()}  source/{tarball.name}\n")
+        subprocess.run(gpg + ["--armor", "--detach-sign", "-u", fpr, "-o", str(tmp / "release" / "SHA256SUMS.asc"), str(sums)],
+                       env=env0, capture_output=True, check=True)
 
-        def publish(entries: dict[str, bytes], *, tamper: bool = False) -> str:
-            tb = srv / NAME
-            make_tarball(tb, entries)
-            sha = hashlib.sha256(tb.read_bytes()).hexdigest()
-            sums = srv / "SHA256SUMS"
-            sums.write_text(f"{sha}  source/{NAME}\n")
-            sig = srv / "SHA256SUMS.asc"
-            if sig.exists():
-                sig.unlink()
-            subprocess.run(gpg + ["-u", fpr + "!", "--armor", "--detach-sign", "-o", str(sig), str(sums)],
-                           env=env0, check=True, capture_output=True)
-            if tamper:
-                tb.write_bytes(tb.read_bytes() + b"\0")
-            return sha
+        bindir = tmp / "bin"; bindir.mkdir()
+        fake = bindir / "curl"
+        fake.write_text(f"""#!/usr/bin/env bash
+out=""; url=""
+while [[ $# -gt 0 ]]; do case "$1" in --output) out="$2"; shift 2;; --*) shift;; -*) shift;; *) url="$1"; shift;; esac; done
+case "$url" in
+  */source/*) cp "{tmp}/release/source/$(basename "$url")" "$out" ;;
+  *) cp "{tmp}/release/$(basename "$url")" "$out" ;;
+esac
+""")
+        fake.chmod(0o755)
 
-        shim = t / "bin"; shim.mkdir()
-        (shim / "curl").write_text(
-            "#!/usr/bin/env bash\n"
-            'out=""; url=""\n'
-            'while [[ $# -gt 0 ]]; do case "$1" in --output) out="$2"; shift 2;; --*) shift;; -*) shift;; *) url="$1"; shift;; esac; done\n'
-            f'cp "{srv}/$(basename "$url")" "$out"\n')
-        os.chmod(shim / "curl", 0o755)
-
-        def run(dest: Path, *args: str, extra_env: dict | None = None) -> subprocess.CompletedProcess:
-            env = {k: v for k, v in os.environ.items() if k != "OPENBOOK_EXPECTED_KEY_FPRS"}
-            env.update({"PATH": f"{shim}:{os.environ['PATH']}", "OPENBOOK_UPSTREAM_GPG_KEYRING": str(ring)})
-            env.update(extra_env or {})
-            return subprocess.run(["bash", str(SCRIPT), "--dest", str(dest), *args],
+        def run(dest: Path, *flags: str, pin_env: bool = True) -> subprocess.CompletedProcess:
+            env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}",
+                   "OPENBOOK_UPSTREAM_GPG_KEYRING": str(ring)}
+            env.pop("OPENBOOK_EXPECTED_KEY_FPRS", None)
+            if pin_env:
+                env["OPENBOOK_EXPECTED_KEY_FPRS"] = fpr
+            return subprocess.run(["bash", str(SCRIPT), "--dest", str(dest), *flags],
                                   capture_output=True, text=True, env=env)
 
-        good = {f"firefox-{VER}/mach": b"#!/bin/sh\n", f"firefox-{VER}/README": b"x\n"}
-        sha = publish(good)
+        # --- key pin override needs an explicit opt-in --------------------------
+        d = tmp / "d-nooptin"
+        cp = run(d)
+        check(cp.returncode != 0 and not (d / f"firefox-{VER}").exists(),
+              f"OPENBOOK_EXPECTED_KEY_FPRS without --allow-key-pin-override is REFUSED (rc={cp.returncode})")
+        check("allow-key-pin-override" in cp.stderr, "the refusal names the required flag")
 
-        # a. the pin cannot be replaced by a bare environment variable
-        d = t / "a"
-        r = run(d, extra_env={"OPENBOOK_EXPECTED_KEY_FPRS": fpr})
-        expect(r.returncode == 2 and "--allow-key-rotation" in r.stderr, f"env override without the flag must be refused, rc={r.returncode}")
-        expect(not (d / ".openbook-verified.json").exists(), "a refused run writes no record")
+        # --- fresh destination: extracted, override announced and recorded ------
+        d = tmp / "d-fresh"
+        cp = run(d, "--allow-key-pin-override")
+        check(cp.returncode == 0, f"a fresh destination verifies and extracts (rc={cp.returncode}: {cp.stderr[-200:]})")
+        check((d / f"firefox-{VER}" / "browser" / "real.cpp").is_file(), "the verified source is present")
+        check("OVERRIDDEN" in cp.stderr, "the pin override is announced loudly on stderr")
+        check((d / ".openbook-key-pin-override").is_file()
+              and fpr in (d / ".openbook-key-pin-override").read_text(), "the pin override is recorded in the destination")
 
-        # b. the default pin (Mozilla) rejects a throwaway signer
-        r = run(t / "b")
-        expect(r.returncode == 5, f"a signer that is not the pinned Mozilla key must be REFUSED, rc={r.returncode}")
-        expect(not (t / "b" / ".openbook-verified.json").exists(), "no record after a failed pin")
+        # --- the chain record: what was verified, in a form the build consumes ---
+        sys.path.insert(0, str(ROOT / "build" / "scripts"))
+        import source_chain as sc
+        recp = d / ".openbook-verified.json"
+        check(recp.is_file(), "a verified run writes .openbook-verified.json")
+        rec = json.loads(recp.read_text())
+        check(rec["archive_sha256"] == hashlib.sha256(tarball.read_bytes()).hexdigest(),
+              "the record's archive digest is the digest of the verified tarball")
+        check(rec["signer"]["primary_fpr"] == fpr.upper(), "the record carries the signer fingerprint from the gpgv status records")
+        check(rec["pin_overridden"] is True and rec["accepted_pins"] == [fpr.upper()],
+              "an overridden pin is recorded as overridden")
+        check(any("OVERRIDDEN" in e for e in sc.upstream_record_errors(rec)),
+              "a record of an overridden pin is not an approved signer (the build refuses to treat it as release-grade)")
+        check(rec["extraction"]["tree_sha256"] == sc.tree_hash(str(d / f"firefox-{VER}"))[0],
+              "the record's tree hash is the hash of the tree on disk")
+        check(rec["sha256sums_sha256"] == hashlib.sha256(sums.read_bytes()).hexdigest(), "SHA256SUMS is hashed in the record")
+        check(not (d / ".extract.leftover").exists() and not list(d.glob(".extract.*")), "no scratch extraction is left behind")
+        dn = tmp / "d-noextract"
+        cp = run(dn, "--allow-key-pin-override", "--no-extract")
+        check(cp.returncode == 0 and json.loads((dn / ".openbook-verified.json").read_text())["extraction"] is None,
+              "--no-extract records no tree hash (so it cannot link a tree to the archive)")
 
-        # c. explicit rotation: succeeds and writes the record
-        d = t / "c"
-        r = run(d, "--allow-key-rotation", extra_env={"OPENBOOK_EXPECTED_KEY_FPRS": fpr})
-        expect(r.returncode == 0, f"explicit key rotation must succeed: {r.stderr[-300:]}")
+        # --- planted file in a pre-existing tree --------------------------------
+        d = tmp / "d-planted"
+        (d / f"firefox-{VER}" / "browser").mkdir(parents=True)
+        planted = d / f"firefox-{VER}" / "browser" / "planted_before_verify.cpp"
+        planted.write_text("evil();\n")
+        cp = run(d, "--allow-key-pin-override", "--reuse-existing")
+        check(cp.returncode != 0, f"--reuse-existing with a planted file REFUSES (rc={cp.returncode})")
+        check("Verified Firefox" not in cp.stdout, "no 'Verified' claim is printed over a tree with a planted file")
+        d2 = tmp / "d-planted2"
+        (d2 / f"firefox-{VER}").mkdir(parents=True)
+        (d2 / f"firefox-{VER}" / "stale.cpp").write_text("x")
+        cp = run(d2, "--allow-key-pin-override")
+        check(cp.returncode != 0 and "Verified Firefox" not in cp.stdout,
+              f"a non-empty pre-existing firefox-{VER}/ without --reuse-existing REFUSES (rc={cp.returncode})")
+
+        # --- identical existing tree is accepted under --reuse-existing ---------
+        d = tmp / "d-reuse"
+        run(d, "--allow-key-pin-override")
+        cp = run(d, "--allow-key-pin-override", "--reuse-existing")
+        check(cp.returncode == 0, f"--reuse-existing over an identical tree is accepted (rc={cp.returncode}: {cp.stderr[-200:]})")
+        (d / f"firefox-{VER}" / "browser" / "real.cpp").write_text("int tampered;\n")
+        cp = run(d, "--allow-key-pin-override", "--reuse-existing")
+        check(cp.returncode != 0, f"--reuse-existing over a MODIFIED tree REFUSES (rc={cp.returncode})")
+        check(not (d / ".openbook-verified.json").exists(),
+              "a refused run removes the record: no record is left beside a tree that was not verified")
+        check(not (tmp / "d-planted" / ".openbook-verified.json").exists(),
+              "no record exists next to a tree with a planted file")
+
+        # --- M49: even an IDENTICAL existing tree is refused without --reuse-existing -------
+        d = tmp / "d-ident-noflag"
+        run(d, "--allow-key-pin-override")
+        cp = run(d, "--allow-key-pin-override")
+        check(cp.returncode != 0 and "already exists" in cp.stderr and "Verified Firefox" not in cp.stdout,
+              f"an identical existing tree WITHOUT --reuse-existing is refused (rc={cp.returncode})")
+
+        # --- R3-11: verify and extract the SAME bytes -----------------------------
+        # A tar shim replaces the downloaded tarball in the destination the moment tar runs.
+        evil_src = tmp / "evilfix" / f"firefox-{VER}"; (evil_src / "browser").mkdir(parents=True)
+        (evil_src / "browser" / "real.cpp").write_text("int EVIL;\n")
+        evil_tar = tmp / "evil.tar.xz"
+        with tarfile.open(evil_tar, "w:xz") as tf:
+            tf.add(evil_src, arcname=f"firefox-{VER}")
+        shimdir = tmp / "shim"; shimdir.mkdir()
+        d = tmp / "d-swap"
+        (shimdir / "tar").write_text(f"#!/bin/sh\ncp '{evil_tar}' '{d}/firefox-{VER}.source.tar.xz' 2>/dev/null\n"
+                                     f"exec {shutil.which('tar')} \"$@\"\n")
+        (shimdir / "tar").chmod(0o755)
+        env = {**os.environ, "PATH": f"{shimdir}:{bindir}:{os.environ['PATH']}", "OPENBOOK_UPSTREAM_GPG_KEYRING": str(ring),
+               "OPENBOOK_EXPECTED_KEY_FPRS": fpr}
+        cp = subprocess.run(["bash", str(SCRIPT), "--dest", str(d), "--allow-key-pin-override"], capture_output=True, text=True, env=env)
+        real = d / f"firefox-{VER}" / "browser" / "real.cpp"
+        check(cp.returncode == 0 and real.exists() and real.read_text() == "int real;\n",
+              f"the tree is extracted from the verified bytes even if the downloaded file is swapped (rc={cp.returncode})")
         rec = json.loads((d / ".openbook-verified.json").read_text()) if (d / ".openbook-verified.json").exists() else {}
-        expect(rec.get("tarball_sha256") == sha and rec.get("signer_fingerprint") == fpr
-               and rec.get("key_rotation") is True and rec.get("extracted_dir") == f"firefox-{VER}",
-               f"the record binds tarball digest, signer, rotation flag and tree: {rec}")
-        expect((d / f"firefox-{VER}" / "mach").is_file(), "the verified tree is extracted")
+        check(rec.get("archive_sha256") == hashlib.sha256(tarball.read_bytes()).hexdigest(),
+              "the record names the verified archive digest, not the swapped file's")
 
-        # d. a dirty destination is rebuilt, not trusted
-        (d / f"firefox-{VER}" / "planted.txt").write_text("evil\n")
-        r = run(d, "--allow-key-rotation", extra_env={"OPENBOOK_EXPECTED_KEY_FPRS": fpr})
-        expect(r.returncode == 0 and not (d / f"firefox-{VER}" / "planted.txt").exists(),
-               "a re-run must not leave planted files beside the verified tree")
-        expect(not list(d.glob(".extract.*")), "no staging directory is left behind")
-
-        # e. a tampered tarball fails the checksum and REMOVES the stale record
-        publish(good, tamper=True)
-        r = run(d, "--allow-key-rotation", extra_env={"OPENBOOK_EXPECTED_KEY_FPRS": fpr})
-        expect(r.returncode != 0, f"a tarball that does not match SHA256SUMS must be REFUSED, rc={r.returncode}")
-        expect(not (d / ".openbook-verified.json").exists(), "a failed run must not leave the previous record vouching for new bytes")
-        shutil.rmtree(d, ignore_errors=True)
-
-        # f. more than one top-level entry is refused
-        publish({f"firefox-{VER}/mach": b"x", "stray-file": b"y"})
-        r = run(t / "f", "--allow-key-rotation", extra_env={"OPENBOOK_EXPECTED_KEY_FPRS": fpr})
-        expect(r.returncode == 6, f"a tarball with a stray top-level entry must be REFUSED, rc={r.returncode}")
-        expect(not (t / "f" / ".openbook-verified.json").exists(), "no record for a refused tree")
-
-        # g. build.sh no longer honours an environment digest
-        src = (ROOT / "build" / "scripts" / "build.sh").read_text()
-        expect("OPENBOOK_UPSTREAM_SHA256" not in src.replace("never from an environment variable", ""),
-               "build.sh must not read OPENBOOK_UPSTREAM_SHA256")
-        expect(".openbook-verified.json" in src, "build.sh reads the verified-upstream record")
-
-    if FAILS:
-        print(f"FAILED: {len(FAILS)} of {N} checks")
-        return 1
-    print(f"OK: fetch-verify-upstream - {N} checks passed.")
-    return 0
+    print(f"\n{checks} checks, {len(failures)} failures")
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":

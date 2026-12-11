@@ -151,6 +151,25 @@ def _load_sources():
     }
 
 
+# --- pref VALUE extraction ---------------------------------------------------
+# c3631cd review (finding: leak_assertions passes on a pref's NAME alone):
+# media.peerconnection.enabled=true, network.dns.disableIPv6=false and
+# network.proxy.socks_remote_dns=false all satisfied the old name-only search.
+# A control is now judged by the VALUE the cfg actually assigns.
+
+_PREF_CALL = r'(?:defaultPref|lockPref|pref|userPref)\(\s*["\']%s["\']\s*,\s*([^)]*?)\s*\)'
+
+
+def pref_values(cfg_text, name):
+    """All literal values (as stripped strings) the cfg assigns to pref `name`."""
+    return [m.strip() for m in re.findall(_PREF_CALL % re.escape(name), cfg_text)]
+
+
+def _unsafe(cfg_text, name, safe):
+    """(name, value) pairs assigned in the cfg whose value is not in `safe`."""
+    return [(name, v) for v in pref_values(cfg_text, name) if v not in safe]
+
+
 # --- control checks ----------------------------------------------------------
 #
 # Each returns nothing; it records into `res`. The pattern is:
@@ -181,6 +200,13 @@ def check_webrtc(res, src):
         r"peerConnectionEnabled",        # proxy-manager via browser.privacy API
         r"webRTCIPHandlingPolicy",       # proxy-manager ICE policy
     ]
+    bad = (_unsafe(src["cfg"], "media.peerconnection.enabled", {"false"})
+           + _unsafe(src["cfg"], "media.peerconnection.ice.default_address_only", {"true"})
+           + _unsafe(src["cfg"], "media.peerconnection.ice.no_host", {"true"})
+           + _unsafe(src["cfg"], "media.peerconnection.ice.proxy_only", {"true"}))
+    if bad:
+        res.fail("WebRTC pref(s) set to a leaking value: " + ", ".join(f"{n}={v}" for n, v in bad))
+        return
     hay = src["settings"] + "\n" + src["proxy_manager"]
     if _search_any(hay, patterns):
         res.ok("WebRTC leak control referenced (peerconnection/ICE handling in settings and/or proxy-manager)")
@@ -200,6 +226,11 @@ def check_dns(res, src):
         r"network\.trr\.mode",
         r"DNSOverHTTPS",
     ]
+    bad = _unsafe(src["cfg"], "network.proxy.socks_remote_dns", {"true"})
+    if bad:
+        res.fail("network.proxy.socks_remote_dns must be true (DNS would use the OS resolver): "
+                 + ", ".join(f"{n}={v}" for n, v in bad))
+        return
     hay = src["settings"] + "\n" + src["proxy_manager"]
     if _search_any(hay, patterns):
         res.ok("DNS-through-proxy intent referenced (socks_remote_dns and/or DoH/trr.mode)")
@@ -223,6 +254,11 @@ def check_ipv6(res, src):
         r"tunnelCoversIPv6",   # proxy-manager IPv6 leak-control state
         r"ipv6WarningFor",     # proxy-manager IPv6 handling
     ]
+    bad = _unsafe(src["cfg"], "network.dns.disableIPv6", {"true"})
+    if bad:
+        res.fail("network.dns.disableIPv6 is set to a non-disabling value: "
+                 + ", ".join(f"{n}={v}" for n, v in bad))
+        return
     settings_has = _search_any(src["settings"], patterns)
     pm_has = _search_any(src["proxy_manager"], patterns)
     if settings_has or pm_has:
@@ -369,18 +405,16 @@ def run():
             "Fix the settings/extension track before release."
         )
         return 1
-    if res.passed == 0:
+    if res.passed == 0 or res.skipped:
+        # A skipped control is NOT a pass: the release gate must not read "nothing
+        # was asserted" as "the leak controls hold". 77 = project SKIP/BLOCKED.
         print(
-            "All inputs absent (settings/extension tracks not landed yet); nothing to assert. "
-            "Graceful skip (exit 0)."
+            f"BLOCKED: {res.skipped} control(s) skipped, {res.passed} asserted — "
+            "not a pass (exit 77)."
         )
+        return 77
     else:
-        print(
-            "OK: all checkable leak controls satisfied. "
-            f"({res.skipped} deferred to tracks not yet landed.)"
-            if res.skipped
-            else "OK: all checkable leak controls satisfied."
-        )
+        print("OK: all checkable leak controls satisfied.")
     return 0
 
 

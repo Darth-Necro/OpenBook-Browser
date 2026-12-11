@@ -25,11 +25,13 @@ REUSE_EXISTING=0
 
 # Comma-separated list of accepted signer fingerprints (no spaces).
 # Primary: Mozilla Software Releases <release@mozilla.com>, key 0x61B7B526D98F0353
-# An override (OPENBOOK_EXPECTED_KEY_FPRS) re-roots all source trust, so it is
-# honoured ONLY together with the explicit --allow-key-rotation flag. A stray
-# variable in a CI environment must never silently replace the pin.
+# A documented key rotation may REPLACE the pin via OPENBOOK_EXPECTED_KEY_FPRS, but
+# only together with --allow-key-rotation (alias --allow-key-pin-override): an ambient environment variable must
+# never silently re-root source trust (an override used to be accepted and left no
+# trace). The override is announced loudly and recorded next to the source.
 DEFAULT_EXPECTED_KEY_FPRS="14F26682D0916CDD81E37B6D61B7B526D98F0353"
-ALLOW_KEY_ROTATION=0
+EXPECTED_KEY_FPRS="$DEFAULT_EXPECTED_KEY_FPRS"
+ALLOW_PIN_OVERRIDE=0
 
 usage() {
   cat <<USAGE
@@ -38,21 +40,24 @@ Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-rotation]
   --reuse-existing  Do not re-download files already present in DEST (the
                     tarball, SHA256SUMS, SHA256SUMS.asc); they are still fully
                     signature- and checksum-verified. Idempotent re-runs on a
-                    build host; never skips verification.
+                    build host; never skips verification. The source is always
+                    extracted into a FRESH directory; an existing
+                    firefox-<version>/ must be byte-identical to it or the run is
+                    refused (a planted or stale file never enters the tree).
+  --allow-key-rotation (alias --allow-key-pin-override)
+                    Required for OPENBOOK_EXPECTED_KEY_FPRS to take effect. Prints
+                    a loud warning and records the override in DEST.
 
 Environment:
   OPENBOOK_UPSTREAM_GPG_KEYRING  Required path to a GPG keyring containing
                                  Mozilla release signing keys.
   OPENBOOK_UPSTREAM_DIR          Default destination directory when --dest
                                  is omitted.
-  OPENBOOK_EXPECTED_KEY_FPRS     Comma-separated fingerprint allowlist. Honoured
-                                 ONLY with --allow-key-rotation (a documented
-                                 Mozilla key rotation); otherwise setting it is an
-                                 error. Default pins the current release key.
-
-  --allow-key-rotation  Accept OPENBOOK_EXPECTED_KEY_FPRS in place of the pinned
-                        Mozilla fingerprint. Record the rotation in
-                        docs/DECISIONS.md before using it for a release.
+  OPENBOOK_EXPECTED_KEY_FPRS     Comma-separated fingerprint allowlist REPLACING the
+                                 compiled-in Mozilla pin. Refused unless
+                                 --allow-key-rotation (alias
+                                 --allow-key-pin-override) is also given; record the
+                                 rotation in docs/DECISIONS.md before a release.
 USAGE
 }
 
@@ -80,8 +85,8 @@ while [[ $# -gt 0 ]]; do
       REUSE_EXISTING=1
       shift
       ;;
-    --allow-key-rotation)
-      ALLOW_KEY_ROTATION=1
+    --allow-key-pin-override|--allow-key-rotation)
+      ALLOW_PIN_OVERRIDE=1
       shift
       ;;
     -h|--help)
@@ -103,18 +108,23 @@ require_cmd() {
   fi
 }
 
-if [[ "$ALLOW_KEY_ROTATION" -eq 1 ]]; then
-  if [[ -z "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
-    echo "--allow-key-rotation requires OPENBOOK_EXPECTED_KEY_FPRS (the new fingerprint(s))." >&2
+if [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
+  if [[ "$ALLOW_PIN_OVERRIDE" -ne 1 ]]; then
+    echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-rotation (alias --allow-key-pin-override) was not given." >&2
+    echo "Refusing: the environment alone may not replace the pinned Mozilla release key." >&2
     exit 2
   fi
   EXPECTED_KEY_FPRS="$OPENBOOK_EXPECTED_KEY_FPRS"
-  echo "WARNING: key rotation: trusting ${EXPECTED_KEY_FPRS} instead of the pinned Mozilla key." >&2
-elif [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
-  echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-rotation is not: refusing to change the pinned signer." >&2
+  {
+    echo "*****************************************************************"
+    echo "* WARNING: the Mozilla signer PIN is OVERRIDDEN for this run.   *"
+    echo "* Accepted signer(s): ${EXPECTED_KEY_FPRS}"
+    echo "* Compiled-in pin   : ${DEFAULT_EXPECTED_KEY_FPRS}"
+    echo "*****************************************************************"
+  } >&2
+elif [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
+  echo "--allow-key-rotation given but OPENBOOK_EXPECTED_KEY_FPRS is empty; nothing to override (it requires the new fingerprint(s))." >&2
   exit 2
-else
-  EXPECTED_KEY_FPRS="$DEFAULT_EXPECTED_KEY_FPRS"
 fi
 
 require_cmd curl
@@ -122,6 +132,7 @@ require_cmd sha256sum
 require_cmd gpgv
 require_cmd awk
 require_cmd sed
+require_cmd python3
 if [[ "$EXTRACT" -eq 1 ]]; then
   require_cmd tar
 fi
@@ -145,9 +156,16 @@ OPENBOOK_UPSTREAM_GPG_KEYRING="$(realpath -- "$OPENBOOK_UPSTREAM_GPG_KEYRING")" 
 
 mkdir -p "$DEST_DIR"
 cd "$DEST_DIR"
-# A previous run's record must never vouch for this run's bytes: remove it first and
-# write a new one only after every check below has passed.
-rm -f -- .openbook-verified.json
+# A previous run's record must never vouch for this run's bytes: remove it first and write
+# a new one only after every check below has passed.
+rm -f -- "$DEST_DIR/.openbook-verified.json"
+if [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
+  {
+    echo "signer pin overridden at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "accepted=${EXPECTED_KEY_FPRS}"
+    echo "compiled_in=${DEFAULT_EXPECTED_KEY_FPRS}"
+  } > "$DEST_DIR/.openbook-key-pin-override"
+fi
 
 download() {
   local url="$1"
@@ -168,10 +186,17 @@ download "${BASE_URL}/source/${SOURCE_NAME}" "$SOURCE_NAME"
 download "${BASE_URL}/SHA256SUMS" SHA256SUMS
 download "${BASE_URL}/SHA256SUMS.asc" SHA256SUMS.asc
 
+# R3-11: verify, extract and record the SAME bytes. Everything below reads PRIVATE
+# copies (0700 directory outside DEST_DIR); the downloaded files in DEST_DIR are
+# kept for the operator but are never read again after the copy, so replacing them
+# between verification and extraction (or recording) changes nothing.
+PRIV="$(mktemp -d)"
+chmod 700 "$PRIV"
+cp -- "$SOURCE_NAME" SHA256SUMS SHA256SUMS.asc "$PRIV/"
 echo "Verifying Mozilla SHA256 manifest signature and pinning signer fingerprint."
 status_file="$(mktemp)"
-trap 'rm -f "$status_file"' EXIT
-if ! gpgv --status-fd=3 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" SHA256SUMS.asc SHA256SUMS 3>"$status_file"; then
+trap 'rm -f "$status_file"; rm -rf "$PRIV"' EXIT
+if ! gpgv --status-fd=3 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" "$PRIV/SHA256SUMS.asc" "$PRIV/SHA256SUMS" 3>"$status_file"; then
   echo "gpgv signature verification failed." >&2
   exit 5
 fi
@@ -187,62 +212,69 @@ if ! pin_out="$("$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS")
   exit 5
 fi
 echo "$pin_out"
-signer_fpr="$(grep -oE '[0-9A-F]{40}' <<<"$pin_out" | head -n 1)"
 
 echo "Verifying source tarball checksum."
-expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' SHA256SUMS)"
+expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' "$PRIV/SHA256SUMS")"
 if [[ -z "$expected_line" ]]; then
   echo "No SHA256SUMS entry found for source/${SOURCE_NAME}" >&2
   exit 4
 fi
-printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | sha256sum --check --strict
-tarball_sha256="$(sha256sum -- "$SOURCE_NAME" | awk '{print $1}')"
-sums_sha256="$(sha256sum -- SHA256SUMS | awk '{print $1}')"
+printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | (cd "$PRIV" && sha256sum --check --strict)
+
+# The chain record (build/scripts/source_chain.py): archive digest, SHA256SUMS hashes,
+# signer fingerprints from the gpgv status records, pin state and the hash of the
+# FRESHLY extracted tree. apply-patches.sh and build.sh consume it, and the build
+# attestation embeds it, so the digest in the attestation is the one verified here
+# and not a value taken from the environment. A stale record is removed first so a
+# failed run can never leave an earlier run's record next to this run's tree.
+RECORD_OUT="$DEST_DIR/.openbook-verified.json"
+rm -f -- "$RECORD_OUT"
+_pin_flag=0; [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]] && _pin_flag=1
+write_record() {  # write_record EXTRACTED_TREE_DIR_OR_EMPTY
+  python3 -I "$SCRIPT_DIR/source_chain.py" upstream-record --version "$FIREFOX_VERSION" \
+    --archive "$PRIV/$SOURCE_NAME" --sums "$PRIV/SHA256SUMS" --sums-asc "$PRIV/SHA256SUMS.asc" --status-file "$status_file" \
+    --accepted-pins "$EXPECTED_KEY_FPRS" --pin-overridden "$_pin_flag" \
+    --extracted-tree "${1:-}" --tree-name "firefox-${FIREFOX_VERSION}" --out "$RECORD_OUT" || {
+      echo "Could not write the upstream record." >&2; exit 6; }
+}
 
 extracted=""
 if [[ "$EXTRACT" -eq 1 ]]; then
-  echo "Extracting ${SOURCE_NAME}."
-  # Extract into a FRESH directory and move the result into place. Extracting over an
-  # existing tree would leave stale and attacker-planted files beside the verified
-  # ones while this script went on to report "Verified".
-  stage="$(mktemp -d "${DEST_DIR}/.extract.XXXXXX")"
-  trap 'rm -f "$status_file"; rm -rf -- "$stage"' EXIT
-  tar --no-same-owner --no-same-permissions -xf "$SOURCE_NAME" -C "$stage"
-  mapfile -t tops < <(find "$stage" -mindepth 1 -maxdepth 1 -printf '%f\n')
-  if [[ "${#tops[@]}" -ne 1 || ! -d "$stage/${tops[0]}" || -L "$stage/${tops[0]}" ]]; then
-    echo "Tarball must contain exactly one top-level directory; found ${#tops[@]} entries." >&2
+  echo "Extracting ${SOURCE_NAME} into a fresh directory."
+  # Never extract over an existing tree: tar would leave every file already there
+  # (planted, stale, or from another version) inside the "verified" source. Extract
+  # into an empty scratch directory, then place it, or compare it with what exists.
+  TREE_NAME="firefox-${FIREFOX_VERSION}"
+  scratch="$(mktemp -d "${DEST_DIR%/}/.extract.XXXXXX")"
+  trap 'rm -f "$status_file"; rm -rf "$scratch" "$PRIV"' EXIT
+  tar --no-same-owner --no-same-permissions -C "$scratch" -xf "$PRIV/$SOURCE_NAME"
+  mapfile -t _tops < <(find "$scratch" -mindepth 1 -maxdepth 1 -printf '%f\n')
+  if [[ "${#_tops[@]}" -ne 1 || "${_tops[0]}" != "$TREE_NAME" ]]; then
+    echo "Unexpected archive layout: expected exactly ${TREE_NAME}/, got: ${_tops[*]:-<nothing>}" >&2
     exit 6
   fi
-  extracted="${tops[0]}"
-  if [[ ! "$extracted" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]; then
-    echo "Unsafe top-level directory name in tarball: ${extracted}" >&2
-    exit 6
+  if [[ -e "$DEST_DIR/$TREE_NAME" || -L "$DEST_DIR/$TREE_NAME" ]]; then
+    if [[ "$REUSE_EXISTING" -ne 1 ]]; then
+      echo "Refusing: $DEST_DIR/$TREE_NAME already exists. Remove it, or pass --reuse-existing to have it verified against a fresh extraction." >&2
+      exit 6
+    fi
+    if [[ -L "$DEST_DIR/$TREE_NAME" ]] || ! diff -r --no-dereference -q "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME" >/dev/null 2>&1; then
+      echo "Refusing: the existing $DEST_DIR/$TREE_NAME differs from a fresh, verified extraction (planted, stale or modified files). Remove it and re-run." >&2
+      diff -r --no-dereference -q "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME" 2>&1 | head -10 >&2 || true
+      exit 6
+    fi
+    echo "Existing ${TREE_NAME}/ is identical to a fresh extraction; keeping it."
+  else
+    mv -- "$scratch/$TREE_NAME" "$DEST_DIR/$TREE_NAME"
   fi
-  if [[ -e "$DEST_DIR/$extracted" || -L "$DEST_DIR/$extracted" ]]; then
-    echo "Replacing existing ${extracted}: the tree is rebuilt from the verified tarball (re-apply patches afterwards)."
-    rm -rf -- "${DEST_DIR:?}/$extracted"
-  fi
-  mv -- "$stage/$extracted" "$DEST_DIR/$extracted"
+  # Hash the tree as it sits on disk NOW (identical to the fresh extraction by
+  # construction: moved from it, or diff -r equal to it). Written only after every
+  # refusal above, so a refused run never leaves a record next to a tree.
+  write_record "$DEST_DIR/$TREE_NAME"
 fi
 
-# The record is written LAST and atomically: its presence means every check above
-# passed for exactly these bytes. build.sh reads the upstream digest from here rather
-# than from an environment variable anyone can set (review SI-1).
-record_tmp="$(mktemp "${DEST_DIR}/.openbook-verified.XXXXXX")"
-{
-  printf '{\n'
-  printf '  "schema_version": 1,\n'
-  printf '  "firefox_version": "%s",\n' "$FIREFOX_VERSION"
-  printf '  "source_name": "%s",\n' "$SOURCE_NAME"
-  printf '  "tarball_sha256": "%s",\n' "$tarball_sha256"
-  printf '  "sha256sums_sha256": "%s",\n' "$sums_sha256"
-  printf '  "signer_fingerprint": "%s",\n' "$signer_fpr"
-  printf '  "pinned_fingerprints": "%s",\n' "$EXPECTED_KEY_FPRS"
-  printf '  "key_rotation": %s,\n' "$([[ "$ALLOW_KEY_ROTATION" -eq 1 ]] && echo true || echo false)"
-  printf '  "extracted_dir": "%s"\n' "$extracted"
-  printf '}\n'
-} > "$record_tmp"
-chmod 0644 "$record_tmp"
-mv -f -- "$record_tmp" "$DEST_DIR/.openbook-verified.json"
-
-echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR} (record: .openbook-verified.json)."
+if [[ "$EXTRACT" -ne 1 ]]; then
+  write_record ""
+  echo "NOTE: --no-extract: the record carries no tree hash, so it cannot link a tree to this archive." >&2
+fi
+echo "Verified Firefox ${FIREFOX_VERSION} source in ${DEST_DIR} (record: ${RECORD_OUT})."

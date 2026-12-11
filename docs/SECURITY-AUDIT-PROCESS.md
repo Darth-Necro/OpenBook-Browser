@@ -1,5 +1,8 @@
 # Weekly Security Audit Process
 
+**Status: not demonstrated to be running.** The Audit Log below has a single entry (2026-09-19); nothing in
+the repository shows that the recurring audit has run since, or who runs it.
+
 This document is the canonical checklist for the recurring Saturday security
 audit of this repository. It is referenced by a short goal condition kept
 outside this repo (see the audit runner's configuration); this file holds

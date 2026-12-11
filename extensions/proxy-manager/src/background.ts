@@ -20,18 +20,26 @@ import {
   type ProxyManagerState,
   type ProxyConfig,
   type ProbeResult,
+  type DisplayStatus,
   DEFAULT_STATE
 } from "./types.js";
 import {
   decideRequest,
+  displayStatus,
   isProbeRequest,
   nextHealthState,
   rejectProxyConfig
 } from "./failclosed.js";
-import { parseStoredState, connectionMode } from "./statestore.js";
+import { parseStoredState, connectionMode, unloadableReason } from "./statestore.js";
 import { WebRtcEnforcement } from "./enforcement.js";
 import { installProxyHandler, type RoutingView } from "./proxy.js";
-import { applyWebRtcPolicy, webrtcPolicyFor } from "./leakcontrols.js";
+import {
+  applyWebRtcPolicy,
+  webrtcPolicyFor,
+  stricterWebRtcPolicy,
+  type WebRtcPolicy,
+  type WebRtcApplyDiag
+} from "./leakcontrols.js";
 
 const STORAGE_KEY = "proxyManagerState";
 /** Health-check cadence (ms). */
@@ -76,6 +84,13 @@ let mutationChain: Promise<void> = Promise.resolve();
 /** True once the initial load has run (or been intentionally superseded). */
 let initialized = false;
 /**
+ * True when the initial read of the stored state FAILED (as opposed to the key
+ * being absent). The in-memory state is then the fail-closed default, NOT the
+ * user's saved configuration, so a blind read-modify-write on it (e.g. a lone
+ * kill-switch toggle) would destroy the stored config. Such reducers refuse.
+ */
+let loadFailed = false;
+/**
  * Resolves when the INITIAL persisted-state read has been applied (or has failed
  * closed). Every durable mutation waits on it, so a mutation that races startup
  * is computed over the LOADED state and can never replace a returning user's
@@ -86,8 +101,8 @@ let initialLoad: Promise<void> = Promise.resolve();
 
 /**
  * Number of proxy CONFIGURATION changes whose commit has not settled. A health
- * probe must not run while this is non-zero: setProxy bumps the configuration
- * epoch synchronously, but its commit may be queued behind another slow write,
+ * probe must not run while this is non-zero: setProxy revokes the live
+ * identity synchronously, but its commit may be queued behind another slow write,
  * so the live state can still describe the previous proxy. A probe started in
  * that window would certify a proxy that was never probed (review finding F4).
  * Only proxy changes count: a probe also verifies WebRTC enforcement, and that
@@ -104,55 +119,102 @@ let activeProbeUrl: string | null = null;
 /** AbortController of the in-flight probe, so a config change can cancel it. */
 let activeProbeController: AbortController | null = null;
 /**
- * Bumped whenever the proxy config changes. A probe captures the epoch when it
- * starts; if it changes before the probe resolves, the result is discarded so
- * an OLD proxy's probe can never mark a freshly-configured proxy "healthy"
- * (stale-probe race). Invariant 2.
+ * Probe sequence (P2). Each probe that actually measures the path takes the next
+ * number when it starts. A probe's result may CERTIFY or be recorded only while
+ * no newer probe has started: two probes can overlap (the first is past its
+ * fetch, waiting on enforcement, when the second starts), and an older OK
+ * resuming after a newer FAIL must never re-open a path the newer measurement
+ * just closed. A negative result still revokes at once (revocation is always
+ * safe), whichever probe it came from.
  */
-let configEpoch = 0;
+let probeSeq = 0;
+// --- Certification identity (A2 / N02) --------------------------------------
+// A probe or an enforcement verification certifies one EXACT thing, not "whatever
+// is current when an epoch counter happens to match":
+//
+//   ROUTE IDENTITY  routeKey(state)   endpoint (type, host, port, proxyDNS,
+//                                     username) + the health-check URL the proof
+//                                     was measured with. "none" when no proxy is
+//                                     engaged.
+//   POLICY IDENTITY policyKey(policy) the WebRTC policy whose EFFECTIVE value was
+//                                     read back as applied.
+//
+// The previous design used an epoch that was incremented when a change was merely
+// REQUESTED. A probe that began after the request but while the old config was
+// still installed therefore carried the NEW epoch, and certified whichever config
+// was installed when the epoch next matched (a successful probe of A certified
+// queued B; a probe aimed at a pending B certified the restored A after B's write
+// failed). Keys are compared against the config that is installed when the
+// result is applied and again when it is persisted, so a result for any other
+// configuration is simply discarded.
+//
+// Revocation (drop a proof now, synchronously) and installation (a different
+// config becoming the committed one) are separate events: a request to change the
+// config revokes nothing by itself, because the installed config's proof is still
+// true; installing B makes A's proof irrelevant because B's key differs.
+
+/** Identity of the route a state engages; "none" when no proxy is engaged. */
+function routeKey(s: ProxyManagerState): string {
+  if (!s.proxyEnabled || s.proxy === null) return "none";
+  const p = s.proxy;
+  return JSON.stringify([p.type, p.host, p.port, p.proxyDNS, p.username ?? null, p.checkUrl ?? null]);
+}
+
+/** Identity of a WebRTC policy (the effective-control condition certified). */
+function policyKey(p: WebRtcPolicy): string {
+  return `${p.peerConnectionEnabled ? "pc-on" : "pc-off"}/${p.webRTCIPHandlingPolicy}`;
+}
+
+/** The policy the effective controls must hold NOW: the stricter of the live
+ * (possibly pending) state and the acknowledged state. */
+function requiredPolicy(): WebRtcPolicy {
+  return stricterWebRtcPolicy(webrtcPolicyFor(state), webrtcPolicyFor(committedState));
+}
 
 // --- Transient safety certification (OB6-04) --------------------------------
 // THREE things are deliberately kept apart:
 //
 //   1. DURABLE INTENT       — `state` / `committedState`, written through the
 //                             single serialized `mutationChain` owner. Unchanged.
-//   2. TRANSIENT HEALTH     — the two epoch stamps below. They are runtime
+//   2. TRANSIENT HEALTH     — the two identity stamps below. They are runtime
 //                             signals, not user intentions, and they live
 //                             OUTSIDE the persistence queue.
 //   3. SYNCHRONOUS SAFETY   — `revokeSafety()` closes every protected routing
 //      DENY LATCH             path in the SAME synchronous turn as the event
 //                             that caused it, before any storage await.
-//
-// The defect: revocation used to travel through the same serialized queue as
-// user preferences, and the in-memory flag only moved when that queued job
-// STARTED. With any unrelated write in flight, an observed WebRTC drift left
-// routing wide open until storage came back.
-//
-// Both stamps name a configEpoch. Because `configEpoch` is bumped the moment a
-// configuration changes, a stamp naming an OLD epoch certifies nothing: an
-// obsolete successful probe and a late enforcement verification can never
-// certify a configuration that is no longer current.
 
-/** configEpoch whose WebRTC enforcement was VERIFIED applied. -1 => none. */
-let webRtcVerifiedEpoch = -1;
-/** configEpoch whose proxy path a probe PROVED healthy. -1 => none. */
-let pathProvenEpoch = -1;
+/** Policy identity whose WebRTC enforcement was VERIFIED applied. null => none. */
+let webRtcVerifiedKey: string | null = null;
+/** Route identity a probe PROVED healthy. null => none. */
+let pathProvenKey: string | null = null;
 /** Why the latch is currently closed (diagnostics only). */
 let safetyReason = "startup";
 /**
- * configEpoch captured when the enforcement controller last read the policy to
- * apply. The controller serializes run(), so this is the configuration THIS
- * verification is about; it is re-checked when the verification reports back,
- * so a verification that raced a configuration change certifies nothing.
+ * Policy identity the enforcement controller last read to apply. run() is
+ * serialized, so this is the policy THIS verification is about; it is compared
+ * with the policy required when the verification reports back, so a verification
+ * that raced a configuration change certifies nothing.
  */
-let enforcementEpoch = -1;
+let enforcementKey: string | null = null;
+
+/** True when `s`'s route (if any) is the one a probe proved. */
+function pathCertifiedFor(s: ProxyManagerState): boolean {
+  const k = routeKey(s);
+  return k === "none" || pathProvenKey === k;
+}
 
 /**
  * True when the CURRENT configuration is fully certified: the path was proven
- * by a probe of THIS epoch AND WebRTC enforcement was verified for THIS epoch.
+ * for the installed route (and the live route) AND the effective WebRTC value
+ * was verified for the policy required right now.
  */
 function currentlyCertified(): boolean {
-  return pathProvenEpoch === configEpoch && webRtcVerifiedEpoch === configEpoch;
+  return (
+    pathCertifiedFor(state) &&
+    pathCertifiedFor(committedState) &&
+    webRtcVerifiedKey !== null &&
+    webRtcVerifiedKey === policyKey(requiredPolicy())
+  );
 }
 
 /**
@@ -174,7 +236,7 @@ function protectionExpected(s: ProxyManagerState): boolean {
  * through `mutationChain`: it completes before any storage await, so a queued
  * unrelated write can never delay it.
  *
- * It (a) drops the epoch stamps, closing every protected routing path via
+ * It (a) drops the identity stamps, closing every protected routing path via
  * routingDecision(), and (b) invalidates the TRANSIENT runtime view in memory
  * so the popup and decideRequest() stop reporting a health that is no longer
  * believed. The durable mirror follows behind through the serialized owner;
@@ -186,8 +248,8 @@ function protectionExpected(s: ProxyManagerState): boolean {
  */
 function revokeSafety(reason: string, opts: { webRtcUnverified?: boolean } = {}): void {
   safetyReason = reason;
-  pathProvenEpoch = -1;
-  if (opts.webRtcUnverified) webRtcVerifiedEpoch = -1;
+  pathProvenKey = null;
+  if (opts.webRtcUnverified) webRtcVerifiedKey = null;
   const webRtcControlFailed = opts.webRtcUnverified ? true : state.webRtcControlFailed;
   if (state.health === "healthy" || state.webRtcControlFailed !== webRtcControlFailed) {
     state = { ...state, health: "unknown", webRtcControlFailed };
@@ -204,6 +266,10 @@ function revokeSafety(reason: string, opts: { webRtcUnverified?: boolean } = {})
  *   2. the last ACKNOWLEDGED durable state (`committedState`) allows it, and
  *   3. the synchronous safety latch is open for the current configuration.
  *
+ * Which ROUTE is authorized is part of the decision: two states that both allow
+ * traffic but to different destinations (proxy A vs direct) are different
+ * authorizations and are never conflated.
+ *
  * (1)+(2) keep a gate-OPENING change from routing direct before its durable
  * acknowledgement: while an explicit "normal" is pending or has failed,
  * committedState is still fail-closed, so BOTH callbacks stay closed and the
@@ -218,7 +284,31 @@ function routingDecision(): RoutingView {
     // deny. Normal/direct browsing is not a protected path (see above).
     (!currentlyCertified() &&
       (protectionExpected(state) || protectionExpected(committedState)));
-  return { cancel: blocked, proxy: state.proxy, proxyEnabled: state.proxyEnabled };
+  // ROUTE AUTHORIZATION (A2 / N01): when traffic is allowed the route is the
+  // ACKNOWLEDGED one. A pending transition that RELAXES protection (healthy
+  // proxy A -> normal) therefore keeps routing through A (or blocks) until its
+  // durable write is acknowledged; the live `state` never selects the
+  // destination. When both agree this is the same value as before.
+  return { cancel: blocked, proxy: committedState.proxy, proxyEnabled: committedState.proxyEnabled };
+}
+
+/** What the route authorization currently is, for display and tests. */
+export type AuthorizedRoute =
+  | { kind: "blocked" }
+  | { kind: "direct" }
+  | { kind: "proxy"; endpoint: string };
+function authorizedRoute(): AuthorizedRoute {
+  const r = routingDecision();
+  if (r.cancel) return { kind: "blocked" };
+  if (!r.proxyEnabled || r.proxy === null) return { kind: "direct" };
+  return { kind: "proxy", endpoint: `${r.proxy.type}://${r.proxy.host}:${r.proxy.port}` };
+}
+/** True while a live intention has not been acknowledged (a durable write is in flight or failed-and-rolling-back). */
+function transitionPending(): boolean {
+  return routeKey(state) !== routeKey(committedState) ||
+    state.connectionChoice !== committedState.connectionChoice ||
+    state.killSwitch !== committedState.killSwitch ||
+    state.proxyEnabled !== committedState.proxyEnabled;
 }
 
 function getState(): ProxyManagerState {
@@ -239,6 +329,23 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
     () => undefined
   );
   return turn;
+}
+
+/**
+ * A transition failed or was superseded and the runtime was restored to the
+ * acknowledged state (A2 / N01). WebRTC is externally applied state, so
+ * restoring the JS object is not enough: any verification taken while the
+ * speculative state was live is obsolete (it was a verification of the policy
+ * required THEN). Drop it synchronously, mark enforcement unverified, and run a
+ * fresh apply + readback for the restored state; the route latch stays closed
+ * for protected paths until that readback matches. The PATH proof is kept: it is
+ * keyed to an installed route this failed write never changed.
+ */
+function rollbackRevoke(reason: string): void {
+  safetyReason = reason;
+  webRtcVerifiedKey = null;
+  if (!state.webRtcControlFailed) state = { ...state, webRtcControlFailed: true };
+  void enforcement.request().then(() => runProbe());
 }
 
 /**
@@ -266,6 +373,13 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
   return enqueue(async () => {
     await initialLoad;
     const next = reduce(committedState);
+    // Validate with the LOADER's own rules BEFORE touching live state or
+    // storage: a state a restart would reject or reinterpret is never written
+    // (it would silently destroy the user's choice or change its protection).
+    const unloadable = unloadableReason(next);
+    if (unloadable !== null) {
+      throw new Error(`invalid-state:${unloadable}`);
+    }
     const gen = ++stateGeneration;
     state = next;
     try {
@@ -277,6 +391,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
         state = committedState;
         stateGeneration++;
       }
+      rollbackRevoke("write-failed");
       throw e instanceof Error ? e : new Error(String(e));
     }
     // A newer mutation superseded us while the write ran (should not happen
@@ -286,6 +401,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
     if (stateGeneration !== gen) {
       state = committedState;
       stateGeneration++;
+      rollbackRevoke("superseded");
       throw new Error("superseded");
     }
     // Durably written AND still current: this is now the acknowledged state.
@@ -306,9 +422,37 @@ function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState):
   return enqueue(async () => {
     await initialLoad;
     const next = reduce(state);
+    const unloadable = unloadableReason(next);
+    if (unloadable !== null) {
+      throw new Error(`invalid-state:${unloadable}`);
+    }
     state = next;
-    stateGeneration++;
-    await browser.storage.local.set({ [STORAGE_KEY]: next });
+    const gen = ++stateGeneration;
+    if (stateCorrupt || loadFailed) {
+      // The in-memory state is a fail-closed stand-in, NOT the user's record. A
+      // derived (health / enforcement-flag) write would replace whatever the
+      // stored record still holds - possibly recoverable endpoint fields - with
+      // that stand-in before the user has chosen anything. Keep it in memory
+      // only; the next explicit user choice writes a coherent record.
+      committedState = next;
+      return;
+    }
+    try {
+      await browser.storage.local.set({ [STORAGE_KEY]: next });
+    } catch (e) {
+      // The derived value was not made durable. Do not keep REPORTING it: roll
+      // the health fields back to the acknowledged record so the displayed
+      // health matches what routing (which also requires the acknowledged
+      // state to allow) actually does.
+      if (stateGeneration === gen) {
+        state = {
+          ...state,
+          health: committedState.health,
+          consecutiveFailures: committedState.consecutiveFailures
+        };
+      }
+      throw e;
+    }
     // Do not regress committedState if a later user commit already superseded
     // this derived write's generation; only advance it to keep disk == memory.
     committedState = next;
@@ -318,15 +462,33 @@ function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState):
 // --- WebRTC enforcement controller (leak control 1) -------------------------
 // The controller reads the CURRENT state's policy on demand, applies+verifies it
 // via applyWebRtcPolicy, and records the verified/unverified result — but only
-// for the latest configuration epoch (stale results discarded).
+// for the policy required now (stale results discarded).
+/** Last enforcement apply diagnostic + counters, exposed via getState `debug`. */
+let lastApplyDiag: WebRtcApplyDiag | null = null;
+let applyCount = 0;
+let verifiedCount = 0;
+let staleCount = 0;
+let lastControlFailedCall: { failed: boolean; verdict: string } | null = null;
+/** Durable webRtcControlFailed mirror writes queued/in flight. */
+let mirrorsQueued = 0;
+
 const enforcement = new WebRtcEnforcement({
-  policyForCurrentState: () => {
-    // Capture the configuration this verification is about. run() is serialized,
-    // so this stamp belongs to the apply/report pair that follows it.
-    enforcementEpoch = configEpoch;
-    return webrtcPolicyFor(state);
+  // PURE: the STRICTER of the live (possibly pending) state and the acknowledged
+  // state - a gate-opening choice whose write has not been acknowledged (or
+  // later fails) must never relax WebRTC and then be certified. onDrift also
+  // calls this, so it must have no side effects.
+  policyForCurrentState: () => requiredPolicy(),
+  applyPolicy: (policy) => {
+    // Capture the configuration this verification is about, where the apply
+    // happens. run() is serialized and calls policyForCurrentState() and this
+    // back to back with no await between, so the stamp belongs to the
+    // apply/report pair that follows.
+    enforcementKey = policyKey(policy);
+    applyCount++;
+    return applyWebRtcPolicy(policy, (d) => {
+      lastApplyDiag = d;
+    });
   },
-  applyPolicy: (policy) => applyWebRtcPolicy(policy),
   setControlFailed: async (failed: boolean) => {
     // --- SYNCHRONOUS half (OB6-04) — runs OUTSIDE the persistence queue ------
     // The latch and the transient runtime view move in THIS turn, before any
@@ -334,11 +496,14 @@ const enforcement = new WebRtcEnforcement({
     if (failed) {
       // Drift, API failure, or an unsafe effective value: enforcement is NOT
       // verified. Close every protected path now.
+      lastControlFailedCall = { failed, verdict: "unverified" };
       revokeSafety("webrtc-unverified", { webRtcUnverified: true });
-    } else if (enforcementEpoch === configEpoch) {
-      // A successful verification of the CURRENT configuration — the only thing
+    } else if (enforcementKey === policyKey(requiredPolicy())) {
+      // A successful verification of the policy REQUIRED NOW — the only thing
       // that may re-open the WebRTC half of the latch.
-      webRtcVerifiedEpoch = configEpoch;
+      webRtcVerifiedKey = enforcementKey;
+      verifiedCount++;
+      lastControlFailedCall = { failed, verdict: "verified" };
       if (state.webRtcControlFailed) {
         state = { ...state, webRtcControlFailed: false };
       }
@@ -346,18 +511,27 @@ const enforcement = new WebRtcEnforcement({
       // The configuration changed while this verification ran: it certifies a
       // configuration that is no longer current. An obsolete success never
       // certifies a new configuration.
+      staleCount++;
+      lastControlFailedCall = { failed, verdict: "stale" };
       revokeSafety("webrtc-verification-stale", { webRtcUnverified: true });
     }
 
     // --- DURABLE mirror (best effort, still serialized through the one owner)
-    const mirror = webRtcVerifiedEpoch !== configEpoch;
-    if (committedState.webRtcControlFailed !== mirror) {
+    // The controller no longer serializes applies behind this write (P1), so two
+    // mirror writes can be queued at once. The value is therefore computed when
+    // the write RUNS (the freshest truth), and a write is skipped only when none
+    // is queued and the acknowledged record already agrees.
+    const mirrorNow = (): boolean => webRtcVerifiedKey !== policyKey(requiredPolicy());
+    if (mirrorsQueued > 0 || committedState.webRtcControlFailed !== mirrorNow()) {
+      mirrorsQueued++;
       // In-memory state already governs the gate, so a write failure here must
       // not throw (no user is awaiting this) — but it must not be silent either.
       try {
-        await persistDerived((base) => ({ ...base, webRtcControlFailed: mirror }));
+        await persistDerived((base) => ({ ...base, webRtcControlFailed: mirrorNow() }));
       } catch (e) {
         console.warn("[openbook-proxy] could not persist webRtcControlFailed:", e);
+      } finally {
+        mirrorsQueued--;
       }
     }
   }
@@ -416,6 +590,7 @@ async function loadState(): Promise<void> {
     state = failed;
     committedState = failed;
     stateCorrupt = true;
+    loadFailed = true;
     stateGeneration++;
   }
 }
@@ -438,8 +613,16 @@ async function runProbe(): Promise<void> {
   if (!state.proxyEnabled || state.proxy === null) {
     return;
   }
+  // A probe measures the INSTALLED configuration only. While a different config
+  // is pending (live state != acknowledged state) a probe would measure
+  // something no result may be attributed to; the post-commit / post-rollback
+  // re-probe covers whichever config ends up installed.
+  const identity = routeKey(committedState);
+  if (routeKey(state) !== identity || identity === "none") {
+    return;
+  }
   if (pendingConfigChanges > 0) {
-    return; // a proxy change is pending: never probe a stale view (F4)
+    return; // a proxy change is pending: never probe a stale view (review F4)
   }
   const checkUrl = state.proxy.checkUrl;
   if (!checkUrl) {
@@ -448,7 +631,6 @@ async function runProbe(): Promise<void> {
   if (activeProbeUrl !== null) {
     return; // one probe at a time; the nonce exemption is single-use
   }
-  const epoch = configEpoch;
   const nonce = crypto.getRandomValues(new Uint32Array(4)).join("-");
   let probeUrl: string;
   try {
@@ -463,6 +645,8 @@ async function runProbe(): Promise<void> {
   let errored = false;
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  const seq = ++probeSeq;
+  const newerProbeStarted = (): boolean => seq !== probeSeq;
   activeProbeUrl = probeUrl;
   activeProbeController = controller;
   try {
@@ -480,17 +664,18 @@ async function runProbe(): Promise<void> {
     clearTimeout(t);
   }
   const probe = classifyProbe(ok, errored);
+  // The probe's identity must still be the installed one whenever its result is
+  // APPLIED (here, after enforcement) and when it is PERSISTED (the reducer
+  // below). A result for any other configuration is discarded, never attributed.
+  const stillInstalled = (): boolean =>
+    routeKey(state) === identity && routeKey(committedState) === identity;
   // OB6-04: act on a NEGATIVE result in THIS synchronous turn, before any
-  // further await. A dead path must close routing immediately, never only once
-  // its durable mirror reaches the front of the write queue.
-  if (probe !== "ok") {
+  // further await — but only for the configuration it measured: a dead path of A
+  // says nothing about a pending B, and must not revoke B's (future) proof.
+  if (probe !== "ok" && stillInstalled()) {
     revokeSafety("probe-failed");
   }
-  // Stale-probe guard: the proxy config was replaced while this probe ran, so
-  // it measured the OLD path. Discard and re-probe the CURRENT config. The
-  // epoch stamp already makes this measurement worthless for the new config;
-  // revoking as well keeps the transient view honest.
-  if (epoch !== configEpoch) {
+  if (!stillInstalled()) {
     revokeSafety("probe-obsolete");
     void runProbe();
     return;
@@ -498,19 +683,26 @@ async function runProbe(): Promise<void> {
   // Re-verify WebRTC enforcement for the current config BEFORE certifying a
   // path that could permit proxied traffic.
   await enforcement.request();
-  // Ownership recheck AFTER the enforcement await (T2-02): the configuration
-  // could have changed while we probed OR while enforcement ran. A probe of
-  // proxy A must NEVER certify a now-current proxy B.
-  if (epoch !== configEpoch) {
+  // P2: a newer probe may have started (and failed) while enforcement ran: this
+  // older result must not re-certify what the newer measurement revoked. (Only
+  // one probe can be in its fetch at a time, so a newer probe can start only
+  // after this one's fetch ended, i.e. during THIS await.)
+  if (newerProbeStarted()) {
+    return;
+  }
+  // Ownership recheck AFTER the enforcement await (T2-02): the installed
+  // configuration could have changed while we probed OR while enforcement ran. A
+  // probe of proxy A must NEVER certify a now-current proxy B.
+  if (!stillInstalled()) {
     revokeSafety("probe-obsolete");
     void runProbe();
     return;
   }
   if (probe === "ok") {
-    // Certify the path for THIS epoch. Routing still needs the WebRTC half of
-    // the latch (currentlyCertified()), which `enforcement.request()` above has
-    // just settled for this same epoch.
-    pathProvenEpoch = epoch;
+    // Certify exactly the route that was measured. Routing still needs the
+    // WebRTC half of the latch (currentlyCertified()), which
+    // `enforcement.request()` above has just settled for the required policy.
+    pathProvenKey = identity;
   }
   // Health is a derived, self-healing value (re-probed every interval): persist
   // it through the SERIALIZED durable owner (T5-03) so it never interleaves with
@@ -519,14 +711,16 @@ async function runProbe(): Promise<void> {
   // swallow it.
   try {
     await persistDerived((base) => {
+      // Re-check the identity AT EXECUTION TIME (OB6-04 / A2 N02): this reducer
+      // runs when the queued write actually reaches the front of the owner,
+      // which may be long after the probe. A result measured on another
+      // configuration is never recorded against this one.
+      if (routeKey(base) !== identity || routeKey(committedState) !== identity) return base;
       const next = nextHealthState(base, probe);
       return {
         ...base,
-        // Re-check the captured epoch AT EXECUTION TIME (OB6-04): this reducer
-        // runs when the queued write actually reaches the front of the owner,
-        // which may be long after the probe. Never record "healthy" for a
-        // configuration the latch is refusing to certify — a delayed write must
-        // not certify a configuration that changed while it waited.
+        // Never record "healthy" for a configuration the latch is refusing to
+        // certify — a delayed write must not certify what changed while it waited.
         health: next.health === "healthy" && !currentlyCertified() ? "unknown" : next.health,
         consecutiveFailures: next.consecutiveFailures
       };
@@ -594,13 +788,99 @@ type PopupMessage =
   | { cmd: "getState" }
   | { cmd: "setProxy"; proxy: ProxyConfig | null; proxyEnabled: boolean }
   | { cmd: "setKillSwitch"; killSwitch: boolean }
-  | { cmd: "chooseNormal" } // first-run "Start Browsing": explicit normal/direct
+  | { cmd: "chooseNormal" } // explicit normal/direct browsing (first run, or leaving a proxy)
   | { cmd: "probeNow" };
+
+/**
+ * What the user is told. Derived from routingDecision() — the SAME value the
+ * two request callbacks are answered from — never from decideRequest(state)
+ * alone, which can disagree with the real route (a pending or unacknowledged
+ * state, a closed safety latch, a probe-health write that did not land).
+ */
+function effectiveStatus(): DisplayStatus {
+  // The defaults held before the initial load finished are NOT the user's saved
+  // configuration: never present them as loaded state.
+  if (!initialized) return "pending";
+  if (loadFailed) return "unavailable";
+  if (stateCorrupt) return "corrupt";
+  if (routingDecision().cancel) {
+    if (transitionPending()) return "pending";
+    const c = committedState;
+    if (c.connectionChoice === "proxy" && !c.proxyEnabled && c.proxy !== null) return "paused";
+    // Proxy path proven for the installed route, but the effective WebRTC value
+    // is not verified for the required policy: protected-UNVERIFIED, blocked.
+    if (
+      routeKey(c) !== "none" &&
+      pathProvenKey === routeKey(c) &&
+      webRtcVerifiedKey !== policyKey(requiredPolicy())
+    ) {
+      return "unverified";
+    }
+    return "blocked";
+  }
+  // Traffic is allowed: describe the ACKNOWLEDGED route that is in force (never
+  // the live intention, which may be a pending relaxation).
+  return displayStatus(committedState);
+}
+
+/** Diagnostics only. Policy values, level-of-control strings, counters, reason
+ * codes; never endpoints, usernames or URLs. */
+interface DebugInfo {
+  safetyReason: string;
+  required: string;
+  verifiedKey: string | null;
+  enforcementKey: string | null;
+  pathProven: boolean;
+  applyCount: number;
+  verifiedCount: number;
+  staleCount: number;
+  lastControlFailedCall: { failed: boolean; verdict: string } | null;
+  lastApply: WebRtcApplyDiag | null;
+}
+function debugInfo(): DebugInfo {
+  return {
+    safetyReason,
+    required: policyKey(requiredPolicy()),
+    verifiedKey: webRtcVerifiedKey,
+    enforcementKey,
+    pathProven: pathProvenKey !== null,
+    applyCount,
+    verifiedCount,
+    staleCount,
+    lastControlFailedCall,
+    lastApply: lastApplyDiag
+  };
+}
 
 /** Common state fields shared by success and failure responses (NO `ok` key,
  * so spreading it can never overwrite the discriminant — T2-01). */
-function baseResponse(): { state: ProxyManagerState; mode: ReturnType<typeof connectionMode>; corrupt: boolean } {
-  return { state, mode: connectionMode(state, stateCorrupt), corrupt: stateCorrupt };
+function baseResponse(): {
+  state: ProxyManagerState;
+  mode: ReturnType<typeof connectionMode>;
+  status: DisplayStatus;
+  corrupt: boolean;
+  /** "loading" until the saved state was read; "failed" when it could not be. */
+  init: "loading" | "ready" | "failed";
+  /** True while a live intention is awaiting its durable acknowledgement. */
+  pending: boolean;
+  /** The route the registered callbacks currently authorize. */
+  route: AuthorizedRoute;
+  /** True only when the EFFECTIVE WebRTC value was read back as the required policy. */
+  webRtcVerified: boolean;
+  /** Extension-side diagnostics (no secrets): why the latch is in its state. */
+  debug: DebugInfo;
+} {
+  return {
+    state,
+    mode: connectionMode(state, stateCorrupt, routingDecision().cancel),
+    status: effectiveStatus(),
+    corrupt: stateCorrupt,
+    init: !initialized ? "loading" : loadFailed ? "failed" : "ready",
+    pending: transitionPending(),
+    route: authorizedRoute(),
+    webRtcVerified: webRtcVerifiedKey !== null && webRtcVerifiedKey === policyKey(requiredPolicy()),
+    debug: debugInfo()
+  };
 }
 function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
   return { ok: true, ...baseResponse() };
@@ -610,59 +890,163 @@ function errResponse(error: string): { ok: false; error: string } & ReturnType<t
 }
 /** Map a commit()/persist() failure to a stable, user-facing error code. A lost
  * race (a newer choice superseded this one) is reported distinctly so the UI
- * can simply re-read state; a real write failure asks the user to retry. */
+ * can simply re-read state; a real write failure asks the user to retry; a
+ * state the loader would not accept back is refused as invalid-state. */
 function persistError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  return msg === "superseded" ? "superseded" : "storage-write-failed";
+  if (msg === "superseded") return "superseded";
+  if (msg.startsWith("invalid-state")) return "invalid-state";
+  return "storage-write-failed";
+}
+
+/**
+ * Validate and rebuild a proxy payload from an untrusted message. Returns the
+ * clean config, null for "no proxy", or undefined when the shape is wrong. Only
+ * known fields with the right types survive, so nothing unexpected is ever
+ * persisted.
+ */
+function sanitizeProxyPayload(raw: unknown): ProxyConfig | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r["type"] !== "string" || typeof r["host"] !== "string" ||
+      typeof r["port"] !== "number" || typeof r["proxyDNS"] !== "boolean") {
+    return undefined;
+  }
+  if (r["username"] !== undefined && typeof r["username"] !== "string") return undefined;
+  if (r["checkUrl"] !== undefined && typeof r["checkUrl"] !== "string") return undefined;
+  const cfg: ProxyConfig = {
+    type: r["type"] as ProxyConfig["type"],
+    host: r["host"],
+    port: r["port"],
+    proxyDNS: r["proxyDNS"]
+  };
+  if (typeof r["username"] === "string") cfg.username = r["username"];
+  if (typeof r["checkUrl"] === "string") cfg.checkUrl = r["checkUrl"];
+  return cfg;
 }
 
 async function handleMessage(msg: PopupMessage): Promise<unknown> {
+  if (typeof msg !== "object" || msg === null) {
+    return { ok: false, error: "invalid-request" };
+  }
+  // A read is always safe. Anything that mutates reduces over the in-memory
+  // state, which is only the user's saved configuration AFTER the initial load:
+  // before that it is the fail-closed default, and writing it would replace
+  // the stored config with defaults.
+  if (msg.cmd !== "getState" && !initialized) {
+    return errResponse("not-ready");
+  }
   switch (msg.cmd) {
     case "getState":
       return okResponse();
     case "setProxy": {
-      const reason = rejectProxyConfig(msg.proxy);
+      const proxy = sanitizeProxyPayload(msg.proxy);
+      const proxyEnabled = msg.proxyEnabled;
+      if (proxy === undefined || typeof proxyEnabled !== "boolean") {
+        return errResponse("invalid-request");
+      }
+      const reason = rejectProxyConfig(proxy);
       if (reason !== null) {
         // Rejected config: the caller MUST see ok:false and the real reason.
         return errResponse(reason);
       }
-      configEpoch++;
+      if (proxy === null && proxyEnabled) {
+        // "Route through the proxy" with no proxy is not a state; it would block
+        // everything while claiming to be configured.
+        return errResponse("proxy-required");
+      }
+      // IMMEDIATE REVOCATION (a different event from installation): a request to
+      // change the endpoint closes protected routing in this synchronous turn,
+      // before the write is even queued. This does NOT certify or install
+      // anything: the new identity becomes the installed one only when its write
+      // is acknowledged, and it then needs its OWN probe (keys differ). A
+      // rejected write leaves the old config installed and re-proven by the
+      // re-probe rollbackRevoke() schedules.
+      revokeSafety("config-change-requested");
       pendingConfigChanges++;
       if (activeProbeController) activeProbeController.abort();
-      const proxy = msg.proxy;
-      const proxyEnabled = msg.proxyEnabled;
       try {
         // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
         // proxy write started while another mutation is pending composes on the
         // committed baseline, not on a speculative value.
-        await commit((base) => ({
-          ...base,
-          proxy,
-          proxyEnabled,
-          // Configuring a proxy is the explicit "proxy" connection choice.
-          connectionChoice: proxy !== null && proxyEnabled ? "proxy" : base.connectionChoice,
-          // Reset health on reconfiguration: must re-prove the path. Until the
-          // next successful probe, fail-closed treats it as not-yet-safe.
-          health: "unknown",
-          consecutiveFailures: 0,
-          // Entering/altering a protected config: enforcement is unverified until
-          // a fresh apply confirms it (pending transitions block in protected mode).
-          webRtcControlFailed: true
-        }));
+        //
+        // Semantics (every result is a state the loader accepts back unchanged):
+        //   proxy + enabled   -> "proxy" choice, routed through the proxy.
+        //   proxy + disabled  -> from "normal": config saved, browsing stays
+        //                        normal. Otherwise PAUSED: config kept, traffic
+        //                        BLOCKED (kill switch forced on) until the user
+        //                        re-enables it or explicitly chooses normal.
+        //   no proxy          -> config removed. A profile that was using a proxy
+        //                        returns to "unset" (blocked until the user
+        //                        chooses); a normal profile stays normal.
+        await commit((base) => {
+          const common = {
+            ...base,
+            proxy,
+            proxyEnabled,
+            // Reset health on reconfiguration: must re-prove the path. Until the
+            // next successful probe, fail-closed treats it as not-yet-safe.
+            health: "unknown" as const,
+            consecutiveFailures: 0,
+            // Entering/altering a protected config: enforcement is unverified until
+            // a fresh apply confirms it (pending transitions block in protected mode).
+            webRtcControlFailed: true
+          };
+          if (proxy !== null && proxyEnabled) {
+            return { ...common, connectionChoice: "proxy" as const };
+          }
+          if (proxy !== null) {
+            return base.connectionChoice === "normal"
+              ? { ...common, connectionChoice: "normal" as const }
+              : { ...common, connectionChoice: "proxy" as const, killSwitch: true };
+          }
+          return base.connectionChoice === "normal"
+            ? { ...common, connectionChoice: "normal" as const }
+            : { ...common, connectionChoice: "unset" as const, killSwitch: true };
+        });
       } catch (e) {
         // Not durably saved: report failure so the caller does not believe the
-        // proxy is configured. In-memory state was rolled back by commit().
+        // proxy is configured. commit() already restored the acknowledged state
+        // and ran rollbackRevoke() (fresh apply + readback, obsolete verification
+        // dropped, re-probe of whatever is installed).
+        //
+        // Merge note (main review F4): runProbe() refuses while a proxy change is
+        // pending, and this change is still counted until the finally below. Re-run
+        // the probe of the restored config once it has settled, so the guard can
+        // never leave the rolled-back proxy unprobed.
+        queueMicrotask(() => { void runProbe(); });
         return errResponse(persistError(e));
       } finally {
         pendingConfigChanges--;
       }
+      // An explicit setProxy replaces the record knowingly: it ends both a
+      // corrupt-record and an unreadable-record state.
       stateCorrupt = false;
+      loadFailed = false;
       await enforcement.request();
       void runProbe();
       return okResponse();
     }
     case "setKillSwitch": {
       const killSwitch = msg.killSwitch;
+      if (typeof killSwitch !== "boolean") {
+        return errResponse("invalid-request");
+      }
+      if (loadFailed) {
+        // The saved configuration could not be read; do not overwrite it with a
+        // default-derived record. Re-choose explicitly (setProxy / chooseNormal).
+        return errResponse("storage-unreadable");
+      }
+      if (stateCorrupt) {
+        // P3: the stored record is corrupt and the in-memory state is a
+        // fail-closed STAND-IN, not the user's record. A lone toggle would write
+        // that stand-in over the record (destroying a saved proxy) and, with the
+        // kill switch off, could open direct. Only an explicit re-choice
+        // (setProxy / chooseNormal), which replaces the record knowingly, may
+        // leave this state.
+        return errResponse("state-corrupt");
+      }
       try {
         await commit((base) => ({ ...base, killSwitch }));
       } catch (e) {
@@ -672,9 +1056,11 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       return okResponse();
     }
     case "chooseNormal": {
-      // Explicit first-run choice: normal/direct browsing with hardening. This
-      // is a deliberate user decision (distinct from an invalid-config
-      // fallback), so the kill switch is turned off and the choice recorded.
+      // Explicit choice: normal/direct browsing with hardening. This is a
+      // deliberate user decision (distinct from an invalid-config fallback), so
+      // the kill switch is turned off and the choice recorded. It is also the
+      // ONE way out of a proxy / paused / blocked profile, so a user is never
+      // permanently blocked. A saved proxy config is kept (not enabled).
       // Transactional: acknowledge success ONLY after the choice is durably
       // written AND still current (OBT4-06). On a write failure we return
       // ok:false so the welcome page stays visible with a retry — a fresh user
@@ -690,7 +1076,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
           ...base,
           connectionChoice: "normal",
           proxyEnabled: false,
-          proxy: null,
+          proxy: base.proxy,
           killSwitch: false,
           health: "unknown",
           consecutiveFailures: 0
@@ -698,6 +1084,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       } catch (e) {
         return errResponse(persistError(e));
       }
+      loadFailed = false;
       stateCorrupt = false;
       await enforcement.request();
       return okResponse();
@@ -787,5 +1174,7 @@ export function getGeneration(): number { return stateGeneration; }
 export function isInitialized(): boolean { return initialized; }
 export function getCommittedState(): ProxyManagerState { return committedState; }
 export function wouldCancel(): boolean { return routingDecision().cancel; }
+/** Test-only: the route the two registered callbacks currently authorize. */
+export function authorizedRouteNow(): AuthorizedRoute { return authorizedRoute(); }
 /** Test-only: why the synchronous safety latch is currently closed. */
 export function safetyDenyReason(): string { return currentlyCertified() ? "" : safetyReason; }

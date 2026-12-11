@@ -168,7 +168,7 @@ bind to that hash, never to a mutable filename. Reject an update whose:
   survive. This recovery matrix is a BLOCKED acceptance item (needs a VM).
 - **Upstream advisory ownership:** `ci/mfsa-track.sh` tracks Mozilla Foundation
   Security Advisories for the pinned version; a security-relevant MFSA triggers a
-  rebase + build bump. The maintainer named in `docs/SECURITY.md` owns this.
+  rebase + build bump. No maintainer is named in `docs/SECURITY.md` today, so no one owns this yet (owner action A2).
 
 ## Metadata freshness and atomic publication (OBT4-09 / OBT4-10)
 
@@ -201,7 +201,8 @@ stuck mirror) is accepted by apt indefinitely, because apt's default
 - **Max-age / refresh cadence:** the maintainer republishes (re-signs) at least
   once per window so a healthy client always sees a `Valid-Until` in the future.
   Practically: with the 7-day default, refresh on a cadence comfortably shorter
-  than 7 days (e.g. every 1–2 days, and on every security release). A client that
+  than 7 days (e.g. every 1–2 days, and on every security release). No owner or automation
+  performs this republish today. A client that
   has not refreshed within the window will see apt **fail visibly** ("Release
   file … is not valid yet / expired") rather than silently trust stale metadata.
 - **Recommended client override:** callers may additionally cap trust with
@@ -405,7 +406,13 @@ publisher refuses to run at all unless exactly one channel is selected.
   `build/scripts/pin-signer.sh` to `--approval-signer` /
   `OPENBOOK_APPROVAL_SIGNERS` (full 40-hex fingerprints only). Then
   `approval.signing_identity` must itself be in that allowlist **and** be the key
-  that actually made the signature; `classification` must be `release`; every
+  that actually made the signature; `promotable` must be true and `dev_override`
+  absent (an approval made with `--dev-override-inputs` is refused); the approval's
+  age must be within `freshness.evidence_max_age_seconds` (no future stamps) and the
+  pin-currency result's within `pin_currency_max_age_seconds`; `policy_pins_sha256`
+  must equal the checkout's pins and, for a `.deb`, the archive and deb inventory
+  hashes must be recorded (`--evidence-signer` / `OPENBOOK_EVIDENCE_SIGNERS`
+  additionally constrains the evidence signers named in the approval); `classification` must be `release`; every
   entry of `mandatory_gates` must be `PASS` with a recognised `kind` and a
   `candidate_sha256` equal to this candidate's; every `.deb` in `--pool` must
   hash to `candidate.sha256` (or be byte-identical to an object already live in
@@ -427,39 +434,136 @@ candidate/signing/rollback-target invalid; `6` swap failed; `7` lock held; `8`
 channel policy or approval refused; `9` version immutability violated. On every
 nonzero exit the previously published repo is left byte-for-byte intact.
 
+## Update gate ordering and the staged rehearsal (F12)
+
+The gate id is `signed-update-n-to-n1` (one id, everywhere). The old order
+("publish N to the consumer suite, then publish N+1, then record the gate")
+was circular: promotion of N+1 requires the gate PASS, and the gate was
+produced only after consumer publication. The order is now:
+
+1. **Build N and N+1** (`build.sh`, `package.sh --format deb`); N is an exact
+   previously released package (or, before any release exists, see the
+   bootstrap policy below).
+2. **Staged rehearsal, BEFORE any consumer publication:**
+   `build/scripts/rehearse-update.py --from-deb <N.deb> --to-deb <N+1.deb>
+   --out-dir <dir> --restart-probe </usr/lib/openbook/...> --i-accept-host-risk
+   [--expect-from-sha256 H --expect-to-sha256 H]`. It publishes both packages
+   to a **disposable-key, `dev`-suite, `DEV-UNPROMOTABLE`** apt repository
+   (`make-apt-repo.sh --dev-channel`; never the release key, never the consumer
+   repository) and runs in an `unshare` mount/pid/net namespace with a chroot
+   and an overlay on `/usr`. **That is NOT an isolation boundary** (a chroot is
+   escapable by a root process, and the maintainer scripts of the candidate run as
+   root on this host), so the tool makes no isolation claim: the record says
+   `result_class: "staging-rehearsal-NOT-ISOLATED"`, and the tool refuses to run
+   without `--i-accept-host-risk`. Run it in a disposable VM. It
+   verifies the repository signatures and that both packages are the named
+   identities; installs N from the staging repo; creates a disposable profile
+   with random markers (extension state, protection state); checks that an
+   unsigned package, a package signed by the wrong key and a tampered package
+   are each refused; upgrades to N+1; checks the installed files equal the
+   package; runs the restart probe before and after and compares the profile,
+   extension and protection state it reports; checks a downgrade is refused;
+   and interrupts an upgrade after unpack, then recovers it with
+   `dpkg --configure -a`. It writes ONE `update-rehearsal.json` (schema 3) plus
+   a hash-bound log. Status is PASS only if every observation is `true`; a
+   missing prerequisite or no restart probe is **BLOCKED** (exit 77), a
+   contradicting observation is FAIL (exit 1). The restart probe is a contract, not
+   a one-liner: one absolute path under `/usr/lib/openbook/` that is a file of the
+   installed package (`dpkg -L`), which echoes the rehearsal nonce and installed
+   version with `browser_started` true; anything else is `probe-unverified`
+   (`restart_probe_verified: false`) and the record is BLOCKED. The probe must really
+   start the built browser on `$OPENBOOK_REHEARSAL_PROFILE` and print
+   `OPENBOOK-STATE {json}`; there is no browser build of the current pin, so
+   no real-browser rehearsal has been run, and the repository tests use a
+   fixture probe (tooling mechanics only).
+3. **Acceptance row:** `candidate-acceptance.sh --update-rehearsal
+   update-rehearsal.json --evidence-signer <40-hex> --evidence-keyring <ring>`
+   emits the `signed-update-n-to-n1` row. PASS requires a detached signature
+   (`update-rehearsal.json.asc`) by an evidence signer, `schema_version` 3,
+   `result_class` `staging-rehearsal-NOT-ISOLATED` with `host_risk_accepted`,
+   `restart_probe_verified` true, status PASS, every required observation `true`,
+   the record's `to.sha256` equal to the candidate hash, a distinct `from` build and
+   an intact log hash. A hand-written record has no such signature and is not a PASS.
+   Anything else is BLOCKED or FAIL. Omitting the option is BLOCKED.
+4. **Promote N+1** (`promote.sh`; the gate is now available and signed
+   evidence is endorsed per `docs/PROMOTION.md`), **then publish** to the
+   consumer suite with `--approval`. Publishing is the last step; nothing in 2-3
+   needs the consumer suite.
+5. **Post-publication canary (BLOCKED here):** the same N -> N+1 on a clean VM
+   against the real endpoint and release key, with the real graphical updater.
+   It cannot gate the publication it observes; it confirms it and, if it
+   fails, triggers `make-apt-repo.sh --rollback`. Needs the real repository
+   URL, key and a VM; not run.
+
+### What the rehearsal does not establish
+
+Implemented and verified on fixture packages only: signature/identity
+checks, refusals, upgrade, file equality, marker preservation as reported by
+the probe, restart state comparison, interrupt-after-unpack recovery,
+downgrade refusal. **Not implemented (BLOCKED, recorded in the record's
+`not_implemented`):** `kill -9` during unpack or maintainer scripts, disk-full,
+and profile compatibility of a newer browser on an older profile (that needs the
+real browser; the probe is where it would be observed). No claim is made about
+the real graphical updater, other distributions, or the consumer repository.
+
+### First-release bootstrap policy
+
+The first release has no N, so a N -> N+1 rehearsal cannot exist and the gate
+stays BLOCKED. This is **policy, not code**: no waiver option exists in
+`promote_candidate.py` or the publisher, so today the first publication cannot
+be approved by the tooling at all, and nothing can reach PASS by omission. If
+the owner decides to release before an N exists, the only permitted path is:
+
+- a **separate, reviewed change** to `release/mandatory-gates.json` /
+  `release/policy-pins.json` (so the pinned policy digest changes in a commit
+  the owner approves), scoped to **one named version** and **only while the
+  consumer repository has never published** (no `current` snapshot), with an
+  expiry no later than the first following release;
+- the row reported as **BOOTSTRAP** (a distinct status, never PASS, never merged
+  into the PASS count) with the owner's name, reason and date in the evidence;
+- all other gates, including the staged rehearsal of N -> N+1 for the SECOND
+  release, unchanged. The second release must carry a real rehearsal PASS;
+  there is no standing exemption.
+
+Until that code-level waiver is implemented and tested, treat the first release
+as blocked on this gate.
+
+## Interrupted update, invalid update, downgrade, profile compatibility
+
+Documented as implemented only where the staged rehearsal checks it (above):
+a wrong-key, unsigned or tampered package is refused; a downgrade is refused by
+the package manager; an upgrade interrupted after unpack is recovered by
+`dpkg --configure -a` (observed on fixture packages in a container). dpkg does
+not guarantee rollback to the previous browser, and no claim is made beyond
+that. Profile compatibility of an old profile under a newer browser and
+mid-maintainer-script kills are BLOCKED until a real browser build exists.
+
 ## Maintainer checklist — BLOCKED here (requires infra)
 
-Each step lists the exact command / input / expected output. A real
-OpenBook build has been produced once (from the previous upstream pin), so a
-build host is demonstrably workable; no build of the current pin (Firefox 162.0)
-exists yet. The upgrade steps below are still unexecuted because they need
-**signing keys** and **two** builds of the current line to upgrade between.
+Each step lists the exact command / input / expected output. No build of the
+current pin (Firefox 162.0) exists yet, so none of the below has been executed
+for it.
 
-1. **Build N and N+1** on the pinned build host:
-   `build/scripts/build.sh --source <src> --target linux-x64` for each; package
-   with `package.sh --format deb`. Expected: two `.deb`s + `*.manifest.json` with
+1. **Build N and N+1** on the pinned build host (`docs/BUILD.md`), package with
+   `package.sh --format deb`. Expected: two `.deb`s + `*.manifest.json` with
    distinct `content_sha256`.
-2. **Sign** on maintainer hardware (keys never in CI):
-   `build/scripts/sign.sh` over the artifacts + the APT `Release` file.
-   Expected: `Release.gpg`/`InRelease` verifying against the pinned key.
-3. **Publish N** to the consumer suite — the approval is mandatory:
+2. **Staged rehearsal** (above) with the real browser's restart probe.
+   Expected: `update-rehearsal.json` status PASS.
+3. **Sign** on maintainer hardware (keys never in CI): `build/scripts/sign.sh`
+   over the artifacts (`--expect-sha256` pins the bytes signed).
+4. **Accept and promote** N+1 (`candidate-acceptance.sh --update-rehearsal`,
+   `promote.sh`), then **publish** with `--pool` holding **both** N and N+1
+   (the index is newest-only; N stays fetchable):
    `OPENBOOK_APT_SIGN_KEY=<fpr> build/scripts/make-apt-repo.sh --pool <debs>
    --out <repo> --approval <candidate>.approval.json --approval-keyring
    <isolated.gpg> --approval-signer <40-hex>`. (Unapproved builds go to
-   `--dev-channel`, suite `dev`, which can never be promoted.) Then install on a
-   clean VM (see docs/CLICK-TO-LAUNCH.md), create a profile, choose Normal
-   browsing, add a shortcut, configure a proxy.
-4. **Publish N+1** the same way, with `--pool` holding **both** N and N+1 (the
-   index is newest-only; N stays fetchable for clients still on the old index),
-   and run the graphical updater. Expected: upgrade applies; profile + shortcuts
-   + connection choice + policy enforcement + app identity all preserved. If
-   N+1 must be withdrawn, `make-apt-repo.sh --out <repo> --rollback` makes the
-   repository serve N again without re-signing anything; clients that already
-   installed N+1 are NOT downgraded (see `--rollback` above), so also verify the
+   `--dev-channel`, suite `dev`, which can never be promoted.)
+5. **Canary** on a clean VM against the real endpoint (see docs/CLICK-TO-LAUNCH.md):
+   profile, shortcut, proxy survive the graphical update. If N+1 must be
+   withdrawn, `make-apt-repo.sh --out <repo> --rollback` makes the repository
+   serve N again without re-signing anything; clients that already installed
+   N+1 are NOT downgraded (see `--rollback` above), so also verify the
    fixed-forward path.
-5. **Negative gates:** offer an update signed by a wrong key → rejected; a
-   wrong-product/version package → rejected; interrupt mid-upgrade (kill during
-   unpack) → recover to a working N (no profile loss). Record each verdict.
-6. **Record evidence:** update `release/evidence-manifest.json` gate
-   `signed-n-to-n1-update` with the exact candidate hashes, test OS, and outputs.
-   Promote only the exact tested candidate hash.
+6. **Record evidence** in `release/evidence-manifest.json` for
+   `signed-update-n-to-n1` with the exact candidate hashes, test OS and
+   outputs. Promote only the exact tested candidate hash.

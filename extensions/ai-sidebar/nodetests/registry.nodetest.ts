@@ -10,6 +10,7 @@
 // table lives in endpoint-model.nodetest.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { consented } from "./harness.js";
 import {
   classifyEndpoint,
   originsFor,
@@ -69,17 +70,21 @@ test("ollama with localhost endpoint constructs a provider", () => {
     provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
     acknowledgedEgress: false
   };
-  assert.ok(getActiveProvider(s), "localhost ollama endpoint should construct a provider");
+  assert.equal(getActiveProvider(s), null, "the connection is local but where the model runs is not verified: acknowledge first");
+  assert.ok(getActiveProvider(consented(s)), "localhost ollama endpoint constructs a provider once acknowledged");
 });
 
 test("byok requires explicit egress acknowledgement + full config", () => {
   const base: AssistantSettings = {
     enabled: true,
-    provider: { id: "byok", model: "gpt", baseUrl: "https://api.example.com/v1", apiKey: "k" },
+    // The host is on the declared allowlist: getActiveProvider now enforces it at
+    // runtime (Track C), so this fixture must name an allowlisted provider for the
+    // egress-ack rule (the thing under test) to be what decides the outcome.
+    provider: { id: "byok", model: "gpt", baseUrl: "https://api.openai.com/v1", apiKey: "k" },
     acknowledgedEgress: false
   };
   assert.equal(getActiveProvider(base), null, "no egress ack -> null");
-  assert.ok(getActiveProvider({ ...base, acknowledgedEgress: true }), "ack + full config -> provider");
+  assert.ok(getActiveProvider(consented(base)), "ack + full config -> provider");
 });
 
 // Review angle 8 survivor: `settings.enabled !== true` weakened to a truthiness test
@@ -87,10 +92,14 @@ test("byok requires explicit egress acknowledgement + full config", () => {
 // Settings come straight from storage, so a stored string or number must NOT switch
 // the assistant on: only the boolean `true` does (invariant 5, AI off by default).
 test("only the literal boolean true enables the assistant (no truthiness)", () => {
-  const base = {
+  // Merge note: the fixture is fully consented (harness `consented`, this branch's credential
+  // identity + locality records), so the ONLY thing that can decide the outcome is the
+  // truthiness of `enabled`; main's fixture predates those records and its control would
+  // have been null for an unrelated reason.
+  const base = consented({
     provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
     acknowledgedEgress: false
-  };
+  });
   for (const enabled of ["false", "true", "yes", "on", 1, 2, {}, [], "0", " "] as unknown[]) {
     assert.equal(
       getActiveProvider({ ...base, enabled } as unknown as AssistantSettings),
@@ -102,10 +111,12 @@ test("only the literal boolean true enables the assistant (no truthiness)", () =
 });
 
 test("byok egress acknowledgement must be the literal boolean true", () => {
-  const base = {
+  const base = consented({
     enabled: true,
-    provider: { id: "byok", model: "gpt", baseUrl: "https://api.example.com/v1", apiKey: "k" }
-  };
+    // an allowlisted host: the runtime allowlist (Track C) must not be what refuses it
+    provider: { id: "byok", model: "gpt", baseUrl: "https://api.openai.com/v1", apiKey: "k" },
+    acknowledgedEgress: false
+  });
   for (const acknowledgedEgress of ["true", 1, "yes", {}, []] as unknown[]) {
     assert.equal(
       getActiveProvider({ ...base, acknowledgedEgress } as unknown as AssistantSettings),

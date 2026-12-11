@@ -43,10 +43,13 @@ def main() -> int:
 
     ret = script(by_id["returning-profile"])
     expect(ret.count("mktemp -d") == 1, "returning-profile creates ONE profile directory")
-    expect(re.search(r"for run in \$\(seq 1 2\)", ret) is not None,
+    # Merge note: main's script looped `for run in $(seq 1 2)`; the branch's script (ADR-0045)
+    # calls launch/stop_clean/persisted once per launch against the same $P. The property is the
+    # same and is asserted on this form: two launches, on the profile created before them.
+    expect("launch 1" in ret and "launch 2" in ret and "launch 3" not in ret,
            "returning-profile launches the browser twice against that profile")
-    expect(ret.index("mktemp -d") < ret.index("for run in"),
-           "the profile is created BEFORE the launch loop, so the second launch reuses it")
+    expect(ret.index("mktemp -d") < ret.index("launch 1") < ret.index("launch 2"),
+           "the profile is created BEFORE the launches, so the second launch reuses it")
     expect(by_id["returning-profile"]["seconds"] >= 2 * 45,
            "the capture window must cover both sequential runs")
 

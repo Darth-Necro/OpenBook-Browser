@@ -42,7 +42,7 @@
         <label for="checkurl">Health-check URL (HTTPS, fetched through the proxy)</label>
         <input id="checkurl" type="url" placeholder="https://example.org/ — required to prove the proxy is healthy" />
         <p class="muted">
-          OpenBook ships no default check endpoint (zero unsolicited connections).
+          OpenBook ships no default check endpoint, so it never contacts one you did not choose.
           Until a check succeeds through the proxy, fail-closed keeps traffic blocked.
         </p>
 
@@ -61,6 +61,13 @@
         <label for="killswitch">Fail-closed kill-switch (block all traffic unless the proxy is healthy)</label>
       </div>
       <p id="health" class="muted">…</p>
+
+      <hr />
+      <button id="normal" type="button">Use normal browsing (no proxy)</button>
+      <p class="muted">
+        Sends traffic directly over your own connection. This is not a VPN and does not hide your IP
+        address. Your saved proxy settings are kept. This is the way out of a switched-off or blocked proxy profile.
+      </p>
     </main>
     <script type="module" src="dist/options.js"></script>
   </body>

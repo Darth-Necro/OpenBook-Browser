@@ -157,7 +157,8 @@ def main() -> None:
     for fn in fns:
         fn()
     print(f"OK: no telemetry endpoints enabled in shipped config ({len(fns)} checks). "
-          "Live first-run egress test runs in CI (see FIRST_RUN_EGRESS.md).")
+          "This is a STATIC check: the live first-run egress capture is NOT run in CI; it runs only "
+          "against an installed candidate (build/scripts/candidate-acceptance.sh; see FIRST_RUN_EGRESS.md).")
 
 
 if __name__ == "__main__":

@@ -5,8 +5,9 @@
   "description": "OpenBook Proxy — per-profile proxy + fail-closed leak controls (Phase 3).",
   "license": "MPL-2.0",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "jest"
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "jest",
+    "verify-dist": "node scripts/verify-dist.mjs"
   },
   "devDependencies": {
     "@types/firefox-webext-browser": "^143.0.0",

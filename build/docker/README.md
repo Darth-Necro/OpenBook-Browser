@@ -66,11 +66,9 @@ The whole point of `repro.Dockerfile` is that a distrustful third party can
 reproduce the release and diff it:
 
 ```sh
-# Rebuild from the pinned, verified source with the SAME SOURCE_DATE_EPOCH.
-docker run --rm -e SOURCE_DATE_EPOCH=<published-value> \
-  -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src \
-  openbook-repro bash -lc 'build/scripts/build.sh --target linux-x64 && \
-                           build/scripts/package.sh --source <objdir> --target linux-x64 --format tar.xz'
+# The image ENTRYPOINT is build/scripts/repro-build.sh (see docs/BUILD.md, "Independent rebuild").
+docker run --rm -e SOURCE_DATE_EPOCH=<published-value> -e OPENBOOK_UPSTREAM_GPG_KEYRING=/keys/mozilla.gpg \
+  -v "$PWD:/src:ro" -v "$KEYS:/keys:ro" -v "$PWD/out:/out" -v "$(mktemp -d):/work" openbook-repro
 
 # Diff the rebuild against the published artifact.
 python3 tests/repro/repro_diff.py ./rebuilt.tar.xz ./published.tar.xz

@@ -44,23 +44,134 @@
 #
 # Usage:
 #   build/scripts/release-gate.sh            run in the working tree
+#   build/scripts/release-gate.sh [--evidence-out FILE] [--candidate-sha256 HEX]
+#                                            additionally write the machine-readable
+#                                            `component-gates` evidence row (see below)
 #   build/scripts/release-gate.sh --clean    run in a pristine EXPORT of the tree
 #                                            (no node_modules anywhere) — this is
 #                                            what CI does, and it is the only way
 #                                            to prove the gates bootstrap their
 #                                            own dependencies (OB6-07).
+#
+# EVIDENCE ROW. Promotion requires a `component-gates` row in an evidence manifest;
+# nothing produced one (release/evidence-manifest.json carried a hand-written row).
+# This script now writes it: {"manifest_kind": "openbook-evidence-manifest", "gates":
+# [{"id": "component-gates", "kind": "fixture-integration", "status": PASS|FAIL|BLOCKED,
+# "exit_code", "candidate_sha256", "source_revision", "source_tree_dirty", "source_kind",
+# "exported_tree_sha256", "blocked_reasons", "results":
+# [{name, status, exit_code, log_sha256}...]}]}. A row with no --candidate-sha256 binds
+# to no candidate, which promotion refuses; a run that skipped or blocked anything is
+# never PASS; the row is written for FAIL and BLOCKED runs too.
 set -uo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)"
 
 CLEAN=0
-for arg in "$@"; do
-  case "$arg" in
-    --clean) CLEAN=1 ;;
+EVIDENCE_OUT="" CANDIDATE_SHA="" EMIT_FROM="" EMIT_RC=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --clean) CLEAN=1; shift ;;
+    --evidence-out) EVIDENCE_OUT="${2:?--evidence-out needs a file}"; shift 2 ;;
+    --candidate-sha256) CANDIDATE_SHA="${2:?--candidate-sha256 needs a hex digest}"; shift 2 ;;
+    --emit-from) EMIT_FROM="${2:?}"; EMIT_RC="${3:?}"; shift 3 ;;   # internal: tests/release/test_release_gate_evidence.py
     -h|--help) sed -n '1,60p' "${BASH_SOURCE[0]}"; exit 0 ;;
-    *) echo "release-gate.sh: unknown argument: $arg (try --help)" >&2; exit 2 ;;
+    *) echo "release-gate.sh: unknown argument: $1 (try --help)" >&2; exit 2 ;;
   esac
 done
+if [[ -n "$CANDIDATE_SHA" && ! "$CANDIDATE_SHA" =~ ^[0-9a-fA-F]{64}$ ]]; then
+  echo "release-gate.sh: --candidate-sha256 must be 64 hex characters" >&2; exit 2
+fi
+
+# emit_evidence RESULTS_TSV EXIT_CODE : write the component-gates row. RESULTS_TSV has
+# one line per executed check: name <TAB> PASS|FAIL|BLOCKED <TAB> exit-code <TAB> log.
+emit_evidence() {
+  local tsv="$1" rc="$2"
+  [[ -n "$EVIDENCE_OUT" ]] || return 0
+  OB_TSV="$tsv" OB_RC="$rc" OB_OUT="$EVIDENCE_OUT" OB_CAND="${CANDIDATE_SHA,,}" OB_ROOT="$REPO_ROOT" \
+    python3 -I - <<'PYEV' || echo "release-gate.sh: could not write the evidence row" >&2
+import hashlib, json, os, subprocess, sys
+rows = []
+tsv = os.environ["OB_TSV"]
+if os.path.isfile(tsv):
+    for line in open(tsv, encoding="utf-8"):
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) < 3:
+            continue
+        name, status, code = parts[0], parts[1], parts[2]
+        log = parts[3] if len(parts) > 3 else ""
+        digest = None
+        if log and os.path.isfile(log):
+            digest = hashlib.sha256(open(log, "rb").read()).hexdigest()
+        rows.append({"name": name, "status": status, "exit_code": int(code) if code.lstrip("-").isdigit() else None,
+                     "log_sha256": digest})
+rc = int(os.environ["OB_RC"])
+statuses = {r["status"] for r in rows}
+if not rows:
+    status = "NOT_RUN"           # nothing executed: never a pass
+elif "FAIL" in statuses or rc == 1:
+    status = "FAIL"
+elif "BLOCKED" in statuses or rc != 0:
+    status = "BLOCKED"
+else:
+    status = "PASS"
+def git(*a):
+    try:
+        r = subprocess.run(["git", "-C", os.environ["OB_ROOT"], *a], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+# R3-03: the revision and the dirtiness are facts about the SOURCE the gates ran on. A --clean run
+# executes in an export with no .git, where git answers nothing: the old code then recorded
+# dirty=False for any tree and took the revision from an environment variable. --clean now measures
+# both BEFORE exporting and hands them down with the hash of the exported tree; a run that can
+# determine neither is BLOCKED with null fields (promotion needs source_tree_dirty is False).
+blocked_reasons = []
+clean_dirty = os.environ.get("OPENBOOK_GATE_SOURCE_DIRTY")
+if clean_dirty in ("true", "false"):
+    src_kind = "clean-export"
+    rev = os.environ.get("OPENBOOK_GATE_SOURCE_REVISION") or None
+    dirty = clean_dirty == "true"
+    export_tree = os.environ.get("OPENBOOK_GATE_EXPORT_TREE_SHA256") or None
+else:
+    src_kind = "git-checkout"
+    rev = git("rev-parse", "HEAD")
+    st = git("status", "--porcelain")
+    dirty = None if st is None else bool(st)
+    export_tree = None
+    if rev is None or dirty is None:
+        rev, dirty = None, None
+        blocked_reasons.append("not a git work tree: the source revision and dirtiness cannot be determined")
+if src_kind == "clean-export" and (rev is None):
+    blocked_reasons.append("the clean export was made from a tree whose revision could not be determined (no .git)")
+if blocked_reasons and status == "PASS":
+    status = "BLOCKED"
+row = {
+    "id": "component-gates", "kind": "fixture-integration", "status": status,
+    "command": "build/scripts/release-gate.sh", "exit_code": rc,
+    "candidate_sha256": os.environ.get("OB_CAND") or None,
+    "source_revision": rev,
+    "source_tree_dirty": dirty,
+    "source_kind": src_kind,
+    "exported_tree_sha256": export_tree,
+    "blocked_reasons": blocked_reasons,
+    "results": rows,
+    "generated_by": "release-gate.sh",
+}
+import datetime
+doc = {"manifest_kind": "openbook-evidence-manifest", "schema_version": 1,
+       "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "gates": [row]}
+tmp = os.environ["OB_OUT"] + ".tmp"
+with open(tmp, "w", encoding="utf-8") as fh:
+    fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+os.replace(tmp, os.environ["OB_OUT"])
+print(f"  evidence row component-gates={status} -> {os.environ['OB_OUT']}")
+PYEV
+}
+
+if [[ -n "$EMIT_FROM" ]]; then
+  emit_evidence "$EMIT_FROM" "$EMIT_RC"; exit $?
+fi
 
 # --- --clean: re-exec inside a pristine export -------------------------------
 # Exports the tree WITHOUT node_modules (git archive from HEAD when this is a
@@ -79,6 +190,12 @@ if [[ "$CLEAN" -eq 1 ]]; then
   dirty=""
   if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)"
+  fi
+  # Measured HERE, from the source, before anything is exported (R3-03): the export has no .git.
+  src_rev=""; src_dirty="unknown"
+  if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    src_rev="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    [[ -n "$dirty" ]] && src_dirty="true" || src_dirty="false"
   fi
   if [[ -n "$dirty" ]]; then
     echo "  source: pruned copy of the WORKING TREE"
@@ -106,7 +223,17 @@ if [[ "$CLEAN" -eq 1 ]]; then
   echo "  node:   $(command -v node >/dev/null 2>&1 && node --version || echo 'not installed')"
   echo "  npm:    $(command -v npm  >/dev/null 2>&1 && npm --version  || echo 'not installed')"
   echo "  python: $(python3 --version 2>&1)"
-  exec bash "$export_dir/build/scripts/release-gate.sh"
+  _pass=()
+  [[ -n "$EVIDENCE_OUT" ]] && _pass+=(--evidence-out "$EVIDENCE_OUT")
+  [[ -n "$CANDIDATE_SHA" ]] && _pass+=(--candidate-sha256 "$CANDIDATE_SHA")
+  export_tree_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import source_chain as c; print(c.tree_hash(sys.argv[2])[0])' \
+                       "$export_dir/build/scripts" "$export_dir" 2>/dev/null)" || export_tree_sha=""
+  echo "  source revision: ${src_rev:-UNKNOWN (no git)}  dirty: $src_dirty  exported tree sha256: ${export_tree_sha:-?}"
+  # An unknown dirtiness is passed as 'unknown': the evidence row is then BLOCKED, never clean.
+  OPENBOOK_SOURCE_REVISION="${OPENBOOK_SOURCE_REVISION:-$src_rev}" \
+  OPENBOOK_GATE_SOURCE_REVISION="$src_rev" OPENBOOK_GATE_SOURCE_DIRTY="$src_dirty" \
+  OPENBOOK_GATE_EXPORT_TREE_SHA256="$export_tree_sha" \
+    exec bash "$export_dir/build/scripts/release-gate.sh" "${_pass[@]}"
 fi
 
 cd "$REPO_ROOT"
@@ -118,6 +245,8 @@ blocked=0
 # run. Override with OPENBOOK_GATE_LOGDIR. The path is printed at the end.
 LOGDIR="${OPENBOOK_GATE_LOGDIR:-$(mktemp -d "${TMPDIR:-/tmp}/openbook-gate.XXXXXX")}"
 mkdir -p "$LOGDIR"
+RESULTS="$LOGDIR/results.tsv"; : > "$RESULTS"
+rec() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >> "$RESULTS"; }
 
 section() { printf '\n== %s ==\n' "$1"; }
 
@@ -142,23 +271,28 @@ gatedeps_blocked=0
 gd_log="$LOGDIR/npm-ci-gate-deps.log"
 if ! command -v npm >/dev/null 2>&1; then
   echo "  BLOCKED — npm is not installed; cannot install the locked gate parser"
+  rec "gate-deps npm ci" BLOCKED 127
   gatedeps_blocked=1
 elif npm ci --prefix tools/gate-deps >"$gd_log" 2>&1; then
+  rec "gate-deps npm ci" PASS 0 "$gd_log"
   echo "  PASS-INTEGRATION npm ci --prefix tools/gate-deps (es-module-lexer $(node -p "require('./tools/gate-deps/node_modules/es-module-lexer/package.json').version" 2>/dev/null || echo '?'))"
 elif _is_network_failure "$gd_log"; then
   if [[ -f "$LEXER" ]]; then
-    # The installed parser was not just installed from the lockfile, so nothing proves
-    # it IS the locked version. Say BLOCKED AND record it: printing BLOCKED while the
-    # run still ended green was the defect (review CI-06).
+    # Reusing a parser that could not be re-verified against the lockfile is not a
+    # clean pass: record it AND count it so the final result cannot end PASS
+    # (c3631cd review; main review CI-06).
     echo "  BLOCKED npm registry unavailable — reusing an already-installed parser that was NOT verified against the lockfile"
     gatedeps_blocked=1; blocked=1
+    rec "gate-deps npm ci" BLOCKED 1 "$gd_log"
   else
     echo "  BLOCKED npm registry unavailable and no parser installed: $(tail -1 "$gd_log" 2>/dev/null)"
     gatedeps_blocked=1
+    rec "gate-deps npm ci" BLOCKED 1 "$gd_log"
   fi
 else
   echo "  FAIL tools/gate-deps — npm ci failed for a NON-network reason (lockfile/deps/lifecycle): $(tail -1 "$gd_log" 2>/dev/null)"
   fail=1
+  rec "gate-deps npm ci" FAIL 1 "$gd_log"
 fi
 
 section "Offline Python gates (logs: $LOGDIR)"
@@ -168,41 +302,59 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/phase1/test_phase1_config.py tests/release/test_*.py \
          tests/desktop-integration/test_desktop_and_launcher.py \
          tests/install-upgrade/test_deb_build.py tests/install-upgrade/test_component_assembly.py \
-         tests/install-upgrade/test_apt_repo.py tests/leak/test_egress_classifier.py \
+         tests/install-upgrade/test_apt_repo.py tests/install-upgrade/test_rehearse_update.py \
+         tests/install-upgrade/test_ext_dist_fresh.py \
+         tests/leak/test_egress_classifier.py \
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
-         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py; do
+         tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
+         tests/leak/test_egress_observer_logic.py tests/leak/test_capture_validity.py \
+         tests/leak/test_detector_mutations.py tests/leak/test_first_run_scaffold.py \
+         tests/leak/test_capture_hardening.py \
+         tests/acceptance/test_expectations_are_real_prefs.py \
+         tests/acceptance/test_marionette_probe.py tests/acceptance/test_marionette_probe_mutations.py \
+         tests/acceptance/test_private_window_plan.py \
+         tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py \
+         tests/repro/test_repro_build.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
   # show the tail inline on failure so CI logs carry the reason.
   python3 "$t" >"$_log" 2>&1; rc=$?
   if [[ "$rc" -eq 0 ]]; then
-    echo "  PASS $t"
+    echo "  PASS $t"; rec "$t" PASS 0 "$_log"
   elif [[ "$rc" -eq 77 ]]; then
     # 77 is the project's SKIP convention. A SKIP is NOT a pass: the gate did not
     # run. It is BLOCKED only if we already know why (the parser bootstrap above
     # could not reach the registry); otherwise it is a real FAIL.
     if [[ "$gatedeps_blocked" -eq 1 ]]; then
-      echo "  BLOCKED $t (exit 77 SKIP — gate dependencies could not be installed; not a pass)"; blocked=1
+      echo "  BLOCKED $t (exit 77 SKIP: the gate reports a missing prerequisite — $(grep -iE 'skip|blocked|not installed|unavailable|requires' "$_log" 2>/dev/null | head -1 | cut -c1-160 || true); the locked gate parser is also unavailable, so this is not counted as a failure; not a pass)"; blocked=1
+      rec "$t" BLOCKED 77 "$_log"
     else
       echo "  FAIL $t (exit 77 SKIP is not a pass — the gate did not run; see $_log)"; tail -5 "$_log" | sed 's/^/    /'; fail=1
+      rec "$t" FAIL 77 "$_log"
     fi
   else
     echo "  FAIL $t (see $_log)"; tail -15 "$_log" | sed 's/^/    /'; fail=1
+    rec "$t" FAIL "$rc" "$_log"
   fi
 done
 
 section "node:test regressions (deps-free)"
-if "$REPO_ROOT/tools/tsrun/run.sh" \
+if ! command -v node >/dev/null 2>&1; then
+  echo "  BLOCKED node:test — node is not installed (a missing tool, not a test failure)"; blocked=1
+  rec "node:test regressions" BLOCKED 127
+elif "$REPO_ROOT/tools/tsrun/run.sh" \
      extensions/proxy-manager/nodetests/*.nodetest.ts \
      extensions/ai-sidebar/nodetests/*.nodetest.ts >"$LOGDIR/nodetest.log" 2>&1; then
   grep -E "^# (tests|pass|fail)" "$LOGDIR/nodetest.log" | sed 's/^/  /'
+  rec "node:test regressions" PASS 0 "$LOGDIR/nodetest.log"
 else
   echo "  FAIL node:test"; tail -20 "$LOGDIR/nodetest.log"; fail=1
+  rec "node:test regressions" FAIL 1 "$LOGDIR/nodetest.log"
 fi
 
 section "Shell syntax"
 if find build/scripts ci tests branding packaging tools -type f -name '*.sh' -print0 \
-     | xargs -0 -n1 bash -n; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
+     | xargs -0 -n1 bash -n; then echo "  PASS"; rec "shell syntax" PASS 0; else echo "  FAIL"; fail=1; rec "shell syntax" FAIL 1; fi
 
 section "Locked extension build + test (strict compiler + Jest)"
 # Only the extensions release/scope-manifest.json marks as INCLUDED: vault-ui is
@@ -211,22 +363,32 @@ npm_blocked=0
 mapfile -t GATE_EXTS < <(python3 -c 'import json;s=json.load(open("release/scope-manifest.json"));[print(c["id"]) for c in s["preview"]["components"]["included"] if c.get("kind")=="extension"]' 2>/dev/null)
 if [[ "${#GATE_EXTS[@]}" -eq 0 ]]; then
   echo "  FAIL — release/scope-manifest.json lists no included extensions"; fail=1
+  rec "locked extension builds" FAIL 1
 fi
 for ext in "${GATE_EXTS[@]}"; do
   [[ -n "$ext" ]] || continue
+  if ! command -v npm >/dev/null 2>&1 || ! command -v node >/dev/null 2>&1; then
+    echo "  BLOCKED extensions/$ext — npm/node is not installed (a missing tool, not a lockfile or dependency failure)"
+    npm_blocked=1
+    rec "extensions/$ext npm ci+build+test" BLOCKED 127
+    continue
+  fi
   ci_log="$LOGDIR/npm-ci-$ext.log"
   bt_log="$LOGDIR/npm-bt-$ext.log"
   if (cd "extensions/$ext" && npm ci >"$ci_log" 2>&1); then
     if (cd "extensions/$ext" && npm run build >"$bt_log" 2>&1 && npm test >>"$bt_log" 2>&1); then
-      echo "  PASS-INTEGRATION extensions/$ext (npm ci + build + test)"
+      echo "  PASS-INTEGRATION extensions/$ext (npm ci + build + test)"; rec "extensions/$ext npm ci+build+test" PASS 0 "$bt_log"
     else
       echo "  FAIL extensions/$ext (build or test failed): $(tail -1 "$bt_log" 2>/dev/null)"; fail=1
+      rec "extensions/$ext npm ci+build+test" FAIL 1 "$bt_log"
     fi
   elif _is_network_failure "$ci_log"; then
     echo "  BLOCKED extensions/$ext — npm registry unavailable (network): $(tail -1 "$ci_log" 2>/dev/null)"
     npm_blocked=1
+    rec "extensions/$ext npm ci+build+test" BLOCKED 1 "$ci_log"
   else
     echo "  FAIL extensions/$ext — npm ci failed for a NON-network reason (lockfile/deps/lifecycle): $(tail -1 "$ci_log" 2>/dev/null)"; fail=1
+    rec "extensions/$ext npm ci+build+test" FAIL 1 "$ci_log"
   fi
 done
 
@@ -238,16 +400,17 @@ echo "       scope — see .github/workflows/experimental.yml), every installed-
 echo "       check, browser reproducibility, and release signing."
 echo "logs: $LOGDIR"
 if [[ "$fail" -ne 0 ]]; then
-  echo "COMPONENT GATES: FAIL"; exit 1
+  echo "COMPONENT GATES: FAIL"; emit_evidence "$RESULTS" 1; exit 1
 fi
 if [[ "$npm_blocked" -ne 0 || "$blocked" -ne 0 || "$gatedeps_blocked" -ne 0 ]]; then
   if [[ "${OPENBOOK_GATE_ALLOW_OFFLINE:-0}" == "1" ]]; then
     echo "COMPONENT GATES: INCOMPLETE (BLOCKED steps could not run offline; every gate that DID run passed). NOT a pass."
-    exit 3
+    emit_evidence "$RESULTS" 3; exit 3
   fi
   echo "COMPONENT GATES: FAIL — one or more gates could not run (registry unavailable). Run on a networked host; do NOT treat as passed."
-  exit 2
+  emit_evidence "$RESULTS" 2; exit 2
 fi
 echo "COMPONENT GATES: PASS — component layer only (locked compile + Jest + packaging fixtures)."
 echo "Installed-browser acceptance is NOT covered: run build/scripts/candidate-acceptance.sh on a build host."
+emit_evidence "$RESULTS" 0
 exit 0

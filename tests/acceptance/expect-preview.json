@@ -1,5 +1,5 @@
 {
-  "_comment": "Runtime expectations for the Linux x64 developer preview, checked against a BUILT candidate by tests/acceptance/marionette_probe.py. locked_* require the effective value AND prefIsLocked(); default_* are documented user-changeable defaults.",
+  "_comment": "Runtime expectations for the Linux x64 developer preview, checked against a BUILT candidate by tests/acceptance/marionette_probe.py. locked_* require the effective value AND prefIsLocked(); default_* are documented user-changeable defaults. The probe launches Marionette with remote.prefs.recommended=false: otherwise Marionette rewrites default-branch prefs (safebrowsing, extensions.update, services.settings.server, ...) and the values below would describe the automation, not the browser.",
   "locked_bools": {
     "toolkit.telemetry.enabled": false,
     "toolkit.telemetry.unified": false,
@@ -23,40 +23,62 @@
     "identity.fxaccounts.enabled": false,
     "services.sync.engine.passwords": false,
     "services.sync.engine.history": false,
-    "browser.ml.chat.enabled": false
+    "browser.ml.chat.enabled": false,
+    "browser.newtabpage.activity-stream.feeds.telemetry": false,
+    "browser.search.serpEventTelemetryCategorization.enabled": false,
+    "browser.contentblocking.report.lockwise.enabled": false,
+    "browser.contentblocking.report.monitor.enabled": false,
+    "extensions.update.enabled": false,
+    "browser.safebrowsing.malware.enabled": false,
+    "browser.safebrowsing.phishing.enabled": false,
+    "browser.safebrowsing.blockedURIs.enabled": false,
+    "browser.safebrowsing.downloads.enabled": false,
+    "browser.safebrowsing.downloads.remote.enabled": false,
+    "browser.safebrowsing.realTime.enabled": false,
+    "browser.safebrowsing.globalCache.enabled": false
   },
   "locked_ints": {},
   "locked_strings": {
     "toolkit.telemetry.server": "",
     "app.normandy.api_url": "",
-    "geo.provider.network.url": ""
+    "geo.provider.network.url": "",
+    "services.settings.server": "https://firefox.settings.services.mozilla.com/v2"
   },
   "default_bools": {
     "privacy.resistFingerprinting": true,
     "geo.enabled": false,
-    "dom.push.enabled": false,
-    "browser.safebrowsing.malware.enabled": false,
-    "browser.safebrowsing.phishing.enabled": false
+    "dom.push.enabled": false
   },
   "default_ints": {
-    "network.trr.mode": 2,
+    "network.trr.mode": 3,
     "network.cookie.cookieBehavior": 5
   },
   "probe_prefs": [
     "browser.contentblocking.category",
     "browser.safebrowsing.provider.google4.updateURL",
+    "browser.safebrowsing.provider.google5.updateURL",
+    "browser.safebrowsing.provider.mozilla.updateURL",
     "browser.startup.homepage",
     "extensions.autoDisableScopes",
+    "extensions.blocklist.enabled",
     "extensions.enabledScopes",
-    "extensions.install.requireBuiltInCerts",
+    "extensions.experiments.enabled",
     "extensions.langpacks.signatures.required",
-    "extensions.manifestV2.enabled",
-    "extensions.manifestV3.enabled",
+    "extensions.quarantinedDomains.enabled",
+    "extensions.update.background.url",
+    "extensions.update.url",
     "general.config.filename",
     "network.trr.bootstrapAddr",
     "network.trr.uri",
-    "xpinstall.signatures.required"
+    "remote.prefs.recommended.applied",
+    "security.remote_settings.crlite_filters.enabled",
+    "security.remote_settings.intermediates.enabled",
+    "xpinstall.signatures.required",
+    "xpinstall.whitelist.required"
   ],
+  "appinfo": {
+    "version": "162.0"
+  },
   "addons_enabled": [
     "proxy-manager@openbook.browser",
     "ai-sidebar@openbook.browser"
@@ -65,7 +87,8 @@
     "DisableTelemetry",
     "DisableAppUpdate"
   ],
-  "_safebrowsing_note": "These are expected FALSE: no Google Safe Browsing API key is compiled in, so the browser disables Safe Browsing itself. If a maintainer build supplies a key these flip to true and this file must be updated in the same commit as the mozconfig change.",
+  "_safebrowsing_note": "Safe Browsing is UNAVAILABLE (no Google API key is compiled in: SafeBrowsing.sys.mjs clears every google* provider's updateURL/gethashURL) and the features are locked OFF in openbook.cfg. The earlier expectation that the BROWSER switches them off itself was an artifact of Marionette's recommended prefs (the shipped browser reported true and unlocked). If a maintainer build supplies a key, flip the locks in openbook.cfg and this file in the same commit as the mozconfig change.",
   "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs.",
-  "_dead_pref_note": "Names here are cross-checked against tests/privacy-regression/known_prefs_162.txt by tests/acceptance/test_expectations_are_real_prefs.py. This matters because a lockPref on a preference the browser does not implement CREATES that preference with our value, so the runtime probe reports it as present and locked and the check passes while protecting nothing. identity.fxa.enabled was exactly that: the Firefox Accounts kill switch, asserted and 'verified', under a name Firefox 156 does not have (the real one is identity.fxaccounts.enabled)."
+  "_dead_pref_note": "Names here are cross-checked against tests/privacy-regression/known_prefs_162.txt by tests/acceptance/test_expectations_are_real_prefs.py. This matters because a lockPref on a preference the browser does not implement CREATES that preference with our value, so the runtime probe reports it as present and locked and the check passes while protecting nothing. identity.fxa.enabled was exactly that: the Firefox Accounts kill switch, asserted and 'verified', under a name Firefox 156 does not have (the real one is identity.fxaccounts.enabled).",
+  "_remote_settings_note": "services.settings.server is locked to the production Remote Settings URL (an approved security service, release/egress-policy.json). extensions.blocklist.enabled stays ON by decision: it is delivered through Remote Settings, not a separate host, and is only probed (probe_prefs), never asserted."
 }

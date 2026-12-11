@@ -17,7 +17,7 @@
 //                  AND every one of those grants is declared in manifest.json.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readManifest, openSettingsPage, flush, terminatedBody } from "./harness.js";
+import { readManifest, openSettingsPage, flush, terminatedBody, consented } from "./harness.js";
 import {
   getActiveProvider,
   originsFor,
@@ -66,7 +66,8 @@ function recordingFetch(): { fetch: typeof fetch; urls: string[]; inits: Request
 }
 
 function ollama(baseUrl: string): AssistantSettings {
-  return { enabled: true, provider: { id: "ollama", model: "llama3.1", baseUrl }, acknowledgedEgress: false };
+  // Every Ollama model needs the acknowledgement now (locality is not verified).
+  return consented({ enabled: true, provider: { id: "ollama", model: "llama3.1", baseUrl }, acknowledgedEgress: false });
 }
 
 interface Case {
@@ -149,7 +150,12 @@ test("OB6-11: originsFor(ollama) no longer hands out BOTH loopback grants", () =
 
 const BYOK_CASES: Case[] = [
   { url: "https://api.openai.com/v1", accept: true, why: "allowlisted https endpoint" },
-  { url: "https://api.openai.com:8443/v1", accept: true, why: "non-default port still grantable" },
+  { url: "https://api.openai.com:443/v1", accept: true, why: "an explicit default port normalises away" },
+  {
+    url: "https://api.openai.com:8443/v1",
+    accept: false,
+    why: "the shipped CSP names the host without a port (443 only) although a host permission would cover any port"
+  },
   { url: "http://api.openai.com/v1", accept: false, why: "cleartext http would send the API key in the clear" },
   { url: "https://user:pass@api.openai.com/v1", accept: false, why: "embedded credentials" },
   { url: "api.openai.com/v1", accept: false, why: "scheme-less" },
@@ -159,15 +165,16 @@ const BYOK_CASES: Case[] = [
 
 for (const c of BYOK_CASES) {
   test(`OB6-11 byok endpoint ${JSON.stringify(c.url)} -> ${c.accept ? "accepted" : "rejected"} (${c.why})`, () => {
-    const s: AssistantSettings = {
+    const s: AssistantSettings = consented({
       enabled: true,
       provider: { id: "byok", model: "gpt-4o-mini", baseUrl: c.url, apiKey: "sk-x" },
       acknowledgedEgress: true
-    };
+    });
     const p = getActiveProvider(s, (() => {}) as unknown as typeof fetch);
     assert.equal(p !== null, c.accept, `acceptance mismatch: ${c.why}`);
     const origins = originsFor("byok", c.url);
     assert.equal(origins.length, c.accept ? 1 : 0, "grants must track acceptance exactly");
+    assert.equal(originsFor("byok", c.url).length, p !== null ? 1 : 0, "a provider exists exactly when a grant is requested");
   });
 }
 
@@ -209,6 +216,7 @@ test("OB6-11: a DENIED host permission leaves the assistant off and grants nothi
   doc.el("base-url").value = "http://localhost:11434";
   doc.el("model").value = "llama3.1";
   doc.el("enabled").checked = true;
+  doc.el("ack-egress").checked = true; // every Ollama model is acknowledged now
   doc.el("save").click();
   await flush();
 
@@ -242,6 +250,7 @@ test("OB6-11: switching endpoints revokes the grant the old endpoint needed", as
   doc.el("base-url").value = "http://localhost:11434";
   doc.el("model").value = "llama3.1";
   doc.el("enabled").checked = true;
+  doc.el("ack-egress").checked = true; // every Ollama model is acknowledged now
   doc.el("save").click();
   await flush();
 

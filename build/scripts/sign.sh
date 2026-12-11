@@ -47,6 +47,9 @@ Usage:
 Options:
   --target     linux-x64 | win-x64 | macos-universal
   --artifact   path to the artifact to sign (from build/scripts/package.sh)
+  --expect-sha256 HEX  refuse unless the artifact still hashes to HEX (promote.sh
+               passes the approved candidate hash so bytes swapped after the
+               approval decision are never signed).
   --purpose    release (default) | dev. A dev signature is written to
                <artifact>.dev.asc and is NOT accepted by build/scripts/promote.sh:
                promoting to the consumer channel requires a release signature over
@@ -94,6 +97,7 @@ ARTIFACT=""
 # not accept, so a convenience signature can never be mistaken for — or promoted
 # as — a consumer-channel release signature.
 PURPOSE="release"
+EXPECT_SHA256=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -105,6 +109,12 @@ while [[ $# -gt 0 ]]; do
     --artifact)
       [[ $# -ge 2 ]] || die 2 "--artifact requires a path argument"
       ARTIFACT="$2"
+      shift 2
+      ;;
+    --expect-sha256)
+      [[ $# -ge 2 ]] || die 2 "--expect-sha256 requires a hex digest"
+      EXPECT_SHA256="$(tr 'A-F' 'a-f' <<<"$2")"
+      [[ "$EXPECT_SHA256" =~ ^[0-9a-f]{64}$ ]] || die 2 "--expect-sha256 must be 64 hex characters"
       shift 2
       ;;
     --purpose)
@@ -132,6 +142,17 @@ case "$TARGET" in
 esac
 
 [[ -f "$ARTIFACT" ]] || die 3 "artifact not found: '$ARTIFACT'"
+
+if [[ -n "$EXPECT_SHA256" ]]; then
+  # Re-hash before signing, and again after (below): a swap in between is
+  # detected and the signature discarded. (A writer racing both reads is outside
+  # what a path-based signer can exclude; the artifact directory must not be
+  # writable by anyone else.)
+  command -v sha256sum >/dev/null 2>&1 || die 4 "--expect-sha256 needs sha256sum"
+  _got="$(sha256sum -- "$ARTIFACT" | awk '{print $1}')"
+  [[ "$_got" == "$EXPECT_SHA256" ]] \
+    || die 6 "artifact sha256 $_got != expected $EXPECT_SHA256 — it changed after approval; refusing to sign"
+fi
 
 echo "$PROG: signing target=$TARGET artifact=$ARTIFACT"
 
@@ -169,6 +190,10 @@ case "$TARGET" in
     gpg --batch --yes --local-user "$OPENBOOK_GPG_KEY_ID" \
         --armor --detach-sign --output "${_sig_out}" "$ARTIFACT" \
       || die 6 "gpg detached-sign failed"
+    if [[ -n "$EXPECT_SHA256" ]]; then
+      [[ "$(sha256sum -- "$ARTIFACT" | awk '{print $1}')" == "$EXPECT_SHA256" ]] \
+        || { rm -f "${_sig_out}" "${ARTIFACT}.sha256"; die 6 "artifact changed while it was being signed; signature discarded"; }
+    fi
     echo "$PROG: Linux ${PURPOSE} signing complete (.sha256 + $(basename "${_sig_out}"))."
     echo "$PROG: NOTE: deb/rpm repo signing (Release.gpg / rpm --addsign) is a separate repo-publish step."
     ;;

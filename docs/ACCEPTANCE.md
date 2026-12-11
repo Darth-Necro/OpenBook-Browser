@@ -31,12 +31,19 @@ build.
 | `installed-extension-activation` | installed-candidate | The first-party add-ons are **active**, not merely present on disk. |
 | `independent-egress-capture` | installed-candidate | What the browser actually sends, observed from outside it. |
 | `signed-update-n-to-n1` | installed-candidate | An older installed version really upgrades over the signed channel. |
+| `proxy-live-leak-capture` | installed-candidate | DNS / WebRTC / IPv6 / direct-bypass behaviour of the retained proxy-manager, as packets, in an installed browser. |
+| `ai-provider-integration` | installed-candidate | The retained ai-sidebar's provider and permission flow in an installed browser, off by default. |
+| `component-gates` | unit / fixture-integration | The offline component suite, bound to the candidate's source identity (not a statement about a running browser). |
+
+All ten are mandatory (`release/mandatory-gates.json`). Exit contract of `candidate-acceptance.sh`:
+0 only if every gate is PASS; 1 if any gate FAILED; 77 if nothing failed but at least one gate is
+BLOCKED. NOT_RUN is never a pass.
 
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package
-are not the bytes the build attestation sealed. On the real 156.0 build the
-launcher goes from 727,616 to 578,512 bytes. A hash comparison therefore rejects
+are not the bytes the build attestation sealed. On the real previous-pin build the
+launcher went from 727,616 to 578,512 bytes (a measurement on the previous-pin build; historical, not repeated on the current pin). A hash comparison therefore rejects
 a correct package, and **exempting those members instead leaves the two largest
 and most security-relevant files bound to nothing** — which is how an unrelated
 executable once passed as the browser.
@@ -57,6 +64,25 @@ Three consequences a maintainer needs to know:
   `omni.ja` verbatim, so it is extracted from the container and bound by hash
   like any other member.
 
+## A probe that drives the browser can change what it reports
+
+**Do not read prefs from a Marionette-driven browser unless Marionette's own
+preference list is off.** On Firefox 162 Marionette rewrites a long list of
+default-branch prefs at startup (`remote/shared/RecommendedPreferences.sys.mjs`):
+`browser.safebrowsing.{malware,phishing,downloads,blockedURIs}.enabled=false`,
+`extensions.update.enabled=false`, `extensions.update.url` and
+`services.settings.server` to dummy values, and more. Every earlier probe result
+in this repository was read that way. The cost was concrete: the documents said
+"Firefox switches Safe Browsing off by itself" (the shipped browser reported it
+TRUE and unlocked), and an add-on update check that asks Mozilla about the first-party
+add-ons every day read as already off (the shipped value is TRUE). The probe now
+launches the browser with `remote.prefs.recommended=false` in `user.js`, sets the
+required environment variable `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` (the
+`-remote-allow-system-access` flag does not exist on 162), and refuses to pass any
+expectation if `remote.prefs.recommended.applied` reads true. The probe still
+measures the add-on and policy state of a browser that was started with a
+Marionette port; it is not packet evidence.
+
 ## Two things a run must never conclude
 
 **Do not read locked preferences from a profile's `prefs.js`.** `user.js` values
@@ -69,7 +95,11 @@ browser for both the effective value and `prefIsLocked()`.
 **Do not read silence as safety.** An observation of a browser that never started
 looks identical to a browser that sent nothing. The egress harness once reported
 zero connections for every scenario because the subject container had no GTK and
-the browser died on startup while the wrapper exited 0. Two controls now guard
+the browser died on startup while the wrapper exited 0. That first observation was
+**invalid**, not a "zero flows" result; the later valid run on the previous-pin
+candidate saw five security-service connections (encrypted DNS, Remote Settings
+delivery and its content-signature chain). Raw captures were not retained, and none
+of it is acceptance evidence for the current pin. Two controls now guard
 this, and both are required:
 
 - a **negative control** — a deliberately leaking subject — proves the collector
@@ -79,6 +109,39 @@ this, and both are required:
 
 The first proves the collector works. The second proves the subject ran. Either
 one alone lets silence be misread.
+
+## Result contract adoption (what actually emits `result-contract.json`)
+
+`tests/lib/result_contract.py` defines PASS / FAIL / BLOCKED / SKIP, the exit codes
+(0 / 1 / 77) and a validator. Today exactly ONE runner emits the document:
+`tests/leak/netns_egress_observer.py` (`result-contract.json` in its evidence
+directory). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
+Python test scripts, `marionette_probe.py`) speaks only the exit-code convention
+`0 pass / 1 fail / 77 blocked`; the gate wrappers map 77 to BLOCKED and never to a
+pass, and candidate-acceptance.sh exits 0 only when EVERY gate passed (77 when
+nothing failed but a gate is BLOCKED). Nothing here claims a unified machine-readable
+result across runners. The validator rejects a PASS with passed != executed, a FAIL
+with no reason, duplicate control ids, an installed-candidate PASS with no candidate
+hash and hashed log, and a set that never reports an `expected` required control.
+
+## Egress observer: limits kept on purpose
+
+An allow rule needs the destination NAME and ADDRESS to agree when the rule pins both
+(the DoH resolver rule does), and a flow whose first bytes the capture cannot read
+(non-TLS data, a hello that names nothing, a hello cut by a capture gap, UDP/443 that
+is not shaped like a QUIC Initial, a TCP header whose options hide bytes) is never
+allowed by address alone. Documented limits that remain:
+* a rule that pins HOSTS only (remote-settings, safe-browsing) cannot bind the
+  address to the name: under DoH the resolution is invisible and a TLS 1.3 certificate
+  is encrypted, so an allowed SNI sent to an unrelated address is judged on the name;
+* a QUIC Initial to the pinned resolver is checked for SHAPE only (it is not decrypted);
+* bytes the browser sends after a ClientHello are not inspected;
+* a UDP datagram seen first from the remote is treated as remote-initiated unless the
+  subject answers it with a DNS query, a hello, or a datagram to port 80/443/853;
+* direction for a TCP connection with no SYN captured is "the subject opened it" (fail
+  closed: the subject's data is judged, not set aside);
+* a middle of the capture dropped with honest kernel counters is undetectable (the end
+  canary bounds the tail only).
 
 ## Reading the result
 
@@ -92,6 +155,28 @@ failure, reconfiguration, WebRTC, resolver fallback, extension restart, a
 consented provider request — are listed in `tests/leak/capture/scenarios.py` as
 NOT RUN with the exact prerequisite. They are listed rather than omitted, because
 an unlisted scenario reads as one that passed.
+
+## Historical results are not current-pin results
+
+The installed-browser results recorded before remediation (the first-run capture, the dead-pref
+sweep, the extension-scope observation) were produced on a Firefox 156 candidate; none applies to
+the current pin. Observations on the first Firefox 162.0 candidate (compiled once from repository
+704446c; its extension XPIs predate the current sources and it is being rebuilt) are listed in
+`docs/remediation/ledger.json` and `docs/remediation/STATUS.md` with their evidence paths. They are
+observations of that pre-wave candidate: not a release, not a PASS of any gate, and to be repeated on
+the rebuilt candidate. Nothing is carried forward as a pass.
+
+## Approved services are not "zero connections"
+
+The egress gate's verdict is "every observed connection matches an allowed rule on all typed fields"
+(`release/egress-policy.json`), not "no connections". A first-run capture that shows approved
+security-service flows (revocation, Remote Settings, the DoH resolver) is judged flow by flow against
+the policy, but the GATE cannot reach PASS from a partial observation (ADR-0047): the scenarios that
+need the browser driven (proxy failure and reconfiguration, WebRTC, resolver fallback, extension
+restart, a consented provider request) are not automated yet, so every capture today records the gate
+BLOCKED with the count of unrun scenarios. It can pass only when ALL scenarios are automated or
+evidenced; one that shows a prohibited category or an unattributed flow FAILS. Do not write or accept "zero routable flows" as a
+result; that summary is wrong.
 
 ## What is still out of reach here
 

@@ -1,0 +1,7 @@
+{
+  "manifest_kind": "openbook-policy-pins",
+  "schema_version": 1,
+  "description": "Reviewed digests of the files that DEFINE production approval. build/scripts/promote_candidate.py refuses a --mandatory or --scope-manifest file whose sha256 is not the value here, so a weaker policy supplied on the command line cannot redefine what production approval means; make-apt-repo.sh refuses an approval decided against any other digest. Changing the policy therefore needs a reviewed commit that changes this file too (tests/release/test_release_layer.py fails when they drift). This is a review control: anyone who can commit both files can change both; see docs/PROMOTION.md 'Trust model'.",
+  "mandatory_gates_sha256": "b23516ae589bfe92450d79e57d4c003757a03def33783e858bc856e33248951b",
+  "scope_manifest_sha256": "bddaa26214ed8ea57063fd6a391de3be0777c1301600d6a909d2b2d98eca2356"
+}

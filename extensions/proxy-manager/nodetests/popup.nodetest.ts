@@ -185,3 +185,63 @@ test("popup a11y: local validation still wins and sends nothing", async () => {
   assert.match(d.el("form-error").textContent, /valid host/i);
   assert.deepEqual(sent, [], "an invalid form is never sent to the background");
 });
+
+// --- Track C: status from the real routing decision; explicit way to normal ----
+test("Track C F3: the popup shows the status the BACKGROUND derived from routing, not decideRequest(state)", async () => {
+  // A state that decideRequest() alone calls healthy/protected, while routing
+  // (latch / unacknowledged state) is blocking: the background says "blocked".
+  const d = await openPopup(() => ({ ok: true, state: baseState, status: "blocked" }));
+  d.el("probe").fire("click");
+  await settle();
+  assert.match(d.el("status").className, /status-blocked/);
+  assert.doesNotMatch(d.el("status").className, /status-protected/);
+});
+
+test("Track C F3: a paused proxy is explained, and the normal-browsing control is offered and wired", async () => {
+  const paused = { ...baseState, proxyEnabled: false, killSwitch: true };
+  const d = await openPopup(() => ({ ok: true, state: paused, status: "blocked" }));
+  d.el("probe").fire("click");
+  await settle();
+  assert.match(d.el("status-text").textContent, /switched off|desactivado/i);
+  assert.equal(d.el("normal").hidden, false, "the way out of a blocked proxy profile is offered");
+  sent.length = 0;
+  d.el("normal").fire("click");
+  await settle();
+  assert.deepEqual(sent, ["chooseNormal"]);
+});
+
+test("Track C F3: the normal-browsing control is hidden when already browsing normally", async () => {
+  const normal = { ...baseState, connectionChoice: "normal", proxyEnabled: false, proxy: null, killSwitch: false };
+  const d = await openPopup(() => ({ ok: true, state: normal, status: "direct" }));
+  d.el("probe").fire("click");
+  await settle();
+  assert.equal(d.el("normal").hidden, true);
+});
+
+// --- Stream A2: distinct, truthful states ---------------------------------------
+test("A2: pending, unavailable, corrupt, paused and protected-unverified each render distinctly and never as direct/protected", async () => {
+  const texts = new Map<string, string>();
+  for (const status of ["pending", "unavailable", "corrupt", "paused", "unverified", "blocked"]) {
+    const d = await openPopup(() => ({ ok: true, state: baseState, status }));
+    d.el("probe").fire("click");
+    await settle();
+    assert.match(d.el("status").className, new RegExp(`status-${status}`));
+    const text = d.el("status-text").textContent;
+    assert.ok(text.length > 0 && !/^…$/.test(text), status);
+    assert.doesNotMatch(text, /^(Protected \(|Direct)/, `${status} must not read as protected/direct`);
+    for (const [other, t] of texts) assert.notEqual(t, text, `${status} and ${other} must read differently`);
+    texts.set(status, text);
+  }
+});
+
+test("A2: a change awaiting its write while the acknowledged route stays in force is flagged, not hidden", async () => {
+  const d = await openPopup(() => ({ ok: true, state: baseState, status: "protected", pending: true }));
+  d.el("probe").fire("click");
+  await settle();
+  assert.match(d.el("status").className, /status-protected/);
+  assert.match(d.el("status-note").textContent, /being saved/i);
+  reply = () => ({ ok: true, state: baseState, status: "protected", pending: false });
+  d.el("probe").fire("click");
+  await settle();
+  assert.equal(d.el("status-note").textContent, "");
+});

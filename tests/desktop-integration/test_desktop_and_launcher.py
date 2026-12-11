@@ -79,6 +79,17 @@ def note(msg: str) -> None:
     print(f"  NOTE: {msg}")
 
 
+# A check that could not run because a REQUIRED tool is missing. It is not a note
+# and not a pass: the gate ends with exit 77 (BLOCKED) so the missing validation
+# cannot read as green.
+SKIPPED: list[str] = []
+
+
+def skip(msg: str) -> None:
+    SKIPPED.append(msg)
+    print(f"  SKIP: {msg}")
+
+
 # ---------------------------------------------------------------- desktop entry
 
 def parse_desktop(text: str) -> dict[str, str]:
@@ -190,7 +201,7 @@ def test_startupwmclass_matches_built_browser() -> None:
 def test_desktop_file_validate() -> None:
     tool = shutil.which("desktop-file-validate")
     if not tool:
-        note("desktop-file-validate not installed — spec validation of the rendered "
+        skip("desktop-file-validate not installed — spec validation of the rendered "
              "entry NOT RUN (install desktop-file-utils to run it)")
         return
     with tempfile.TemporaryDirectory() as d:
@@ -496,6 +507,10 @@ def main() -> int:
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
         return 1
+    if SKIPPED:
+        print(f"\nBLOCKED: {CHECKS} checks passed, but {len(SKIPPED)} required check(s) could not run: "
+              + "; ".join(SKIPPED) + " (exit 77: not a pass)", file=sys.stderr)
+        return 77
     print(f"OK: desktop entry + launcher arg-safety — {CHECKS} checks passed.")
     return 0
 

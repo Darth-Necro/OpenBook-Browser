@@ -11,6 +11,7 @@
 // origin the redirect names. `redirect: "error"` makes fetch reject instead.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { consented } from "./harness.js";
 import { getActiveProvider, type AssistantSettings } from "../src/registry.js";
 import { terminatedBody } from "./harness.js";
 
@@ -41,20 +42,20 @@ async function drive(s: AssistantSettings): Promise<RequestInit> {
 }
 
 test("OB6-REDIRECT: the local provider refuses to follow redirects", async () => {
-  const init = await drive({
+  const init = await drive(consented({
     enabled: true,
     provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
     acknowledgedEgress: false
-  });
+  }));
   assert.equal(init.redirect, "error", "ollama fetch must set redirect:'error'");
 });
 
 test("OB6-REDIRECT: the BYOK provider refuses to follow redirects (key must not be replayed)", async () => {
-  const init = await drive({
+  const init = await drive(consented({
     enabled: true,
     provider: { id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "sk-x" },
     acknowledgedEgress: true
-  });
+  }));
   assert.equal(init.redirect, "error", "byok fetch must set redirect:'error'");
   assert.match(
     String((init.headers as Record<string, string>)["Authorization"]),
