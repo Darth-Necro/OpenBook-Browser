@@ -19,15 +19,21 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 
 **Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
-package/update path. Retained features ship only after their live acceptance gates pass; those
-gates are currently BLOCKED pending a real build host + VM.
+package/update path. Retained features ship only after their live acceptance gates pass; every
+installed-candidate gate is currently NOT_RUN or BLOCKED (see `release/evidence-manifest.json`; this is
+the manifest's vocabulary, and no gate is a pass because a build exists). The independent egress-capture
+gate cannot reach PASS from a partial observation: the six driven scenarios must all be automated or
+evidenced first (ADR-0042); until then a capture is BLOCKED by design.
 
-**No OpenBook build of the current pin exists yet.** The pin moved to Firefox 162.0 on
+**No accepted OpenBook build of the current pin exists.** The pin moved to Firefox 162.0 on
 2026-12-10 (source verified, patch series refreshed, settings layer re-swept against the 162.0
-source tree). Every runtime observation recorded in this repository — the first-run egress
-capture, the active-add-on and locked-pref probes, the built-browser dead-pref sweep — was made
-on the last built candidate, which was built from the previous upstream pin. None of them has
-been repeated on a 162.0 build, and none is inferred from source.
+source tree). One 162.0 linux-x64 candidate was compiled and driven in a real browser during
+remediation (a pre-wave candidate: its extension XPIs and some preferences predate the current
+sources, and it is being rebuilt). Those observations are listed in `docs/remediation/ledger.json`
+and `docs/remediation/STATUS.md` with their evidence paths; they are not a release and not
+acceptance evidence for the rebuilt candidate. Older runtime observations in this repository
+(the historical first-run egress capture, the dead-pref sweep, the Safe Browsing probe) were made
+on a Firefox 156 candidate and are context only.
 
 **Explicitly NOT available in this preview** (source retained but segregated — excluded from the
 artifact, its UI, permissions, native-host registration, and policy entries):
@@ -47,8 +53,10 @@ network silence. A small set of security services is approved and may connect on
 certificate revocation (OCSP/CRL), Remote Settings security collections (with their attachment CDN and
 content-signature host), and the DoH resolver. The authoritative, machine-checked list (exact hosts,
 protocols, ports, triggers and what is prohibited) is [`release/egress-policy.json`](release/egress-policy.json);
-the rationale lives in `config/autoconfig/openbook.cfg`. Add-on update checks for user-installed
-extensions (AMO) and the OpenH264 download (only on WebRTC use) are documented user-triggered exceptions.
+the rationale lives in `config/autoconfig/openbook.cfg`. Background add-on update checks are OFF
+(`extensions.update.enabled` locked false, policy `ExtensionUpdate: false`; owner confirmation pending,
+`docs/remediation/owner-actions.md` B1a). The OpenH264 download (only on WebRTC use) is a documented
+exception; no capture of it exists.
 
 **DNS is DoH-only by default (owner confirmation pending).** The default resolver is Quad9
 (`https://dns.quad9.net/dns-query`) with `network.trr.mode` 3 and `DNSOverHTTPS.Fallback: false`: there is
@@ -63,6 +71,15 @@ been exercised through a reachable resolver in a built browser.
 > The Firefox defaults are ON, so `openbook.cfg` locks the malware, phishing, blocked-URI, download,
 > real-time and global-cache prefs off explicitly. A maintainer build that carries a key would need
 > those locks reviewed. This preview does **not** provide Safe Browsing protection.
+
+**Behaviour you might not expect (deliberate trade-offs).** Built-in Translations is blocked (Firefox
+classes it as an AI feature; `openbook.cfg`). EME/DRM is compiled out, so DRM-protected video does not
+play. IPv6 is off by default (a user-changeable default, not a lock). Geolocation is neutralized.
+The updater is compiled out and background add-on update checks are off: updates arrive only through
+the package channel. Safe Browsing and the DoH-only DNS behaviour are described above. The default
+search engine is set by the `SearchEngines` policy; ADR-0019 says that policy is honoured only on
+ESR, but the 162.0 candidate reported DuckDuckGo as the effective default
+(`docs/remediation/STATUS.md`), so treat the ADR as unconfirmed for this pin.
 
 ## Where the protection stops
 
@@ -119,7 +136,7 @@ Read `docs/PROTECTED-MODE.md` before relying on the proxy manager. In short:
   preview — see Preview scope above.)_
 - **User-controlled proxy** with fail-closed leak protection (WebRTC / DNS / IPv6 / kill-switch).
   This is browser-local routing, **not a VPN** and not a system-wide kill switch.
-- **Opt-in AI assistant**, **off by default**, local-first, with page content treated as untrusted
+- **Opt-in AI assistant**, **off by default**; the provider's location (local, cloud or unknown) is not verified, and every provider requires explicit acknowledgement; page content is treated as untrusted
   and every action gated behind explicit per-action confirmation.
 
 ## Security invariants (non-negotiable)

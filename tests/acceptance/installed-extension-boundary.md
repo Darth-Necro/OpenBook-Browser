@@ -201,7 +201,7 @@ python3 "$PROBE" --binary "$INSTALL/openbook" --profile "$PROF" --json "$OUT/05b
 
 **Record:** `userDisabled: true`, `isActive: false`, and that routing is then
 unprotected. **This is a user-visible failure state that OpenBook currently does
-not surface** (see `docs/PROTECTED-MODE.md` §"What is missing"). The gate here
+not surface** (see `docs/PROTECTED-MODE.md` §"User-visible failure states" and §"Extension-lifetime boundary"). The gate here
 is honesty: the transcript must show it, and the README must not claim
 protection that a single toggle removes.
 
@@ -240,8 +240,8 @@ PROF=$(mktemp -d)
 
 **FAIL:** (1) is `false`, or (2) allows, or (3) shows a direct flow. A `false` here means
 private windows run with NO fail-closed gate while normal windows have one, which is worse
-than no extension because the UI implies protection. (`manifest.json` is outside this
-workstream's owned files; if this check fails, raise it, do not patch it here.)
+than no extension because the UI implies protection. If this check fails, change the
+product behavior (the manifest or the policy), not the wording of this file.
 
 **Not run on any current-pin build.** Until it is, private-window protection is an open
 release-blocking claim (`docs/remediation/open-claims.md`).

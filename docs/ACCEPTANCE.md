@@ -31,6 +31,13 @@ build.
 | `installed-extension-activation` | installed-candidate | The first-party add-ons are **active**, not merely present on disk. |
 | `independent-egress-capture` | installed-candidate | What the browser actually sends, observed from outside it. |
 | `signed-update-n-to-n1` | installed-candidate | An older installed version really upgrades over the signed channel. |
+| `proxy-live-leak-capture` | installed-candidate | DNS / WebRTC / IPv6 / direct-bypass behaviour of the retained proxy-manager, as packets, in an installed browser. |
+| `ai-provider-integration` | installed-candidate | The retained ai-sidebar's provider and permission flow in an installed browser, off by default. |
+| `component-gates` | unit / fixture-integration | The offline component suite, bound to the candidate's source identity (not a statement about a running browser). |
+
+All ten are mandatory (`release/mandatory-gates.json`). Exit contract of `candidate-acceptance.sh`:
+0 only if every gate is PASS; 1 if any gate FAILED; 77 if nothing failed but at least one gate is
+BLOCKED. NOT_RUN is never a pass.
 
 ## Why the stripped binaries are bound by build-id, not by hash
 
@@ -151,17 +158,24 @@ an unlisted scenario reads as one that passed.
 
 ## Historical results are not current-pin results
 
-Every installed-browser result recorded in this repository (the first-run capture, the active
-add-on and locked-pref probes, the dead-pref sweep, the extension-scope observation) was produced on a
-candidate built from the **previous** upstream pin. None applies to the current pin: each is
-historical, must be re-run on a current-pin candidate, and is never carried forward as a pass.
+The installed-browser results recorded before remediation (the first-run capture, the dead-pref
+sweep, the extension-scope observation) were produced on a Firefox 156 candidate; none applies to
+the current pin. Observations on the first Firefox 162.0 candidate (compiled once from repository
+704446c; its extension XPIs predate the current sources and it is being rebuilt) are listed in
+`docs/remediation/ledger.json` and `docs/remediation/STATUS.md` with their evidence paths. They are
+observations of that pre-wave candidate: not a release, not a PASS of any gate, and to be repeated on
+the rebuilt candidate. Nothing is carried forward as a pass.
 
 ## Approved services are not "zero connections"
 
 The egress gate's verdict is "every observed connection matches an allowed rule on all typed fields"
 (`release/egress-policy.json`), not "no connections". A first-run capture that shows approved
-security-service flows (revocation, Remote Settings, the DoH resolver) can PASS; one that shows a
-prohibited category or an unattributed flow FAILS. Do not write or accept "zero routable flows" as a
+security-service flows (revocation, Remote Settings, the DoH resolver) is judged flow by flow against
+the policy, but the GATE cannot reach PASS from a partial observation (ADR-0042): the scenarios that
+need the browser driven (proxy failure and reconfiguration, WebRTC, resolver fallback, extension
+restart, a consented provider request) are not automated yet, so every capture today records the gate
+BLOCKED with the count of unrun scenarios. It can pass only when ALL scenarios are automated or
+evidenced; one that shows a prohibited category or an unattributed flow FAILS. Do not write or accept "zero routable flows" as a
 result; that summary is wrong.
 
 ## What is still out of reach here

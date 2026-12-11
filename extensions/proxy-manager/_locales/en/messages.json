@@ -93,7 +93,7 @@
     "message": "https://example.org/ — required"
   },
   "popup_checkurl_help": {
-    "message": "OpenBook ships no default check endpoint (zero unsolicited connections). Pick a URL you trust; until a check succeeds through the proxy, fail-closed keeps traffic blocked."
+    "message": "OpenBook ships no default check endpoint, so it never contacts one you did not choose. Pick a URL you trust; until a check succeeds through the proxy, fail-closed keeps traffic blocked."
   },
   "popup_enable": {
     "message": "Route this profile through the proxy",
@@ -110,7 +110,7 @@
     "message": "Leak controls"
   },
   "popup_leak_note": {
-    "message": "DNS-through-proxy and IPv6 disabling are backed by OpenBook policy prefs (<code>network.proxy.socks_remote_dns</code>, <code>network.dns.disableIPv6</code>), not by this extension."
+    "message": "DNS-through-proxy is a locked OpenBook preference (<code>network.proxy.socks_remote_dns</code>); IPv6 disabling is only a default (<code>network.dns.disableIPv6</code>) that you can change in about:config. Neither is enforced by this extension."
   },
   "popup_probe": {
     "message": "Re-check now"
@@ -143,7 +143,7 @@
     "message": "IPv6: ok"
   },
   "ctl_ipv6_banner": {
-    "message": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Disable IPv6 (network.dns.disableIPv6, set via OpenBook policy) for a v4-only proxy."
+    "message": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy."
   },
   "ctl_failclosed": {
     "message": "Fail-closed: $STATE$ — health $HEALTH$",

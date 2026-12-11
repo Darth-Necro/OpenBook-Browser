@@ -22,9 +22,11 @@
 #     from the Linux x64 preview: none of them ships, so a dependency CVE in
 #     them reaches no user and a PR about it costs review time for nothing.
 #     `open-pull-requests-limit: 0` disables version updates for that root.
-#     GitHub *security* advisories for these roots are unaffected — they are a
-#     separate setting — and the entries stay here, rather than being deleted,
-#     so this becomes a one-line change when a component graduates.
+#     GitHub *security* advisories are a separate repository setting that this
+#     file does not control; as of 2026-12-11 Dependabot alerts are DISABLED on
+#     the repository (docs/remediation/owner-actions.md B7), so no advisory
+#     function is implied here. The entries stay here, rather than being
+#     deleted, so this becomes a one-line change when a component graduates.
 version: 2
 updates:
   # --- GitHub Actions (kept SHA-pinned; Dependabot bumps SHA + comment) -------

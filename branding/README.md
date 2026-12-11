@@ -27,7 +27,7 @@ Consequences enforced here:
 
 ## Layout
 
-This mirrors what Firefox 156's branding build glue expects, so the directory can
+This mirrors what the pinned Firefox's (162.0) branding build glue expects, so the directory can
 be staged into the source tree as-is.
 
 ```

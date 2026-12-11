@@ -4,13 +4,17 @@
 
 A reader's map of the design decisions behind this remediation round, written for a reviewer who needs
 to know **who owns what state and what each gate trusts**. It summarizes decisions already merged
-into `docs/DECISIONS.md` (ADR-0035, ADR-0036) and points at decisions still pending in
-`docs/adr-pending/`. It adds no behavior: every statement was checked against the source at the time of
+into `docs/DECISIONS.md` (ADR-0035 .. ADR-0042; wave 1 pending files A2, B2, C2, D2 and E are
+ADR-0037, 0038, 0039, 0040 and 0041) and points at decisions still pending in
+`docs/adr-pending/` (wave 2: G1, G2a, G2b, A3, B3, C3, D3). Status of each finding, separate for
+implementation and for verification, is `docs/remediation/ledger.json`; `docs/remediation/STATUS.md` is the
+short reading. It adds no behavior: every statement was checked against the source at the time of
 writing, and anything not yet merged is marked pending. If this file and an ADR disagree, the ADR and the
 code win.
 
-Decisions from other streams are linked by path and marked **pending stream X** where the file did not
-exist when this was written (`docs/adr-pending/` held only this stream's file).
+Decisions from other streams are linked by path. (Historical note: when this summary was first written
+`docs/adr-pending/` held only one stream's file and other streams were marked "pending stream X"; those
+files now exist.)
 
 ## 1. Proxy state ownership
 
@@ -55,8 +59,9 @@ Source: ADR-0035 and `docs/PROTECTED-MODE.md` (OB6-04), `background.ts` (`config
   certify the restored one. A failed health write is rolled back in memory rather than displayed.
 - Limits recorded in ADR-0035: any 2xx still counts as healthy; a redirecting check URL is never certified;
   nothing here was observed in an installed browser.
-- Pending stream: further probe-certification changes (pending stream B or C1 if they land) will be in
-  `docs/adr-pending/`.
+- Since this section was written: A3 (`docs/adr-pending/A3.md`) made the corrective WebRTC apply independent of
+  the durable write, numbered probes so an older OK cannot re-certify after a newer FAIL, refused partial setters
+  on a corrupt record, and G2b fixed an enforcement livelock observed in the real browser (`docs/adr-pending/G2b.md`).
 
 ## 4. Final-payload authentication
 
@@ -71,8 +76,10 @@ Source: ADR-0036 (release gates), `build/scripts/build_provenance.py`, `build/sc
 - `.deb` candidates are bound through staged-tree payload verification, not an inventory.
 - Residual limits (from the ADR): the inventory and attestation are signed by the same packaging host and
   key, so a compromised packaging host is not detected; `omni.ja` content with no loose sealed counterpart
-  is bound only by the signed inventory; the build still receives the upstream digest from the environment;
-  the `mach package` layout assumptions were not checked against a real archive.
+  is bound only by the signed inventory. Superseded since this paragraph was written: ADR-0039 makes
+  `build.sh` refuse an upstream digest that disagrees with the verified source chain, and stream G1 checked the
+  layout assumptions against ONE real `mach package` archive (offline, disposable key; `docs/adr-pending/G1.md`).
+  Still open: the attestation of that archive has no `source_chain`, and a rebuilt candidate has not been packaged.
 
 ## 5. Evidence-policy trust
 
@@ -90,8 +97,8 @@ stream C2), `docs/PROMOTION.md`.
 - Limits: the update-rehearsal record is validated but self-attested; the egress observation still
   trusts names carried by the traffic unless the policy pins addresses; no installed-candidate evidence
   exists for the current pin, so promotion is correctly refused.
-- Pending stream C2: the stream C2 file under `docs/adr-pending/` (not present when written) for any change to the
-  policy files or promotion semantics.
+- Policy and promotion semantics changes are in ADR-0039 (wave 1) and `docs/adr-pending/C3.md` (R3-01..R3-12: .deb
+  binding, frozen inputs, no policy overrides, freshness at publication). The pending files are renumbered by the lead.
 
 ## Dependency review (scope and time)
 

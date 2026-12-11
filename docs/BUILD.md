@@ -73,8 +73,9 @@ ci/mfsa-track.sh --check-pin   # HARD gate: the pin must BE the current Firefox 
 ci/mfsa-track.sh               # report: advisories fixed in a Firefox newer than the pin
 ```
 
-`--check-pin` also runs in `ci.yml` on every change and on a weekly schedule, so a new upstream
-stable cannot sit unnoticed (§9, ~1–2 day rebase SLA).
+`--check-pin` also runs in `ci.yml` on every change and on a DAILY schedule (`17 6 * * *`; the copy of the
+workflow on `main` was older and ran weekly). It makes a stale pin a failed check, not a notification:
+A failed pin-currency job shows as a red check on the repository's Actions page. No person or channel is notified automatically and no alert owner exists (owner action pending, `docs/remediation/owner-actions.md` A2). On `main` the scheduled job failed every week from 2026-10-19 to 2026-12-07 (8 consecutive runs) without anyone acting.
 
 ## Native hosts (Rust)
 
