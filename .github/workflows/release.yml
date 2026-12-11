@@ -169,8 +169,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
-      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb, desktop-file-validate)
-        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev desktop-file-utils
+      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb, desktop-file-validate, rsvg-convert)
+        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev desktop-file-utils librsvg2-bin
       # OB6-07: the component-assembly gate needs a REAL JS parser. Install the
       # LOCKED one in the SAME job, BEFORE the gates, or the gate exits 77 (SKIP)
       # and takes the step red.

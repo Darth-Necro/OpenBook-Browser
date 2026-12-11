@@ -98,8 +98,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
-      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb, desktop-file-validate)
-        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev desktop-file-utils
+      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb, desktop-file-validate, rsvg-convert)
+        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev desktop-file-utils librsvg2-bin
       # OB6-07: tests/install-upgrade/test_component_assembly.py needs a REAL JS
       # parser (es-module-lexer) to prove the dependency closure. This job never
       # ran `npm ci`, so the parser was absent and the gate exited 77 — a SKIP
