@@ -1,6 +1,7 @@
 {
   "manifest_version": 2,
   "default_locale": "en",
+  "incognito": "spanning",
   "name": "OpenBook Proxy",
   "short_name": "Proxy",
   "version": "0.1.0",

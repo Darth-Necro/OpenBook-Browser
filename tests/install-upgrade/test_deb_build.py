@@ -30,6 +30,18 @@ FAILURES: list[str] = []
 CHECKS = 0
 
 
+REQUIRE_TOOLS = os.environ.get("OPENBOOK_REQUIRE_TOOLS") == "1"
+
+
+def skip_tool(reason: str) -> None:
+    """A missing tool is a SKIP on a developer machine and a FAILURE in CI, where
+    OPENBOOK_REQUIRE_TOOLS=1: a gate that silently did not run proves nothing."""
+    if REQUIRE_TOOLS:
+        check(False, f"{reason} (OPENBOOK_REQUIRE_TOOLS=1: a missing tool is a failure, not a skip)")
+    else:
+        print(f"  SKIP: {reason}")
+
+
 def check(cond: bool, msg: str) -> None:
     global CHECKS
     CHECKS += 1
@@ -158,10 +170,10 @@ def run_pkg(src: str, use_fakeroot: bool) -> subprocess.CompletedProcess:
 
 def test_deb_build_under_fakeroot() -> None:
     if not shutil.which("fakeroot"):
-        print("  SKIP: fakeroot not available")
+        skip_tool("fakeroot not available")
         return
     if not shutil.which("dpkg-deb"):
-        print("  SKIP: dpkg-deb not available")
+        skip_tool("dpkg-deb not available")
         return
     with tempfile.TemporaryDirectory() as d:
         src = make_fake_source(d)
@@ -220,7 +232,7 @@ def test_deb_build_without_privilege_fails_closed() -> None:
 
 def _deb_build_should_fail(label: str, **kw) -> None:
     if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
-        print(f"  SKIP ({label}): fakeroot/dpkg-deb unavailable"); return
+        skip_tool(f"({label}) fakeroot/dpkg-deb unavailable"); return
     with tempfile.TemporaryDirectory() as d:
         src = make_fake_source(d, **kw)
         cp = run_pkg(src, use_fakeroot=True)
@@ -260,7 +272,7 @@ def test_deb_rejects_excluded_vault_leak() -> None:
 def test_deb_rejects_setuid_payload_file() -> None:
     # A root-owned setuid extra file (T2-07) must be rejected by --full perms.
     if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
-        print("  SKIP: fakeroot/dpkg-deb unavailable"); return
+        skip_tool("fakeroot/dpkg-deb unavailable"); return
     with tempfile.TemporaryDirectory() as d:
         src = make_fake_source(d, extra_files={"suspicious": b"x"})
         # make it setuid after staging by injecting via extra? The recipe chmod -R

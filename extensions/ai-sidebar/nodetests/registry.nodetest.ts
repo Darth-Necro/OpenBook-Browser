@@ -81,3 +81,37 @@ test("byok requires explicit egress acknowledgement + full config", () => {
   assert.equal(getActiveProvider(base), null, "no egress ack -> null");
   assert.ok(getActiveProvider({ ...base, acknowledgedEgress: true }), "ack + full config -> provider");
 });
+
+// Review angle 8 survivor: `settings.enabled !== true` weakened to a truthiness test
+// survived every existing case, because each used the literal `true` or `false`.
+// Settings come straight from storage, so a stored string or number must NOT switch
+// the assistant on: only the boolean `true` does (invariant 5, AI off by default).
+test("only the literal boolean true enables the assistant (no truthiness)", () => {
+  const base = {
+    provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
+    acknowledgedEgress: false
+  };
+  for (const enabled of ["false", "true", "yes", "on", 1, 2, {}, [], "0", " "] as unknown[]) {
+    assert.equal(
+      getActiveProvider({ ...base, enabled } as unknown as AssistantSettings),
+      null,
+      `enabled=${JSON.stringify(enabled)} must not construct a provider`
+    );
+  }
+  assert.ok(getActiveProvider({ ...base, enabled: true } as AssistantSettings), "control: boolean true does");
+});
+
+test("byok egress acknowledgement must be the literal boolean true", () => {
+  const base = {
+    enabled: true,
+    provider: { id: "byok", model: "gpt", baseUrl: "https://api.example.com/v1", apiKey: "k" }
+  };
+  for (const acknowledgedEgress of ["true", 1, "yes", {}, []] as unknown[]) {
+    assert.equal(
+      getActiveProvider({ ...base, acknowledgedEgress } as unknown as AssistantSettings),
+      null,
+      `acknowledgedEgress=${JSON.stringify(acknowledgedEgress)} must not count as consent`
+    );
+  }
+  assert.ok(getActiveProvider({ ...base, acknowledgedEgress: true } as AssistantSettings), "control: boolean true does");
+});

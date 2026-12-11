@@ -9,6 +9,9 @@ chooses:
 
   real   candidate-acceptance.sh, acceptance_report.py, promotion_policy.py,
          verify-release-permissions (run on a synthetic, root-owned archive),
+         build_provenance.py (the package seal over the synthetic archive and
+         the gpgv + pin-signer.sh check of its signature and the attestation's,
+         against a DISPOSABLE key made for this run in an isolated keyring),
          release/mandatory-gates.json, release/scope-manifest.json, VERSION
   stub   verify_payload.py, the Marionette probe, the egress observer, and the
          `openbook` binary inside the candidate
@@ -126,7 +129,7 @@ def make_tree(base: Path, *, scope_gates: bool = True) -> Path:
     return tree
 
 
-def candidate_tar(*, runnable: bool) -> bytes:
+def candidate_tar(*, runnable: bool, extra: bytes | None = None) -> bytes:
     """A root-owned install tree that satisfies the permissions gate. With
     `runnable` the fake browser is executable, so the launch, probe and egress
     gates run (against stubs); without it they are BLOCKED."""
@@ -148,14 +151,93 @@ def candidate_tar(*, runnable: bool) -> bytes:
         add("openbook/defaults/pref/autoconfig.js", b"// fixture\n")
         add("openbook/distribution/policies.json", b"{}\n")
         add("openbook/openbook", FAKE_BROWSER, 0o755 if runnable else 0o644)
+        if extra is not None:
+            add("openbook/extra.txt", extra)
     return lzma.compress(raw.getvalue())
+
+
+REVISION = "b" * 40
 
 
 def descriptor(sha: str) -> dict:
     return {"manifest_kind": "openbook-package-manifest", "archive": ARCHIVE, "version": VERSION,
             "content_sha256": sha, "classification": "release", "dev_only": False,
-            "source_revision": "b" * 40, "build_id": "20260101000000",
-            "build_provenance": {"verified": True, "authenticated_signature": True}}
+            "source_revision": REVISION, "build_id": "20260101000000",
+            "build_provenance": {"verified": True, "authenticated_signature": True,
+                                 "package_sealed": True}}
+
+
+# --- throwaway release key + package seal ---------------------------------------
+# The package-identity gate does not trust the descriptor: it re-verifies the
+# archive against a signed package seal and authenticates the seal and the build
+# attestation itself (ADR-0035). The fixture therefore seals its synthetic archive
+# and signs with an ephemeral key in an isolated keyring. No production key is
+# involved, and the attestation describes no build.
+sys.path.insert(0, str(SCRIPTS))
+import build_provenance as bp  # noqa: E402
+
+_KEY: dict = {}
+
+
+def gpg_key() -> dict:
+    """Made once, in main(), before any worker thread starts."""
+    if _KEY:
+        return _KEY
+    import atexit
+    home = tempfile.mkdtemp(prefix="obca-gnupg-")
+    os.chmod(home, 0o700)
+    atexit.register(shutil.rmtree, home, True)
+    base = ["gpg", "--homedir", home, "--batch", "--yes", "--pinentry-mode", "loopback", "--passphrase", ""]
+    subprocess.run(base + ["--quick-gen-key", "OpenBook Test Release <t@example.invalid>", "ed25519", "sign", "never"],
+                   check=True, capture_output=True)
+    out = subprocess.run(base + ["--list-keys", "--with-colons"], check=True, capture_output=True, text=True).stdout
+    fpr = next(l.split(":")[9] for l in out.splitlines() if l.startswith("fpr:"))
+    ring = os.path.join(home, "approved.gpg")
+    with open(ring, "wb") as fh:
+        fh.write(subprocess.run(base + ["--export", fpr], check=True, capture_output=True).stdout)
+    _KEY.update(base=base, fpr=fpr, ring=ring)
+    return _KEY
+
+
+def sign_file(path: Path) -> None:
+    k = gpg_key()
+    asc = Path(str(path) + ".asc")
+    if asc.exists():
+        asc.unlink()
+    subprocess.run(k["base"] + ["-u", k["fpr"] + "!", "--armor", "--detach-sign", "-o", str(asc), str(path)],
+                   check=True, capture_output=True)
+
+
+def seal_args(work: Path, cand: Path, *, seal: str = "good") -> list[str]:
+    """Write a fixture attestation and the package seal of `cand`, sign them, and
+    return the arguments that hand them to candidate-acceptance.sh. `seal`:
+      good          both signed, the seal matches the archive
+      unsigned      the seal carries no signature
+      unsigned-att  the attestation carries no signature
+      other-archive the (signed) seal inventories a different archive
+      other-rev     the (signed) attestation names another source revision
+    """
+    k = gpg_key()
+    att = work / "attestation.json"
+    att.write_text(json.dumps({"fixture": True,
+                               "source_revision": "e" * 40 if seal == "other-rev" else REVISION}))
+    sealed = cand
+    if seal == "other-archive":
+        other = work / "other" / ARCHIVE
+        other.parent.mkdir(exist_ok=True)
+        other.write_bytes(candidate_tar(runnable=False, extra=b"not in the candidate\n"))
+        sealed = other
+    seal_path = work / (ARCHIVE + ".packageseal.json")
+    seal_path.write_text(json.dumps(bp.build_package_seal(str(sealed), str(att)), sort_keys=True))
+    for path, skip in ((att, "unsigned-att"), (seal_path, "unsigned")):
+        asc = Path(str(path) + ".asc")
+        if seal == skip:
+            if asc.exists():
+                asc.unlink()
+        else:
+            sign_file(path)
+    return ["--package-seal", str(seal_path), "--build-provenance", str(att),
+            "--approved-key", k["fpr"], "--approved-keyring", k["ring"]]
 
 
 class Run:
@@ -169,7 +251,8 @@ class Run:
 
 
 def accept(tree: Path, work: Path, *, runnable: bool = False, with_descriptor: bool = True,
-           out: Path | None = None, extra: tuple[str, ...] = (), **env) -> Run:
+           seal: str | None = "good", out: Path | None = None, extra: tuple[str, ...] = (),
+           **env) -> Run:
     work.mkdir(parents=True, exist_ok=True)
     cand = work / ARCHIVE
     if not cand.exists():
@@ -179,12 +262,16 @@ def accept(tree: Path, work: Path, *, runnable: bool = False, with_descriptor: b
     if with_descriptor:
         (work / "d.json").write_text(json.dumps(descriptor(sha)))
         args += ["--descriptor", str(work / "d.json")]
+        if seal is not None:
+            args += seal_args(work, cand, seal=seal)
     out = out or work / "acceptance.json"
     args += ["--out", str(out), *extra]
     tmpdir = work / "tmp"
     tmpdir.mkdir(exist_ok=True)
     cp = subprocess.run(args, capture_output=True, text=True, timeout=300,
-                        env={**os.environ, "TMPDIR": str(tmpdir), **{k: str(v) for k, v in env.items()}})
+                        env={**{k: v for k, v in os.environ.items()
+                                if k not in ("OPENBOOK_PROVENANCE_PUBKEY", "OPENBOOK_PROVENANCE_KEYRING")},
+                             "TMPDIR": str(tmpdir), **{k: str(v) for k, v in env.items()}})
     return Run(cp, out, sha)
 
 
@@ -259,6 +346,38 @@ def exit_contract_script(tmp: Path) -> None:
     check(r.doc is not None and r.doc.get("outcome") == "INCOMPLETE" and r.doc.get("exit_code") == 4,
           "the report records outcome INCOMPLETE")
     check("INCOMPLETE" in r.stderr and "not a pass" in r.stderr, "the INCOMPLETE verdict is printed on stderr")
+    check(r.doc is not None and r.doc.get("source_revision") == REVISION,
+          "the report names the descriptor's source revision")
+
+    # The descriptor is an unsigned summary: the package-identity gate passes only
+    # when the archive matches a signed package seal and the seal and attestation
+    # authenticate against the approved key. Every way of not having that is not PASS.
+    def identity(name: str, **kw) -> tuple[str, str, Run]:
+        r = accept(tree, tmp / name, **kw)
+        row = r.rows.get("package-identity-and-seal", {})
+        files = (r.doc or {}).get("evidence", {}).get("files", [])
+        kept = [f["path"] for f in files if f["path"].endswith("logs/payload.log")]
+        log = (r.out.parent / kept[0]).read_text() if kept else ""
+        return row.get("status"), log, r
+
+    st, log, r = identity("seal-none", seal=None)
+    check(st == "FAIL" and "--package-seal and --build-provenance are required" in log and r.rc & 1,
+          f"a descriptor with no package seal and attestation does not pass package identity ({st}, rc={r.rc})")
+    st, log, r = identity("seal-unsigned", seal="unsigned")
+    check(st == "FAIL" and "package seal signature not authenticated" in log,
+          f"an UNSIGNED package seal does not pass package identity ({st})")
+    st, log, r = identity("att-unsigned", seal="unsigned-att")
+    check(st == "FAIL" and "attestation signature not authenticated" in log,
+          f"an UNSIGNED build attestation does not pass package identity ({st})")
+    st, log, r = identity("seal-other-archive", seal="other-archive")
+    check(st == "FAIL" and "package seal:" in log,
+          f"a signed seal of a DIFFERENT archive does not pass package identity ({st})")
+    st, log, r = identity("att-other-rev", seal="other-rev")
+    check(st == "FAIL" and "source_revision does not equal the signed attestation's" in log,
+          f"a descriptor whose revision is not the signed attestation's does not pass package identity ({st})")
+    st, log, r = identity("no-descriptor", with_descriptor=False)
+    check(st == "BLOCKED" and r.rc == 4 and r.doc.get("source_revision") == "",
+          f"with no descriptor package identity is BLOCKED and the report names no source revision ({st}, rc={r.rc})")
 
     r = accept(tree, tmp / "mixed", STUB_PAYLOAD_RC=1)
     st = r.statuses()
@@ -547,7 +666,8 @@ def su_through_acceptance(tmp: Path) -> None:
           f"promotion has no objection to {SU_GATE} when acceptance recorded its PASS (rc={cp.returncode})")
     # …and a second, disagreeing record for the same gate still refuses.
     side = base / "side.json"
-    side.write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest", "gates": [
+    side.write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest",
+                                "source_revision": REVISION, "gates": [
         {"id": SU_GATE, "status": "BLOCKED", "kind": "installed-candidate", "candidate_sha256": sha}]}))
     cp = promote(r.out, side)
     check(cp.returncode == 1 and f"mandatory gate {SU_GATE!r} has contradictory records" in cp.stderr,
@@ -584,7 +704,8 @@ def complete_and_failed_runs(tmp: Path) -> None:
     # signed-update PASS is accepted, not contradicted.
     w = ok.out.parent
     (w / "approved.gpg").write_bytes(b"")
-    (w / "component.json").write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest", "gates": [
+    (w / "component.json").write_text(json.dumps({"manifest_kind": "openbook-evidence-manifest",
+                                                  "source_revision": REVISION, "gates": [
         {"id": "component-gates", "status": "PASS", "kind": "unit", "candidate_sha256": ok.sha}]}))
     cp = subprocess.run(
         ["bash", str(SCRIPTS / "promote.sh"), "--candidate", str(w / ARCHIVE), "--descriptor", str(w / "d.json"),
@@ -697,6 +818,7 @@ def scope_gate_harness_wiring(tmp: Path) -> None:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="openbook-acceptance-test-") as td:
         tmp = Path(td)
+        gpg_key()
         # The cases that launch the fake browser wait out the launch gate's 30 s
         # each, so they run beside the quick ones.
         import concurrent.futures

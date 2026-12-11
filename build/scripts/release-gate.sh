@@ -161,7 +161,11 @@ elif npm ci --prefix tools/gate-deps >"$gd_log" 2>&1; then
   echo "  PASS-INTEGRATION npm ci --prefix tools/gate-deps (es-module-lexer $(node -p "require('./tools/gate-deps/node_modules/es-module-lexer/package.json').version" 2>/dev/null || echo '?'))"
 elif _is_network_failure "$gd_log"; then
   if [[ -f "$LEXER" ]]; then
-    echo "  BLOCKED npm registry unavailable — reusing the already-installed locked parser"
+    # The installed parser was not just installed from the lockfile, so nothing proves
+    # it IS the locked version. Say BLOCKED AND record it: printing BLOCKED while the
+    # run still ended green was the defect (review CI-06).
+    echo "  BLOCKED npm registry unavailable — reusing an already-installed parser that was NOT verified against the lockfile"
+    gatedeps_blocked=1; blocked=1
   else
     echo "  BLOCKED npm registry unavailable and no parser installed: $(tail -1 "$gd_log" 2>/dev/null)"
     gatedeps_blocked=1

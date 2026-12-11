@@ -65,9 +65,13 @@ documented in `config/autoconfig/openbook.cfg` and separated from the zero-telem
   *built* browser from outside it via `build/scripts/candidate-acceptance.sh`
   (specified in `tests/privacy-regression/FIRST_RUN_EGRESS.md`). The static gates do not
   substitute for the capture. The capture has been run against the last built candidate
-  (built from the previous upstream pin): zero routable flows on first launch, with a
-  deliberately leaking negative control proving the collector was not blind. It has **not**
-  been re-run on a build of the current pin, because no such build exists yet.
+  (built from the previous upstream pin): **five connections** on first launch, every one a
+  security service (encrypted DNS to the pinned resolver, the Remote Settings blocklist
+  delivery and its content-signature chain), and none to telemetry, Normandy, Pocket, accounts,
+  Sync or crash reporting. A deliberately leaking negative control proved the collector was not
+  blind. These are **not** zero connections, and the claim is "nothing unsolicited that is not a
+  security service", not "no network traffic". It has **not** been re-run on a build of the
+  current pin, because no such build exists yet (see `CHANGELOG.md` for the observation).
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -175,6 +179,11 @@ Mozilla trademarks; OpenBook ships its own branding (`branding/`) and no Firefox
 ## Security reporting
 
 See `docs/SECURITY.md` and `.well-known/security.txt`. Do not file public issues for vulnerabilities.
+
+> **There is currently no monitored security contact.** The `Contact:` address in
+> `security.txt` is a placeholder that does not resolve to a mailbox; a report sent there is
+> not read. Use GitHub's private vulnerability reporting on this repository if it is enabled.
+> A monitored channel is a release requirement (`docs/RELEASE-CHECKLIST.md`).
 
 ## Funding posture
 

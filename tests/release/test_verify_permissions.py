@@ -261,6 +261,45 @@ def test_archive_hardlink_cfg() -> None:
     _expect(not res.ok, "hardlink in place of a required file must be REJECTED")
 
 
+def _tree_with_extra(extra) -> TarBuilder:
+    b = TarBuilder().valid_tree()
+    extra(b)
+    return b
+
+
+def test_archive_hardlink_outside_root_rejected() -> None:
+    # tar hardlink targets are archive-root-relative. Resolved against the member's
+    # own directory (the old behaviour) "etc/shadow" looked like openbook/lib/etc/shadow
+    # and stayed "inside" the root; extracted, it links the system file (angle 4 F6).
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="etc/shadow"))))
+    _expect(not res.ok, "a hardlink whose archive-root-relative target is outside the install root "
+                        "must be REJECTED")
+
+
+def test_archive_hardlink_dotdot_rejected() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="openbook/../etc/shadow"))))
+    _expect(not res.ok, "a hardlink target that climbs out of the root with '..' must be REJECTED")
+
+
+def test_archive_hardlink_missing_target_rejected() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="openbook/lib/nope"))))
+    _expect(not res.ok, "a hardlink to a member that is not in the archive must be REJECTED")
+
+
+def test_archive_hardlink_inside_root_allowed() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/real.so", mode=0o755),
+        b.add("openbook/lib/alias.so", kind="hardlink", linkname="openbook/lib/real.so"))))
+    _expect(res.ok, f"a hardlink to an existing in-root regular file must still PASS: {_reasons(res)}")
+
+
 def test_archive_missing_required_file() -> None:
     b = TarBuilder()
     b.add("openbook", kind="dir", mode=0o755)
@@ -672,6 +711,43 @@ def test_deb_symlinked_cfg_rejected() -> None:
     _deb_rejected("symlinked openbook.cfg",
                   lambda b: _replace(b, DEB_ROOT + "/openbook.cfg", kind="symlink", linkname="/tmp/evil.cfg"),
                   ("openbook.cfg",))
+
+
+def _deb_lib(b: TarBuilder) -> None:
+    b.add(DEB_ROOT + "/lib", kind="dir", mode=0o755)
+    b.add(DEB_ROOT + "/lib/real.so", mode=0o644, content=b"x")
+
+
+def test_deb_hardlinks_resolve_from_the_package_root() -> None:
+    # A tar hardlink target is archive-root-relative. In a .deb the install tree is
+    # re-rooted for the shared policy, so the same rule has to follow it there.
+    def inside(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/alias.so", kind="hardlink", linkname="./" + DEB_ROOT + "/lib/real.so")
+    rc, out = run_deb(_deb_bytes(_deb_tree(inside)))
+    _expect(rc == 0, f"a .deb hardlink to a regular file inside the install tree must PASS, rc={rc}: {out}")
+
+    def to_system_file(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/helper", kind="hardlink", linkname="etc/shadow")
+    _deb_rejected("install-tree hardlink to etc/shadow", to_system_file,
+                  ("hardlink target escapes install root", "etc/shadow"))
+
+    def missing(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/helper", kind="hardlink", linkname=DEB_ROOT + "/lib/nope")
+    _deb_rejected("install-tree hardlink to a member that is not shipped", missing,
+                  ("hardlink target is not a regular file in the archive",))
+
+    _deb_rejected("/usr/bin hardlink to etc/shadow",
+                  lambda b: b.add("usr/bin/helper", kind="hardlink", linkname="etc/shadow"),
+                  ("hardlink target is not a regular file in the package", "etc/shadow"))
+    _deb_rejected("/usr/bin hardlink climbing out with ..",
+                  lambda b: b.add("usr/bin/helper", kind="hardlink", linkname="../etc/shadow"),
+                  ("hardlink target escapes the package",))
+    rc, out = run_deb(_deb_bytes(_deb_tree(
+        lambda b: b.add("usr/bin/openbook-alias", kind="hardlink", linkname="usr/bin/openbook"))))
+    _expect(rc == 0, f"a /usr/bin hardlink to a regular file the package ships must PASS, rc={rc}: {out}")
 
 
 def test_deb_malformed_fails_clearly() -> None:

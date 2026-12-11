@@ -191,8 +191,8 @@ def main() -> int:
     # Claims that a control runs when it does not.
     forbidden = [
         # Understating is dishonest too: the live first-run capture HAS been run
-        # against a built candidate (the 156.0 one; zero routable flows, with a
-        # negative control). It has not been re-run on the 162.0 pin, and the
+        # against a built candidate (the 156.0 one; five connections, all security
+        # services, with a negative control). It has not been re-run on the 162.0 pin, and the
         # docs must say that too — but "never automated" is still wrong. "Not yet automated in CI" now reads as "never done".
         ("README.md", "not yet automated in CI",
          "stale: the live capture runs via build/scripts/candidate-acceptance.sh "

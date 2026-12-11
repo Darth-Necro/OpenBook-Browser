@@ -28,8 +28,11 @@ build/scripts/promote.sh \
 ```
 
 `--evidence` is repeatable. The first document above is what
-`build/scripts/candidate-acceptance.sh --candidate <artifact>` writes; it is the
-only source of installed-candidate evidence. `--mandatory` and `--scope` default
+`build/scripts/candidate-acceptance.sh --candidate <artifact> --descriptor …
+--package-seal … --build-provenance …` writes (with the approved key and
+keyring; ADR-0035); it is the only source of installed-candidate evidence.
+Every evidence document must name, in `source_revision`, the revision the
+descriptor names: one that names none, or another, refuses. `--mandatory` and `--scope` default
 to `release/mandatory-gates.json` and `release/scope-manifest.json`. `--dry-run`
 performs the whole decision and writes the approval without signing or publishing
 anything.

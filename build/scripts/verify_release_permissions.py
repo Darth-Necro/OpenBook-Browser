@@ -441,6 +441,22 @@ def validate_deb_inventory(inv: Inventory, *, full: bool = False) -> Result:
                 res.add(f"package entry has a setuid/setgid bit (mode={oct(e.mode)}, {e.kind}): {e.path}")
         elif e.kind in ("fifo", "dev", "other"):
             res.add(f"package contains a special file (kind={e.kind}): {e.path}")
+        elif e.kind == "hardlink" and e.parts[:n] != DEB_INSTALL_ROOT:
+            # A tar hardlink names another member by its ARCHIVE-ROOT-relative path
+            # (never relative to its own directory), and dpkg links whatever is at
+            # that path under the installation root. So outside the install tree it
+            # must name a regular file that this package itself ships; hardlinks
+            # INSIDE the install tree are judged by the shared policy below.
+            try:
+                resolved = (() if e.linkname.startswith("/")
+                            else _resolve_relative((), e.linkname))
+            except PathError:
+                resolved = ()
+            if not resolved:
+                res.add(f"{e.kind} target escapes the package: {e.path} -> {e.linkname}")
+            elif not any(t.kind == "file" for t in by_path.get(resolved, [])):
+                res.add(f"hardlink target is not a regular file in the package: "
+                        f"{e.path} -> {e.linkname}")
         elif e.parts[:n] != DEB_INSTALL_ROOT and e.linkname:
             # Links INSIDE the install tree are judged by the shared policy below.
             try:
@@ -463,8 +479,20 @@ def validate_deb_inventory(inv: Inventory, *, full: bool = False) -> Result:
     tree = Inventory()
     for e in inv.entries:
         if e.parts[:n] == DEB_INSTALL_ROOT:
+            linkname = e.linkname
+            if e.kind == "hardlink" and linkname and not linkname.startswith("/"):
+                # The shared policy resolves a hardlink target from the archive root,
+                # and the tree is re-rooted here, so a target inside the install tree
+                # is re-rooted with it. Any other target is left as it is and is
+                # refused below as escaping the install root.
+                try:
+                    target = _resolve_relative((), linkname)
+                except PathError:
+                    target = ()
+                if target[:n] == DEB_INSTALL_ROOT:
+                    linkname = "/".join((DEB_INSTALL_ROOT[-1], *target[n:]))
             tree.entries.append(Entry(parts=(DEB_INSTALL_ROOT[-1], *e.parts[n:]), kind=e.kind,
-                                      mode=e.mode, uid=e.uid, gid=e.gid, linkname=e.linkname))
+                                      mode=e.mode, uid=e.uid, gid=e.gid, linkname=linkname))
     if not tree.entries:
         res.add(f"required privileged file missing at expected position: the package has no "
                 f"install tree at {label}")
@@ -763,9 +791,12 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
             if tgt.startswith("/"):
                 res.add(f"{e.kind} uses absolute target (escapes root): {e.path} -> {tgt}")
                 continue
-            # resolve the link target relative to the link's parent and ensure
-            # it stays within the install root
-            base_dir = e.parts[:-1]
+            # A symlink target is relative to the link's own directory. A tar HARDLINK
+            # target is not: it names another archive member by its archive-root-
+            # relative path (angle 4 F6). Resolving it from the member's directory made
+            # "etc/shadow" look like <dir>/etc/shadow, inside the root, when extraction
+            # links the real system file.
+            base_dir = () if e.kind == "hardlink" else e.parts[:-1]
             try:
                 resolved = _resolve_relative(base_dir, tgt)
             except PathError:
@@ -773,6 +804,13 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
                 continue
             if not resolved or resolved[0] != root:
                 res.add(f"{e.kind} target escapes install root: {e.path} -> {tgt}")
+                continue
+            if e.kind == "hardlink":
+                # It must name a regular file that is actually in the archive.
+                target_entries = by_path.get(resolved, [])
+                if not any(t.kind == "file" for t in target_entries):
+                    res.add(f"hardlink target is not a regular file in the archive: "
+                            f"{e.path} -> {tgt}")
 
     # 6. FULL-payload integrity (T2-07): every file/dir in the tree — the browser
     #    executable, libraries, bundled extensions, launcher, everything — must be

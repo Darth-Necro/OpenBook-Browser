@@ -220,10 +220,26 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--archive", required=True, help="candidate file name")
     ap.add_argument("--logs", required=True, help="directory of gate logs")
     ap.add_argument("--egress", default="", help="directory the egress observer wrote (may not exist)")
+    ap.add_argument("--descriptor", default="",
+                    help="the candidate's *.manifest.json; its source_revision is recorded in the report")
     args = ap.parse_args(argv)
 
     with open(args.gates, encoding="utf-8") as fh:
         gates = [json.loads(line) for line in fh if line.strip()]
+
+    # The report names the source revision the candidate was built from, taken
+    # from the descriptor the candidate shipped with. promote_candidate.py refuses
+    # evidence whose revision is absent or differs from the descriptor's, so a run
+    # without a readable descriptor records "" and cannot be promoted (ADR-0035).
+    source_revision = ""
+    if args.descriptor:
+        try:
+            with open(args.descriptor, encoding="utf-8") as fh:
+                loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                source_revision = str(loaded.get("source_revision") or "")
+        except (OSError, ValueError):
+            source_revision = ""
 
     code, failed, blocked = classify(gates)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -260,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         "manifest_kind": "openbook-candidate-acceptance",
         "schema_version": 2,
         "candidate": {"archive": args.archive, "sha256": args.sha256},
+        "source_revision": source_revision,
         "generated_utc": utc_now(),
         "outcome": OUTCOMES[code],
         "exit_code": code,

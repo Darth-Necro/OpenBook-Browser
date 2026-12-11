@@ -11,6 +11,8 @@
 # against its SHA-256 so build/scripts/promote.sh can refuse stale evidence.
 #
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
+#                           [--package-seal <seal.json> --build-provenance <att.json>]
+#                           [--approved-key <fpr> --approved-keyring <ring>]
 #                           [--signed-update-evidence <evidence.json>]
 #                           [--out <evidence.json>] [--keep]
 #
@@ -20,6 +22,13 @@
 # required case, and that the predecessor is a promoted release) and becomes the
 # gate's ONE record. Without it the gate is BLOCKED; a fixture rehearsal is
 # BLOCKED too; evidence that is rejected, or that reports a failed case, is FAIL.
+#
+# --descriptor alone is not evidence: the package-identity gate re-verifies the
+# archive against the signed package seal and checks the seal's and the build
+# attestation's signatures itself, so without --package-seal and
+# --build-provenance (and the approved key and keyring) it cannot PASS. The
+# report names the descriptor's source_revision; promotion refuses a report
+# whose revision is absent or differs from the descriptor's.
 #
 # Results are recorded with their KIND, this command as their PRODUCER and the UTC
 # time each was observed, and a gate that could not run is recorded BLOCKED with
@@ -54,16 +63,21 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
 CANDIDATE="" DESCRIPTOR="" OUT="" KEEP=0 SIGNED_UPDATE_EVIDENCE=""
+SEAL="" PROVENANCE="" APPROVED_KEY="${OPENBOOK_PROVENANCE_PUBKEY:-}" APPROVED_RING="${OPENBOOK_PROVENANCE_KEYRING:-}"
 die() { local c="$1"; shift; echo "$PROG: error: $*" >&2; exit "$c"; }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --candidate) CANDIDATE="${2:?}"; shift 2 ;;
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
+    --package-seal) SEAL="${2:?}"; shift 2 ;;
+    --build-provenance) PROVENANCE="${2:?}"; shift 2 ;;
+    --approved-key) APPROVED_KEY="${2:?}"; shift 2 ;;
+    --approved-keyring) APPROVED_RING="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
     --signed-update-evidence) SIGNED_UPDATE_EVIDENCE="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,58p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -156,6 +170,7 @@ OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
      --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
+     ${PROVENANCE:+--build-provenance "$PROVENANCE"} \
      >"$LOGS/payload.log" 2>&1; then
   payload_rc=0
 else
@@ -173,10 +188,17 @@ elif [[ -z "$DESCRIPTOR" ]]; then
   record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
     "verify_payload.py passed; re-run with --descriptor <artifact>.manifest.json to bind this artifact to its signed build"
 else
-  python3 - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
+  # The descriptor is an UNSIGNED summary: it is never trusted on its own. The gate
+  # re-verifies, independently of package_manifest.py, that THIS archive matches the
+  # signed package seal member for member and that the seal and the build attestation
+  # carry a valid signature from the approved key (review findings 3 and 4).
+  python3 -I - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
+      "$CANDIDATE" "${SEAL:-}" "${PROVENANCE:-}" "${APPROVED_KEY:-}" "${APPROVED_RING:-}" "$SCRIPT_DIR" \
       >>"$LOGS/payload.log" 2>&1 <<'PYD'
 import json, sys
-desc_path, sha, archive, version = sys.argv[1:5]
+desc_path, sha, archive, version, cand, seal_path, prov_path, key, ring, scripts = sys.argv[1:11]
+sys.path.insert(0, scripts)
+import build_provenance as bp
 d = json.load(open(desc_path, encoding="utf-8"))
 problems = []
 if (d.get("content_sha256") or "").lower() != sha:
@@ -186,19 +208,36 @@ if d.get("archive") and d["archive"] != archive:
 if version and d.get("version") != version:
     problems.append(f"descriptor version {d.get('version')!r} != {version!r}")
 prov = d.get("build_provenance") or {}
-if not prov.get("verified") or not prov.get("authenticated_signature"):
-    problems.append("the descriptor records no AUTHENTICATED build attestation")
+if not prov.get("verified") or not prov.get("authenticated_signature") or not prov.get("package_sealed"):
+    problems.append("the descriptor records no AUTHENTICATED, SEALED build attestation")
+if not (seal_path and prov_path):
+    problems.append("--package-seal and --build-provenance are required: the descriptor alone is not evidence")
+else:
+    try:
+        seal = json.load(open(seal_path, encoding="utf-8"))
+        att = json.load(open(prov_path, encoding="utf-8"))
+        errs = bp.verify_package_seal(cand, seal, attestation_path=prov_path)
+    except (OSError, ValueError, bp.ProvenanceError) as e:
+        errs, att = [f"cannot check the package seal: {e}"], {}
+    problems += [f"package seal: {e}" for e in errs[:8]]
+    for label, path in (("attestation", prov_path), ("package seal", seal_path)):
+        ok, why = bp.verify_signature(path, approved_key=key, keyring=ring)
+        if not ok:
+            problems.append(f"{label} signature not authenticated: {why}")
+    rev = str(att.get("source_revision") or "")
+    if not rev or d.get("source_revision") != rev:
+        problems.append("descriptor source_revision does not equal the signed attestation's")
 if problems:
     print("descriptor does not bind this artifact to a signed build:")
     for p in problems:
         print("  -", p)
     sys.exit(1)
-print("descriptor binds this exact artifact to an authenticated build attestation")
+print("the archive matches its signed package seal; descriptor, seal and attestation agree")
 PYD
   chain_rc=$?
   if [[ "$chain_rc" -eq 0 ]]; then
     record package-identity-and-seal PASS fixture-integration 0 "$LOGS/payload.log" \
-      "verify_payload.py + descriptor bound to an authenticated attestation"
+      "verify_payload.py + archive matches its signed package seal + descriptor agrees"
   else
     record package-identity-and-seal FAIL fixture-integration "$chain_rc" "$LOGS/payload.log" \
       "descriptor does not bind this artifact to a signed build"
@@ -416,7 +455,8 @@ fi
 #    acceptance_report.py writes the report for EVERY outcome and returns the
 #    exit status documented at the top of this file.
 python3 "$SCRIPT_DIR/acceptance_report.py" --gates "$GATES_JSON" --out "$OUT" \
-  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS" --egress "$WORK/egress"
+  --sha256 "$CAND_SHA" --archive "$(basename "$CANDIDATE")" --logs "$LOGS" --egress "$WORK/egress" \
+  ${DESCRIPTOR:+--descriptor "$DESCRIPTOR"}
 rc=$?
 case "$rc" in
   0) echo "$PROG: COMPLETE — every gate passed for this exact artifact." ;;

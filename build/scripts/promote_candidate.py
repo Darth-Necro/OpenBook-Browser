@@ -26,7 +26,10 @@ candidate's hash and refuses unless EVERYTHING lines up with that exact hash.
   * EVERY record offered for a mandatory gate must satisfy the above on its own,
     and records for one gate must agree — a PASS can never outvote a FAIL filed
     beside it, in the same document or another;
-  * FAIL / SKIPPED / NOT_RUN / NOT-RUN / BLOCKED / PARTIAL / missing / stale /
+  * every evidence document names the source revision it was produced from, and
+    it is the descriptor's; an absent or different revision refuses;
+  * only the exact string "PASS" is a pass: FAIL / SKIPPED / NOT_RUN / NOT-RUN /
+    BLOCKED / PARTIAL / 'pass' / 'Pass' / any other word / missing / stale /
     malformed evidence all refuse. Absence is never consent.
 
 On success it emits the approval descriptor that make-apt-repo.sh consumes; that
@@ -52,10 +55,8 @@ EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MISSING = 0, 1, 2, 3
 
 DEFAULT_SCOPE = Path(__file__).resolve().parents[2] / "release" / "scope-manifest.json"
 APPROVAL_KIND = "openbook-candidate-approval"
-# Anything that is not an affirmative PASS refuses. Listed explicitly so a new
-# status string cannot be silently treated as success.
-NON_PASS = {"FAIL", "FAILED", "SKIP", "SKIPPED", "NOT_RUN", "NOT-RUN", "NOTRUN",
-            "BLOCKED", "PARTIAL", "INCOMPLETE", "UNKNOWN", ""}
+# Only the exact string "PASS" is an affirmative status; every other value (any
+# case, any new word) refuses, so no status string can be silently treated as success.
 INSTALLED = promotion_policy.INSTALLED
 # The two documents that carry gate records: the per-candidate output of
 # build/scripts/candidate-acceptance.sh, and the repository's evidence manifest.
@@ -93,7 +94,8 @@ def parse_utc(value) -> datetime.datetime | None:
         return None
 
 
-def collect_evidence(sources: list[tuple[str, object]], digest: str) -> tuple[dict[str, list[dict]], list[str]]:
+def collect_evidence(sources: list[tuple[str, object]], digest: str,
+                     source_revision: str) -> tuple[dict[str, list[dict]], list[str]]:
     """Group every gate record by gate id, across ALL evidence documents.
 
     Nothing is dropped and nothing is overwritten: a later record never replaces
@@ -115,6 +117,16 @@ def collect_evidence(sources: list[tuple[str, object]], digest: str) -> tuple[di
         if not isinstance(gates, list):
             refusals.append(f"evidence document {name} is malformed: 'gates' is not a list")
             continue
+        # Evidence must say which source it was produced from, and it must be the
+        # source the descriptor was built from. Without this, hand-written or stale
+        # PASS records bound only to a hash anyone can copy would be accepted.
+        doc_rev = doc.get("source_revision")
+        doc_rev = doc_rev if isinstance(doc_rev, str) else ""
+        if not doc_rev or not source_revision or doc_rev != source_revision:
+            refusals.append(
+                f"evidence document {name} names source revision {doc_rev[:12] or '<none>'}…, "
+                f"the descriptor names {source_revision[:12] or '<none>'}… — evidence must be "
+                f"produced from the source the candidate was built from")
         # A candidate-acceptance document is evidence about ONE artifact. If that
         # is not this artifact, none of its rows are about this candidate.
         cand = doc.get("candidate")
@@ -149,7 +161,9 @@ def check_record(gate_id: str, rule: dict, rec: dict, digest: str, rules: dict,
     status = rec.get("status")
     if not isinstance(status, str):
         return [f"{where}: malformed record — status is not a string"]
-    if status.upper() in NON_PASS or status != "PASS":
+    # Exact match. Normalising case would turn 'pass' or 'Pass' written by a
+    # hand-edited or foreign document into a PASS.
+    if status != "PASS":
         return [f"{where} status is {status!r}, not PASS"]
     kind = rec.get("kind")
     if not isinstance(kind, str) or not kind:
@@ -234,7 +248,8 @@ def evaluate(candidate: Path, descriptor: dict, evidence: list[tuple[str, object
         refusals.append(f"promotion policy mismatch: {problem}")
 
     # ---- every mandatory gate, bound to THIS hash ----------------------------
-    by_gate, malformed = collect_evidence(evidence, digest)
+    d_rev = descriptor.get("source_revision")
+    by_gate, malformed = collect_evidence(evidence, digest, d_rev if isinstance(d_rev, str) else "")
     refusals.extend(malformed)
     accepted: dict[str, dict] = {}
     for gate_id in sorted(required):
@@ -302,7 +317,8 @@ def main(argv=None) -> int:
                     help="release/scope-manifest.json; its pre-ship acceptance gates are "
                          "cross-checked against --mandatory and a mismatch refuses")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
-    ap.add_argument("--version", default="")
+    ap.add_argument("--version", required=True,
+                    help="the OpenBook version being promoted; the descriptor must name exactly this")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
     ap.add_argument("--out", default="", help="where to write the approval (default: <candidate>.approval.json)")
     args = ap.parse_args(argv)

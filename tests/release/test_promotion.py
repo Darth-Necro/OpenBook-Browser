@@ -41,6 +41,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PROMOTE = ROOT / "build" / "scripts" / "promote.sh"
+EVALUATOR = ROOT / "build" / "scripts" / "promote_candidate.py"
 ACCEPT = ROOT / "build" / "scripts" / "candidate-acceptance.sh"
 MANDATORY = ROOT / "release" / "mandatory-gates.json"
 SCOPE = ROOT / "release" / "scope-manifest.json"
@@ -49,6 +50,7 @@ SCOPE = ROOT / "release" / "scope-manifest.json"
 VERSION = (ROOT / "VERSION").read_text().strip()
 ARCHIVE = f"openbook-{VERSION}-linux-x64.deb"
 KEY = "A" * 40
+REVISION = "b" * 40
 PRODUCER = "build/scripts/candidate-acceptance.sh"
 INSTALLED = "installed-candidate"
 # The two pre-ship gates of the shipping extensions, and the scope component
@@ -118,7 +120,7 @@ def good_descriptor(digest: str) -> dict:
         "archive": ARCHIVE,
         "version": VERSION,
         "content_sha256": digest,
-        "source_revision": "b" * 40,
+        "source_revision": REVISION,
         "build_id": "20260916172247",
         "classification": "release",
         "dev_only": False,
@@ -137,8 +139,11 @@ def good_record(gid: str, rule: dict, digest: str) -> dict:
 
 def good_evidence(digest: str, mandatory: Path = MANDATORY) -> dict:
     policy = json.loads(mandatory.read_text())
+    # source_revision equals good_descriptor()'s: promotion refuses evidence that
+    # names no source revision or a different one.
     return {"manifest_kind": "openbook-candidate-acceptance",
             "candidate": {"archive": ARCHIVE, "sha256": digest},
+            "source_revision": REVISION,
             "generated_utc": utc(),
             "gates": [good_record(gid, rule, digest) for gid, rule in policy["gates"].items()]}
 
@@ -271,7 +276,7 @@ def main() -> int:
 
             # Contradictory records must never yield a pass — in one document or
             # across two, and whichever comes first.
-            blocked = {"manifest_kind": "openbook-evidence-manifest",
+            blocked = {"manifest_kind": "openbook-evidence-manifest", "source_revision": REVISION,
                        "gates": [{"id": gid, "status": "BLOCKED", "kind": INSTALLED,
                                   "candidate_sha256": digest}]}
             for order, docs in (("PASS then BLOCKED", [ev, blocked]), ("BLOCKED then PASS", [blocked, ev])):
@@ -378,7 +383,9 @@ def main() -> int:
         refuses("a descriptor describing a different artifact", "describes a different artifact",
                 descriptor=d, evidence=ev)
         d = good_descriptor(digest); d["source_revision"] = ""
-        refuses("a descriptor with null provenance", "no source_revision", descriptor=d, evidence=ev)
+        # Also refused because no evidence can match a revision the descriptor does not name.
+        refuses("a descriptor with null provenance", "no source_revision", only=False,
+                descriptor=d, evidence=ev)
         d = good_descriptor(digest); d["version"] = "1.0-1"
         refuses("a version mismatch", "descriptor version", descriptor=d, evidence=ev)
 
@@ -392,6 +399,64 @@ def main() -> int:
                     descriptor=desc, evidence={**ev, "evidence": kept})
         cp = run(tmp, descriptor=desc, evidence={**ev, "evidence": {"status": "RETAINED", "files": []}})
         check(cp.returncode == 0, f"an acceptance report with RETAINED evidence is accepted (rc={cp.returncode})")
+
+        # ---- the evaluator must not be satisfiable by an empty or lax policy, a
+        # sloppy status, a missing version, or evidence unbound to the source ----
+        for label, pol, needle in (
+                ("an empty gates policy", {"gates": {}}, "mandatory-gate policy is not"),
+                ("a policy with no gates key", {"manifest_kind": "x"}, "mandatory-gate policy is not"),
+                ("a policy whose gates is not an object", {"gates": []}, "mandatory-gate policy is not"),
+                ("a well-formed policy that lists no gates",
+                 {**policy, "gates": {}}, "mandatory-gate policy lists no gates"),
+                ("a well-formed policy whose gates is a list",
+                 {**policy, "gates": []}, "mandatory-gate policy lists no gates")):
+            (tmp / "mandatory-empty.json").write_text(json.dumps(pol))
+            refuses(f"{label} (an empty loop would approve anything)", needle, only=False,
+                    evidence=ev, mandatory=tmp / "mandatory-empty.json")
+
+        lax = copy.deepcopy(policy)
+        first = next(iter(lax["gates"]))
+        lax["gates"][first].pop("allowed_kinds")
+        (tmp / "mandatory-lax.json").write_text(json.dumps(lax))
+        refuses("a gate rule with no allowed_kinds (any kind would satisfy it)",
+                f"mandatory gate {first!r}: allowed_kinds must be a non-empty list", only=False,
+                evidence=edit(ev, first, kind="unit"), mandatory=tmp / "mandatory-lax.json")
+
+        for odd in ("pass", "Pass", "MAYBE", "OK", "", "PASSED"):
+            refuses(f"a gate whose status is {odd!r}, which is not exactly PASS",
+                    f"status is {odd!r}, not PASS",
+                    evidence=edit(ev, "independent-egress-capture", status=odd))
+
+        # promote.sh always passes --version; the evaluator itself must not run without it.
+        cand = tmp / ARCHIVE
+        cand.write_bytes(b"inert-candidate")
+        (tmp / "d.json").write_text(json.dumps(desc))
+        (tmp / "e0.json").write_text(json.dumps(ev))
+        cp = subprocess.run(
+            [sys.executable, str(EVALUATOR), "--candidate", str(cand), "--descriptor", str(tmp / "d.json"),
+             "--evidence", str(tmp / "e0.json"), "--mandatory", str(MANDATORY),
+             "--signing-key", KEY, "--out", str(tmp / "direct-approval.json")],
+            capture_output=True, text=True)
+        check(cp.returncode == 2 and not (tmp / "direct-approval.json").exists(),
+              "promote_candidate.py REFUSES a missing --version (an empty one skips the version check)")
+
+        unrev = copy.deepcopy(ev); unrev.pop("source_revision")
+        refuses("evidence that names no source revision", "names source revision <none>", evidence=unrev)
+        other_rev = copy.deepcopy(ev); other_rev["source_revision"] = "e" * 40
+        refuses("evidence produced from a DIFFERENT source revision", "names source revision eeeeeeeeeeee",
+                evidence=other_rev)
+        refuses("evidence whose source revision is not a string", "names source revision <none>",
+                evidence={**ev, "source_revision": 7})
+        # One document bound to the right revision never covers for one that is not.
+        refuses("two evidence documents, one from a different source revision",
+                "names source revision eeeeeeeeeeee", evidence=[ev, other_rev])
+
+        # Two evidence documents that disagree ONLY on kind: the last one used to win,
+        # so a unit test could stand in for an installed-candidate gate by being first.
+        weak = edit(ev, "independent-egress-capture", kind="unit")
+        for order, docs in (("bad first", [weak, ev]), ("good first", [ev, weak])):
+            refuses(f"evidence documents that differ only in kind ({order})", "contradictory records",
+                    only=False, evidence=docs)
 
         # A candidate whose bytes changed after the evidence was produced: the
         # hash is recomputed from the file, never taken from the descriptor.
@@ -424,6 +489,8 @@ def main() -> int:
                       f"(never omitted, never PASS) — got {g.get('status')!r}")
             check(not any(g.get("status") == "PASS" and g.get("kind") == INSTALLED for g in doc["gates"]),
                   "an archive with no browser in it yields no installed-candidate PASS at all")
+            check(doc.get("source_revision") == "",
+                  "a run with no --descriptor records an empty source_revision, never an invented one")
             (tmp / "d2.json").write_text(json.dumps({**good_descriptor(cand_sha), "archive": cand.name}))
             # No --mandatory / --scope: this run uses promote.sh's own defaults.
             cp = subprocess.run(
@@ -431,6 +498,8 @@ def main() -> int:
                  "--evidence", str(out), "--approved-keyring", str(tmp / "approved.gpg"),
                  "--signing-key", KEY, "--dry-run"], capture_output=True, text=True)
             lines = refusal_lines(cp)
+            check(cp.returncode == 1 and any("names source revision <none>" in ln for ln in lines),
+                  "promote.sh refuses that document for naming no source revision")
             for gid in SCOPE_GATES:
                 check(cp.returncode == 1 and any(f"mandatory gate {gid!r}" in ln and "'BLOCKED'" in ln
                                                  for ln in lines),

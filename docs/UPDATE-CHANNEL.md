@@ -69,6 +69,14 @@ placeholder package** (14 checks passed on Ubuntu 24.04.5, apt 2.8.4; it is evid
    `<FINGERPRINT>` must match the independent second channel. Any difference:
    stop and report it (`docs/SECURITY.md`).
 
+   The file must also contain **exactly one** key. `Signed-By` trusts every key in
+   the keyring, so a file that carries a second, unverified key would be trusted
+   as fully as the one you checked:
+
+   ```bash
+   gpg --show-keys --with-colons openbook-release.asc | grep -c '^pub:'   # must print 1
+   ```
+
 2. **Install it as a repository-scoped keyring** (not `apt-key`, not
    `trusted.gpg.d`):
 
@@ -93,21 +101,36 @@ placeholder package** (14 checks passed on Ubuntu 24.04.5, apt 2.8.4; it is evid
    sudo apt-get update
    ```
 
-4. **Install and verify package origin.**
+4. **Pin the package to this origin** so a package of the same name from
+   another configured repository can never supply `openbook` (apt otherwise
+   installs the highest version offered by any source at equal priority):
+
+   ```bash
+   sudo tee /etc/apt/preferences.d/openbook >/dev/null <<'PIN'
+   Package: openbook
+   Pin: origin "<APT_HOST>"
+   Pin-Priority: 900
+   PIN
+   ```
+
+   `<APT_HOST>` is the host part of `<APT_URL>`. Remove this file when you remove
+   the repository.
+
+5. **Install and verify package origin.**
 
    ```bash
    sudo apt-get install openbook
    apt-cache policy openbook      # the candidate and installed version must list <APT_URL>
    ```
 
-5. **Update.** `sudo apt-get update && sudo apt-get install --only-upgrade openbook`
+6. **Update.** `sudo apt-get update && sudo apt-get install --only-upgrade openbook`
    (or your Software application). A repository whose metadata is older than its
    `Valid-Until` window makes `apt-get update` fail visibly; do not work around it.
 
 ### Removing the repository
 
 ```bash
-sudo rm /etc/apt/sources.list.d/openbook.sources /etc/apt/keyrings/openbook.gpg
+sudo rm /etc/apt/sources.list.d/openbook.sources /etc/apt/keyrings/openbook.gpg /etc/apt/preferences.d/openbook
 sudo apt-get update
 sudo apt-get remove openbook      # optional; your profile is not touched
 ```
@@ -359,6 +382,13 @@ N→N+1 case.
   *from* are hard-linked into the target's pool, so a client that already fetched
   the newer, still-valid index can still download its `.deb`. A second
   `--rollback` returns forward, again without republishing bytes.
+  **`--rollback` does not downgrade anyone.** It changes what the repository
+  serves from now on; a client that has already installed the newer version keeps
+  it, because apt never downgrades on its own. Withdrawing a bad release means
+  rolling the index back AND publishing a fixed higher version (versions are
+  immutable and the index is newest-only); a client that must go back can
+  install the older version explicitly (`apt-get install openbook=<version>`)
+  while the pool still holds it.
 
 ### Channel policy: approval-gated consumer channel (OB6-13, APT side)
 
@@ -450,8 +480,10 @@ exists yet. The upgrade steps below are still unexecuted because they need
    JSON by hand. After promotion, publish N+1 to the consumer suite the same way
    as N and run the graphical updater on the VM. Expected: upgrade applies; profile + shortcuts
    + connection choice + policy enforcement + app identity all preserved. If
-   N+1 must be withdrawn, `make-apt-repo.sh --out <repo> --rollback` returns
-   clients to N without re-signing anything.
+   N+1 must be withdrawn, `make-apt-repo.sh --out <repo> --rollback` makes the
+   repository serve N again without re-signing anything; clients that already
+   installed N+1 are NOT downgraded (see `--rollback` above), so also verify the
+   fixed-forward path.
 5. **Negative gates:** offer an update signed by a wrong key → rejected; a
    wrong-product/version package → rejected; interrupt mid-upgrade (kill during
    unpack) → recover to a working N (no profile loss). Record each verdict.

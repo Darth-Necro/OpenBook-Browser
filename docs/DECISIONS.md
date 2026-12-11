@@ -708,7 +708,7 @@ checkout paths must not leak into tracked content.
 - **What was kept despite being in the same directory:**
   `release/evidence/tester6/P-d-realbuild_check.py` is not a log — it is the
   one implementation anywhere in the repo of the "RE-PIN PROCEDURE" that
-  `tests/privacy-regression/known_prefs_156.txt` explicitly instructs a
+  `tests/privacy-regression/known_prefs_156.txt` (now `known_prefs_162.txt`) explicitly instructs a
   future maintainer to re-run "deliberately on every upstream bump." Deleting
   it would leave a documented, standing maintenance procedure with no tool to
   execute it. It remains in place under `release/evidence/tester6/` for this
@@ -737,7 +737,7 @@ checkout paths must not leak into tracked content.
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
 
-## ADR-0031 — Re-pin to Firefox 162.0; settings layer re-swept against source; no build yet (2026-12-10)
+## ADR-0031a — Re-pin to Firefox 162.0; settings layer re-swept against source; no build yet (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `main` pinned Firefox 156.0 (released 2026-09-15). On 2026-12-10
@@ -834,7 +834,7 @@ checkout paths must not leak into tracked content.
   the 162.0 `policies-schema.json` with a handler in `Policies.sys.mjs`;
   `ci/mfsa-track.sh --check-pin` PASS.
 
-## ADR-0031 — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
+## ADR-0031b — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
 
 - **Original behavior (reproduced on b660a8d):** `pruneStaleOrigins()` ignored
   the boolean returned by `permissions.remove()` and swallowed every
@@ -1003,9 +1003,231 @@ checkout paths must not leak into tracked content.
   the proxy *options* page announces a refused kill-switch change but leaves
   the checkbox showing the unapplied value.
 
+## ADR-0034 — Proxy manager: saved kill switch survives reload, mutations wait for the initial load, private windows covered (2026-12-11)
+
+- **Origin:** a ten-angle review of `c3631cd` (findings 1, 2, 5 and F4). Each
+  item below was reproduced or confirmed against source before it was changed,
+  and each has a test that fails on the previous code.
+- **Kill switch under "normal" (finding 1).** `parseStoredState` forced
+  `killSwitch = false` for `connectionChoice: "normal"`, discarding a saved
+  `killSwitch: true` that `setKillSwitch` had durably written. After a restart
+  the no-proxy kill switch (block everything) became plain direct browsing.
+  Decision: an explicit stored boolean is honoured; only a legacy record with
+  no `killSwitch` key still means direct. The alternative (reject
+  `setKillSwitch` while normal) was not chosen because the popup and options
+  page already offer the control in that state and the routing code already
+  blocks on it.
+- **Startup race (F2, F3).** A popup message or a WebRTC drift event that
+  arrived before the first storage read completed reduced over the fail-closed
+  default and replaced the saved proxy configuration, and the real read was then
+  discarded as stale. Decision: `commit()` and `persistDerived()` await the
+  initial load before reducing. The in-memory revocation in the drift handler
+  is unchanged and still synchronous, so traffic stays blocked while the read
+  is pending. Consequence: a mutation sent during startup now completes only
+  after the read does (a hung read delays it; it fails closed meanwhile).
+  `txnstaleread.nodetest.ts` previously asserted that a choice made during the
+  read completes immediately and wins over the late read; it now asserts the
+  same outcome (the newer choice wins, nothing is written ahead of the load)
+  through ordering instead of discarding. The guarantee was kept, not weakened.
+- **Probe against a stale view (F4).** `setProxy` bumps the configuration epoch
+  synchronously but its commit can queue behind another slow write, so a probe
+  in that window used the old proxy's check URL under the new epoch. Decision:
+  `runProbe` returns while a proxy change is pending. The guard counts proxy
+  changes only, because probes also verify WebRTC enforcement and must keep
+  running while an unrelated write is held open (OB6-04); a first version that
+  counted every commit broke three `revocation` tests and was narrowed.
+- **Private windows (finding 2).** Added `"incognito": "spanning"` to the
+  proxy-manager manifest and `private_browsing: true` for it in
+  `config/policies/policies.json`, with a static gate
+  (`tests/release/test_private_window_coverage.py`). The AI sidebar is
+  deliberately not given private-window access. **Not verified in a live
+  Firefox:** the gate proves the declarations exist, not that a private window
+  is blocked; `tests/acceptance/installed-extension-boundary.md` Step 6 remains
+  the live check and needs an installed build.
+- **Not done here:** the extensions are still `installation_mode: "allowed"`,
+  so a user can disable or remove the proxy manager. Pinning them needs the
+  exact Mozilla policy semantics for bundled add-ons (`normal_installed` and
+  `force_installed` require an install URL), which could not be checked offline.
+
+
+## ADR-0035 — Release integrity: a signed package seal over the final archive, strict promotion, root-readable debs (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, findings 3 and 4 (angle 4 F1-F6).
+  Defects reproduced before the change; each has a test that fails on the old code.
+- **Tar identity bound two files, not the package.** ADR-0027 binds the stripped
+  launcher and `libxul.so` by GNU build-id because `mach package` strips them and
+  packs prefs into `omni.ja`, so the pre-package seal cannot match the shipped
+  archive. A build-id is a note copied into any ELF: a repack with the same
+  build-id but different code, plus extra `.so`, prefs and executables, passed.
+  Decision: a second **package seal** (`build_provenance.py --seal-package`)
+  inventories EVERY member of the final archive (type, size, sha256, mode, link
+  target), is pinned to the sha256 of the attestation it was cut from, and is
+  signed by the release key. `package_manifest.py --release` requires it,
+  authenticates seal and attestation itself with the isolated-keyring `gpgv` +
+  `pin-signer.sh` path, and diffs the archive against the seal in both
+  directions (missing, extra, changed; modes directional). The build-id check
+  stays as a cross-check. The bare `--provenance-verified` flag is removed: any
+  caller could pass it. The manifest revision is now derived from the verified
+  attestation and a contradicting `--source-revision` is refused.
+- **Two-step release.** `package.sh` builds the archive and the seal, then exits 7
+  until `${archive}.packageseal.json.asc` exists (sign it with `sign.sh`, keys on
+  the owner's hardware), then `package_manifest.py --release` produces the
+  manifest. The archive must not be rebuilt between the steps. **Unproven end to
+  end:** the producing side was tested against synthetic archives and a throwaway
+  key; the first run on a real `mach package` output happens on the build host.
+- **Acceptance gate trusted an unsigned descriptor.** `candidate-acceptance.sh`
+  checked two booleans in a descriptor anyone can write. It now takes
+  `--package-seal` and `--build-provenance`, re-verifies the archive against the
+  seal and both signatures itself, and requires the descriptor revision to equal
+  the signed attestation's. Without them the gate is BLOCKED, never PASS. It also
+  passes the attestation to `verify_payload.py`.
+- **Promotion evaluator.** Refuses empty or missing `gates`, a rule with empty
+  `allowed_kinds`, any status other than exactly `PASS`, a missing `--version`,
+  and evidence whose `source_revision` is absent or differs from the
+  descriptor's. Duplicate evidence for one gate now also disagrees on `kind`.
+  `promote.sh` passes `VERSION`; the acceptance gate writes the revision.
+- **Hardlinks.** Targets resolve from the archive root and must name a regular
+  file inside it; previously a hardlink to `etc/shadow` resolved relative to its
+  own directory and passed.
+- **Debs.** `package.sh` now sets `umask 022` and `chmod -R u+rwX,go+rX,go-w`
+  (a restrictive builder umask produced a 0700 `/usr/bin`), and
+  `verify_deb_listing.py` asserts owners and modes on the deb that ships.
+- **Test gaps closed:** `status` values other than PASS, `verify_seal` hash
+  comparison (same size and mode, different bytes), XPI `gecko.id`, and the
+  `pin-signer.sh` VALIDSIG count (asserted by reason, since a later parse also
+  rejected the input and hid a weakened count). Each was re-mutated and killed.
+- **Not done here:** the apt-side `pin-signer` primary-prefix cases and any change
+  to the `.deb` manifest path beyond the permission assertion; `promote_candidate.py`
+  still trusts descriptor fields it can recompute only when the archive is present.
+
+## ADR-0036 — Supply chain: pinned signer is not overridable by environment, clean extraction, verified-upstream record, exact-context patches (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, angle 3 (SI-1 to SI-5). Each item
+  has a test that fails on the previous scripts.
+- **Signer pin (SI-4).** `OPENBOOK_EXPECTED_KEY_FPRS` replaced the pinned Mozilla
+  fingerprint whenever it was set, so a stray CI variable re-rooted source trust.
+  It is now honoured only with `--allow-key-rotation`; set without the flag the
+  script exits 2, and a rotation is recorded in the verified record and warned
+  about. `docs/DECISIONS.md` must record any real rotation before a release.
+- **Dirty destination (SI-2).** The tarball was extracted over whatever already
+  sat in the destination, and the script then reported "Verified". It now
+  extracts into a fresh staging directory, requires exactly one safe top-level
+  directory, replaces any existing tree, and removes the staging directory.
+  Consequence: re-running the fetch discards applied patches; run
+  `apply-patches.sh` again afterwards.
+- **Verified record (SI-1).** `build.sh` took the upstream digest from
+  `OPENBOOK_UPSTREAM_SHA256`, so a release attestation depended on a variable
+  nobody verified. `fetch-verify-upstream.sh` now writes
+  `.openbook-verified.json` (tarball digest, `SHA256SUMS` digest, signer
+  fingerprint, rotation flag, extracted directory) atomically and only after the
+  signature, pin and checksum all pass, and removes any previous record first.
+  `build.sh` reads the digest from the record next to the source directory and
+  only if version and directory match; the environment variable is gone.
+  A record is evidence about the TARBALL, not about the patched tree; the patch
+  receipt in the attestation covers the patches.
+- **Patch application (SI-3, SI-5).** In a git tree `git am --3way` fell back to
+  a three-way merge when context had drifted, defeating the `--fuzz=0` rule the
+  non-git path enforces. It is now `git apply --check` then `git apply`
+  (exact context, tree untouched on failure, exit 5). `patches/SERIES` is
+  authoritative in both directions: a patch on disk it omits, an entry that is
+  absolute or contains `..`, and a duplicate entry all fail with exit 4. The
+  earlier decision (line 14, `git am --3way`) is superseded for the git path.
+- **Not done here:** hermetic builds (SI-6, SI-7) and a stale-config check need
+  the build host; the real Mozilla fetch has not been run from this session
+  (the network policy blocks `ftp.mozilla.org`), so the fetch path is tested
+  with a local `curl` shim and a throwaway key only.
+
+## ADR-0037 — CI and release workflow: write token isolated from package managers, release provenance gates, no silent skips (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, angle 7 (CI-01 to CI-06). Each has a
+  structural check in `tests/release/test_ci_workflows.py` that fails on the old
+  workflows.
+- **Token separation (CI-01).** The `assemble` job held `contents: write` while it
+  ran `npm ci` and `npm run build`, so any compromised dependency or lifecycle
+  script could write to the repository and its releases. `assemble` now has
+  `contents: read`, a checkout with `persist-credentials: false`, and installs with
+  `npm ci --ignore-scripts` (both extensions still build). Draft-release creation
+  moved to a new `publish` job: tag builds only, `environment: release`
+  (configure required reviewers on it in repository settings), `contents: write`
+  and `actions: read`, no package manager and no repository code. It fetches this
+  run's artifact set with `gh run download` rather than a new action, because
+  every action here is SHA-pinned and a third pin could not be verified offline,
+  then re-checks `SHA256SUMS` before uploading.
+- **Release provenance (CI-02).** `verify-version` now fetches full history,
+  requires the tag commit to be an ancestor of `origin/main`, and runs
+  `ci/mfsa-track.sh --check-pin`, the same hard gate `ci.yml` has, so a pin that
+  went stale between merge and tag cannot ship.
+- **No silent skips (CI-04).** `test_deb_build.py` and `test_apt_repo.py` printed
+  SKIP and exited 0 without `fakeroot`, `dpkg-deb` or `gpg`; with
+  `OPENBOOK_REQUIRE_TOOLS=1` (set on both `python-gates` jobs, which now install
+  `fakeroot` and `dpkg-dev`) a missing tool is a failure. Local runs without the
+  variable keep skipping. Note that `test_deb_build.py` reports 0 checks on a host
+  without `fakeroot`; only the CI run exercises it.
+- **Concurrency (CI-03).** `cancel-in-progress` applies to pull requests only; a
+  push to `main` or a scheduled run is no longer cancelled by the next push.
+- **Patch-apply smoke (CI-05).** Also runs on the weekly schedule. It needs the
+  `OPENBOOK_UPSTREAM_GPG_KEYRING_B64` secret and fails until it is set; that is
+  deliberate, and the owner must add the secret.
+- **Gate accounting (CI-06).** `release-gate.sh` printed BLOCKED when it reused an
+  already-installed parser it could not verify against the lockfile, yet the run
+  could still end green. It now records `blocked=1`.
+- **Not done here:** the `release` environment and its reviewers, and the keyring
+  secret, are repository settings I cannot create. The new workflow is
+  unrun: it is parsed and structurally checked, not executed on a runner.
+
+## ADR-0038 — Egress scenarios, documentation honesty, apt enrollment hardening, deliberate non-changes (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`: angles 5, 8, 9 and 10.
+- **Leak scenarios (A5-5).** `returning-profile` created a second NEW profile, so
+  services that start only after a first run were never observed. It now launches
+  twice against one profile; a new `newtab-and-preferences` scenario opens
+  `about:newtab` and `about:preferences`, which an `about:blank` launch never
+  touches; `ai-disabled-default` opens `about:addons` so it is no longer the same
+  command as the first scenario. `tests/release/test_leak_scenarios.py` checks the
+  definitions. They run only on the build host; nothing here observed a browser.
+- **Documentation (D1, D2, D4 to D6).** The README said "zero routable flows" while
+  the CHANGELOG records five connections, each a security service; the README now
+  states the five and what the claim does and does not mean. `THREAT-MODEL.md`
+  Phase 2 is marked a design target that is not implemented (the TPM and Secure
+  Enclave `probe()` are skeletons). The README says plainly that there is no
+  monitored security contact. `release/evidence-manifest.json` is marked STALE
+  for 162.0 (it records the 156.0 candidate; the promotion evaluator already
+  refuses it for any other revision). A dangling `tests/native/run.sh` reference
+  was removed, the stale `known_prefs_156.txt` pointer corrected, and the second
+  "ADR-0031" renamed `ADR-0031a` / `ADR-0031b` so the numbering is unambiguous.
+- **Apt enrollment (angle 10 F2, F3, F5).** The documented bootstrap and the
+  rehearsal now require exactly one key in the downloaded file (`Signed-By`
+  trusts every key in the keyring and only the first fingerprint was checked), a
+  recommended `/etc/apt/preferences.d/openbook` origin pin is documented, and the
+  docs no longer say `--rollback` returns clients to the older version: it changes
+  what the repository serves and downgrades nobody.
+- **AI sidebar survivors (angle 8).** Added tests that only the boolean `true`
+  enables the assistant and counts as egress consent; the truthiness mutant now
+  fails.
+- **Deliberately NOT changed, and why.**
+  - *Egress prefs as `defaultPref` rather than `lockPref` (A5-2).* The cfg
+    documents these as user-overridable on purpose (a user who needs OpenH264 can
+    re-enable the GMP check). Locking more prefs, blanking discoverystream
+    endpoints and choosing a DoH fallback cannot be verified without a running
+    Firefox 162 and the egress capture, so they wait for the build-host
+    observation instead of being guessed at here.
+  - *CLAUDE.md invariant 1 wording (A5-1).* The retained security services
+    (Remote Settings, OCSP, DoH) are real first-run connections; whether to amend
+    the invariant or add an opt-out is the owner's decision. CLAUDE.md was not
+    edited.
+  - *BYOK port restriction (AI-3), dropping the key on disable (AI-1), binding the
+    key to its host (AI-2), manifest CSP (AI-4).* Low severity; each changes
+    user-visible behaviour (self-hosted endpoints on non-default ports, a
+    remembered key surviving "disable") and needs a product decision, not a
+    silent edit. The grant is already limited to the one endpoint host.
+  - *Security contact and release-key publication.* Owner-only: no address or
+    fingerprint was invented.
+
 > Numbering note: ADR-0031 to ADR-0033 were each assigned by more than one branch
-> merged on 2026-12-10, and ADR-0038 is reserved by the 162.0 build record. The
-> release-enforcement decisions below therefore start at ADR-0039.
+> merged on 2026-12-10, and ADR-0034 to ADR-0038 above were assigned on `main`
+> while the release-enforcement branch was open. That branch's decisions
+> therefore start at ADR-0039, and its 162.0 build record, first numbered 0038,
+> is ADR-0049. ADR-0047 and ADR-0048 are not defined in this file.
 
 ## ADR-0039 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
 
@@ -1300,35 +1522,6 @@ checkout paths must not leak into tracked content.
   releases), so the first release cannot pass this gate. The options and their
   consequences are in `docs/UPDATE-CHANNEL.md`; none is chosen here.
 
-## ADR-0038 — First 162.0 build: two harness defects fixed, candidate recorded, not promotable (2026-12-11)
-
-- **Context:** ADR-0031 re-pinned to 162.0 without a build. The tree was then
-  built and packaged on a 4-core container host (no KVM, no IPv6 in the kernel)
-  with `build/scripts/build.sh --target linux-x64` and
-  `build/scripts/package.sh --format tar.xz`, the attestation signed with a
-  DISPOSABLE test key. Number 0038 was chosen while 0031–0037 were still in use on
-  the release-enforcement branch (since renumbered 0039–0045).
-- **Decision 1:** `tests/acceptance/marionette_probe.py` passes the chrome-context
-  opt-in as `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`. On the built 162.0 the
-  `-remote-allow-system-access` flag is not honoured and the probe failed with
-  "System access is required". Probe-launch only; no shipped file changes.
-- **Decision 2:** `build/scripts/sign.sh` writes no `.sha256` sidecar when the
-  artifact is `openbook-build-provenance.json`. The sidecar landed inside the
-  sealed tree and `build_provenance.py --verify` (correctly) refused it as an
-  uncovered member, so the documented build → sign → package sequence could not
-  complete. The seal and its exclusion list are unchanged.
-- **Evidence (this candidate only):** `openbook-162.0.en-US.linux-x86_64.tar.xz`,
-  86,824,024 bytes, SHA-256
-  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, BuildID
-  20261210211330. With this branch's release-enforcement changes merged locally,
-  `candidate-acceptance.sh` exited 5: permissions, identity/seal, launch, runtime
-  hardening (37/37) and extension activation PASS; independent-egress-capture
-  FAIL (the observer's control could not demonstrate IPv6 capture on a kernel
-  without IPv6, so no browser verdict was issued); signed-update,
-  ai-provider-integration and proxy-live-leak-capture BLOCKED.
-- **Status:** test-key candidate, NOT promotable. A release build needs the
-  maintainer key and a host with IPv6 and a disposable VM.
-
 ## ADR-0046 — The two installed-extension gates have harnesses; a sub-check that could not run blocks its gate (2026-12-11)
 
 - **Context:** ADR-0039 made `proxy-live-leak-capture` and
@@ -1420,3 +1613,76 @@ checkout paths must not leak into tracked content.
   fixtures, no browser) and the stub-harness cases in
   `tests/release/test_candidate_acceptance.py`; both run under
   `build/scripts/release-gate.sh`.
+
+## ADR-0049 — First 162.0 build: two harness defects fixed, candidate recorded, not promotable (2026-12-11)
+
+- **Context:** ADR-0031a re-pinned to 162.0 without a build. The tree was then
+  built and packaged on a 4-core container host (no KVM, no IPv6 in the kernel)
+  with `build/scripts/build.sh --target linux-x64` and
+  `build/scripts/package.sh --format tar.xz`, the attestation signed with a
+  DISPOSABLE test key. This record was first numbered 0038 on the
+  release-enforcement branch; `main` assigned ADR-0038 to another decision before
+  the branch merged, so it is ADR-0049 here. Its content is unchanged.
+- **Decision 1:** `tests/acceptance/marionette_probe.py` passes the chrome-context
+  opt-in as `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`. On the built 162.0 the
+  `-remote-allow-system-access` flag is not honoured and the probe failed with
+  "System access is required". Probe-launch only; no shipped file changes.
+- **Decision 2:** `build/scripts/sign.sh` writes no `.sha256` sidecar when the
+  artifact is `openbook-build-provenance.json`. The sidecar landed inside the
+  sealed tree and `build_provenance.py --verify` (correctly) refused it as an
+  uncovered member, so the documented build → sign → package sequence could not
+  complete. The seal and its exclusion list are unchanged.
+- **Evidence (this candidate only):** `openbook-162.0.en-US.linux-x86_64.tar.xz`,
+  86,824,024 bytes, SHA-256
+  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, BuildID
+  20261210211330. With this branch's release-enforcement changes merged locally,
+  `candidate-acceptance.sh` exited 5: permissions, identity/seal, launch, runtime
+  hardening (37/37) and extension activation PASS; independent-egress-capture
+  FAIL (the observer's control could not demonstrate IPv6 capture on a kernel
+  without IPv6, so no browser verdict was issued); signed-update,
+  ai-provider-integration and proxy-live-leak-capture BLOCKED.
+- **Status:** test-key candidate, NOT promotable. A release build needs the
+  maintainer key and a host with IPv6 and a disposable VM.
+
+## ADR-0050 — Reconciling release enforcement (ADR-0039 to 0046) with the package seal and strict promotion (ADR-0035) (2026-12-11)
+
+- **Context:** ADR-0035 on `main` and ADR-0039/0042/0043 on the
+  release-enforcement branch changed the same files for overlapping reasons.
+  Both sets of refusals are kept; where both fixed one defect there is now one
+  mechanism, not two.
+- **Promotion evaluator.** `promote_candidate.py` keeps the per-record design of
+  ADR-0039 (every record judged on its own, contradictory records refuse) and
+  gains ADR-0035's source-revision rule as a per-document refusal: an evidence
+  document whose `source_revision` is absent, not a string, or not the
+  descriptor's refuses, for every `--evidence` document. ADR-0035's `NON_PASS`
+  removal is kept (the test is `status != "PASS"`). ADR-0035's two in-evaluator
+  checks for an empty policy and an empty `allowed_kinds` are not repeated:
+  `promotion_policy.required_gates()` already refuses both for every consumer,
+  and the ADR-0035 test cases for them were ported and pass against it.
+  `promote.sh` passes `--version` once.
+- **Acceptance report.** `acceptance_report.py` (ADR-0043) replaced the inline
+  report writer that ADR-0035 edited, so it now takes `--descriptor` and writes
+  `source_revision`. A run with no descriptor records an empty revision and is
+  therefore not promotable.
+- **Package identity gate.** ADR-0035's seal and signature re-verification is
+  unchanged. As implemented it records `FAIL`, not `BLOCKED`, when a descriptor
+  is given without `--package-seal`/`--build-provenance`; `BLOCKED` is the
+  no-descriptor case. `docs/RELEASE-CHECKLIST.md` now says so.
+  `tests/release/test_candidate_acceptance.py` seals its synthetic archive and
+  signs with a disposable key, and asserts each way of lacking a valid seal.
+- **Debs.** ADR-0035 and ADR-0042 both touch `.deb` permissions and both are
+  kept, because neither covers the other. `verify_deb_listing.py` (ADR-0035) is
+  run by `package.sh` on the package it just built and is the only check that a
+  normal user can read and traverse it (the 0700 `/usr/bin` defect).
+  `verify-release-permissions.sh --archive` on `data.tar` metadata (ADR-0042) is
+  what lets the acceptance gate judge a `.deb` candidate at all, under the full
+  install-tree policy. ADR-0035's hardlink rule (targets resolve from the
+  archive root and must name a regular file that is shipped) lives in the shared
+  inventory validator. ADR-0042 re-roots a `.deb`'s install tree before applying
+  that validator, so hardlink targets inside the tree are now re-rooted with it,
+  and a hardlink elsewhere in the package must name a regular file the package
+  ships. Without this the merged rule rejected every hardlink in a `.deb`
+  install tree, and one outside it was still resolved from its own directory.
+- **Evidence manifest.** `release/evidence-manifest.json` keeps `main`'s
+  `currency: STALE` marker and this branch's two BLOCKED extension rows. No
+  status was changed to PASS.

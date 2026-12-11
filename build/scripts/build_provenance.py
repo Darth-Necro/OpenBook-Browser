@@ -46,6 +46,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tarfile
 import tempfile
 import sys
 
@@ -163,6 +164,118 @@ def verify_seal(root: str, prov: dict) -> list[str]:
     return errors
 
 EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6
+
+
+# --- PACKAGE SEAL (review finding 3, angle 4 F1) -----------------------------
+# The build attestation seals the BUILD OUTPUT. `mach package` then strips the
+# launcher and libxul and packs prefs and chrome into omni.ja, so the shipped
+# archive cannot be compared member for member with that seal (ADR-0027), and the
+# verifier fell back to GNU build-ids for two files. A build-id is a note copied
+# into any ELF, so a repack with the same build-id but different bytes, plus extra
+# libraries, prefs and executables, was accepted.
+#
+# The fix is a SECOND seal taken from the FINAL archive after packaging, by the
+# trusted packaging step, signed with the release key, and pinned to the build
+# attestation it came from. Every member of the shipped archive is then covered.
+PACKAGE_SEAL_KIND = "openbook-package-seal"
+
+
+def _norm_member(name: str) -> str:
+    n = name.replace("\\", "/")
+    while n.startswith("./"):
+        n = n[2:]
+    return n.rstrip("/")
+
+
+def seal_archive(archive: str) -> dict:
+    """Canonical inventory of EVERY member of a shipped tar archive."""
+    members: dict[str, dict] = {}
+    dupes: list[str] = []
+    with tarfile.open(archive, "r:*") as tf:
+        for ti in tf:
+            name = _norm_member(ti.name)
+            if not name:
+                continue
+            mode = stat.S_IMODE(ti.mode)
+            if ti.isdir():
+                rec: dict = {"type": "dir", "mode": mode}
+            elif ti.issym():
+                rec = {"type": "symlink", "target": ti.linkname, "mode": mode}
+            elif ti.islnk():
+                rec = {"type": "hardlink", "target": _norm_member(ti.linkname), "mode": mode}
+            elif ti.isreg():
+                h = hashlib.sha256()
+                fh = tf.extractfile(ti)
+                size = 0
+                if fh is not None:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+                        size += len(chunk)
+                rec = {"type": "file", "sha256": h.hexdigest(), "size": size, "mode": mode}
+            else:
+                rec = {"type": "other", "mode": mode}
+            if name in members:
+                dupes.append(name)
+            members[name] = rec
+    if dupes:
+        # A second member of the same name replaces the first on extraction, so a
+        # sealed inventory cannot be allowed to hide one.
+        raise ProvenanceError("archive repeats member name(s): " + ", ".join(sorted(set(dupes))[:5]))
+    return members
+
+
+def build_package_seal(archive: str, attestation_path: str) -> dict:
+    """The document the trusted packaging step signs: the final archive's inventory,
+    pinned to the build attestation it was packaged from."""
+    with open(attestation_path, "rb") as fh:
+        att_bytes = fh.read()
+    try:
+        att = json.loads(att_bytes.decode("utf-8"))
+    except ValueError as e:
+        raise ProvenanceError(f"attestation is not valid JSON: {e}")
+    return {
+        "manifest_kind": PACKAGE_SEAL_KIND,
+        "schema_version": 1,
+        "archive": os.path.basename(archive),
+        "attestation_sha256": sha256_bytes(att_bytes),
+        "source_revision": att.get("source_revision", ""),
+        "members": seal_archive(archive),
+    }
+
+
+def verify_package_seal(archive: str, seal: dict, *, attestation_path: str) -> list[str]:
+    """Diff the shipped archive against its package seal in BOTH directions."""
+    if not isinstance(seal, dict) or seal.get("manifest_kind") != PACKAGE_SEAL_KIND:
+        return ["package seal is not an openbook-package-seal document"]
+    sealed = seal.get("members")
+    if not isinstance(sealed, dict) or not sealed:
+        return ["package seal carries no member inventory; refusing"]
+    errors: list[str] = []
+    with open(attestation_path, "rb") as fh:
+        if seal.get("attestation_sha256") != sha256_bytes(fh.read()):
+            errors.append("package seal was not produced from THIS build attestation "
+                          "(attestation_sha256 differs)")
+    if seal.get("archive") and seal["archive"] != os.path.basename(archive):
+        errors.append(f"package seal is for {seal['archive']!r}, not {os.path.basename(archive)!r}")
+    try:
+        found = seal_archive(archive)
+    except ProvenanceError as e:
+        return errors + [str(e)]
+    for rel in sorted(set(sealed) - set(found)):
+        errors.append(f"sealed member MISSING from the archive: {rel}")
+    for rel in sorted(set(found) - set(sealed)):
+        errors.append(f"UNEXPECTED archive member not covered by the package seal: {rel}")
+    for rel in sorted(set(sealed) & set(found)):
+        want, got = sealed[rel], found[rel]
+        bad = next((f for f in ("type", "sha256", "size", "target") if want.get(f) != got.get(f)), None)
+        if bad:
+            errors.append(f"sealed member {rel} {bad}: shipped {got.get(bad)!r} != sealed {want.get(bad)!r}")
+            continue
+        w_mode, g_mode = want.get("mode"), got.get("mode")
+        if isinstance(w_mode, int) and isinstance(g_mode, int) and (g_mode & ~w_mode):
+            errors.append(f"sealed member {rel} mode: shipped 0o{g_mode:o} is MORE permissive than "
+                          f"sealed 0o{w_mode:o}")
+    return errors
 
 
 class ProvenanceError(Exception):
@@ -307,7 +420,7 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         # OB6-10: release-mode identity gaps are FATAL, never a warning.
         missing = []
         if not upstream_source_sha256:
-            missing.append("upstream source_sha256 (set OPENBOOK_UPSTREAM_SHA256)")
+            missing.append("upstream source_sha256 (run build/scripts/fetch-verify-upstream.sh; it writes .openbook-verified.json)")
         if not build_id:
             missing.append("build_id (application.ini had none)")
         if not builder:
@@ -637,6 +750,9 @@ def main(argv=None) -> int:
     sub = p.add_mutually_exclusive_group(required=True)
     sub.add_argument("--emit", action="store_true", help="hash a dist root and write the attestation (build.sh only)")
     sub.add_argument("--verify", action="store_true", help="verify a tree + signature against an attestation")
+    sub.add_argument("--seal-package", metavar="ARCHIVE",
+                     help="inventory the FINAL packaged archive into a package seal (write with --out, "
+                          "pin to --provenance); SIGN it with build/scripts/sign.sh")
     p.add_argument("--dist", help="dist/install root (with --emit)")
     p.add_argument("--root", help="install tree to verify (with --verify)")
     p.add_argument("--provenance", help="attestation path (with --verify)")
@@ -687,6 +803,16 @@ def main(argv=None) -> int:
                 fh.write(text + "\n")
             print(f"build_provenance: wrote {args.out} ({len(prov['artifacts'])} artifacts; "
                   f"SIGN IT with build/scripts/sign.sh before packaging)")
+            return EXIT_OK
+        if args.seal_package:
+            if not (args.provenance and args.out):
+                print("build_provenance --seal-package requires --provenance --out", file=sys.stderr)
+                return EXIT_USAGE
+            seal = build_package_seal(args.seal_package, args.provenance)
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(seal, indent=2, sort_keys=True) + "\n")
+            print(f"build_provenance: wrote {args.out} ({len(seal['members'])} members; "
+                  f"SIGN IT with build/scripts/sign.sh)")
             return EXIT_OK
         # --verify
         if not (args.root and args.provenance and args.version and args.upstream_version):
