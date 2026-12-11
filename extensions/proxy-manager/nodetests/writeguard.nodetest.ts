@@ -95,7 +95,7 @@ test("F2-B2/F3: disabling an enabled proxy PAUSES it (blocked, config kept), is 
   await settle();
   assert.equal(r.ok, true);
   assert.equal(blocked(), true, "a paused proxy blocks (it never silently goes direct)");
-  assert.equal(r.status, "blocked", "status must not say 'direct' while every request is cancelled");
+  assert.equal(r.status, "paused", "status must not say 'direct' while every request is cancelled; A2 reports the distinct paused state");
   assert.equal(r.mode, "proxy-paused");
   assert.equal(r.state.proxy.host, P.host);
   assertRoundTrips("B2");

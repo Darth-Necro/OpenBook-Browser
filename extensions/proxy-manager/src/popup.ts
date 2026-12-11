@@ -24,6 +24,8 @@ interface StateResponse {
   state?: ProxyManagerState;
   /** The status derived by the background from the real routing decision. */
   status?: DisplayStatus;
+  /** True while a change awaits its durable write (the acknowledged route stays in force). */
+  pending?: boolean;
   error?: string;
 }
 
@@ -50,15 +52,15 @@ async function command(
     return;
   }
   if (res && res.ok) {
-    if (res.state) render(res.state, res.status);
+    if (res.state) render(res.state, res.status, res.pending);
     setText("form-error", "");
   } else {
-    if (res && res.state && !keepForm) render(res.state, res.status);
+    if (res && res.state && !keepForm) render(res.state, res.status, res.pending);
     setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
   }
 }
 
-function render(state: ProxyManagerState, reported?: DisplayStatus): void {
+function render(state: ProxyManagerState, reported?: DisplayStatus, pending?: boolean): void {
   // Status pill. The background derives the status from the SAME routing
   // decision the request callbacks use; the local fallback only exists for a
   // reply that predates that field.
@@ -77,9 +79,16 @@ function render(state: ProxyManagerState, reported?: DisplayStatus): void {
         ? t("status_blocked_nocheck")
         : t("status_blocked"),
     leaky: t("status_leaky"),
-    direct: t("status_direct")
+    direct: t("status_direct"),
+    pending: t("status_pending"),
+    unavailable: t("status_unavailable"),
+    corrupt: t("status_corrupt"),
+    paused: t("status_blocked_paused"),
+    unverified: t("status_unverified")
   };
   setText("status-text", statusText[status]);
+  // A change that is being saved while the acknowledged route stays in force.
+  setText("status-note", pending && status !== "pending" ? t("status_pending_note") : "");
 
   // Form fields.
   if (state.proxy) {

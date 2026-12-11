@@ -69,7 +69,7 @@ enabled and configured.
 - `src/background.ts` — wires the proxy handler, the blocking fail-closed
   listener, the health-check loop, WebRTC application, and persistence.
 - `popup.html` / `src/popup.ts` / `popup.css` — configure host/port/type,
-  toggle the kill-switch, show status (protected / blocked / leaky / direct).
+  toggle the kill-switch, show status (protected / blocked / pending / unavailable / corrupt / paused / not verified / direct; see docs/adr-pending/A2.md).
 - `src/__tests__/` — jest unit tests.
 
 ## Build / test

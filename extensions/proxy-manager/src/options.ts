@@ -26,6 +26,32 @@ export interface StateResponse {
   state?: ProxyManagerState;
   mode?: string;
   corrupt?: boolean;
+  /** Status derived by the background from the real routing decision. */
+  status?: string;
+  /** A change is awaiting its durable write. */
+  pending?: boolean;
+}
+
+/**
+ * The line shown for the connection. It names the REAL status the background
+ * derived from routing (never "direct" while callbacks block, never "protected"
+ * while enforcement is unverified). The options page is English-only today.
+ */
+export function describeConnection(res: StateResponse): string {
+  const base = res.mode ? String(res.mode) : "unknown";
+  const text: Record<string, string> = {
+    pending: "pending (traffic blocked until your settings load or the change is saved)",
+    unavailable: "unavailable (saved settings could not be read; traffic blocked)",
+    corrupt: "corrupt (saved settings are invalid; traffic blocked)",
+    paused: "paused (proxy switched off; traffic blocked)",
+    unverified: "not verified (proxy path works but the WebRTC control is unconfirmed; traffic blocked)",
+    blocked: "blocked (fail-closed)",
+    protected: "protected",
+    "proxied-dns-local": "proxied (DNS not proxied)",
+    direct: "direct"
+  };
+  const label = res.status !== undefined && res.status in text ? text[res.status]! : base;
+  return res.pending && res.status !== "pending" ? `${label}; a change is being saved` : label;
 }
 
 /** Outbound message shapes (must match background.ts PopupMessage). */
@@ -103,11 +129,11 @@ export function renderState(view: OptionsView, res: StateResponse): void {
   const state = res.state;
   if (!res.ok || !state) {
     view.setError(res.error ? String(res.error) : "Could not load proxy settings.");
-    view.setText("mode", res.mode ? String(res.mode) : "unknown");
+    view.setText("mode", describeConnection(res));
     return;
   }
   view.clearError();
-  view.setText("mode", res.mode ? String(res.mode) : "unknown");
+  view.setText("mode", describeConnection(res));
   if (res.corrupt) {
     // A corrupt saved state fails closed; make it explicit and DO NOT present it
     // as normal/direct browsing.
