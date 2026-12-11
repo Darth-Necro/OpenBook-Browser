@@ -112,22 +112,31 @@ def seal_tree(root: str) -> dict:
                                 "setuid": bool(st.st_mode & stat.S_ISUID),
                                 "setgid": bool(st.st_mode & stat.S_ISGID),
                                 "exec": bool(mode & 0o111)}
+                # DIAGNOSTIC ONLY: a GNU build-id is an editable PT_NOTE, never a
+                # binding. Recorded so a later packaged-vs-built comparison can
+                # explain a stripped ELF; the binding is the signed package
+                # inventory (see build_package_inventory).
+                bid = build_id_of_file(full)
+                if bid:
+                    members[rel]["gnu_build_id"] = bid
             else:
                 members[rel] = {"type": "other", "mode": mode}
     return members
 
 
-def verify_seal(root: str, prov: dict) -> list[str]:
-    """Diff the sealed inventory BOTH ways: unexpected AND missing members fail."""
-    sealed = prov.get("sealed_tree")
-    if not isinstance(sealed, dict) or not sealed:
-        return ["attestation carries no sealed_tree inventory (pre-OB6-02 format); refusing"]
-    found = seal_tree(root)
+def compare_inventories(sealed: dict, found: dict, *, label: str = "sealed member",
+                        extra_label: str = "UNEXPECTED member not covered by the attestation",
+                        exact_modes: bool = False) -> list[str]:
+    """Diff two path -> entry inventories BOTH ways: unexpected AND missing members fail.
+
+    Shared by verify_seal (build tree vs the signed seal) and the archive checks
+    (archive members vs the signed package inventory), so a packaged archive is
+    judged by exactly the rule the build tree is."""
     errors: list[str] = []
     for rel in sorted(set(sealed) - set(found)):
-        errors.append(f"sealed member MISSING from the tree: {rel}")
+        errors.append(f"{label} MISSING from the tree: {rel}")
     for rel in sorted(set(found) - set(sealed)):
-        errors.append(f"UNEXPECTED member not covered by the attestation: {rel}")
+        errors.append(f"{extra_label}: {rel}")
     for rel in sorted(set(sealed) & set(found)):
         want, got = sealed[rel], found[rel]
         # CONTENT and shape must match exactly.
@@ -138,7 +147,7 @@ def verify_seal(root: str, prov: dict) -> list[str]:
                 break
         if mismatched:
             f, w, g = mismatched
-            errors.append(f"sealed member {rel} {f}: shipped {g!r} != attested {w!r}")
+            errors.append(f"{label} {rel} {f}: shipped {g!r} != attested {w!r}")
             continue
         # PERMISSIONS are compared DIRECTIONALLY. Packaging legitimately
         # TIGHTENS modes between the build tree and the shipped tree (the .deb
@@ -148,19 +157,30 @@ def verify_seal(root: str, prov: dict) -> list[str]:
         # permission bit the shipped file has that the attested file did not is a
         # violation — as is gaining setuid/setgid or becoming executable.
         w_mode, g_mode = want.get("mode"), got.get("mode")
+        if exact_modes and isinstance(w_mode, int) and w_mode != g_mode:
+            errors.append(f"{label} {rel} mode: shipped 0o{g_mode:o} != attested 0o{w_mode:o}")
+            continue
         if isinstance(w_mode, int) and isinstance(g_mode, int) and (g_mode & ~w_mode):
             errors.append(
-                f"sealed member {rel} mode: shipped 0o{g_mode:o} is MORE permissive than attested "
+                f"{label} {rel} mode: shipped 0o{g_mode:o} is MORE permissive than attested "
                 f"0o{w_mode:o} (added {oct(g_mode & ~w_mode)})")
             continue
         for bit in ("setuid", "setgid"):
             if got.get(bit) and not want.get(bit):
-                errors.append(f"sealed member {rel}: gained {bit} after the build")
+                errors.append(f"{label} {rel}: gained {bit} after the build")
                 break
         else:
             if got.get("exec") and want.get("exec") is False:
-                errors.append(f"sealed member {rel}: became executable after the build")
+                errors.append(f"{label} {rel}: became executable after the build")
     return errors
+
+
+def verify_seal(root: str, prov: dict) -> list[str]:
+    """Diff the sealed inventory BOTH ways: unexpected AND missing members fail."""
+    sealed = prov.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        return ["attestation carries no sealed_tree inventory (pre-OB6-02 format); refusing"]
+    return compare_inventories(sealed, seal_tree(root))
 
 EXIT_OK, EXIT_USAGE, EXIT_MISSING, EXIT_VIOLATION = 0, 2, 3, 6
 
@@ -569,7 +589,221 @@ def verify_tree(root: str, prov: dict, *, ob_version: str, upstream_version: str
     errors.extend(verify_members(prov, digests_for_tree(root)))
     # OB6-02: the role-tagged subset above is diagnostics; the SEAL is the bind.
     errors.extend(verify_seal(root, prov))
+    # F4: completeness is demanded of the attestation whatever flags emitted it.
+    errors.extend(f"attestation is not release-grade: {g}" for g in release_grade_errors(prov))
     return errors
+
+
+# --- release-grade completeness (F4) ------------------------------------------
+def release_grade_errors(prov: dict) -> list[str]:
+    """Identity gaps that make an attestation unfit to certify a PACKAGE.
+
+    generate(release=False) happily records source_dirty=true, a null upstream
+    digest, no builder and no flags; it was only the --release flag at EMIT time
+    that refused those, and build.sh only passed it when OPENBOOK_BUILD_MODE was
+    "release". An attestation is consumed by the packager, so the packager must
+    not depend on how the emitter was invoked: the same completeness is demanded
+    here, unconditionally, of anything that is verified for packaging."""
+    gaps: list[str] = []
+    if prov.get("source_dirty") is not False:
+        gaps.append("source_dirty is not false (the build tree had uncommitted changes, or the field is absent)")
+    if not (prov.get("upstream") or {}).get("source_sha256"):
+        gaps.append("upstream.source_sha256 is empty (the upstream source is not identified)")
+    if not prov.get("patch_set_sha256") or not prov.get("applied_patches"):
+        gaps.append("no applied-patch receipt (patch_set_sha256 / applied_patches)")
+    if not prov.get("builder"):
+        gaps.append("builder identity is empty")
+    if not prov.get("build_flags"):
+        gaps.append("effective build flags are empty")
+    if not prov.get("build_id"):
+        gaps.append("build_id is empty")
+    return gaps
+
+
+# --- the packaged archive, after its final transformations ----------------------
+# `mach package` TRANSFORMS the sealed build tree (strips ELF files, packs chrome
+# and default prefs into omni.ja), so the archive cannot be compared with the seal
+# member for member. Binding it to the seal alone left every member that is not
+# one of six named files unbound (omni.ja, any other .so, extra defaults/pref/*.js).
+#
+# The binding is therefore an inventory of the archive computed AFTER those
+# transformations, inside the trusted packaging step, hashed per member and signed
+# by the approved key. A GNU build-id is NOT part of the binding: it is an editable
+# PT_NOTE, so it is carried only as a diagnostic.
+INVENTORY_KIND = "openbook-package-inventory"
+
+# Files `mach package` itself creates or rewrites, which therefore cannot appear in
+# the pre-package seal. Deliberately tiny: anything else absent from the seal is an
+# UNATTESTED member and is refused. defaults/pref/*.js and *.so are never here.
+PACKAGER_GENERATED = ("omni.ja", "browser/omni.ja", "precomplete", "removed-files")
+
+_MAX_ELF_BYTES = 1 << 30
+
+
+def sha256_file(path: str) -> str:
+    return _sha256_path(path)[0]
+
+
+def archive_inventory(path: str) -> tuple[dict, list[str]]:
+    """Inventory every member of a tar archive, in the shape seal_tree() uses.
+
+    Returns (members, problems). `problems` are structural reasons the archive
+    cannot be inventoried honestly: duplicate members (the last one wins at
+    extraction, so the first would be a decoy), hard links, device nodes, absolute
+    or parent-relative names, more than one top-level directory."""
+    import tarfile
+    members: dict[str, dict] = {}
+    problems: list[str] = []
+    tops: set[str] = set()
+    try:
+        with tarfile.open(path, mode="r:*") as tf:
+            for ti in tf:
+                nm = ti.name.lstrip("./").rstrip("/") if ti.name not in (".", "./") else ""
+                if not nm:
+                    continue
+                parts = nm.split("/")
+                if ti.name.startswith("/") or ".." in parts:
+                    problems.append(f"unsafe member name {ti.name!r}")
+                    continue
+                tops.add(parts[0])
+                rel = "/".join(parts[1:])
+                if not rel:
+                    continue
+                if rel in members:
+                    problems.append(f"duplicate archive member {rel!r}")
+                    continue
+                mode = ti.mode & 0o7777
+                if ti.isdir():
+                    members[rel] = {"type": "dir", "mode": mode}
+                elif ti.issym():
+                    members[rel] = {"type": "symlink", "target": ti.linkname, "mode": mode}
+                elif ti.isreg():
+                    fh = tf.extractfile(ti)
+                    h = hashlib.sha256()
+                    n = 0
+                    head = fh.read(4) if fh else b""
+                    h.update(head)
+                    n += len(head)
+                    elf = bytearray(head) if (head == b"\x7fELF" and ti.size <= _MAX_ELF_BYTES) else None
+                    while fh:
+                        chunk = fh.read(1 << 20)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+                        n += len(chunk)
+                        if elf is not None:
+                            elf += chunk
+                    entry = {"type": "file", "sha256": h.hexdigest(), "size": n, "mode": mode,
+                             "setuid": bool(mode & 0o4000), "setgid": bool(mode & 0o2000),
+                             "exec": bool(mode & 0o111)}
+                    if elf is not None:
+                        bid = elf_build_id(bytes(elf))
+                        if bid:
+                            entry["gnu_build_id"] = bid
+                    members[rel] = entry
+                else:
+                    members[rel] = {"type": "other", "mode": mode,
+                                    "tar_type": ti.type.decode("latin-1")}
+                    problems.append(f"member {rel!r} is a hard link, device or other non-regular type")
+    except (tarfile.TarError, OSError, EOFError) as e:
+        problems.append(f"cannot read archive: {e}")
+    if len(tops) > 1:
+        problems.append(f"archive has more than one top-level directory: {sorted(tops)}")
+    return members, problems
+
+
+def build_package_inventory(archive: str, provenance_path: str) -> dict:
+    """The post-transformation inventory of `archive`, bound to the attestation
+    and to the archive's own hash. Emitted by the trusted packaging step, then
+    SIGNED by the approved key before anything may certify the archive."""
+    members, problems = archive_inventory(archive)
+    if problems:
+        raise ProvenanceError("cannot inventory the archive: " + "; ".join(problems))
+    if not members:
+        raise ProvenanceError("the archive has no members; refusing to attest an empty package")
+    return {
+        "manifest_kind": INVENTORY_KIND,
+        "schema_version": 1,
+        "archive": os.path.basename(archive),
+        "archive_sha256": sha256_file(archive),
+        "attestation_sha256": sha256_file(provenance_path),
+        "members": members,
+        "member_count": len(members),
+        "generated_by": "build_provenance.py",
+    }
+
+
+def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
+    """Relate the post-package members to the signed pre-package seal.
+
+    Returns (errors, diagnostics). A member that is not in the seal and is not one
+    the packager itself generates is UNATTESTED and fatal. A sealed non-ELF file
+    whose bytes changed is fatal unless it is a packager-rewritten container.
+    A stripped ELF legitimately differs in bytes; its build-id is compared and
+    any disagreement is reported as a diagnostic only."""
+    sealed = prov.get("sealed_tree")
+    if not isinstance(sealed, dict) or not sealed:
+        return ["attestation carries no sealed_tree inventory; refusing"], []
+    errors: list[str] = []
+    diags: list[str] = []
+    gen = set(PACKAGER_GENERATED)
+    gen_dirs = {g.rsplit("/", 1)[0] for g in gen if "/" in g}
+    attested_ids = {rel: (m or {}).get("gnu_build_id") for rel, m in (prov.get("artifacts") or {}).items()}
+    for rel, m in sorted(members.items()):
+        s = sealed.get(rel)
+        if s is None:
+            if rel in gen or (m.get("type") == "dir" and rel in gen_dirs):
+                continue
+            errors.append(f"UNATTESTED archive member (not in the signed build seal and not a "
+                          f"packager-generated file): {rel}")
+            continue
+        if s.get("type") != m.get("type"):
+            errors.append(f"archive member {rel} is a {m.get('type')} but the build produced a {s.get('type')}")
+            continue
+        if m.get("type") == "symlink" and s.get("target") != m.get("target"):
+            errors.append(f"archive symlink {rel} -> {m.get('target')!r} != built {s.get('target')!r}")
+        if m.get("type") != "file" or s.get("sha256") == m.get("sha256"):
+            continue
+        if rel in gen:
+            continue
+        if s.get("gnu_build_id") is not None or attested_ids.get(rel) is not None or "gnu_build_id" in m:
+            want = (s.get("gnu_build_id") or attested_ids.get(rel) or "").lower()
+            got = (m.get("gnu_build_id") or "").lower()
+            if want and got and want == got:
+                diags.append(f"{rel}: stripped/rewritten by the packager; build-id {got[:16]} matches (diagnostic only)")
+            else:
+                diags.append(f"{rel}: differs from the build output and build-id does not corroborate it "
+                             f"(attested {want[:16] or '-'}, shipped {got[:16] or '-'}); bound by the signed inventory only")
+            if "gnu_build_id" in m or want:
+                continue
+        errors.append(f"archive member {rel} differs from the sealed build output and is not an ELF "
+                      f"file or a packager-generated container")
+    return errors, diags
+
+
+def verify_package_inventory(inv: dict, archive: str, prov: dict, *, provenance_path: str) -> tuple[list[str], list[str]]:
+    """Verify `archive` against a package inventory (signature checked separately
+    by the caller via verify_signature): archive hash, attestation hash, an EXACT
+    two-way member diff (reusing compare_inventories), and consistency with the seal."""
+    errors: list[str] = []
+    if not isinstance(inv, dict) or inv.get("manifest_kind") != INVENTORY_KIND:
+        return ["not an openbook-package-inventory document"], []
+    members = inv.get("members")
+    if not isinstance(members, dict) or not members:
+        return ["package inventory has no members"], []
+    if inv.get("attestation_sha256") != sha256_file(provenance_path):
+        errors.append("package inventory is bound to a different build attestation")
+    if inv.get("archive_sha256") != sha256_file(archive):
+        errors.append("package inventory describes a different archive (archive_sha256 mismatch)")
+    found, problems = archive_inventory(archive)
+    errors.extend(problems)
+    errors.extend(compare_inventories(members, found, label="inventoried member",
+                                      extra_label="archive member NOT in the signed package inventory",
+                                      exact_modes=True))
+    # The inventory is the binding, but it must not contradict the build seal.
+    cerr, diags = seal_consistency(members, prov)
+    errors.extend(cerr)
+    return errors, diags
 
 
 def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
@@ -596,6 +830,9 @@ def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
                        "refusing to authenticate against the invoking user's default keyring")
     if not os.path.isfile(keyring):
         return False, f"approved keyring is not a file: {keyring}"
+    # gpgv resolves a bare name against GNUPGHOME, not the cwd that isfile() just
+    # checked, so a same-named file in the homedir could be used instead.
+    keyring = os.path.realpath(keyring)
     if not shutil.which("gpgv"):
         return False, "gpgv not available to verify the attestation signature"
     sig = sig_path or (path + ".asc")
@@ -637,6 +874,12 @@ def main(argv=None) -> int:
     sub = p.add_mutually_exclusive_group(required=True)
     sub.add_argument("--emit", action="store_true", help="hash a dist root and write the attestation (build.sh only)")
     sub.add_argument("--verify", action="store_true", help="verify a tree + signature against an attestation")
+    sub.add_argument("--emit-package-inventory", action="store_true",
+                     help="inventory a packaged archive AFTER packaging (trusted step); SIGN the output (sign.sh)")
+    sub.add_argument("--verify-package", action="store_true",
+                     help="verify an archive against a signed package inventory + the attestation")
+    p.add_argument("--archive", help="packaged archive (with --emit-package-inventory/--verify-package)")
+    p.add_argument("--package-inventory", help="signed package inventory (with --verify-package)")
     p.add_argument("--dist", help="dist/install root (with --emit)")
     p.add_argument("--root", help="install tree to verify (with --verify)")
     p.add_argument("--provenance", help="attestation path (with --verify)")
@@ -666,6 +909,35 @@ def main(argv=None) -> int:
         return EXIT_USAGE
 
     try:
+        if args.emit_package_inventory:
+            if not (args.archive and args.provenance and args.out):
+                print("--emit-package-inventory requires --archive --provenance --out", file=sys.stderr)
+                return EXIT_USAGE
+            inv = build_package_inventory(args.archive, args.provenance)
+            with open(args.out, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(inv, indent=2, sort_keys=True) + "\n")
+            print(f"build_provenance: wrote {args.out} ({inv['member_count']} members; SIGN IT before use)")
+            return EXIT_OK
+        if args.verify_package:
+            if not (args.archive and args.provenance and args.package_inventory):
+                print("--verify-package requires --archive --provenance --package-inventory", file=sys.stderr)
+                return EXIT_USAGE
+            prov = load(args.provenance)
+            errors = []
+            for what, path in (("attestation", args.provenance), ("package inventory", args.package_inventory)):
+                ok, reason = verify_signature(path, approved_key=args.approved_key, keyring=args.approved_keyring)
+                if not ok:
+                    errors.append(f"{what} not authenticated: {reason}")
+            inv = json.loads(open(args.package_inventory, encoding="utf-8").read())
+            ierrs, _diags = verify_package_inventory(inv, args.archive, prov, provenance_path=args.provenance)
+            errors.extend(ierrs)
+            if errors:
+                print("build_provenance: PACKAGE VIOLATION:", file=sys.stderr)
+                for e in errors:
+                    print(f"  - {e}", file=sys.stderr)
+                return EXIT_VIOLATION
+            print("build_provenance: OK - archive matches the signed package inventory and attestation")
+            return EXIT_OK
         if args.emit:
             if not (args.dist and args.version and args.upstream_version and args.out):
                 print("build_provenance --emit requires --dist --version --upstream-version --out", file=sys.stderr)

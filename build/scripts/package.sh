@@ -235,6 +235,17 @@ OB_PROV="$dist_dir/openbook-build-provenance.json"
 _prov_arg=()
 PROV_VERIFIED=0
 if [[ -f "$OB_PROV" ]]; then
+  # Verify and USE one private snapshot of the attestation and its signature. The
+  # deb path used to verify $OB_PROV and let verify_payload / the manifest reload
+  # it later, leaving a window in which the file could be swapped (F8).
+  _PROV_SNAP_DIR="$(mktemp -d /tmp/openbook-prov.XXXXXX)"
+  trap 'rm -rf "$_PROV_SNAP_DIR"' EXIT
+  cp -- "$OB_PROV" "$_PROV_SNAP_DIR/openbook-build-provenance.json"
+  for _sfx in .asc .sig; do
+    [[ -f "$OB_PROV$_sfx" ]] && cp -- "$OB_PROV$_sfx" "$_PROV_SNAP_DIR/openbook-build-provenance.json$_sfx"
+  done
+  OB_PROV_ORIG="$OB_PROV"
+  OB_PROV="$_PROV_SNAP_DIR/openbook-build-provenance.json"
   _prov_arg=(--build-provenance "$OB_PROV")
   # OB6-01: authentication needs BOTH the approved fingerprint and an EXPLICIT
   # isolated keyring. Verifying against the invoking user's default keyring let a
@@ -326,13 +337,33 @@ case "$FORMAT" in
     # the right artifact". Downstream/signing binds to content_sha256.
     command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
     OB_MANIFEST="${OB_ARCHIVE%.tar.xz}.manifest.json"
+    # F1: inventory EVERY archive member AFTER `mach package`'s transformations,
+    # still inside this trusted step, and have the approved key sign it. Release
+    # packaging refuses to certify an archive whose members are not all in a
+    # signed inventory (an extra omni.ja/.so/defaults/pref/*.js, a swapped file).
+    _inv_arg=()
+    if [[ -f "$OB_PROV" ]]; then
+      OB_INV="${OB_ARCHIVE%.tar.xz}.inventory.json"
+      rm -f "$OB_INV" "$OB_INV.asc" "$OB_INV.sha256"
+      python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit-package-inventory \
+          --archive "$OB_ARCHIVE" --provenance "$OB_PROV" --out "$OB_INV" \
+        || die 6 "cannot inventory the packaged archive (F1) — refusing to certify it"
+      if [[ "$RELEASE_MODE" -eq 1 ]]; then
+        [[ -n "${OPENBOOK_GPG_KEY_ID:-}" ]] \
+          || die 5 "release packaging must SIGN the post-packaging inventory: export OPENBOOK_GPG_KEY_ID (the approved release key, in its hardware-backed agent). Without a signed inventory no archive member is bound to the attestation (F1)."
+        "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_INV" --purpose release \
+          || die 6 "signing the package inventory failed"
+        _inv_arg=(--package-inventory "$OB_INV" --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
+                  --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING")
+      fi
+    fi
     _dev_flag="--dev"; [[ "$RELEASE_MODE" -eq 1 ]] && _dev_flag="--release"
     _scope_arg=(); [[ -f "$SCOPE_MANIFEST" ]] && _scope_arg=(--scope-manifest "$SCOPE_MANIFEST")
     _rev_arg=();   [[ -n "$SRC_REV" ]] && _rev_arg=(--source-revision "$SRC_REV")
     if ! python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
         --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
         --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
-        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
+        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "${_inv_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
       die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
     fi
     echo "$PROG: manifest written: $OB_MANIFEST"
@@ -350,7 +381,7 @@ case "$FORMAT" in
     # build a root-owned package without one of them.
     _DEB_ARCH="amd64"
     BUILDROOT="$(mktemp -d /tmp/openbook-deb.XXXXXX)"
-    trap 'rm -rf "$BUILDROOT"' EXIT
+    trap 'rm -rf "$BUILDROOT" "${_PROV_SNAP_DIR:-}"' EXIT
     INSTALL_ROOT="$BUILDROOT/usr/lib/openbook"
     mkdir -p "$INSTALL_ROOT" "$BUILDROOT/usr/bin" \
              "$BUILDROOT/usr/share/applications" \
@@ -489,7 +520,7 @@ print(json.dumps({
     "dev_only": classification != "release",
 }, indent=2, sort_keys=True))
 PYDEB
-    trap - EXIT
+    trap 'rm -rf "${_PROV_SNAP_DIR:-}"' EXIT
     rm -rf "$BUILDROOT"
     echo "$PROG: built $OB_DEB (sha256=$OB_DEB_SHA) + provenance manifest"
     ;;

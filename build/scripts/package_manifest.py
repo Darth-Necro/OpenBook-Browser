@@ -397,7 +397,9 @@ def validate_name(name: str, target: str, upstream_version: str, ob_version: str
 
 
 def read_archive_identity(path: str, upstream_version: str, scope: dict | None = None,
-                          *, build_prov: dict | None = None, ob_version: str | None = None) -> dict:
+                          *, build_prov: dict | None = None, ob_version: str | None = None,
+                          package_inventory: dict | None = None,
+                          provenance_path: str = "") -> dict:
     """Read metadata WITHOUT extracting; confirm the browser payload identity,
     runtime, hardening, permissions and scope. Same contract as verify_payload.py
     for an on-disk tree. When build_prov is given, the shipped openbook/libxul/
@@ -423,6 +425,7 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     # The GRE omni.ja, kept so the AutoConfig loader can be read from inside it
     # when `mach package` has packed the loose defaults/pref/*.js away.
     omni_raw: bytes = b""
+    app_omni_raw: bytes = b""   # browser/omni.ja
     policies_raw: bytes = b""
     app_ini_bytes: bytes = b""
     xpi_by_path: dict[str, bytes] = {}   # FULL rel path -> bytes (OBT4-04)
@@ -472,6 +475,8 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
                 # loader can be read from inside it when the loose file is absent.
                 if rel == "omni.ja" and ti.isreg():
                     f = tf.extractfile(ti); omni_raw = f.read() if f else b""
+                if rel == "browser/omni.ja" and ti.isreg():
+                    f = tf.extractfile(ti); app_omni_raw = f.read() if f else b""
                 if rel == "distribution/policies.json" and ti.isreg():
                     f = tf.extractfile(ti); policies_raw = f.read() if f else b""; policies_text = policies_raw.decode("utf-8", "replace")
                 # XPIs are indexed by FULL rel path — a required XPI moved out of
@@ -575,42 +580,30 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
     binary_sha = hashlib.sha256(binary_data).hexdigest()
     libxul_sha = hashlib.sha256(libxul_data).hexdigest()
     appini_sha = hashlib.sha256(app_ini_bytes).hexdigest()
+    diagnostics: list[str] = []
+    inventory_bound = False
     if build_prov is not None:
-        # WHERE THE ATTESTATION BINDS, AND WHY NOT HERE FOR EVERY MEMBER.
+        # WHERE THE ATTESTATION BINDS (OB6-02, remediation track B / F1).
         #
-        # The attestation seals the BUILD OUTPUT (<objdir>/dist/bin), and
-        # build/scripts/package.sh verifies that tree against the signed
-        # attestation BEFORE calling `mach package`. Packaging then deliberately
-        # TRANSFORMS some of those bytes, so re-comparing the packaged members
-        # against build-output hashes fails for correct artifacts. Measured on
-        # the real 156.0 package: libxul.so 238,187,640 -> 185,981,824 bytes and
-        # the launcher 727,616 -> 578,512, because the packager strips them;
-        # default pref files and chrome are absorbed into omni.ja and are not
-        # loose members at all.
+        # The attestation seals the BUILD OUTPUT (<objdir>/dist/bin) and
+        # package.sh verifies that tree before `mach package`, which then
+        # TRANSFORMS it (strips ELF files, packs chrome and default prefs into
+        # omni.ja). Comparing the archive with the seal member for member
+        # therefore cannot work, and comparing only six named members left every
+        # other member unbound: an archive with a trojaned libnss3.so, a swapped
+        # omni.ja and an extra defaults/pref/zz-evil.js was certified verified.
         #
-        # So only members the packager copies VERBATIM are compared here. The
-        # transformed ones are still covered, by a stronger link: the whole
-        # archive's content_sha256 is recorded in this manifest, the approval
-        # signs that hash, and build/scripts/promote.sh binds every gate to it —
-        # so a byte changed after packaging changes the hash and refuses.
-        # STRIPPED members are bound by GNU BUILD-ID, not by sha256.
+        # The binding is now a per-member inventory of the archive computed AFTER
+        # the transformations, inside the trusted packaging step and signed by the
+        # approved key (build_provenance.build_package_inventory). Every archive
+        # member must appear in it with the same bytes, and the inventory must in
+        # turn be consistent with the signed seal (nothing may be present that the
+        # build did not produce, apart from the few files `mach package` itself
+        # generates). A release without a signed inventory is refused by
+        # build_manifest().
         #
-        # An earlier fix here simply EXEMPTED the stripped members from the
-        # attestation and argued that the archive's own content hash covered
-        # them. That argument is wrong in the direction that matters: the
-        # archive hash binds the artifact to ITSELF, so any binary placed in the
-        # archive before it is hashed is self-consistent. It proves nothing
-        # about whether those bytes came from the verified build, which is the
-        # entire claim OB6-02 is about. The negative regression
-        # test_obt4_binary_not_matching_provenance_rejected caught it by
-        # shipping an unrelated ELF and watching the packager certify it.
-        #
-        # The build-id is the part of the identity that survives `strip`: the
-        # linker computes it over the linked image and stores it in a PT_NOTE
-        # segment that stripping preserves. Confirmed against the real 156.0
-        # build tree and its package — sha256 differs (the launcher goes
-        # 727,616 -> 578,512 bytes) while the build-id is identical on both
-        # sides. An unrelated or rebuilt binary cannot reproduce it.
+        # The GNU build-id that used to be the only binding for the stripped
+        # launcher and libxul.so is an editable ELF note; it is now a diagnostic.
         STRIPPED_BY_PACKAGING = {APP_BINARY: binary_data, GECKO_RUNTIME_FILE: libxul_data}
         digests = {
             "application.ini": appini_sha,
@@ -627,28 +620,45 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         except bp.ProvenanceError as e:
             raise IdentityError(str(e))
         attested = build_prov.get("artifacts") or {}
+        # BUILD-ID IS DIAGNOSTIC ONLY. A GNU build-id is an editable PT_NOTE: it
+        # was the sole binding for the two stripped files and an attacker who
+        # copies the note passes it. It is still compared and REPORTED, so a
+        # reviewer sees a disagreement, but the binding is the signed per-member
+        # inventory verified below.
         for rel, shipped_bytes in STRIPPED_BY_PACKAGING.items():
             meta = attested.get(rel)
-            if meta is None:
-                raise IdentityError(
-                    f"the build attestation does not record {rel} — the shipped binary cannot be "
-                    f"bound to the verified build")
-            want = (meta.get("gnu_build_id") or "").lower()
-            if not want:
-                raise IdentityError(
-                    f"the build attestation records no gnu_build_id for {rel}. Packaging strips it, "
-                    f"so sha256 cannot bind it and there is nothing left that can — refusing to "
-                    f"certify it. Regenerate the attestation with a build_provenance.py that "
-                    f"records build-ids (OB6-02)")
+            want = ((meta or {}).get("gnu_build_id") or "").lower()
             got = (bp.elf_build_id(shipped_bytes) or "").lower()
-            if not got:
-                raise IdentityError(
-                    f"shipped {rel} carries no GNU build-id, but the attestation records "
-                    f"{want[:16]}… — this is not the attested binary")
-            if got != want:
-                raise IdentityError(
-                    f"shipped {rel} build-id {got[:16]}… != attested {want[:16]}… — not the "
-                    f"verified build output (packaging may strip a binary; it cannot replace it)")
+            if meta is None:
+                diagnostics.append(f"{rel}: not recorded in the build attestation")
+            elif not want or not got:
+                diagnostics.append(f"{rel}: build-id unavailable (attested {want[:16] or '-'}, shipped {got[:16] or '-'})")
+            elif got != want:
+                diagnostics.append(f"{rel}: build-id {got[:16]} != attested {want[:16]}")
+        # EVERY archive member, after packaging's final transformations: nothing
+        # may be in the archive that the signed build seal / signed inventory does
+        # not account for (extra omni.ja, .so, defaults/pref/*.js ...).
+        for _label, _raw, _prefix in (("omni.ja", omni_raw, ""), ("browser/omni.ja", app_omni_raw, "browser/")):
+            if _raw:
+                oerr = _check_omni_container(_raw, _prefix, build_prov)
+                if oerr:
+                    raise IdentityError(f"{_label} {oerr}")
+        members_now, inv_problems = bp.archive_inventory(path)
+        if inv_problems:
+            raise IdentityError("archive cannot be inventoried honestly: " + "; ".join(inv_problems))
+        if package_inventory is not None:
+            ierrs, idiags = bp.verify_package_inventory(package_inventory, path, build_prov,
+                                                         provenance_path=provenance_path)
+            diagnostics.extend(idiags)
+            if ierrs:
+                raise IdentityError("archive does not match the signed package inventory: " + "; ".join(ierrs))
+            inventory_bound = True
+        else:
+            cerrs, cdiags = bp.seal_consistency(members_now, build_prov)
+            diagnostics.extend(cdiags)
+            if cerrs:
+                raise IdentityError("archive carries members the build attestation does not cover: "
+                                    + "; ".join(cerrs))
         verbatim = {k: v for k, v in attested.items() if k not in STRIPPED_BY_PACKAGING}
         merr = bp.verify_members({"artifacts": verbatim}, digests)
         if merr:
@@ -687,7 +697,36 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         "required_files_present": sorted(required_present),
         "entry_count": len(members),
         "build_provenance_verified": build_prov is not None,
+        "package_inventory_bound": inventory_bound,
+        "diagnostics": diagnostics,
     }
+
+
+def _check_omni_container(raw: bytes, prefix: str, build_prov: dict) -> str:
+    """An omni.ja is generated by `mach package`, so it is not in the build seal.
+    It must still be a real zip container, and any entry that DOES have a loose
+    counterpart in the sealed build tree must carry exactly the sealed bytes (so
+    the AutoConfig loader cannot be swapped for a different one inside it).
+    Returns "" when acceptable, else the reason."""
+    import io as _io
+    import zipfile as _zipfile
+    sealed = build_prov.get("sealed_tree") or {}
+    try:
+        with _zipfile.ZipFile(_io.BytesIO(raw)) as zf:
+            names = zf.namelist()
+            if len(names) != len(set(names)):
+                return "has duplicate entries (a later entry would shadow an earlier one)"
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                counterpart = sealed.get(prefix + info.filename)
+                if counterpart and counterpart.get("type") == "file":
+                    if hashlib.sha256(zf.read(info)).hexdigest() != counterpart.get("sha256"):
+                        return (f"entry {info.filename!r} differs from the sealed build file "
+                                f"{prefix + info.filename!r}")
+    except (_zipfile.BadZipFile, OSError, RuntimeError) as e:
+        return f"is not a valid zip container: {e}"
+    return ""
 
 
 def _parse_app_ini(text: str) -> dict:
@@ -790,8 +829,32 @@ def build_manifest(args) -> dict:
         if not os.path.isfile(args.scope_manifest):
             raise IdentityError(f"scope manifest not found: {args.scope_manifest}")
         scope_obj = json.loads(open(args.scope_manifest, encoding="utf-8").read())
+    # 3d. the post-transformation member inventory, SIGNED by the approved key.
+    # Release candidates require it; its signature is verified HERE against the
+    # explicit isolated keyring rather than trusted from a caller flag.
+    inventory = None
+    inventory_sig = None
+    if getattr(args, "package_inventory", ""):
+        if not build_prov:
+            raise IdentityError("--package-inventory requires --build-provenance")
+        try:
+            inventory = json.loads(open(args.package_inventory, encoding="utf-8").read())
+        except (OSError, json.JSONDecodeError) as e:
+            raise IdentityError(f"package inventory unreadable: {e}")
+        ok, reason = bp.verify_signature(args.package_inventory,
+                                         approved_key=getattr(args, "approved_key", "") or "",
+                                         keyring=getattr(args, "approved_keyring", "") or "")
+        if not ok:
+            raise IdentityError(f"package inventory signature not authenticated: {reason}")
+        inventory_sig = reason
+    elif args.release:
+        raise IdentityError("release packaging requires --package-inventory: a SIGNED inventory of every "
+                            "archive member computed after packaging's transformations, so no member "
+                            "(extra omni.ja, .so, defaults/pref/*.js) escapes the attestation (F1)")
     content = read_archive_identity(path, args.upstream_version, scope_obj,
-                                    build_prov=build_prov, ob_version=args.version)
+                                    build_prov=build_prov, ob_version=args.version,
+                                    package_inventory=inventory,
+                                    provenance_path=getattr(args, "build_provenance", "") or "")
     # 4. content hash (downstream/signing binds to THIS)
     digest = sha256_file(path)
     scope = scope_identity(args.scope_manifest)
@@ -824,6 +887,12 @@ def build_manifest(args) -> dict:
             "authenticated_signature": bool(args.provenance_verified),
             "verified": bool(args.provenance_verified),
             "source_revision": (build_prov or {}).get("source_revision") if build_prov else None,
+            "attestation_sha256": (sha256_file(args.build_provenance) if build_prov else None),
+            "package_inventory_bound": bool(content.get("package_inventory_bound")),
+            "package_inventory_sha256": (sha256_file(args.package_inventory) if inventory else None),
+            "package_inventory_signature": inventory_sig,
+            "member_count": content["entry_count"],
+            "diagnostics": content.get("diagnostics", []),
         },
         "classification": "release" if args.release else "developer-preview",
         "dev_only": (not args.release),
@@ -843,6 +912,9 @@ def main(argv=None) -> int:
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
     p.add_argument("--build-provenance", default="", help="path to the build-provenance attestation (build_provenance.py). REQUIRED for --release: binds shipped bytes to the build (OBT4-01/T5-01).")
     p.add_argument("--provenance-verified", action="store_true", help="the attestation's signature was authenticated against the approved key (set by package.sh). Only then is the manifest verified=true.")
+    p.add_argument("--package-inventory", default="", help="SIGNED post-packaging member inventory (build_provenance.py --emit-package-inventory + sign.sh). REQUIRED for --release (F1).")
+    p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""), help="approved signing key fingerprint that must have signed the inventory")
+    p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""), help="ISOLATED keyring holding only approved keys")
     p.add_argument("--scope-manifest", default="", help="path to release/scope-manifest.json (optional)")
     p.add_argument("--out", default="", help="manifest output path (default: <archive>.manifest.json)")
     mode = p.add_mutually_exclusive_group()

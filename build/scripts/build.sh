@@ -223,13 +223,15 @@ if [[ -f "$REPO_ROOT/VERSION" ]]; then
   OB_PROV="$dist_dir/openbook-build-provenance.json"
   # A release attestation must identify the build: verified upstream digest,
   # clean tree, builder, flags and the SERIES-ordered patch receipt (OB6-10).
-  _release_args=()
-  if [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then
-    _release_args+=(--release)
-    if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
-       && [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]]; then
-      _release_args+=(--source-dirty)
-    fi
+  # F4: release-grade completeness is applied UNCONDITIONALLY. It used to depend
+  # on OPENBOOK_BUILD_MODE=release, so any other invocation emitted an attestation
+  # with source_dirty=true, a null upstream digest and no builder that package.sh
+  # could still consume. Now an incomplete identity yields NO attestation (fatal
+  # only in release mode, below) rather than a weak one.
+  _release_args=(--release)
+  if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+     && [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]]; then
+    _release_args+=(--source-dirty)
   fi
   if [[ -z "$SRC_REV" ]]; then
     echo "Error: no source revision — cannot emit a build attestation." >&2
