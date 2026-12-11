@@ -171,5 +171,17 @@
   },
   "health_unknown": {
     "message": "unknown"
+  },
+  "status_blocked_paused": {
+    "message": "Blocked (fail-closed) — the proxy is switched off. Turn it on again, or choose normal browsing below.",
+    "description": "Observed state: connection blocked because the saved proxy is switched off."
+  },
+  "popup_normal": {
+    "message": "Use normal browsing (no proxy)",
+    "description": "Button: leave the proxy and browse directly."
+  },
+  "popup_normal_help": {
+    "message": "Normal browsing sends traffic directly over your own connection. It is not a VPN and does not hide your IP address. Your saved proxy settings are kept.",
+    "description": "Explains what the button above does."
   }
 }

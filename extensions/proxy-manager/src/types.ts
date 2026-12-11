@@ -89,6 +89,8 @@ export type ConnectionMode =
   | "proxy-connecting" // proxy selected, health not yet proven — traffic blocked
   | "proxy-active" // proxy selected, healthy, leak controls verified
   | "proxy-blocked" // proxy selected but failing/unverified — traffic blocked
+  | "proxy-paused" // proxy configured but switched off — traffic blocked until normal is chosen or it is re-enabled
+  | "blocked" // explicit normal choice with the kill switch on — traffic blocked by the user's choice
   | "config-error"; // saved state is invalid/corrupt — fail closed, needs user action
 
 /**

@@ -61,6 +61,13 @@
         <label for="killswitch">Fail-closed kill-switch (block all traffic unless the proxy is healthy)</label>
       </div>
       <p id="health" class="muted">…</p>
+
+      <hr />
+      <button id="normal" type="button">Use normal browsing (no proxy)</button>
+      <p class="muted">
+        Sends traffic directly over your own connection. This is not a VPN and does not hide your IP
+        address. Your saved proxy settings are kept. This is the way out of a switched-off or blocked proxy profile.
+      </p>
     </main>
     <script type="module" src="dist/options.js"></script>
   </body>

@@ -32,7 +32,8 @@ export interface StateResponse {
 export type OptionsMessage =
   | { cmd: "getState" }
   | { cmd: "setProxy"; proxy: ProxyConfig | null; proxyEnabled: boolean }
-  | { cmd: "setKillSwitch"; killSwitch: boolean };
+  | { cmd: "setKillSwitch"; killSwitch: boolean }
+  | { cmd: "chooseNormal" };
 
 /** Injected messaging port (browser.runtime.sendMessage in production). */
 export interface OptionsPort {
@@ -51,6 +52,8 @@ export interface OptionsView {
   clearError(): void;
   onSubmit(cb: () => void): void;
   onKillSwitchToggle(cb: () => void): void;
+  /** The explicit "use normal browsing" control (the way out of a proxy). */
+  onChooseNormal?(cb: () => void): void;
 }
 
 const VALID_TYPES: ReadonlySet<string> = new Set(["socks", "socks4", "http", "https"]);
@@ -179,6 +182,21 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
       });
   });
 
+  view.onChooseNormal?.(() => {
+    void port
+      .send({ cmd: "chooseNormal" })
+      .then((res) => {
+        if (!res.ok) {
+          view.setError(res.error ? String(res.error) : "Could not switch to normal browsing.");
+        } else {
+          renderState(view, res);
+        }
+      })
+      .catch((e: unknown) => {
+        view.setError(e instanceof Error ? e.message : "Could not switch to normal browsing.");
+      });
+  });
+
   return { refresh };
 }
 
@@ -224,6 +242,9 @@ export function domView(doc: Document): OptionsView {
     },
     onKillSwitchToggle: (cb) => {
       doc.getElementById("killswitch")?.addEventListener("change", () => cb());
+    },
+    onChooseNormal: (cb) => {
+      doc.getElementById("normal")?.addEventListener("click", () => cb());
     }
   };
 }

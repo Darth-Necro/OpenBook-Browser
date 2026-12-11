@@ -20,18 +20,20 @@ import {
   type ProxyManagerState,
   type ProxyConfig,
   type ProbeResult,
+  type DisplayStatus,
   DEFAULT_STATE
 } from "./types.js";
 import {
   decideRequest,
+  displayStatus,
   isProbeRequest,
   nextHealthState,
   rejectProxyConfig
 } from "./failclosed.js";
-import { parseStoredState, connectionMode } from "./statestore.js";
+import { parseStoredState, connectionMode, unloadableReason } from "./statestore.js";
 import { WebRtcEnforcement } from "./enforcement.js";
 import { installProxyHandler, type RoutingView } from "./proxy.js";
-import { applyWebRtcPolicy, webrtcPolicyFor } from "./leakcontrols.js";
+import { applyWebRtcPolicy, webrtcPolicyFor, stricterWebRtcPolicy } from "./leakcontrols.js";
 
 const STORAGE_KEY = "proxyManagerState";
 /** Health-check cadence (ms). */
@@ -75,6 +77,13 @@ let stateGeneration = 0;
 let mutationChain: Promise<void> = Promise.resolve();
 /** True once the initial load has run (or been intentionally superseded). */
 let initialized = false;
+/**
+ * True when the initial read of the stored state FAILED (as opposed to the key
+ * being absent). The in-memory state is then the fail-closed default, NOT the
+ * user's saved configuration, so a blind read-modify-write on it (e.g. a lone
+ * kill-switch toggle) would destroy the stored config. Such reducers refuse.
+ */
+let loadFailed = false;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 /**
  * Exact URL of the probe currently in flight (carries a fresh random nonce),
@@ -246,6 +255,13 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
 function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
     const next = reduce(committedState);
+    // Validate with the LOADER's own rules BEFORE touching live state or
+    // storage: a state a restart would reject or reinterpret is never written
+    // (it would silently destroy the user's choice or change its protection).
+    const unloadable = unloadableReason(next);
+    if (unloadable !== null) {
+      throw new Error(`invalid-state:${unloadable}`);
+    }
     const gen = ++stateGeneration;
     state = next;
     try {
@@ -257,6 +273,9 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
         state = committedState;
         stateGeneration++;
       }
+      // The policy that was current while the speculative state was live may no
+      // longer be the one the restored state needs: re-assert it.
+      void enforcement.request();
       throw e instanceof Error ? e : new Error(String(e));
     }
     // A newer mutation superseded us while the write ran (should not happen
@@ -266,6 +285,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
     if (stateGeneration !== gen) {
       state = committedState;
       stateGeneration++;
+      void enforcement.request();
       throw new Error("superseded");
     }
     // Durably written AND still current: this is now the acknowledged state.
@@ -285,9 +305,28 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
 function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
     const next = reduce(state);
+    const unloadable = unloadableReason(next);
+    if (unloadable !== null) {
+      throw new Error(`invalid-state:${unloadable}`);
+    }
     state = next;
-    stateGeneration++;
-    await browser.storage.local.set({ [STORAGE_KEY]: next });
+    const gen = ++stateGeneration;
+    try {
+      await browser.storage.local.set({ [STORAGE_KEY]: next });
+    } catch (e) {
+      // The derived value was not made durable. Do not keep REPORTING it: roll
+      // the health fields back to the acknowledged record so the displayed
+      // health matches what routing (which also requires the acknowledged
+      // state to allow) actually does.
+      if (stateGeneration === gen) {
+        state = {
+          ...state,
+          health: committedState.health,
+          consecutiveFailures: committedState.consecutiveFailures
+        };
+      }
+      throw e;
+    }
     // Do not regress committedState if a later user commit already superseded
     // this derived write's generation; only advance it to keep disk == memory.
     committedState = next;
@@ -303,7 +342,10 @@ const enforcement = new WebRtcEnforcement({
     // Capture the configuration this verification is about. run() is serialized,
     // so this stamp belongs to the apply/report pair that follows it.
     enforcementEpoch = configEpoch;
-    return webrtcPolicyFor(state);
+    // The STRICTER of the live (possibly pending) state and the acknowledged
+    // state: a gate-opening choice whose write has not been acknowledged (or
+    // later fails) must never relax WebRTC and then be certified.
+    return stricterWebRtcPolicy(webrtcPolicyFor(state), webrtcPolicyFor(committedState));
   },
   applyPolicy: (policy) => applyWebRtcPolicy(policy),
   setControlFailed: async (failed: boolean) => {
@@ -395,6 +437,7 @@ async function loadState(): Promise<void> {
     state = failed;
     committedState = failed;
     stateCorrupt = true;
+    loadFailed = true;
     stateGeneration++;
   }
 }
@@ -570,13 +613,33 @@ type PopupMessage =
   | { cmd: "getState" }
   | { cmd: "setProxy"; proxy: ProxyConfig | null; proxyEnabled: boolean }
   | { cmd: "setKillSwitch"; killSwitch: boolean }
-  | { cmd: "chooseNormal" } // first-run "Start Browsing": explicit normal/direct
+  | { cmd: "chooseNormal" } // explicit normal/direct browsing (first run, or leaving a proxy)
   | { cmd: "probeNow" };
+
+/**
+ * What the user is told. Derived from routingDecision() — the SAME value the
+ * two request callbacks are answered from — never from decideRequest(state)
+ * alone, which can disagree with the real route (a pending or unacknowledged
+ * state, a closed safety latch, a probe-health write that did not land).
+ */
+function effectiveStatus(): DisplayStatus {
+  return routingDecision().cancel ? "blocked" : displayStatus(state);
+}
 
 /** Common state fields shared by success and failure responses (NO `ok` key,
  * so spreading it can never overwrite the discriminant — T2-01). */
-function baseResponse(): { state: ProxyManagerState; mode: ReturnType<typeof connectionMode>; corrupt: boolean } {
-  return { state, mode: connectionMode(state, stateCorrupt), corrupt: stateCorrupt };
+function baseResponse(): {
+  state: ProxyManagerState;
+  mode: ReturnType<typeof connectionMode>;
+  status: DisplayStatus;
+  corrupt: boolean;
+} {
+  return {
+    state,
+    mode: connectionMode(state, stateCorrupt, routingDecision().cancel),
+    status: effectiveStatus(),
+    corrupt: stateCorrupt
+  };
 }
 function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
   return { ok: true, ...baseResponse() };
@@ -586,47 +649,124 @@ function errResponse(error: string): { ok: false; error: string } & ReturnType<t
 }
 /** Map a commit()/persist() failure to a stable, user-facing error code. A lost
  * race (a newer choice superseded this one) is reported distinctly so the UI
- * can simply re-read state; a real write failure asks the user to retry. */
+ * can simply re-read state; a real write failure asks the user to retry; a
+ * state the loader would not accept back is refused as invalid-state. */
 function persistError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
-  return msg === "superseded" ? "superseded" : "storage-write-failed";
+  if (msg === "superseded") return "superseded";
+  if (msg.startsWith("invalid-state")) return "invalid-state";
+  return "storage-write-failed";
+}
+
+/**
+ * Validate and rebuild a proxy payload from an untrusted message. Returns the
+ * clean config, null for "no proxy", or undefined when the shape is wrong. Only
+ * known fields with the right types survive, so nothing unexpected is ever
+ * persisted.
+ */
+function sanitizeProxyPayload(raw: unknown): ProxyConfig | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  if (typeof r["type"] !== "string" || typeof r["host"] !== "string" ||
+      typeof r["port"] !== "number" || typeof r["proxyDNS"] !== "boolean") {
+    return undefined;
+  }
+  if (r["username"] !== undefined && typeof r["username"] !== "string") return undefined;
+  if (r["checkUrl"] !== undefined && typeof r["checkUrl"] !== "string") return undefined;
+  const cfg: ProxyConfig = {
+    type: r["type"] as ProxyConfig["type"],
+    host: r["host"],
+    port: r["port"],
+    proxyDNS: r["proxyDNS"]
+  };
+  if (typeof r["username"] === "string") cfg.username = r["username"];
+  if (typeof r["checkUrl"] === "string") cfg.checkUrl = r["checkUrl"];
+  return cfg;
 }
 
 async function handleMessage(msg: PopupMessage): Promise<unknown> {
+  if (typeof msg !== "object" || msg === null) {
+    return { ok: false, error: "invalid-request" };
+  }
+  // A read is always safe. Anything that mutates reduces over the in-memory
+  // state, which is only the user's saved configuration AFTER the initial load:
+  // before that it is the fail-closed default, and writing it would replace
+  // the stored config with defaults.
+  if (msg.cmd !== "getState" && !initialized) {
+    return errResponse("not-ready");
+  }
   switch (msg.cmd) {
     case "getState":
       return okResponse();
     case "setProxy": {
-      const reason = rejectProxyConfig(msg.proxy);
+      const proxy = sanitizeProxyPayload(msg.proxy);
+      const proxyEnabled = msg.proxyEnabled;
+      if (proxy === undefined || typeof proxyEnabled !== "boolean") {
+        return errResponse("invalid-request");
+      }
+      const reason = rejectProxyConfig(proxy);
       if (reason !== null) {
         // Rejected config: the caller MUST see ok:false and the real reason.
         return errResponse(reason);
       }
+      if (proxy === null && proxyEnabled) {
+        // "Route through the proxy" with no proxy is not a state; it would block
+        // everything while claiming to be configured.
+        return errResponse("proxy-required");
+      }
       configEpoch++;
       if (activeProbeController) activeProbeController.abort();
-      const proxy = msg.proxy;
-      const proxyEnabled = msg.proxyEnabled;
       try {
         // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
         // proxy write started while another mutation is pending composes on the
         // committed baseline, not on a speculative value.
-        await commit((base) => ({
-          ...base,
-          proxy,
-          proxyEnabled,
-          // Configuring a proxy is the explicit "proxy" connection choice.
-          connectionChoice: proxy !== null && proxyEnabled ? "proxy" : base.connectionChoice,
-          // Reset health on reconfiguration: must re-prove the path. Until the
-          // next successful probe, fail-closed treats it as not-yet-safe.
-          health: "unknown",
-          consecutiveFailures: 0,
-          // Entering/altering a protected config: enforcement is unverified until
-          // a fresh apply confirms it (pending transitions block in protected mode).
-          webRtcControlFailed: true
-        }));
+        //
+        // Semantics (every result is a state the loader accepts back unchanged):
+        //   proxy + enabled   -> "proxy" choice, routed through the proxy.
+        //   proxy + disabled  -> from "normal": config saved, browsing stays
+        //                        normal. Otherwise PAUSED: config kept, traffic
+        //                        BLOCKED (kill switch forced on) until the user
+        //                        re-enables it or explicitly chooses normal.
+        //   no proxy          -> config removed. A profile that was using a proxy
+        //                        returns to "unset" (blocked until the user
+        //                        chooses); a normal profile stays normal.
+        await commit((base) => {
+          const common = {
+            ...base,
+            proxy,
+            proxyEnabled,
+            // Reset health on reconfiguration: must re-prove the path. Until the
+            // next successful probe, fail-closed treats it as not-yet-safe.
+            health: "unknown" as const,
+            consecutiveFailures: 0,
+            // Entering/altering a protected config: enforcement is unverified until
+            // a fresh apply confirms it (pending transitions block in protected mode).
+            webRtcControlFailed: true
+          };
+          if (proxy !== null && proxyEnabled) {
+            return { ...common, connectionChoice: "proxy" as const };
+          }
+          if (proxy !== null) {
+            return base.connectionChoice === "normal"
+              ? { ...common, connectionChoice: "normal" as const }
+              : { ...common, connectionChoice: "proxy" as const, killSwitch: true };
+          }
+          return base.connectionChoice === "normal"
+            ? { ...common, connectionChoice: "normal" as const }
+            : { ...common, connectionChoice: "unset" as const, killSwitch: true };
+        });
       } catch (e) {
         // Not durably saved: report failure so the caller does not believe the
         // proxy is configured. In-memory state was rolled back by commit().
+        // The configuration this call stamped (and any probe that raced it and
+        // was aimed at the pending value) no longer describes the restored
+        // state: advance the epoch so such a probe cannot certify it, close the
+        // protected paths, and re-prove the restored configuration.
+        configEpoch++;
+        revokeSafety("config-rollback", { webRtcUnverified: true });
+        void enforcement.request();
+        void runProbe();
         return errResponse(persistError(e));
       }
       stateCorrupt = false;
@@ -636,6 +776,14 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
     }
     case "setKillSwitch": {
       const killSwitch = msg.killSwitch;
+      if (typeof killSwitch !== "boolean") {
+        return errResponse("invalid-request");
+      }
+      if (loadFailed) {
+        // The saved configuration could not be read; do not overwrite it with a
+        // default-derived record. Re-choose explicitly (setProxy / chooseNormal).
+        return errResponse("storage-unreadable");
+      }
       try {
         await commit((base) => ({ ...base, killSwitch }));
       } catch (e) {
@@ -645,9 +793,11 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       return okResponse();
     }
     case "chooseNormal": {
-      // Explicit first-run choice: normal/direct browsing with hardening. This
-      // is a deliberate user decision (distinct from an invalid-config
-      // fallback), so the kill switch is turned off and the choice recorded.
+      // Explicit choice: normal/direct browsing with hardening. This is a
+      // deliberate user decision (distinct from an invalid-config fallback), so
+      // the kill switch is turned off and the choice recorded. It is also the
+      // ONE way out of a proxy / paused / blocked profile, so a user is never
+      // permanently blocked. A saved proxy config is kept (not enabled).
       // Transactional: acknowledge success ONLY after the choice is durably
       // written AND still current (OBT4-06). On a write failure we return
       // ok:false so the welcome page stays visible with a retry — a fresh user
@@ -663,7 +813,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
           ...base,
           connectionChoice: "normal",
           proxyEnabled: false,
-          proxy: null,
+          proxy: base.proxy,
           killSwitch: false,
           health: "unknown",
           consecutiveFailures: 0
@@ -671,6 +821,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       } catch (e) {
         return errResponse(persistError(e));
       }
+      loadFailed = false;
       stateCorrupt = false;
       await enforcement.request();
       return okResponse();

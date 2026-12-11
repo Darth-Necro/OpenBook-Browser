@@ -67,6 +67,19 @@ export function webrtcPolicyFor(state: ProxyManagerState): WebRtcPolicy {
   };
 }
 
+/**
+ * Pure: the STRICTER of two WebRTC policies. Peer connections stay enabled only
+ * when BOTH policies allow them. Used to enforce the stricter of the live
+ * (possibly speculative, unacknowledged) state and the last acknowledged state,
+ * so a pending gate-opening change can never relax WebRTC ahead of its durable
+ * acknowledgement (and a rollback can never leave it relaxed).
+ */
+export function stricterWebRtcPolicy(a: WebRtcPolicy, b: WebRtcPolicy): WebRtcPolicy {
+  if (!a.peerConnectionEnabled) return a;
+  if (!b.peerConnectionEnabled) return b;
+  return a;
+}
+
 export interface IPv6Warning {
   /** True => warn the user that IPv6 may bypass a v4-only tunnel. */
   warn: boolean;
