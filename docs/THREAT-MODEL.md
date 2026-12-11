@@ -47,6 +47,15 @@ Phases 1–6. It is kept consistent with `docs/OpenBook-Browser-Build-Plan.md` (
 
 ## Phase 2 — Cryptographic lockout (data at rest)
 
+> **Status: design target, NOT implemented in the Linux x64 preview.** Nothing below is shipped or
+> enforced today. The hardware key providers are skeletons: `probe()` in
+> `native/vault-host/src/hardware.rs` (TPM and Secure Enclave, around L419 and L480) does not seal
+> or unseal a key, so no "hardware-bound" guarantee exists. `vault-host` and `vault-ui` are excluded
+> from the preview scope (`release/scope-manifest.json`) and carry no release gate. Read every
+> "Defeated" in the table as "defeated **by the design, once built and verified**", and treat the
+> offline-attacker row as depending on the unbuilt hardware path. Without hardware the only
+> guarantee is the weaker Argon2id passphrase fallback, which this project labels as weaker.
+
 This feature addresses a **lost or stolen device / unauthorized physical access**. STRIDE-style summary
 (Build-Plan §5.3):
 

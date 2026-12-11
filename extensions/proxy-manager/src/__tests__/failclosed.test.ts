@@ -43,6 +43,16 @@ describe('decideRequest (fail-closed)', () => {
     expect(d.reason).toBe('allow-proxied');
   });
 
+  it('BLOCKS a healthy proxy while WebRTC leak control is unverified', () => {
+    // Guards the webRtcControlFailed branch: removing it leaves a proxied path
+    // that can leak the real IP over WebRTC (review: surviving mutant).
+    const d = decideRequest(
+      state({ proxyEnabled: true, proxy, health: 'healthy', killSwitch: true, webRtcControlFailed: true })
+    );
+    expect(d.cancel).toBe(true);
+    expect(d.reason).toBe('block-webrtc-uncontrolled');
+  });
+
   it('BLOCKS when kill-switch engaged but no proxy configured', () => {
     const d = decideRequest(state({ killSwitch: true, proxyEnabled: false, proxy: null }));
     expect(d.cancel).toBe(true);

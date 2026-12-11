@@ -443,5 +443,6 @@
     "fail": 0,
     "blocked": 1,
     "blocked_reason": "signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure \u2014 demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone."
-  }
+  },
+  "currency": "STALE for the current candidate: this records the Firefox 156.0 candidate at the source revision above. Nothing here is evidence about a 162.0 build, none exists yet, and promote_candidate.py refuses it for any other revision. Regenerate it from candidate-acceptance.sh output against the final release hash (docs/RELEASE-CHECKLIST.md)."
 }

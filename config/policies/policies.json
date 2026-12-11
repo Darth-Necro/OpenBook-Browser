@@ -79,7 +79,8 @@
         ]
       },
       "proxy-manager@openbook.browser": {
-        "installation_mode": "allowed"
+        "installation_mode": "allowed",
+        "private_browsing": true
       },
       "ai-sidebar@openbook.browser": {
         "installation_mode": "allowed"

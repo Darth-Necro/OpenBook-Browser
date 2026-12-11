@@ -535,9 +535,12 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
             if tgt.startswith("/"):
                 res.add(f"{e.kind} uses absolute target (escapes root): {e.path} -> {tgt}")
                 continue
-            # resolve the link target relative to the link's parent and ensure
-            # it stays within the install root
-            base_dir = e.parts[:-1]
+            # A symlink target is relative to the link's own directory. A tar HARDLINK
+            # target is not: it names another archive member by its archive-root-
+            # relative path (angle 4 F6). Resolving it from the member's directory made
+            # "etc/shadow" look like <dir>/etc/shadow, inside the root, when extraction
+            # links the real system file.
+            base_dir = () if e.kind == "hardlink" else e.parts[:-1]
             try:
                 resolved = _resolve_relative(base_dir, tgt)
             except PathError:
@@ -545,6 +548,13 @@ def validate_inventory(inv: Inventory, *, require_all_present: bool, full: bool 
                 continue
             if not resolved or resolved[0] != root:
                 res.add(f"{e.kind} target escapes install root: {e.path} -> {tgt}")
+                continue
+            if e.kind == "hardlink":
+                # It must name a regular file that is actually in the archive.
+                target_entries = by_path.get(resolved, [])
+                if not any(t.kind == "file" for t in target_entries):
+                    res.add(f"hardlink target is not a regular file in the archive: "
+                            f"{e.path} -> {tgt}")
 
     # 6. FULL-payload integrity (T2-07): every file/dir in the tree — the browser
     #    executable, libraries, bundled extensions, launcher, everything — must be

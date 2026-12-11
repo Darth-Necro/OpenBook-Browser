@@ -18,27 +18,34 @@ mock.store["proxyManagerState"] = {
 };
 mock.gateInitialGet = true; // hold init()'s loadState read open
 
-test("OBT4-06B: a late-resolving initial read cannot clobber a committed choice", async () => {
+test("OBT4-06B: a choice made while the initial read is pending is applied AFTER it and wins", async () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mod: any = await import("../src/background.js");
   await tick(); await tick(); // init() is now parked inside the gated get
   assert.ok(!mod.isInitialized(), "init must still be pending (read gated)");
 
-  // User commits "normal" WHILE the initial read is pending.
-  const res = await mod.handleMessage({ cmd: "chooseNormal" });
-  assert.equal(isNormalConfirmed(res), true, "the committed choice succeeds durably");
-  assert.equal(mod.getState().connectionChoice, "normal");
-  assert.equal(mod.getState().killSwitch, false);
+  // User picks "normal" WHILE the initial read is pending. Durable mutations
+  // now wait for the load (review F2/F3), so it cannot complete yet and, until
+  // it does, traffic stays blocked (the fail-closed default).
+  const pending = mod.handleMessage({ cmd: "chooseNormal" });
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(mod.wouldCancel(), true, "blocked while the load is pending");
+  assert.equal(
+    (mock.store["proxyManagerState"] as { connectionChoice?: string }).connectionChoice,
+    "unset",
+    "nothing is written ahead of the load"
+  );
 
-  // Release the STALE initial read; it must be discarded, not applied.
+  // Release the read: it is applied first, then the choice commits over it.
   assert.ok(mock.releaseInitialGet, "the initial get should have been gated");
   mock.releaseInitialGet!();
+  const res = await pending;
+  assert.equal(isNormalConfirmed(res), true, "the committed choice succeeds durably");
   await tick(); await tick(); await tick();
 
   const st = mod.getState();
-  assert.equal(st.connectionChoice, "normal", "stale initial read must NOT revert the newer choice");
-  assert.equal(st.killSwitch, false, "runtime still reflects the committed normal choice");
+  assert.equal(st.connectionChoice, "normal", "the newer choice wins over the loaded seed");
+  assert.equal(st.killSwitch, false, "runtime reflects the committed normal choice");
   assert.equal(mod.isInitialized(), true, "init completed after the read resolved");
-  // Disk still shows normal (the committed write), not the seed.
   assert.equal((mock.store["proxyManagerState"] as { connectionChoice?: string }).connectionChoice, "normal");
 });
