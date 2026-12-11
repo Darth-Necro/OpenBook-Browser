@@ -57,7 +57,8 @@
 # nothing produced one (release/evidence-manifest.json carried a hand-written row).
 # This script now writes it: {"manifest_kind": "openbook-evidence-manifest", "gates":
 # [{"id": "component-gates", "kind": "fixture-integration", "status": PASS|FAIL|BLOCKED,
-# "exit_code", "candidate_sha256", "source_revision", "source_tree_dirty", "results":
+# "exit_code", "candidate_sha256", "source_revision", "source_tree_dirty", "source_kind",
+# "exported_tree_sha256", "blocked_reasons", "results":
 # [{name, status, exit_code, log_sha256}...]}]}. A row with no --candidate-sha256 binds
 # to no candidate, which promotion refuses; a run that skipped or blocked anything is
 # never PASS; the row is written for FAIL and BLOCKED runs too.
@@ -115,15 +116,44 @@ else:
     status = "PASS"
 def git(*a):
     try:
-        return subprocess.run(["git", "-C", os.environ["OB_ROOT"], *a], capture_output=True, text=True, timeout=30).stdout.strip()
+        r = subprocess.run(["git", "-C", os.environ["OB_ROOT"], *a], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() if r.returncode == 0 else None
     except Exception:
-        return ""
+        return None
+# R3-03: the revision and the dirtiness are facts about the SOURCE the gates ran on. A --clean run
+# executes in an export with no .git, where git answers nothing: the old code then recorded
+# dirty=False for any tree and took the revision from an environment variable. --clean now measures
+# both BEFORE exporting and hands them down with the hash of the exported tree; a run that can
+# determine neither is BLOCKED with null fields (promotion needs source_tree_dirty is False).
+blocked_reasons = []
+clean_dirty = os.environ.get("OPENBOOK_GATE_SOURCE_DIRTY")
+if clean_dirty in ("true", "false"):
+    src_kind = "clean-export"
+    rev = os.environ.get("OPENBOOK_GATE_SOURCE_REVISION") or None
+    dirty = clean_dirty == "true"
+    export_tree = os.environ.get("OPENBOOK_GATE_EXPORT_TREE_SHA256") or None
+else:
+    src_kind = "git-checkout"
+    rev = git("rev-parse", "HEAD")
+    st = git("status", "--porcelain")
+    dirty = None if st is None else bool(st)
+    export_tree = None
+    if rev is None or dirty is None:
+        rev, dirty = None, None
+        blocked_reasons.append("not a git work tree: the source revision and dirtiness cannot be determined")
+if src_kind == "clean-export" and (rev is None):
+    blocked_reasons.append("the clean export was made from a tree whose revision could not be determined (no .git)")
+if blocked_reasons and status == "PASS":
+    status = "BLOCKED"
 row = {
     "id": "component-gates", "kind": "fixture-integration", "status": status,
     "command": "build/scripts/release-gate.sh", "exit_code": rc,
     "candidate_sha256": os.environ.get("OB_CAND") or None,
-    "source_revision": git("rev-parse", "HEAD") or os.environ.get("OPENBOOK_SOURCE_REVISION") or None,
-    "source_tree_dirty": bool(git("status", "--porcelain")),
+    "source_revision": rev,
+    "source_tree_dirty": dirty,
+    "source_kind": src_kind,
+    "exported_tree_sha256": export_tree,
+    "blocked_reasons": blocked_reasons,
     "results": rows,
     "generated_by": "release-gate.sh",
 }
@@ -161,6 +191,12 @@ if [[ "$CLEAN" -eq 1 ]]; then
   if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     dirty="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)"
   fi
+  # Measured HERE, from the source, before anything is exported (R3-03): the export has no .git.
+  src_rev=""; src_dirty="unknown"
+  if git -C "$REPO_ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    src_rev="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)"
+    [[ -n "$dirty" ]] && src_dirty="true" || src_dirty="false"
+  fi
   if [[ -n "$dirty" ]]; then
     echo "  source: pruned copy of the WORKING TREE"
     echo "  NOTE: the working tree has uncommitted changes, so this did NOT use"
@@ -190,7 +226,13 @@ if [[ "$CLEAN" -eq 1 ]]; then
   _pass=()
   [[ -n "$EVIDENCE_OUT" ]] && _pass+=(--evidence-out "$EVIDENCE_OUT")
   [[ -n "$CANDIDATE_SHA" ]] && _pass+=(--candidate-sha256 "$CANDIDATE_SHA")
-  OPENBOOK_SOURCE_REVISION="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || true)}" \
+  export_tree_sha="$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import source_chain as c; print(c.tree_hash(sys.argv[2])[0])' \
+                       "$export_dir/build/scripts" "$export_dir" 2>/dev/null || true)"
+  echo "  source revision: ${src_rev:-UNKNOWN (no git)}  dirty: $src_dirty  exported tree sha256: ${export_tree_sha:-?}"
+  # An unknown dirtiness is passed as 'unknown': the evidence row is then BLOCKED, never clean.
+  OPENBOOK_SOURCE_REVISION="${OPENBOOK_SOURCE_REVISION:-$src_rev}" \
+  OPENBOOK_GATE_SOURCE_REVISION="$src_rev" OPENBOOK_GATE_SOURCE_DIRTY="$src_dirty" \
+  OPENBOOK_GATE_EXPORT_TREE_SHA256="$export_tree_sha" \
     exec bash "$export_dir/build/scripts/release-gate.sh" "${_pass[@]}"
 fi
 
