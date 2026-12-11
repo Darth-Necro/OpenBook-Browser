@@ -123,8 +123,13 @@ def test_studies_and_normandy_off() -> None:
     assert _val("app.normandy.api_url") in ('""', "''")
 
 
-def test_coverage_endpoint_blank() -> None:
-    assert _val("toolkit.coverage.endpoint.base") in ('""', "''")
+def test_coverage_ping_prefs_are_gone() -> None:
+    # Until the 162 re-pin this asserted `toolkit.coverage.endpoint.base` was
+    # blank. Firefox 162 removed the coverage ping (CoveragePing.sys.mjs and
+    # every toolkit.coverage.* pref), so the cfg must NOT carry the dead names
+    # (DEAD_IN_162 below); there is no endpoint left to blank.
+    for name in ("toolkit.coverage.endpoint.base", "toolkit.coverage.opt-out"):
+        assert name not in PREFS, f"{name} does not exist in Firefox 162"
 
 
 def test_discovery_and_newtab_telemetry_off() -> None:
@@ -133,7 +138,7 @@ def test_discovery_and_newtab_telemetry_off() -> None:
     # `browser.newtabpage.activity-stream.feeds.telemetry`, which Firefox 156
     # no longer implements (zero references in the pinned source). Asserting a
     # dead pref proves nothing, so the check moved to the live pref below and
-    # the dead name is now rejected by test_no_dead_firefox156_prefs.
+    # the dead name is now rejected by test_no_dead_firefox_prefs.
     assert _val("browser.newtabpage.activity-stream.telemetry") == "false"
 
 
@@ -231,6 +236,11 @@ AI_ML_PREFS = (
     "browser.smartwindow.enabled",
     "browser.smartwindow.memories.generateFromHistory",
     "browser.smartwindow.memories.generateFromConversation",
+    # Firefox 162: Web Speech recognition is on-device-model backed, classified
+    # by upstream as an AI feature, and its enable pref flipped to TRUE on
+    # desktop; generated ("custom") widgets are a new LLM-backed surface.
+    "media.webspeech.recognition.enable",
+    "browser.widgets.generated.enabled",
 )
 
 
@@ -303,7 +313,7 @@ def test_remaining_background_egress_controlled() -> None:
 #
 # `browser.ai.chatEnabled` — locked in openbook.cfg until the 156 re-pin — does
 # not exist in Firefox 156. The real control surface is the string-valued
-# `browser.ai.control.*` family (modules/libpref/init/all.js:3666-3672), whose
+# `browser.ai.control.*` family (modules/libpref/init/all.js:3625-3633 in 162.0), whose
 # OFF value is the literal "blocked" (browser/components/enterprisepolicies/
 # schemas/policies-schema.json AIControls, and the aiwindow browser tests).
 # ===========================================================================
@@ -315,6 +325,10 @@ AI_CONTROL_PREFS = (
     "browser.ai.control.linkPreviewKeyPoints",
     "browser.ai.control.sidebarChatbot",
     "browser.ai.control.smartWindow",
+    # Added by Firefox 162 (AIControls policy keys SpeechRecognition and
+    # CustomWidgets).
+    "browser.ai.control.speechRecognition",
+    "browser.ai.control.generatedWidgets",
 )
 
 def test_ai_control_prefs_blocked_and_locked() -> None:
@@ -379,14 +393,21 @@ def test_no_duplicate_pref_assignments() -> None:
     )
 
 
+def test_generated_widgets_endpoint_blank() -> None:
+    """Generated widgets (new in 162) read their LLM endpoint from a pref that
+    ships empty. Locked blank so it cannot be pointed anywhere."""
+    assert _val("browser.widgets.generated.endpoint") in ('""', "''")
+    assert _func("browser.widgets.generated.endpoint") == "lockPref"
+
+
 # ===========================================================================
-# Finding P-d: every pref name must exist in the pinned Firefox 156.
+# Finding P-d: every pref name must exist in the pinned Firefox (162.0).
 #
 # A lockPref() on a pref upstream does not implement is a SILENT NO-OP that
-# reads as protection. known_prefs_156.txt is the committed result of the
+# reads as protection. known_prefs_162.txt is the committed result of the
 # source-tree sweep; see its header for the re-pin procedure.
 # ===========================================================================
-ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_156.txt"
+ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_162.txt"
 
 
 def _allowlist() -> set[str]:
@@ -427,12 +448,31 @@ DEAD_IN_156 = (
     "trailhead.firstrun.branches",
 )
 
+# Names that were live in Firefox 156 and are DEAD in Firefox 162 (source sweep
+# of 2026-12-10 against the signature-verified 162.0 tarball). Each was locked
+# in openbook.cfg until the 162 re-pin.
+DEAD_IN_162 = (
+    # PartnerLinkAttribution.sys.mjs and both browser.partnerlink.* prefs removed.
+    "browser.partnerlink.attributionURL",
+    # Legacy webcompat-reporter system add-on prefs removed; the built-in
+    # reporter is gated by ui.new-webcompat-reporter.enabled.
+    "extensions.webcompat-reporter.enabled",
+    "extensions.webcompat-reporter.newIssueEndpoint",
+    # CoveragePing.sys.mjs and every toolkit.coverage.* pref removed.
+    "toolkit.coverage.endpoint.base",
+    "toolkit.coverage.opt-out",
+    # Declaration and UpdatePing.sys.mjs removed; only an unread constant in
+    # TelemetryUtils.sys.mjs still spells the name.
+    "toolkit.telemetry.updatePing.enabled",
+)
+DEAD_PREFS = DEAD_IN_156 + DEAD_IN_162
 
-def test_every_pref_name_is_implemented_by_firefox_156() -> None:
+
+def test_every_pref_name_is_implemented_by_pinned_firefox() -> None:
     unknown = sorted(set(PREFS) - _allowlist())
     assert not unknown, (
-        "openbook.cfg sets preference names that are NOT in the Firefox 156 "
-        "allowlist (tests/privacy-regression/known_prefs_156.txt). A pref "
+        "openbook.cfg sets preference names that are NOT in the Firefox 162 "
+        "allowlist (tests/privacy-regression/known_prefs_162.txt). A pref "
         "upstream does not implement is a silent no-op. Re-run the sweep in "
         "that file's header, then add the name with its provenance: "
         + ", ".join(unknown)
@@ -444,23 +484,23 @@ def test_allowlist_has_no_stale_entries() -> None:
     pref is dropped would silently re-authorise it later."""
     stale = sorted(_allowlist() - set(PREFS))
     assert not stale, (
-        "known_prefs_156.txt lists prefs openbook.cfg no longer sets; remove "
+        "known_prefs_162.txt lists prefs openbook.cfg no longer sets; remove "
         "them in the same commit: " + ", ".join(stale)
     )
 
 
-def test_no_dead_firefox156_prefs() -> None:
-    present = sorted(n for n in DEAD_IN_156 if n in PREFS)
+def test_no_dead_firefox_prefs() -> None:
+    present = sorted(n for n in DEAD_PREFS if n in PREFS)
     assert not present, (
-        "openbook.cfg sets preferences Firefox 156 does not implement (silent "
+        "openbook.cfg sets preferences the pinned Firefox does not implement (silent "
         "no-ops that read as protection): " + ", ".join(present)
     )
 
 
 def test_dead_prefs_are_not_on_the_allowlist() -> None:
-    leaked = sorted(set(DEAD_IN_156) & _allowlist())
+    leaked = sorted(set(DEAD_PREFS) & _allowlist())
     assert not leaked, (
-        "known_prefs_156.txt allowlists prefs proven dead in 156: " + ", ".join(leaked)
+        "known_prefs_162.txt allowlists prefs proven dead upstream: " + ", ".join(leaked)
     )
 
 
@@ -495,7 +535,7 @@ def test_nimbus_remote_experiments_disabled() -> None:
     lock is both dead and unnecessary).
 
     ExperimentAPI.enabled == labsEnabled || rolloutsEnabled || studiesEnabled
-    (toolkit/components/nimbus/ExperimentAPI.sys.mjs:480). Disabling studies —
+    (toolkit/components/nimbus/ExperimentAPI.sys.mjs:511 in 162.0). Disabling studies —
     all openbook.cfg did — leaves ROLLOUTS on, because `nimbus.rollouts.enabled`
     defaults TRUE. So experiment recipes were still being fetched and applied.
     """
@@ -527,9 +567,10 @@ def test_asrouter_remote_message_providers_disabled() -> None:
 
 
 def test_sponsored_and_partner_endpoints_dead() -> None:
-    """Sponsored top sites are fetched from Contile and attributed through
-    partnerlink; urlbar suggestions are fetched from Merino. Each flag is off
-    AND each endpoint is blank, so there is no host to reach."""
+    """Sponsored top sites are fetched from Contile; urlbar suggestions are
+    fetched from Merino. Each flag is off AND each endpoint is blank, so there
+    is no host to reach. (The partnerlink attribution endpoint asserted here
+    until the 162 re-pin was removed upstream — see DEAD_IN_162.)"""
     for name in ("browser.topsites.contile.enabled",
                  "browser.urlbar.quicksuggest.online.enabled",
                  "browser.urlbar.suggest.quicksuggest.all",
@@ -538,7 +579,6 @@ def test_sponsored_and_partner_endpoints_dead() -> None:
         assert _val(name) == "false", f"{name} must be false, got {_val(name)!r}"
         assert _func(name) == "lockPref", f"{name} must be lockPref"
     for name in ("browser.topsites.contile.endpoint",
-                 "browser.partnerlink.attributionURL",
                  "browser.urlbar.merino.endpointURL",
                  "browser.urlbar.merino.weather.hourlyEndpointURL",
                  "browser.urlbar.merino.weather.reportEndpointURL"):
@@ -557,13 +597,11 @@ def test_weather_widget_off() -> None:
 
 def test_report_broken_site_off() -> None:
     """Report Broken Site uploads the URL plus browser/graphics details to
-    webcompat.com. In 156 the live pref is `ui.new-webcompat-reporter.enabled`
-    (default TRUE); the older `extensions.webcompat-reporter.enabled` gates the
-    legacy system add-on. Both off, endpoint blank."""
+    webcompat.com. The live pref is `ui.new-webcompat-reporter.enabled`
+    (default TRUE). The legacy system add-on's `extensions.webcompat-reporter.*`
+    prefs were removed in Firefox 162 (DEAD_IN_162)."""
     assert _val("ui.new-webcompat-reporter.enabled") == "false"
     assert _func("ui.new-webcompat-reporter.enabled") == "lockPref"
-    assert _val("extensions.webcompat-reporter.enabled") == "false"
-    assert _val("extensions.webcompat-reporter.newIssueEndpoint") in ('""', "''")
 
 
 def test_relay_integration_disabled() -> None:

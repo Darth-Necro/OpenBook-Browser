@@ -250,7 +250,7 @@ exists:
 The Packages index is built by **selecting on parsed `.deb` control fields**
 (`Package`/`Version`/`Architecture` via `dpkg-deb -f`), **not** by the `.deb`
 filename. The packager (`build/scripts/package.sh`) emits a non-Debian-standard
-name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-156.0-1-linux-x64.deb`)
+name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-162.0-1-linux-x64.deb`)
 — and `dpkg-scanpackages --arch amd64` filters by filename (`*_amd64.deb` /
 `*_all.deb`), so it silently dropped every such artifact ("Wrote 0 entries",
 which then failed the candidate as incomplete). Producer naming and consumer
@@ -325,7 +325,7 @@ The publisher retains every pool object it has ever published but **counts and
 indexes them by Debian's ordinary rules**. Previously it counted *every* `.deb`
 in the candidate pool and then ran `dpkg-scanpackages` **without
 `--multiversion`**, which emits one stanza per `(Package, Architecture)`; two
-validated packages (`156.0-1` and `156.0-2`) therefore produced one index entry
+validated packages (`162.0-1` and `162.0-2`) therefore produced one index entry
 and publication stopped with `Packages index has 1 entries for 2 validated
 .deb(s)` (exit 5) — a self-inflicted outage on the completely ordinary
 N→N+1 case.
@@ -399,10 +399,11 @@ nonzero exit the previously published repo is left byte-for-byte intact.
 
 ## Maintainer checklist — BLOCKED here (requires infra)
 
-Each step lists the exact command / input / expected output. A real Firefox
-156.0 OpenBook build now exists, so the build host is no longer the blocker; the
-upgrade steps below are still unexecuted because they need **signing keys** and a
-**second** build to upgrade from.
+Each step lists the exact command / input / expected output. A real
+OpenBook build has been produced once (from the previous upstream pin), so a
+build host is demonstrably workable; no build of the current pin (Firefox 162.0)
+exists yet. The upgrade steps below are still unexecuted because they need
+**signing keys** and **two** builds of the current line to upgrade between.
 
 1. **Build N and N+1** on the pinned build host:
    `build/scripts/build.sh --source <src> --target linux-x64` for each; package
