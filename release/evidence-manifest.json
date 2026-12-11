@@ -227,7 +227,7 @@
       "command": "python3 tests/release/test_pin_signer.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: only the approved key (or its bound primary) authenticates; decoy UIDs, short ids, expired and revoked keys refuse",
-      "result": "34 checks, 0 failures",
+      "result": "36 checks, 0 failures",
       "seconds": 0.3
     },
     {
@@ -237,7 +237,7 @@
       "command": "python3 tests/release/test_build_provenance.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: the attestation is authenticated against an isolated keyring, and the whole-tree seal detects every mutation",
-      "result": "44 checks, 0 failures",
+      "result": "45 checks, 0 failures",
       "seconds": 0.8
     },
     {
@@ -247,7 +247,7 @@
       "command": "python3 tests/release/test_promotion.py",
       "exit_code": 0,
       "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
-      "result": "107 checks, 0 failures",
+      "result": "122 checks, 0 failures",
       "seconds": 0.7
     },
     {
@@ -257,7 +257,7 @@
       "command": "python3 tests/release/test_package_identity.py",
       "exit_code": 0,
       "why_it_matters": "real tar/xz/gpg fixtures: product identity, the seal, and the release path's refusal of an unauthenticated attestation",
-      "result": "OK: package identity — 97 checks across 57 tests passed.",
+      "result": "OK: package identity — 126 checks across 73 tests passed.",
       "seconds": 1.2
     },
     {
@@ -267,7 +267,7 @@
       "command": "python3 tests/release/test_verify_permissions.py",
       "exit_code": 0,
       "why_it_matters": "the archive/tree permission validator, including containerised required files",
-      "result": "OK: verify_release_permissions — 63 checks across 28 tests passed.",
+      "result": "OK: verify_release_permissions — 67 checks across 38 tests passed.",
       "seconds": 0.1
     },
     {
