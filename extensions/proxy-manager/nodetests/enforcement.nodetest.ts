@@ -98,7 +98,29 @@ test("onDrift to an unsafe effective value blocks then re-asserts", async () => 
   assert.ok(applied.length >= 1, "drift must trigger a re-assert apply");
 });
 
-test("onDrift matching desired value still re-asserts without a forced block-only state", async () => {
+test("onDrift matching desired value does not re-assert (no feedback loop with set() echoes)", async () => {
+  // Model Firefox 162: every applyPolicy (a BrowserSetting.set) echoes an
+  // onChange carrying the already-correct value.
+  const controlFailed: boolean[] = [];
+  let applies = 0;
+  let e!: WebRtcEnforcement;
+  e = new WebRtcEnforcement({
+    policyForCurrentState: () => DISABLE,
+    applyPolicy: async () => {
+      applies += 1;
+      assert.ok(applies < 20, "set() echo must not re-trigger enforcement forever");
+      void e.onDrift(false); // the echo of our own set()
+      return true;
+    },
+    setControlFailed: async (f) => { controlFailed.push(f); }
+  });
+  await e.request();
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(applies, 1, "one request, one apply");
+  assert.deepEqual(controlFailed, [false], "the request records its verified result");
+});
+
+test("onDrift matching desired value leaves an in-flight failure to its own request", async () => {
   const controlFailed: boolean[] = [];
   const e = new WebRtcEnforcement({
     policyForCurrentState: () => DISABLE,
@@ -106,6 +128,5 @@ test("onDrift matching desired value still re-asserts without a forced block-onl
     setControlFailed: async (f) => { controlFailed.push(f); }
   });
   await e.onDrift(false); // effective already matches desired (disabled)
-  // Re-assert ran and verified -> ends verified (false). No spurious permanent block.
-  assert.equal(controlFailed.at(-1), false);
+  assert.deepEqual(controlFailed, [], "a matching value neither blocks nor clears");
 });
