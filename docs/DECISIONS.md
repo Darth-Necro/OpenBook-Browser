@@ -1136,3 +1136,41 @@ checkout paths must not leak into tracked content.
   the build host; the real Mozilla fetch has not been run from this session
   (the network policy blocks `ftp.mozilla.org`), so the fetch path is tested
   with a local `curl` shim and a throwaway key only.
+
+## ADR-0037 — CI and release workflow: write token isolated from package managers, release provenance gates, no silent skips (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, angle 7 (CI-01 to CI-06). Each has a
+  structural check in `tests/release/test_ci_workflows.py` that fails on the old
+  workflows.
+- **Token separation (CI-01).** The `assemble` job held `contents: write` while it
+  ran `npm ci` and `npm run build`, so any compromised dependency or lifecycle
+  script could write to the repository and its releases. `assemble` now has
+  `contents: read`, a checkout with `persist-credentials: false`, and installs with
+  `npm ci --ignore-scripts` (both extensions still build). Draft-release creation
+  moved to a new `publish` job: tag builds only, `environment: release`
+  (configure required reviewers on it in repository settings), `contents: write`
+  and `actions: read`, no package manager and no repository code. It fetches this
+  run's artifact set with `gh run download` rather than a new action, because
+  every action here is SHA-pinned and a third pin could not be verified offline,
+  then re-checks `SHA256SUMS` before uploading.
+- **Release provenance (CI-02).** `verify-version` now fetches full history,
+  requires the tag commit to be an ancestor of `origin/main`, and runs
+  `ci/mfsa-track.sh --check-pin`, the same hard gate `ci.yml` has, so a pin that
+  went stale between merge and tag cannot ship.
+- **No silent skips (CI-04).** `test_deb_build.py` and `test_apt_repo.py` printed
+  SKIP and exited 0 without `fakeroot`, `dpkg-deb` or `gpg`; with
+  `OPENBOOK_REQUIRE_TOOLS=1` (set on both `python-gates` jobs, which now install
+  `fakeroot` and `dpkg-dev`) a missing tool is a failure. Local runs without the
+  variable keep skipping. Note that `test_deb_build.py` reports 0 checks on a host
+  without `fakeroot`; only the CI run exercises it.
+- **Concurrency (CI-03).** `cancel-in-progress` applies to pull requests only; a
+  push to `main` or a scheduled run is no longer cancelled by the next push.
+- **Patch-apply smoke (CI-05).** Also runs on the weekly schedule. It needs the
+  `OPENBOOK_UPSTREAM_GPG_KEYRING_B64` secret and fails until it is set; that is
+  deliberate, and the owner must add the secret.
+- **Gate accounting (CI-06).** `release-gate.sh` printed BLOCKED when it reused an
+  already-installed parser it could not verify against the lockfile, yet the run
+  could still end green. It now records `blocked=1`.
+- **Not done here:** the `release` environment and its reviewers, and the keyring
+  secret, are repository settings I cannot create. The new workflow is
+  unrun: it is parsed and structurally checked, not executed on a runner.

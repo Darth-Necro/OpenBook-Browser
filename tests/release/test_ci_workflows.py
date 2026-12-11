@@ -247,6 +247,47 @@ def main() -> int:
                   f"{name}: use the dtolnay/rust-toolchain 1.90.0 branch SHA "
                   "(49fda20b…), not the floating-stable branch SHA")
 
+    # ---------------- (g) token separation, release provenance, no silent skips ----
+    # Review angle 7 (CI-01..CI-06). Parse the jobs rather than grep the file, so a
+    # permission cannot hide in another job's block.
+    import yaml  # PyYAML ships on ubuntu-latest and in this repo's dev images
+    rel_jobs = yaml.safe_load(REL).get("jobs", {})
+    ci_doc = yaml.safe_load(CI)
+    asm, pub = rel_jobs.get("assemble", {}), rel_jobs.get("publish", {})
+    check("CI-01", (asm.get("permissions") or {}).get("contents") != "write",
+          "release.yml assemble runs npm and must NOT hold a contents:write token")
+    check("CI-01", (pub.get("permissions") or {}).get("contents") == "write" and pub.get("environment") == "release",
+          "release.yml publish is the only job with contents:write and sits behind the `release` environment")
+    pub_runs = " ".join(str(st.get("run", "")) for st in pub.get("steps", []))
+    check("CI-01", not re.search(r"\b(npm|npx|yarn|pnpm|pip|python3?)\b", pub_runs),
+          "release.yml publish must run no package manager or repository code (it holds the write token)")
+    asm_runs = " ".join(str(st.get("run", "")) for st in asm.get("steps", []))
+    check("CI-01", "npm --prefix" in asm_runs and "--ignore-scripts" in asm_runs and " ci --ignore-scripts" in asm_runs,
+          "release.yml assemble must install dependencies with `npm ci --ignore-scripts`")
+    for jname, job in rel_jobs.items():
+        for st in job.get("steps", []):
+            if str(st.get("uses", "")).startswith("actions/checkout@") and jname in ("assemble", "publish", "verify-version"):
+                check("CI-01", (st.get("with") or {}).get("persist-credentials") is False,
+                      f"release.yml {jname}: checkout must set persist-credentials: false")
+    ver = rel_jobs.get("verify-version", {})
+    ver_runs = " ".join(str(st.get("run", "")) for st in ver.get("steps", []))
+    check("CI-02", "ci/mfsa-track.sh --check-pin" in ver_runs,
+          "release.yml verify-version must hard-check that the upstream pin is current")
+    check("CI-02", "merge-base --is-ancestor" in ver_runs and "origin/main" in ver_runs,
+          "release.yml verify-version must require the tag commit to be reachable from main")
+    for name, doc in (("ci.yml", ci_doc), ("release.yml", yaml.safe_load(REL))):
+        pg = doc["jobs"].get("python-gates", {})
+        check("CI-04", str((pg.get("env") or {}).get("OPENBOOK_REQUIRE_TOOLS")) == "1",
+              f"{name} python-gates must set OPENBOOK_REQUIRE_TOOLS=1 so a missing tool fails, not skips")
+    cancel = str((ci_doc.get("concurrency") or {}).get("cancel-in-progress"))
+    check("CI-03", cancel not in ("True", "true") and "pull_request" in cancel,
+          "ci.yml must cancel superseded runs for pull requests only, never main or scheduled runs")
+    smoke = ci_doc["jobs"].get("patch-apply-smoke", {})
+    check("CI-05", "schedule" in str(smoke.get("if", "")),
+          "the patch-apply smoke must also run on the weekly schedule")
+    check("CI-06", re.search(r"reusing an already-installed parser[^\n]*\n[^\n]*gatedeps_blocked=1; blocked=1", GATE_CODE) is not None,
+          "release-gate.sh must record BLOCKED (not only print it) when it reuses an unverified parser")
+
     # ---------------- (f) MFSA feed + hard pin-currency gate ----------------
     check("AUDIT-f", 'FIREFOX_PIN="' not in MFSA_CODE,
           "ci/mfsa-track.sh must NOT duplicate the pin — read it from "

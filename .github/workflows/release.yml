@@ -42,6 +42,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Tag commit is reachable from main (tag builds only)
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          # A release tag cut on an unmerged or force-pushed branch would ship code
+          # that never went through review on main (review CI-02).
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
+            echo "::error::tag commit $GITHUB_SHA is not reachable from main — release tags must be cut from merged commits"; exit 1; }
+      - name: Upstream pin is the CURRENT Firefox stable (hard gate)
+        run: |
+          # The same gate ci.yml runs, repeated at release time: a pin that was
+          # current at merge can be stale by the day the tag is cut, and a release
+          # then ships known, fixed vulnerabilities. Skips only on a genuine
+          # network failure; fails on a mismatch.
+          ci/mfsa-track.sh --check-pin
       - name: VERSION format and upstream-pin agreement
         run: |
           version="$(tr -d '[:space:]' < VERSION)"
@@ -105,6 +123,10 @@ jobs:
     name: Privacy / leak / packaging / repro gates
     needs: verify-version
     runs-on: ubuntu-latest
+    env:
+      # A gate that cannot run because a tool is missing must FAIL here, never print
+      # SKIP and exit 0 (review CI-04).
+      OPENBOOK_REQUIRE_TOOLS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,6 +140,8 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
+      - name: Packaging tools the install-upgrade gates need (fakeroot, dpkg-deb)
+        run: sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev
       # OB6-07: the component-assembly gate needs a REAL JS parser. Install the
       # LOCKED one in the SAME job, BEFORE the gates, or the gate exits 77 (SKIP)
       # and takes the step red.
@@ -188,10 +212,16 @@ jobs:
     # .github/workflows/experimental.yml.
     needs: [scope, python-gates, extension-tests, node-logic-tests]
     runs-on: ubuntu-latest
+    # NO write token here (review CI-01): this job runs `npm ci` and `npm run build`,
+    # i.e. third-party code, so it gets the workflow-level `contents: read` only and
+    # no persisted credentials. The draft release is created by the `publish` job,
+    # which runs no package manager and no repository code.
     permissions:
-      contents: write # draft-release creation only
+      contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "22"
@@ -203,7 +233,8 @@ jobs:
           # extension the assembler will not ship is dead work, and forgetting
           # one is a fail-closed error inside package-components.sh.
           for ext in $(printf '%s' "$INCLUDED_EXTS" | python3 -c 'import json,sys;print(" ".join(json.load(sys.stdin)))'); do
-            npm --prefix "extensions/$ext" ci
+            # --ignore-scripts: no dependency lifecycle script runs in this job.
+            npm --prefix "extensions/$ext" ci --ignore-scripts
             npm --prefix "extensions/$ext" run build
           done
       - name: Assemble artifacts (deterministic) + strict SBOM + SHA256SUMS
@@ -231,8 +262,31 @@ jobs:
           name: openbook-components
           path: dist/release/
           if-no-files-found: error
+
+  publish:
+    name: Create the DRAFT release (tag builds only; write token, no package manager)
+    needs: assemble
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    # Approval gate: configure required reviewers on the `release` environment.
+    environment: release
+    permissions:
+      contents: write # draft-release creation only
+      actions: read   # download THIS run's artifact set with the gh CLI
+    steps:
+      # Only VERSION and CHANGELOG.md are read from the checkout; nothing in the
+      # repository is executed in this job, and the token is not persisted.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the artifact set built (read-only) by the assemble job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name openbook-components --dir dist/release
+          test -f dist/release/SHA256SUMS
+          (cd dist/release && sha256sum --check --strict --ignore-missing SHA256SUMS)
       - name: Create DRAFT release with verification notes (tag builds only)
-        if: ${{ startsWith(github.ref, 'refs/tags/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
