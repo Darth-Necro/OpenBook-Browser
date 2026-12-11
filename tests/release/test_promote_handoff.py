@@ -62,7 +62,10 @@ def main() -> int:
             cand.write_bytes(cand_bytes)
             digest = hashlib.sha256(evidence_for).hexdigest()
             (d / "desc.json").write_text(json.dumps(tp.good_descriptor(hashlib.sha256(cand_bytes).hexdigest())))
-            (d / "ev.json").write_text(json.dumps(tp.good_evidence(digest)))
+            (d / "ev.json").write_text(json.dumps({**tp.good_evidence(digest), "generated_utc": tp.utc(-30)}))
+            tp.endorse(d / "ev.json", att)
+            (d / "pc.json").write_text(json.dumps(tp.good_pin_currency()))
+            tp.endorse(d / "pc.json", att)
             bindir = d / "bin"; bindir.mkdir()
             shim = bindir / "gpg"
             shim.write_text(f"""#!/usr/bin/env bash
@@ -81,7 +84,9 @@ exec {real_gpg} "$@"
             cp = subprocess.run(["bash", str(PROMOTE), "--candidate", str(cand), "--descriptor", str(d / "desc.json"),
                                  "--evidence", str(d / "ev.json"), "--mandatory", str(tp.MANDATORY),
                                  "--provenance", str(att["path"]), "--approved-keyring", str(att["keyring"]),
-                                 "--signing-key", att["fpr"], *extra],
+                                 "--signing-key", att["fpr"],
+                                 "--pin-currency", str(d / "pc.json"), "--evidence-signer", att["fpr"],
+                                 "--evidence-keyring", str(att["keyring"]), *extra],
                                 capture_output=True, text=True, env=env)
             return d, cand, cp
 
