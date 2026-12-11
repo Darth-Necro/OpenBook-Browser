@@ -168,6 +168,11 @@ fi
 TREE_BEFORE="$(python3 -I "$SCRIPT_DIR/source_chain.py" tree-hash --root "$SOURCE_DIR")" \
   || { echo "Could not hash the source tree." >&2; exit 6; }
 
+patch_has_content() {
+  [[ -s "$1" ]] || return 1
+  grep -q -e '^@@ ' -e '^GIT binary patch' -e '^rename from ' -e '^new mode ' -e '^Binary files ' "$1"
+}
+
 RECEIPTS="$(mktemp)"
 PATCH_COPY_DIR="$(mktemp -d)"
 trap 'rm -rf "$RECEIPTS" "$PATCH_COPY_DIR"' EXIT
@@ -181,6 +186,12 @@ for patch_file in "${patches[@]}"; do
   # whatever the file contains a moment later.
   applied_copy="$PATCH_COPY_DIR/$(printf '%04d' "$idx").patch"
   cp -- "$patch_file" "$applied_copy"
+  # R3-11: an empty (or hunk-less) patch exits 0 from patch(1) and git-am yet would be
+  # recorded as applied. A patch that changes nothing is a lost patch: refuse it.
+  if ! patch_has_content "$applied_copy"; then
+    echo "Refusing: patch has no hunks (empty or not a patch): ${patch_file}" >&2
+    exit 4
+  fi
   printf '%s\t%s\t%s\n' "$idx" "${patch_file#"${PATCH_ROOT%/}/"}" "$(sha256sum -- "$applied_copy" | awk '{print $1}')" >> "$RECEIPTS"
   idx=$((idx + 1))
   patch_file="$applied_copy"

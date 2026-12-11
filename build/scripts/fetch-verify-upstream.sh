@@ -181,10 +181,17 @@ download "${BASE_URL}/source/${SOURCE_NAME}" "$SOURCE_NAME"
 download "${BASE_URL}/SHA256SUMS" SHA256SUMS
 download "${BASE_URL}/SHA256SUMS.asc" SHA256SUMS.asc
 
+# R3-11: verify, extract and record the SAME bytes. Everything below reads PRIVATE
+# copies (0700 directory outside DEST_DIR); the downloaded files in DEST_DIR are
+# kept for the operator but are never read again after the copy, so replacing them
+# between verification and extraction (or recording) changes nothing.
+PRIV="$(mktemp -d)"
+chmod 700 "$PRIV"
+cp -- "$SOURCE_NAME" SHA256SUMS SHA256SUMS.asc "$PRIV/"
 echo "Verifying Mozilla SHA256 manifest signature and pinning signer fingerprint."
 status_file="$(mktemp)"
-trap 'rm -f "$status_file"' EXIT
-if ! gpgv --status-fd=3 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" SHA256SUMS.asc SHA256SUMS 3>"$status_file"; then
+trap 'rm -f "$status_file"; rm -rf "$PRIV"' EXIT
+if ! gpgv --status-fd=3 --keyring "$OPENBOOK_UPSTREAM_GPG_KEYRING" "$PRIV/SHA256SUMS.asc" "$PRIV/SHA256SUMS" 3>"$status_file"; then
   echo "gpgv signature verification failed." >&2
   exit 5
 fi
@@ -201,12 +208,12 @@ if ! "$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS"; then
 fi
 
 echo "Verifying source tarball checksum."
-expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' SHA256SUMS)"
+expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' "$PRIV/SHA256SUMS")"
 if [[ -z "$expected_line" ]]; then
   echo "No SHA256SUMS entry found for source/${SOURCE_NAME}" >&2
   exit 4
 fi
-printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | sha256sum --check --strict
+printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" | (cd "$PRIV" && sha256sum --check --strict)
 
 # The chain record (build/scripts/source_chain.py): archive digest, SHA256SUMS hashes,
 # signer fingerprints from the gpgv status records, pin state and the hash of the
@@ -219,7 +226,7 @@ rm -f -- "$RECORD_OUT"
 _pin_flag=0; [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]] && _pin_flag=1
 write_record() {  # write_record EXTRACTED_TREE_DIR_OR_EMPTY
   python3 -I "$SCRIPT_DIR/source_chain.py" upstream-record --version "$FIREFOX_VERSION" \
-    --archive "$SOURCE_NAME" --sums SHA256SUMS --sums-asc SHA256SUMS.asc --status-file "$status_file" \
+    --archive "$PRIV/$SOURCE_NAME" --sums "$PRIV/SHA256SUMS" --sums-asc "$PRIV/SHA256SUMS.asc" --status-file "$status_file" \
     --accepted-pins "$EXPECTED_KEY_FPRS" --pin-overridden "$_pin_flag" \
     --extracted-tree "${1:-}" --tree-name "firefox-${FIREFOX_VERSION}" --out "$RECORD_OUT" || {
       echo "Could not write the upstream record." >&2; exit 6; }
@@ -232,8 +239,8 @@ if [[ "$EXTRACT" -eq 1 ]]; then
   # into an empty scratch directory, then place it, or compare it with what exists.
   TREE_NAME="firefox-${FIREFOX_VERSION}"
   scratch="$(mktemp -d "${DEST_DIR%/}/.extract.XXXXXX")"
-  trap 'rm -f "$status_file"; rm -rf "$scratch"' EXIT
-  tar --no-same-owner --no-same-permissions -C "$scratch" -xf "$SOURCE_NAME"
+  trap 'rm -f "$status_file"; rm -rf "$scratch" "$PRIV"' EXIT
+  tar --no-same-owner --no-same-permissions -C "$scratch" -xf "$PRIV/$SOURCE_NAME"
   mapfile -t _tops < <(find "$scratch" -mindepth 1 -maxdepth 1 -printf '%f\n')
   if [[ "${#_tops[@]}" -ne 1 || "${_tops[0]}" != "$TREE_NAME" ]]; then
     echo "Unexpected archive layout: expected exactly ${TREE_NAME}/, got: ${_tops[*]:-<nothing>}" >&2

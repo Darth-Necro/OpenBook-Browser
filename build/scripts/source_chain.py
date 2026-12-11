@@ -76,13 +76,25 @@ def sha256_file(path: str) -> str:
     return h.hexdigest()
 
 
-def tree_hash(root: str) -> tuple[str, int, list[str]]:
+def tree_hash(root: str, ignore_bytecode: bool = False) -> tuple[str, int, list[str]]:
     """Deterministic identity of a source tree: (sha256, member_count, problems).
 
     Covers every path, its type, the executable bit (not the other mode bits, which
     tar --no-same-permissions leaves umask-dependent) and the content digest or
     link target. mtimes and ownership are ignored. `problems` lists members that
-    cannot be hashed honestly (devices, sockets, fifos)."""
+    cannot be hashed honestly (devices, sockets, fifos).
+
+    EXACTLY what is NOT covered (docs/BUILD.md repeats this list):
+      * a TOP-LEVEL entry named `.git` (any type) - a work tree's metadata, so
+        .git/hooks/* and every other file below it are invisible to the hash;
+      * a TOP-LEVEL entry whose name starts with `obj-openbook-` - the objdir a build
+        writes inside the source directory. A release build refuses a pre-existing
+        one (build.sh), so it cannot carry unattested input INTO a build, but
+        whatever the build writes there is not hashed;
+      * mode bits other than the owner/group/other execute bit, mtimes, uid/gid;
+      * with ignore_bytecode=True ONLY (the post-build drift check): any directory
+        named __pycache__ and any *.pyc, which mach writes while it runs.
+    Nothing else is excluded; nested `.git` or `obj-openbook-*` names are hashed."""
     h = hashlib.sha256()
     h.update(b"openbook-source-tree-v1\n")
     count = 0
@@ -97,6 +109,8 @@ def tree_hash(root: str) -> tuple[str, int, list[str]]:
             rel = (rel_prefix + e.name) if rel_prefix else e.name
             if top and (e.name in TREE_EXCLUDED_TOP_NAMES
                         or any(e.name.startswith(p) for p in TREE_EXCLUDED_TOP_PREFIXES)):
+                continue
+            if ignore_bytecode and (e.name == "__pycache__" or e.name.endswith(".pyc")):
                 continue
             st = e.stat(follow_symlinks=False)
             relb = os.fsencode(rel)
@@ -323,6 +337,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("tree-hash"); s.add_argument("--root", required=True)
+    s.add_argument("--ignore-bytecode", action="store_true",
+                   help="skip __pycache__ and *.pyc (the post-build drift check only)")
 
     s = sub.add_parser("upstream-record")
     s.add_argument("--version", required=True); s.add_argument("--archive", required=True)
@@ -357,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "tree-hash":
-            d, n, problems = tree_hash(a.root)
+            d, n, problems = tree_hash(a.root, ignore_bytecode=a.ignore_bytecode)
             print(d)
             for p in problems:
                 print(f"source_chain: {p}", file=sys.stderr)

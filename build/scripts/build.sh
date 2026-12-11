@@ -124,6 +124,7 @@ _SRC_ABS="$(cd "$SOURCE_DIR" && pwd)"
   || UPSTREAM_RECORD="$(dirname "$_SRC_ABS")/.openbook-upstream-record.json"
 [[ -n "$PATCH_RECORD" || ! -f "${_SRC_ABS%/}.patch-record.json" ]] || PATCH_RECORD="${_SRC_ABS%/}.patch-record.json"
 SOURCE_TREE_SHA256=""
+PRE_BUILD_TREE=""
 if [[ -n "$UPSTREAM_RECORD" || -n "$PATCH_RECORD" ]]; then
   [[ -f "$UPSTREAM_RECORD" && -f "$PATCH_RECORD" ]] || {
     echo "Both --upstream-record and --patch-record are needed (got upstream='$UPSTREAM_RECORD' patch='$PATCH_RECORD')." >&2
@@ -137,6 +138,10 @@ if [[ -n "$UPSTREAM_RECORD" || -n "$PATCH_RECORD" ]]; then
   SOURCE_TREE_SHA256="$(python3 -I "$REPO_ROOT/build/scripts/source_chain.py" verify-patched-tree \
     --patch-record "$PATCH_RECORD" --source "$SOURCE_DIR")" || {
     echo "Refusing to build: the source tree is not the one apply-patches.sh produced and recorded." >&2; exit 4; }
+  # R3-11: hash the tree again after `mach build` (ignoring only bytecode) and refuse a
+  # build that changed the verified source.
+  PRE_BUILD_TREE="$(python3 -I "$REPO_ROOT/build/scripts/source_chain.py" tree-hash --ignore-bytecode --root "$SOURCE_DIR")" || {
+    echo "Refusing to build: cannot hash the source tree." >&2; exit 4; }
   _REC_DIGEST="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["archive_sha256"])' "$UPSTREAM_RECORD")"
   if [[ -n "${OPENBOOK_UPSTREAM_SHA256:-}" && "${OPENBOOK_UPSTREAM_SHA256,,}" != "$_REC_DIGEST" ]]; then
     echo "OPENBOOK_UPSTREAM_SHA256 ($OPENBOOK_UPSTREAM_SHA256) disagrees with the digest fetch-verify-upstream.sh" >&2
@@ -191,6 +196,15 @@ fi
 
 echo "Building target ${TARGET} with MOZCONFIG=${MOZCONFIG}."
 ./mach build
+
+if [[ -n "$PRE_BUILD_TREE" ]]; then
+  POST_BUILD_TREE="$(python3 -I "$REPO_ROOT/build/scripts/source_chain.py" tree-hash --ignore-bytecode --root "$SOURCE_DIR")" || POST_BUILD_TREE="unhashable"
+  if [[ "$POST_BUILD_TREE" != "$PRE_BUILD_TREE" ]]; then
+    echo "The source tree changed during the build (pre ${PRE_BUILD_TREE:0:12} != post ${POST_BUILD_TREE:0:12}); the attestation would not describe what was built." >&2
+    if [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then exit 4; fi
+    echo "WARNING: not a release build; continuing, but this build is not release-grade." >&2
+  fi
+fi
 
 if [[ "$ARTIFACT" -eq 1 ]]; then
   objdir="obj-openbook-artifact"
