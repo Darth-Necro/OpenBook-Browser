@@ -123,7 +123,7 @@ sleep 20; kill $BPID 2>/dev/null
 ```
 
 Run this **inside a network namespace with no route** (see
-`tests/network/README.md` for the netns harness used by the leak-capture gate)
+`tests/leak/README.md` for the netns harness used by the leak-capture gate)
 and capture on the veth with `tcpdump -n -i veth0 -w "$OUT/02-startup.pcap"`.
 
 **PASS:** no packet leaves for `example.test` on the host's real route. A
