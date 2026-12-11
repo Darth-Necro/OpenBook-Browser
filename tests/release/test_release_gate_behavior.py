@@ -166,8 +166,12 @@ def main() -> int:
         rc, out, row = run_gate(td, tree, have_npm=False, evidence=True)
         check(rc != 0 and "npm is not installed" in out and "NON-network" not in out and row["status"] == "BLOCKED",
               f"npm missing is BLOCKED with an honest message, not 'NON-network reason' FAIL ({rc})\n{out[-600:]}")
+        tsv = sorted(td.glob("logs-*/results.tsv"))[-1].read_text()
+        ext_rows = [l.split("\t") for l in tsv.splitlines() if "npm ci+build+test" in l]
+        check(ext_rows and all(r[1] == "BLOCKED" and r[2] == "127" for r in ext_rows),
+              f"every extension row is BLOCKED/127 when npm is missing, never PASS ({ext_rows})")
         rc, out, row = run_gate(td, tree, have_node=False, have_npm=True, evidence=True)
-        check(rc != 0 and "node is not installed" in out and row["status"] in ("BLOCKED", "FAIL"),
+        check(rc != 0 and "BLOCKED node:test" in out and "node is not installed" in out and row["status"] in ("BLOCKED", "FAIL"),
               f"node missing is reported as a missing tool and never passes ({rc})")
         rc, out, row = run_gate(td, tree, nodetest_rc=1, evidence=True)
         check(rc == 1 and "FAIL node:test" in out and row["status"] == "FAIL", f"a failing node:test run is a FAIL ({rc})")
