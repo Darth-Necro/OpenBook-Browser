@@ -167,15 +167,18 @@ def classify_flow(flow: dict, policy: dict) -> str:
     protocol/port/category restrictions. Every allow rule is matched on ALL
     typed fields (protocol + port + exact host/address + trigger). DNS is
     permitted only to the pinned resolver over the pinned DoH protocol, or —
-    strictly under a declared DoH-down outage — to the EXACT configured
-    fallback resolver identity. "telemetry"-category flows are prohibited even
+    strictly under a declared DoH-down outage — to the EXACT fallback resolver
+    identity a policy declares. The shipped policy declares none (ADR-0048), so
+    plaintext DNS is always prohibited, and nothing at all is allowed before a
+    connection mode is chosen. "telemetry"-category flows are prohibited even
     to an allowed host.
 
     flow keys: proto ('dns'|'tcp'|'udp'|'https'|'http'|'quic'|...), host, addr
     (dest IP, optional), port (int, optional), ipv6 (bool),
     bypasses_route (bool), via_proxy (bool), mode ('normal'|'proxy-active'|...),
     category (str, optional — an explicit flow tag such as 'telemetry'),
-    user_initiated (bool), doh_down (bool, a documented resolver-fallback event).
+    user_initiated (bool), doh_down (bool: the DoH resolver was unreachable —
+    which grants nothing under the shipped policy; there is no fallback resolver).
     """
     # -1. Strict schema (T5-12): a malformed record cannot be coerced into
     #     permission. Fail closed — a record we cannot trust is unattributed.
@@ -199,7 +202,16 @@ def classify_flow(flow: dict, policy: dict) -> str:
     if _host_in(host, prohib.get("example_hosts", [])):
         return "prohibited"
 
-    # 2. In a proxy mode, anything NOT via the proxy is a bypass.
+    # 1b. Block until chosen (ADR-0048): before a connection mode is chosen (and
+    #     with a damaged state) the browser's start-up block is in place and
+    #     NOTHING may leave the machine — not DoH, not a security service, not a
+    #     user navigation.
+    no_egress = {str(m) for m in policy.get("blocked_until_chosen", {}).get("modes", [])}
+    if flow.get("mode", "") in no_egress:
+        return "prohibited"
+
+    # 2. In a proxy mode, anything NOT via the proxy is a bypass — the DoH
+    #    resolver included (names are resolved at the proxy).
     if flow.get("mode", "").startswith("proxy") and not flow.get("via_proxy", False):
         return "prohibited"
 
@@ -215,7 +227,10 @@ def classify_flow(flow: dict, policy: dict) -> str:
     if proto == "dns" or flow.get("is_dns"):
         # Only permitted as a declared DoH-down fallback to the EXACT
         # configured fallback resolver identity (host or address + proto + port).
-        fb = policy.get("resolver_fallback", {}).get("fallback_resolver", {})
+        # The SHIPPED policy declares none (ADR-0048: DoH only, no plaintext
+        # fallback), so every plaintext DNS flow is prohibited; the branch stays
+        # for a policy that explicitly declares one.
+        fb = policy.get("resolver_fallback", {}).get("fallback_resolver") or {}
         if flow.get("doh_down") and fb:
             addr_hit = _addr_matches(flow.get("addr", flow.get("host", "")),
                                      fb.get("addresses", []))
@@ -224,8 +239,10 @@ def classify_flow(flow: dict, policy: dict) -> str:
                 return "allowed"  # documented fallback event (see resolver_fallback)
         return "prohibited"  # any other DNS, and any DNS to a wrong resolver
 
-    # 5. The DoH resolver over its pinned HTTPS channel (protocol/port enforced).
-    if doh and _rule_allows(flow, doh):
+    # 5. The DoH resolver over its pinned HTTPS channel (protocol/port enforced),
+    #    only in the modes the policy names for it (normal browsing).
+    doh_modes = doh.get("modes")
+    if doh and _rule_allows(flow, doh) and (not doh_modes or flow.get("mode", "") in doh_modes):
         return "allowed"
 
     # 6. Allowed background / on-demand services — matched on ALL typed fields
@@ -326,7 +343,13 @@ def observe(out_dir: Path, *, browser_root: str = "", seconds: int = 60) -> int:
                                seconds=scen.get("seconds", seconds), out_dir=sdir,
                                mounts=[(browser_root, browser_root, "ro")])
         data = Path(info["pcap"]).read_bytes() if info["pcap_bytes"] else b""
+        # ADR-0048: every launch-only scenario runs a profile on which NO
+        # connection mode was ever chosen, so the browser's start-up block is in
+        # place for the whole window and the policy allows nothing at all
+        # (blocked_until_chosen). A scenario that drives the browser into normal
+        # browsing must say so with "mode": "normal".
         flows, local_flows = (pcapmod.to_flows(pcapmod.parse(data), return_local=True,
+                                               mode=scen.get("mode", "unconfigured"),
                                                harness_networks=HARNESS_NETWORKS)
                               if data else ([], []))
         verdicts = []

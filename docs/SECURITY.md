@@ -32,7 +32,16 @@ A release is blocked if any of these is not satisfied:
    (`tests/acceptance/marionette_probe.py` checks each value **and** `prefIsLocked()`), never by
    reading a profile's `prefs.js`.
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
-   fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open.
+   fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open. Two properties hold below the
+   proxy extension, at the preference level (ADR-0048): **block until chosen** — AutoConfig starts
+   every launch with all traffic pointed at a dead loopback SOCKS endpoint, lifted only by the
+   proxy extension and only for a stored, explicit normal-browsing choice, so a missing or
+   not-yet-started extension means an offline browser, not a direct one; and **strict DoH** —
+   `network.trr.mode` 3 / `DNSOverHTTPS.Fallback: false`, no plaintext DNS fallback, and no direct
+   connection to the DoH resolver while a proxy is expected (names resolve at the proxy).
+   The start-up block is a default that the extension may change, not a lock: an extension or
+   local software with the same privileges could change it too. It closes the start-up window and
+   the extension-failed case; it is not a defence against code already running in the profile.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
    overwrite is never relied upon (NIST SP 800-88).
 5. **Hardware-enforced lockout where available.** TPM 2.0 / Secure Enclave enforces the attempt

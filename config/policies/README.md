@@ -85,7 +85,14 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
   confirm the effective default is DuckDuckGo. The policy is kept for ESR-rebuild
   parity. The static JSON test asserts the policy DECLARES DuckDuckGo — it cannot
   detect the ESR-only runtime gate.
-- `DNSOverHTTPS` — DoH on with a neutral provider and fallback; not locked.
+- `DNSOverHTTPS` — DoH on with a neutral provider, **`Fallback: false`** (Firefox
+  then sets `network.trr.mode` 3: DoH only, no plaintext fallback — ADR-0048; must
+  agree with `openbook.cfg`, asserted by `test_policy_cfg_agreement.py`); not locked.
+- `ExtensionSettings["proxy-manager@openbook.browser"].private_browsing: true` —
+  required, not cosmetic: `browser.proxy.settings.set()` refuses an extension
+  that is not allowed in private windows, and that call is the only way the
+  start-up block in `openbook.cfg` is lifted for normal browsing (ADR-0048). It
+  also makes the extension's fail-closed listeners cover private windows.
 - `ExtensionSettings` — the **two** first-party OpenBook extensions that this
   preview actually ships (`proxy-manager@openbook.browser`,
   `ai-sidebar@openbook.browser`) are explicitly `allowed`; the `*` default is

@@ -71,7 +71,8 @@ four** controls it is theater:
 | Vector | Adversary capability | Mitigation |
 |---|---|---|
 | WebRTC | ICE candidates expose real IP | `peerConnectionEnabled` / `webRTCIPHandlingPolicy` forced to proxy-only or disabled. |
-| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH (`trr.mode`). |
+| DNS | OS resolver leaks queries around the proxy | SOCKS with `proxyDNS`/`socks_remote_dns`; DoH **only** (`trr.mode` 3, no plaintext fallback — ADR-0048); with a proxy expected the browser-level route stays on the loopback dead end, so the DoH channel itself cannot connect direct. |
+| Start-up window | Requests made before the proxy extension has loaded (command-line URL, restored tabs, DoH bootstrap) go direct | AutoConfig makes a dead loopback SOCKS endpoint the default route on every start and clears any stored proxy prefs; the extension lifts it only after reading a stored normal-browsing choice (ADR-0048). |
 | IPv6 | v4-only tunnel leaks via v6 | Disable v6 when the tunnel is v4-only; surface a warning. |
 | Fail-open | Tunnel drops, traffic goes direct | Blocking `webRequest` kill-switch cancels all requests when the health-check fails or the kill-switch is engaged; never silent direct fallback. |
 
