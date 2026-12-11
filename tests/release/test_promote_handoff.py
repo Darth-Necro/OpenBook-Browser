@@ -77,6 +77,15 @@ args="$*"
 if [[ "$args" == *--detach-sign* && "$args" == *{cand.name} && "$args" != *approval* && -n "${{OB_SWAP:-}}" ]]; then
   printf 'SWAPPED-AFTER-APPROVAL' > "{cand}"
 fi
+# M23/M24: tamper with the PRIVATE staged copy (the file sign.sh is asked to sign)
+last="${{@: -1}}"
+if [[ "$*" == *--detach-sign* && -n "${{OB_TAMPER:-}}" ]]; then
+  if [[ "$OB_TAMPER" == pre && "$last" == *.approval.json ]]; then
+    printf 'X' >> "${{last%.approval.json}}"           # before sign.sh runs
+  elif [[ "$OB_TAMPER" == during && "$last" == *{cand.name} && "$last" != *approval* ]]; then
+    printf 'X' >> "$last"                              # while sign.sh is signing
+  fi
+fi
 exec {real_gpg} "$@"
 """)
             shim.chmod(0o755)
@@ -115,6 +124,17 @@ exec {real_gpg} "$@"
         beside = sorted(p.name for p in d.iterdir() if p.name.startswith(cand.name) and p.name != cand.name)
         check(beside == [], f"nothing (no approval, no signature) is left beside a candidate that changed during promotion: {beside}")
         check(cand.read_bytes() == b"SWAPPED-AFTER-APPROVAL", "(the swap really happened in this scenario)")
+
+        # --- M23/M24: sign.sh's own re-hash of the staged copy (defence in depth, asserted by message) --
+        d, cand, cp = scenario("tamper-pre", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               env_extra={"OB_TAMPER": "pre"})
+        check(cp.returncode != 0 and "changed after approval; refusing to sign" in cp.stderr,
+              f"M23: promote.sh passes --expect-sha256, so sign.sh refuses a staged copy altered before signing (rc={cp.returncode}: {cp.stderr[-160:]})")
+        d, cand, cp = scenario("tamper-during", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=data,
+                               env_extra={"OB_TAMPER": "during"})
+        check(cp.returncode != 0 and "changed while it was being signed" in cp.stderr
+              and not Path(str(cand) + ".asc").exists() and not Path(str(cand) + ".approval.json").exists(),
+              f"M24: sign.sh re-hashes after signing and discards the signature (rc={cp.returncode}: {cp.stderr[-160:]})")
 
         # --- evidence from acceptance of bytes A, candidate replaced by B ------
         d, cand, cp = scenario("stale", swap_during_artifact_sign=False, evidence_for=data, cand_bytes=b"different bytes")
