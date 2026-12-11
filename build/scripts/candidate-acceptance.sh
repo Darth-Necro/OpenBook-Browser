@@ -156,21 +156,27 @@ fi
 # 3. Payload identity, and the chain from the signed build.
 #
 #    The attestation seals the BUILD OUTPUT tree (<objdir>/dist/bin). `mach
-#    package` then TRANSFORMS that tree — loose default prefs and chrome are
-#    packed into omni.ja — so the packaged tree deliberately does not match the
-#    sealed one member for member, and comparing them would always fail. The
-#    chain is: the attestation seals the build output, package.sh verifies the
-#    build output against it before packaging, package.sh records the resulting
-#    archive's content_sha256 in the descriptor, and promote.sh binds every gate
-#    to that hash. So what this gate checks is the descriptor's link to THIS
-#    artifact, plus the payload identity of the unpacked tree.
+#    package` then TRANSFORMS that tree — the launcher and libxul.so are
+#    stripped, loose default prefs and chrome are packed into omni.ja, build
+#    by-products are left behind — so the packaged tree deliberately does not
+#    match the sealed one member for member, and comparing them always fails.
+#    verify_payload.py is therefore NOT given the attestation here: with
+#    --build-provenance it runs exactly that comparison, and it failed every
+#    real candidate. It checks the payload identity of the unpacked tree only.
+#
+#    The chain is: the attestation seals the build output; package.sh verifies
+#    the build output against it before packaging and cuts a PACKAGE SEAL that
+#    inventories every member of the final archive and is pinned to that
+#    attestation's sha256; the release key signs both. The check below
+#    re-verifies THIS archive against the package seal member for member,
+#    authenticates the seal's and the attestation's signatures, and requires
+#    the attestation to be of this version and of the descriptor's revision.
 # ---------------------------------------------------------------------------
 UPSTREAM="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"; UPSTREAM="${UPSTREAM%-*}"
 OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
      --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
-     ${PROVENANCE:+--build-provenance "$PROVENANCE"} \
      >"$LOGS/payload.log" 2>&1; then
   payload_rc=0
 else
@@ -194,9 +200,10 @@ else
   # carry a valid signature from the approved key (review findings 3 and 4).
   python3 -I - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
       "$CANDIDATE" "${SEAL:-}" "${PROVENANCE:-}" "${APPROVED_KEY:-}" "${APPROVED_RING:-}" "$SCRIPT_DIR" \
+      "$UPSTREAM" \
       >>"$LOGS/payload.log" 2>&1 <<'PYD'
 import json, sys
-desc_path, sha, archive, version, cand, seal_path, prov_path, key, ring, scripts = sys.argv[1:11]
+desc_path, sha, archive, version, cand, seal_path, prov_path, key, ring, scripts, upstream = sys.argv[1:12]
 sys.path.insert(0, scripts)
 import build_provenance as bp
 d = json.load(open(desc_path, encoding="utf-8"))
@@ -224,7 +231,14 @@ else:
         ok, why = bp.verify_signature(path, approved_key=key, keyring=ring)
         if not ok:
             problems.append(f"{label} signature not authenticated: {why}")
-    rev = str(att.get("source_revision") or "")
+    # The attestation must be of THIS version and upstream. verify_payload.py used
+    # to assert this as part of a tree comparison that cannot hold for a package.
+    try:
+        bp.assert_identity(att if isinstance(att, dict) else {}, ob_version=version,
+                           upstream_version=upstream)
+    except bp.ProvenanceError as e:
+        problems.append(f"attestation: {e}")
+    rev = str(att.get("source_revision") or "") if isinstance(att, dict) else ""
     if not rev or d.get("source_revision") != rev:
         problems.append("descriptor source_revision does not equal the signed attestation's")
 if problems:

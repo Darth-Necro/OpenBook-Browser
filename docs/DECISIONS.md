@@ -1670,6 +1670,29 @@ checkout paths must not leak into tracked content.
   no-descriptor case. `docs/RELEASE-CHECKLIST.md` now says so.
   `tests/release/test_candidate_acceptance.py` seals its synthetic archive and
   signs with a disposable key, and asserts each way of lacking a valid seal.
+- **Correction after the first real candidate (supersedes one sentence of
+  ADR-0035).** ADR-0035 had the acceptance gate pass the attestation to
+  `verify_payload.py`. With `--build-provenance` that script runs
+  `build_provenance.verify_tree()` on the unpacked candidate, i.e. compares the
+  PACKAGED tree with the attestation's seal of the build-output tree. `mach
+  package` strips the launcher and `libxul.so` and does not ship the build
+  by-products, so on the real 162.0 archive (SHA-256 `a425de6a…4697`) the gate
+  recorded FAIL with about 9,000 "sealed member MISSING" and "sha256 … !=
+  attested" lines although the archive matched its signed package seal exactly.
+  The fixtures passed only because their packaged tree equalled their sealed
+  tree. The gate no longer passes the attestation to `verify_payload.py`. No
+  working binding is lost: the archive is bound to the attestation by the
+  signed package seal (pinned to the attestation's sha256), which the gate
+  still verifies member for member, with both signatures and the revision. The
+  one check that comparison also made and that can hold for a package, that the
+  attestation is of this OpenBook version and upstream, moved into the seal
+  check. **Not added:** the GNU build-id cross-check of the two stripped
+  binaries, which `package_manifest.py --release` performs at packaging time,
+  is still not repeated by the acceptance gate (it was not before ADR-0035
+  either). `tests/release/test_candidate_acceptance.py` now builds attestations
+  with the real `seal_tree()` over a build-output tree that differs from the
+  package as a real one does, and its `verify_payload.py` stand-in runs the real
+  `verify_tree()` when handed an attestation, so this regression fails the test.
 - **Debs.** ADR-0035 and ADR-0042 both touch `.deb` permissions and both are
   kept, because neither covers the other. `verify_deb_listing.py` (ADR-0035) is
   run by `package.sh` on the package it just built and is the only check that a

@@ -13,8 +13,10 @@ chooses:
          the gpgv + pin-signer.sh check of its signature and the attestation's,
          against a DISPOSABLE key made for this run in an isolated keyring),
          release/mandatory-gates.json, release/scope-manifest.json, VERSION
-  stub   verify_payload.py, the Marionette probe, the egress observer, and the
-         `openbook` binary inside the candidate
+  stub   verify_payload.py's payload checks, the Marionette probe, the egress
+         observer, and the `openbook` binary inside the candidate. The stub
+         keeps the one thing verify_payload.py does with --build-provenance:
+         the real bp.verify_tree() of --root against the attestation.
 
 Everything here is FIXTURE evidence about the acceptance COMMAND. No record it
 produces describes a browser, and none is installed-candidate evidence for any
@@ -56,9 +58,30 @@ def check(cond: bool, msg: str) -> None:
         failures.append(msg)
 
 
-STUB_RC = '''#!/usr/bin/env python3
+# verify_payload.py needs a real ELF browser tree, so its payload checks are
+# replaced by STUB_PAYLOAD_RC. Its --build-provenance handling is NOT replaced:
+# given that option it does what the real script does, bp.load() and
+# bp.verify_tree() of --root against the attestation, so a caller that hands it
+# the attestation gets the real comparison with the sealed BUILD-OUTPUT tree.
+STUB_PAYLOAD = '''#!/usr/bin/env python3
 import os, sys
-sys.exit(int(os.environ.get("{var}", "0")))
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_provenance as bp
+a = sys.argv[1:]
+opt = lambda n: a[a.index(n) + 1] if n in a else ""
+if opt("--build-provenance"):
+    try:
+        errs = bp.verify_tree(opt("--root"), bp.load(opt("--build-provenance")),
+                              ob_version=opt("--version"), upstream_version=opt("--upstream-version"))
+    except bp.ProvenanceError as e:
+        errs = [str(e)]
+    if errs:
+        print("verify_payload: PAYLOAD/SCOPE VIOLATION:", file=sys.stderr)
+        for e in errs:
+            print("  -", e, file=sys.stderr)
+        sys.exit(1)
+sys.exit(int(os.environ.get("STUB_PAYLOAD_RC", "0")))
 '''
 
 STUB_PROBE = '''#!/usr/bin/env python3
@@ -108,7 +131,7 @@ def make_tree(base: Path, *, scope_gates: bool = True) -> Path:
     (tree / "build").mkdir(parents=True)
     shutil.copytree(SCRIPTS, tree / "build" / "scripts",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    (tree / "build/scripts/verify_payload.py").write_text(STUB_RC.format(var="STUB_PAYLOAD_RC"))
+    (tree / "build/scripts/verify_payload.py").write_text(STUB_PAYLOAD)
     (tree / "release").mkdir()
     mandatory = json.loads((ROOT / "release/mandatory-gates.json").read_text())
     scope = json.loads((ROOT / "release/scope-manifest.json").read_text())
@@ -151,6 +174,7 @@ def candidate_tar(*, runnable: bool, extra: bytes | None = None) -> bytes:
         add("openbook/defaults/pref/autoconfig.js", b"// fixture\n")
         add("openbook/distribution/policies.json", b"{}\n")
         add("openbook/openbook", FAKE_BROWSER, 0o755 if runnable else 0o644)
+        add("openbook/libxul.so", b"inert stand-in for the STRIPPED runtime library\n")
         if extra is not None:
             add("openbook/extra.txt", extra)
     return lzma.compress(raw.getvalue())
@@ -208,10 +232,44 @@ def sign_file(path: Path) -> None:
                    check=True, capture_output=True)
 
 
-def seal_args(work: Path, cand: Path, *, seal: str = "good") -> list[str]:
+def attestation(work: Path, cand: Path, *, build_differs: bool, revision: str = REVISION,
+                version: str = VERSION) -> dict:
+    """A build attestation in the real format: bp.seal_tree() of a BUILD-OUTPUT
+    tree, plus the sha256 of each core artifact in it.
+
+    With `build_differs` the build-output tree is what a real <objdir>/dist/bin
+    is to its package: the launcher and libxul.so are the UNSTRIPPED binaries
+    (other bytes, other sizes) and the tree holds build by-products that `mach
+    package` does not ship. Without it the tree equals the packaged one, which is
+    true of no real build."""
+    out = work / "build-output"
+    shutil.rmtree(out, ignore_errors=True)
+    with tarfile.open(cand, "r:*") as tf:
+        tf.extractall(out, filter="tar")
+    dist = out / "openbook"
+    if build_differs:
+        for name in ("openbook", "libxul.so"):
+            with open(dist / name, "ab") as fh:
+                fh.write(b"\n.symtab .strtab .debug_info - removed from the package by strip\n" * 64)
+        (dist / ".mkdir.done").write_text("")
+        (dist / "EventArtifactDefinitions.json").write_text("{}\n")
+    artifacts = {}
+    for rel in bp.CORE_ARTIFACTS.values():
+        data = (dist / rel).read_bytes()
+        artifacts[rel] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "role": "fixture"}
+    sealed = bp.seal_tree(str(dist))
+    return {"manifest_kind": bp.PROVENANCE_KIND, "schema_version": bp.SCHEMA_VERSION,
+            "openbook_build": version,
+            "upstream": {"product": "firefox", "version": VERSION.rsplit("-", 1)[0], "source_sha256": None},
+            "source_revision": revision, "artifacts": artifacts,
+            "sealed_tree": sealed, "sealed_member_count": len(sealed)}
+
+
+def seal_args(work: Path, cand: Path, *, seal: str = "good", build_differs: bool = False) -> list[str]:
     """Write a fixture attestation and the package seal of `cand`, sign them, and
     return the arguments that hand them to candidate-acceptance.sh. `seal`:
       good          both signed, the seal matches the archive
+      other-version the (signed) attestation is of another OpenBook version
       unsigned      the seal carries no signature
       unsigned-att  the attestation carries no signature
       other-archive the (signed) seal inventories a different archive
@@ -219,8 +277,10 @@ def seal_args(work: Path, cand: Path, *, seal: str = "good") -> list[str]:
     """
     k = gpg_key()
     att = work / "attestation.json"
-    att.write_text(json.dumps({"fixture": True,
-                               "source_revision": "e" * 40 if seal == "other-rev" else REVISION}))
+    att.write_text(json.dumps(attestation(
+        work, cand, build_differs=build_differs,
+        revision="e" * 40 if seal == "other-rev" else REVISION,
+        version="1.0-1" if seal == "other-version" else VERSION)))
     sealed = cand
     if seal == "other-archive":
         other = work / "other" / ARCHIVE
@@ -251,8 +311,8 @@ class Run:
 
 
 def accept(tree: Path, work: Path, *, runnable: bool = False, with_descriptor: bool = True,
-           seal: str | None = "good", out: Path | None = None, extra: tuple[str, ...] = (),
-           **env) -> Run:
+           seal: str | None = "good", build_differs: bool = False, out: Path | None = None,
+           extra: tuple[str, ...] = (), **env) -> Run:
     work.mkdir(parents=True, exist_ok=True)
     cand = work / ARCHIVE
     if not cand.exists():
@@ -263,7 +323,7 @@ def accept(tree: Path, work: Path, *, runnable: bool = False, with_descriptor: b
         (work / "d.json").write_text(json.dumps(descriptor(sha)))
         args += ["--descriptor", str(work / "d.json")]
         if seal is not None:
-            args += seal_args(work, cand, seal=seal)
+            args += seal_args(work, cand, seal=seal, build_differs=build_differs)
     out = out or work / "acceptance.json"
     args += ["--out", str(out), *extra]
     tmpdir = work / "tmp"
@@ -375,6 +435,27 @@ def exit_contract_script(tmp: Path) -> None:
     st, log, r = identity("att-other-rev", seal="other-rev")
     check(st == "FAIL" and "source_revision does not equal the signed attestation's" in log,
           f"a descriptor whose revision is not the signed attestation's does not pass package identity ({st})")
+    st, log, r = identity("att-other-version", seal="other-version")
+    check(st == "FAIL" and "openbook_build '1.0-1'" in log,
+          f"a signed attestation of ANOTHER OpenBook version does not pass package identity ({st})")
+
+    # Regression: a real package is never the build-output tree. `mach package`
+    # strips the launcher and libxul.so and leaves build by-products behind, so
+    # the attestation's seal of <objdir>/dist/bin cannot match the unpacked
+    # candidate. The gate binds the ARCHIVE through the signed package seal; it
+    # must not also compare the packaged tree with the build-output seal, which
+    # failed every real candidate while fixtures whose two trees were equal passed.
+    st, log, r = identity("real-package-shape", build_differs=True)
+    att = json.loads((tmp / "real-package-shape" / "attestation.json").read_text())
+    shipped = hashlib.sha256(FAKE_BROWSER).hexdigest()
+    check(att["artifacts"]["openbook"]["sha256"] != shipped and ".mkdir.done" in att["sealed_tree"],
+          "fixture: the attested build tree has an unstripped launcher and a file the package does not ship")
+    check(st == "PASS",
+          f"a correctly sealed and signed package that differs from its build-output tree as a real one "
+          f"does PASSES package identity ({st}): {log.strip()[:400]}")
+    check("archive matches its signed package seal" in log,
+          "…and it passed on the signed package seal, not on a build-tree comparison")
+
     st, log, r = identity("no-descriptor", with_descriptor=False)
     check(st == "BLOCKED" and r.rc == 4 and r.doc.get("source_revision") == "",
           f"with no descriptor package identity is BLOCKED and the report names no source revision ({st}, rc={r.rc})")
