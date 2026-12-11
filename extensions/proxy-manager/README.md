@@ -114,10 +114,12 @@ against the ACTUAL registered callbacks:
 
 ## TODO (needs a real Firefox build)
 
-- `tests/leak/` harness: run the browser against a controlled proxy and assert
-  no traffic escapes on WebRTC/DNS/IPv6, **including on tunnel failure** (the
-  fail-closed assertion). That requires Marionette and a built browser, and is
-  out of scope for jest.
+- The installed-browser leak gate exists: `tests/acceptance/proxy_leak_gate.py`
+  drives this extension's popup in a packaged candidate against a local SOCKS
+  fixture, under an external packet capture, and is run by
+  `build/scripts/candidate-acceptance.sh` as `proxy-live-leak-capture`
+  (ADR-0046). It has **not passed**: on the 162.0 candidate it recorded FAIL, and
+  its IPv6-on-the-wire check has never been executed (no host with IPv6).
 - Wire the OS-WireGuard exit-IP verification path (Option 1) — a separate
   surface from this per-profile proxy.
 - The health-check URL is **user-supplied per profile** — OpenBook ships no

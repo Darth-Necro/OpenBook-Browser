@@ -111,7 +111,7 @@ def make_tree(base: Path, *, scope_gates: bool = True) -> Path:
     scope = json.loads((ROOT / "release/scope-manifest.json").read_text())
     if not scope_gates:
         # A scope with no pre-ship extension gates, and the matching policy —
-        # the only way a COMPLETE outcome is reachable without a real harness.
+        # the only way a COMPLETE outcome is reachable without a real browser.
         for comp in scope["preview"]["components"]["included"]:
             comp.pop("acceptance_gates", None)
         mandatory["gates"] = {k: v for k, v in mandatory["gates"].items() if "scope_component" not in v}
@@ -556,8 +556,8 @@ def su_through_acceptance(tmp: Path) -> None:
 
 def complete_and_failed_runs(tmp: Path) -> None:
     """The two outcomes that need every runtime gate to run: reachable only in
-    a tree whose scope carries no pre-ship extension gates (no harness exists
-    for those), with the fake browser and valid signed-update evidence."""
+    a tree whose scope carries no pre-ship extension gates (their harnesses
+    need Docker and a real browser, which this fixture is not), with the fake browser and valid signed-update evidence."""
     tree = make_tree(tmp / "t5", scope_gates=False)
     sha = hashlib.sha256(candidate_tar(runnable=True)).hexdigest()
     import concurrent.futures
@@ -602,6 +602,98 @@ def complete_and_failed_runs(tmp: Path) -> None:
           "…and the SAME report is refused under the repository's real policy, on the two extension gates")
 
 
+# --------------------------------------------------------------------------
+# The two installed-extension gates: how candidate-acceptance.sh believes (or
+# does not believe) a harness. The harnesses here are STUBS — this is the
+# wiring, not an observation of any browser.
+# --------------------------------------------------------------------------
+STUB_HARNESS = '''#!/usr/bin/env python3
+import argparse, json, os, pathlib, sys
+GATE = "{gate}"
+ap = argparse.ArgumentParser()
+ap.add_argument("--binary"); ap.add_argument("--out"); ap.add_argument("--candidate-sha256", default="")
+a = ap.parse_args()
+mode = os.environ.get("{var}", "pass")
+out = pathlib.Path(a.out)
+out.mkdir(parents=True, exist_ok=True)
+rc, status = {{"pass": (0, "PASS"), "pass-no-capture": (0, "PASS"), "exit0-verdict-fail": (0, "FAIL"),
+              "wrong-sha": (0, "PASS"), "wrong-gate": (0, "PASS"), "no-verdict": (0, None),
+              "blocked": (77, "BLOCKED"), "fail": (1, "FAIL")}}[mode]
+if status:
+    sub = {{"PASS": "PASS", "FAIL": "FAIL", "BLOCKED": "BLOCKED"}}[status]
+    (out / "verdict.json").write_text(json.dumps({{
+        "gate": "other-gate" if mode == "wrong-gate" else GATE, "status": status,
+        "candidate_sha256": "0" * 64 if mode == "wrong-sha" else a.candidate_sha256,
+        "subchecks": [{{"id": "stub-one", "status": "PASS", "detail": ""}}, {{"id": "stub-two", "status": sub, "detail": ""}}]}}))
+if mode != "pass-no-capture":
+    (out / "run").mkdir(exist_ok=True)
+    (out / "run" / "capture.pcap").write_bytes(b"stub")
+(out / "fixture-events.jsonl").write_text("{{}}\\n")
+print("stub harness", GATE, mode)
+sys.exit(rc)
+'''
+PROXY_GATE, AI_GATE = "proxy-live-leak-capture", "ai-provider-integration"
+
+
+def scope_gate_harness_wiring(tmp: Path) -> None:
+    tree = make_tree(tmp / "t6")
+    for gate, name, var in ((PROXY_GATE, "proxy_leak_gate.py", "STUB_PROXY_HARNESS"),
+                            (AI_GATE, "ai_provider_gate.py", "STUB_AI_HARNESS")):
+        (tree / "tests/acceptance" / name).write_text(STUB_HARNESS.format(gate=gate, var=var))
+    import concurrent.futures
+    cases = {"hw-pass-blocked": ("pass", "blocked"), "hw-disbelieved": ("exit0-verdict-fail", "wrong-sha"),
+             "hw-fail-nocapture": ("fail", "pass-no-capture"), "hw-noverdict-wronggate": ("no-verdict", "wrong-gate")}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = {n: pool.submit(accept, tree, tmp / n, runnable=True, STUB_PROXY_HARNESS=p, STUB_AI_HARNESS=a)
+                for n, (p, a) in cases.items()}
+        runs = {n: f.result() for n, f in futs.items()}
+
+    r = runs["hw-pass-blocked"]
+    st = r.statuses()
+    check(st.get(PROXY_GATE) == "PASS" and st.get(AI_GATE) == "BLOCKED",
+          f"a harness that exits 0 with a PASS verdict for this candidate is PASS; one that exits 77 is BLOCKED ({st.get(PROXY_GATE)}, {st.get(AI_GATE)}) {r.stderr.strip()[-200:]}")
+    row = r.rows.get(PROXY_GATE, {})
+    check(row.get("kind") == "installed-candidate" and row.get("candidate_sha256") == r.sha,
+          "the harness gate's record is installed-candidate evidence bound to the archive's SHA-256")
+    ev = (r.doc or {}).get("evidence", {})
+    roles = {f["role"] for f in ev.get("files", []) if f"/logs/{PROXY_GATE}/" in f["path"]}
+    check(roles == {"gate-verdict", "gate-capture", "gate-observation"},
+          f"the harness's verdict, capture and fixture log are retained under their own roles ({sorted(roles)})")
+    listed = row.get("evidence", [])
+    check(any(p.endswith(f"logs/{PROXY_GATE}/verdict.json") for p in listed)
+          and any(p.endswith("capture.pcap") for p in listed)
+          and all((r.out.parent / p).is_file() for p in listed),
+          "the gate's record lists its retained evidence by report-relative path, and the files exist")
+    check(str(row.get("log", "")).endswith(f"logs/{PROXY_GATE}.log") and (r.out.parent / row["log"]).is_file(),
+          "the gate's log is the harness's own output, retained")
+    check("1/2 sub-checks PASS" in r.rows[AI_GATE].get("command", "") and "BLOCKED: stub-two" in r.rows[AI_GATE]["command"],
+          "a BLOCKED record names the sub-check that blocked it")
+    check(r.rc in (4, 5), f"a blocked extension gate keeps the run from being COMPLETE (rc={r.rc})")
+
+    st = runs["hw-disbelieved"].statuses()
+    check(st.get(PROXY_GATE) == "FAIL", f"exit 0 with a verdict that is not PASS is FAIL, not PASS ({st.get(PROXY_GATE)})")
+    check(st.get(AI_GATE) == "FAIL", f"exit 0 with a PASS verdict for ANOTHER candidate's SHA-256 is FAIL ({st.get(AI_GATE)})")
+    st = runs["hw-noverdict-wronggate"].statuses()
+    check(st.get(PROXY_GATE) == "FAIL", f"exit 0 with no verdict.json at all is FAIL ({st.get(PROXY_GATE)})")
+    check(st.get(AI_GATE) == "FAIL", f"exit 0 with another gate's verdict is FAIL ({st.get(AI_GATE)})")
+
+    r = runs["hw-fail-nocapture"]
+    st = r.statuses()
+    check(st.get(PROXY_GATE) == "FAIL", f"a harness that exits 1 is FAIL ({st.get(PROXY_GATE)})")
+    ev = (r.doc or {}).get("evidence", {})
+    check(st.get(AI_GATE) == "PASS" and ev.get("status") == "INCOMPLETE" and AI_GATE in ev.get("error", "")
+          and "gate-capture" in ev.get("error", "") and r.rc != 0,
+          f"a harness PASS with no packet capture retained makes the evidence INCOMPLETE and the run non-zero ({ev.get('status')}, rc={r.rc})")
+
+    # No browser binary to drive: the harness is not run and the gate is BLOCKED.
+    r = accept(tree, tmp / "hw-nobinary", STUB_PROXY_HARNESS="pass", STUB_AI_HARNESS="pass")
+    st = r.statuses()
+    check(st.get(PROXY_GATE) == "BLOCKED" and st.get(AI_GATE) == "BLOCKED"
+          and "not run" in r.rows[PROXY_GATE].get("command", ""),
+          f"with no browser binary in the candidate the harness gates are BLOCKED, whatever the harness would say ({st.get(PROXY_GATE)}, {st.get(AI_GATE)})")
+
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="openbook-acceptance-test-") as td:
         tmp = Path(td)
@@ -609,7 +701,8 @@ def main() -> int:
         # each, so they run beside the quick ones.
         import concurrent.futures
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            slow = [pool.submit(evidence_retention, tmp), pool.submit(complete_and_failed_runs, tmp)]
+            slow = [pool.submit(evidence_retention, tmp), pool.submit(complete_and_failed_runs, tmp),
+                    pool.submit(scope_gate_harness_wiring, tmp)]
             exit_contract_unit(tmp)
             exit_contract_script(tmp)
             unwritable_destination(tmp)

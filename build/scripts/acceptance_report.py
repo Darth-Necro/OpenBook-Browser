@@ -17,10 +17,11 @@ Exit contract (also the contract of candidate-acceptance.sh):
   5  FAILED and INCOMPLETE  at least one FAILED and at least one BLOCKED.
   6  the report itself could not be written (reason on stderr).
 
-Evidence retention. The gate logs and everything the egress observer wrote
+Evidence retention. The gate logs, everything the egress observer wrote
 (packet captures, structured verdicts, the deliberate-leak control that proves
-the collector can see traffic) are copied out of the work directory before it is
-removed, to
+the collector can see traffic) and everything the two installed-extension
+harnesses wrote under logs/<gate id>/ (verdict, captures, fixture logs) are
+copied out of the work directory before it is removed, to
 
   <report dir>/<archive>.acceptance-evidence/<candidate sha256>/<run id>/
 
@@ -82,6 +83,11 @@ def classify(gates: list[dict]) -> tuple[int, list[str], list[str]]:
 
 EGRESS_GATE = "independent-egress-capture"
 EVIDENCE_SUFFIX = ".acceptance-evidence"
+# Gates whose harness writes its own evidence directory, logs/<gate id>/ (a
+# verdict.json, the packet capture(s) behind it, and the fixtures' own logs).
+# A PASS for one of these with no verdict or no capture retained is not
+# acceptable, exactly as for the egress gate.
+HARNESS_GATES = ("proxy-live-leak-capture", "ai-provider-integration")
 
 
 class RetentionError(Exception):
@@ -98,6 +104,12 @@ def _sha256(path: str) -> str:
 
 def _role(rel: str) -> str:
     parts = rel.split("/")
+    if parts[0] == "logs" and len(parts) > 2 and parts[1] in HARNESS_GATES:
+        if parts[2:] == ["verdict.json"]:
+            return "gate-verdict"
+        if parts[-1].endswith((".pcap", ".pcapng")):
+            return "gate-capture"
+        return "gate-observation"
     if parts[0] == "logs":
         return "log"
     if "negative-control" in parts:
@@ -111,8 +123,15 @@ def _role(rel: str) -> str:
     return "egress-observation"
 
 
+def harness_gate_files(files: list[dict], gate: str, role: str | None = None) -> list[dict]:
+    """The retained files of one harness gate (its logs/<gate id>/ directory)."""
+    return [f for f in files if f["role"].startswith("gate-") and f"/logs/{gate}/" in f["path"]
+            and (role is None or f["role"] == role)]
+
+
 def retain_evidence(report_path: str, archive: str, sha256: str, logs: str, egress: str | None,
-                    run_id: str, egress_expected: str | None) -> dict:
+                    run_id: str, egress_expected: str | None,
+                    harness_passed: tuple[str, ...] = ()) -> dict:
     """Copy this run's evidence to its own directory next to the report.
 
     Returns the `evidence` block of the report (paths relative to the report).
@@ -157,9 +176,15 @@ def retain_evidence(report_path: str, archive: str, sha256: str, logs: str, egre
     roles = {f["role"] for f in files}
     missing = ([r for r in ("egress-verdict", "egress-collector-control", "egress-capture") if r not in roles]
                if egress_expected == "PASS" else [])
-    if missing:
+    problems = ([f"{EGRESS_GATE} is PASS but the observer left no {', '.join(missing)} file(s) to retain"]
+                if missing else [])
+    for gate in harness_passed:
+        lacking = [r for r in ("gate-verdict", "gate-capture") if not harness_gate_files(files, gate, r)]
+        if lacking:
+            problems.append(f"{gate} is PASS but its harness left no {', '.join(lacking)} file(s) to retain")
+    if problems:
         return {"status": "INCOMPLETE", "candidate_sha256": sha256, "run_id": run_id,
-                "error": f"{EGRESS_GATE} is PASS but the observer left no {', '.join(missing)} file(s) to retain",
+                "error": "; ".join(problems),
                 "directory": f"{rel_root}/{run_id}", "manifest": f"{rel_root}/{run_id}/MANIFEST.json",
                 "report_copy": f"{rel_root}/{run_id}/acceptance.json",
                 "paths_relative_to": "the directory containing this report", "files": files}
@@ -206,7 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     egress_status = next((g.get("status") for g in gates if g.get("id") == EGRESS_GATE), None)
     try:
         evidence = retain_evidence(args.out, args.archive, args.sha256, args.logs, args.egress or None,
-                                   run_id, egress_status)
+                                   run_id, egress_status,
+                                   tuple(g["id"] for g in gates
+                                         if g.get("id") in HARNESS_GATES and g.get("status") == "PASS"))
     except RetentionError as e:
         evidence = {"status": "NOT-RETAINED", "candidate_sha256": args.sha256, "run_id": run_id,
                     "error": str(e), "files": []}
@@ -222,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
                 g["log"] = f"{evidence['directory']}/logs/{name}"
             if g.get("id") == EGRESS_GATE:
                 g["evidence"] = [f["path"] for f in evidence["files"] if f["role"].startswith("egress-")]
+            if g.get("id") in HARNESS_GATES:
+                g["evidence"] = [f["path"] for f in harness_gate_files(evidence["files"], g["id"])]
         elif name:
             # The work directory is about to be removed: do not leave a path
             # that points into it.

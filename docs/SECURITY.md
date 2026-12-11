@@ -52,8 +52,12 @@ they block any release that ships those components.
    fallback. The offline leak suite (logic simulation, configuration assertions, the extension's
    unit tests against a mocked browser) passes in CI. The proof on an **installed** browser — a
    packet capture showing no DNS/WebRTC/IPv6/direct bypass — is the mandatory promotion gate
-   `proxy-live-leak-capture` (`release/mandatory-gates.json`); it has never been run and is
-   **BLOCKED**, and `build/scripts/promote.sh` refuses to promote without it. In the preview this
+   `proxy-live-leak-capture` (`release/mandatory-gates.json`), run by
+   `tests/acceptance/proxy_leak_gate.py` from `candidate-acceptance.sh`. It has **not passed** on
+   any candidate: on the 162.0 test-key build it recorded **FAIL** (direct connections during
+   first-launch start-up and to the DoH bootstrap resolver; the extension never certified a working
+   proxy) and its IPv6-on-the-wire check was BLOCKED for want of a host with IPv6 — see ADR-0046.
+   `build/scripts/promote.sh` refuses to promote without a PASS. In the preview this
    is browser-local proxy routing, not a VPN and not a system-wide kill switch.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
    overwrite is never relied upon (NIST SP 800-88).
@@ -68,7 +72,11 @@ they block any release that ships those components.
 7. **AI off by default.** No provider, network calls, or telemetry until explicit opt-in; read-only by
    default; per-action confirmation for any action; model output never auto-executed. Proven by
    unit tests against a fake browser and fake provider; the installed-browser proof is the
-   mandatory promotion gate `ai-provider-integration`, which has never been run and is **BLOCKED**.
+   mandatory promotion gate `ai-provider-integration`, run by `tests/acceptance/ai_provider_gate.py`
+   from `candidate-acceptance.sh` against a local mock provider. It has **not passed** on any
+   candidate: on the 162.0 test-key build the off-by-default, permission-prompt and revocation
+   checks held, but a request to the local provider failed inside the extension, so the gate is
+   **FAIL** and the confirmation boundary could not be observed (ADR-0046).
 8. **Destructive tests are sandboxed.** Lockout/erasure/mount tests run only in disposable
    VMs/containers against throwaway profiles.
 

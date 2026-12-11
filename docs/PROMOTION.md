@@ -58,12 +58,20 @@ signed build to upgrade from: its result is produced by
 `build/scripts/signed_update_evidence.py run` and enters the acceptance report
 through `candidate-acceptance.sh --signed-update-evidence`, which is the gate's
 only record (see `docs/UPDATE-CHANNEL.md`, including the open first-release
-decision). The other two have **no installed-candidate harness
-at all**: `candidate-acceptance.sh` records each of them `BLOCKED` by name on
-every run, and nothing in this repository can produce a `PASS` for them. The
-extension unit, `node:test` and Jest suites run against a mocked `browser.*` API;
-they are `unit` / `fixture-integration` evidence and cannot satisfy either gate.
-No candidate is promotable until all three have really run.
+decision). The other two are run by `candidate-acceptance.sh` through the
+harnesses `tests/acceptance/proxy_leak_gate.py` and
+`tests/acceptance/ai_provider_gate.py` (ADR-0046), which drive the INSTALLED
+extensions through their own pages inside a network namespace watched by a
+capture sidecar, against local fixtures only. Each harness needs Docker, root,
+`nsenter`, `ip` and `openssl` on the acceptance host and reports `BLOCKED` with
+the missing prerequisite otherwise; a sub-check that could not be exercised (for
+example IPv6 on a host whose kernel has none) blocks its gate rather than
+passing it. On the one candidate they have been run against (162.0, SHA-256
+`4723e9f2…b4c3`, a test-key build) **neither gate passed**: both recorded `FAIL`,
+with the observations in ADR-0046. The extension unit, `node:test` and Jest
+suites run against a mocked `browser.*` API; they are `unit` /
+`fixture-integration` evidence and cannot satisfy either gate. No candidate is
+promotable until all three have really run and passed.
 
 ## What it checks
 

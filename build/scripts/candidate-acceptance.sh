@@ -26,11 +26,16 @@
 # the missing prerequisite — never omitted and never PASS. Promotion treats
 # BLOCKED exactly like FAIL, so an unrunnable gate cannot be skipped by staying
 # silent. That includes every pre-ship acceptance gate release/scope-manifest.json
-# assigns to a shipping component: a gate this command has no harness for is
-# written BLOCKED, by name, rather than left out of the evidence.
+# assigns to a shipping component. The proxy manager's and the AI assistant's are
+# run by the harnesses under tests/acceptance/ (proxy_leak_gate.py,
+# ai_provider_gate.py), which need Docker and root for the watched namespace and
+# report BLOCKED with the exact prerequisite when they cannot run; a scope gate
+# this command has no harness for is written BLOCKED, by name, rather than left
+# out of the evidence.
 #
-# The gate logs and the egress observer's captures, verdicts and collector
-# control are kept next to the report, in a directory of their own per run under
+# The gate logs, the egress observer's captures, verdicts and collector control,
+# and the two harnesses' verdicts, captures and fixture logs are kept next to the
+# report, in a directory of their own per run under
 # <archive>.acceptance-evidence/<sha256>/, and the report refers to them by
 # report-relative path. An earlier run's evidence is never deleted.
 #
@@ -58,7 +63,7 @@ while [[ $# -gt 0 ]]; do
     --out) OUT="${2:?}"; shift 2 ;;
     --signed-update-evidence) SIGNED_UPDATE_EVIDENCE="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '4,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,49p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -312,22 +317,90 @@ fi
 #    pass in an installed browser (the proxy manager's live leak capture, the AI
 #    assistant's provider/permission integration). They are derived from the
 #    manifest, not listed here, so a gate added to the scope can never be missing
-#    from the evidence. This command has NO harness that drives the installed
-#    extensions — the egress observer above watches the browser's own first-run
-#    traffic and does not exercise either extension — so each one is recorded
-#    BLOCKED with what it needs. It is not inferred from the unit, node:test or
-#    Jest suites: those run against a mocked browser.* API.
+#    from the evidence.
+#
+#    Each has a harness under tests/acceptance/ that drives the INSTALLED
+#    extension through its own pages, inside a network namespace watched by a
+#    capture sidecar, against local fixtures only (ADR-0046). The harness exits
+#    0 PASS / 1 FAIL / 77 BLOCKED and writes verdict.json plus its captures to
+#    logs/<gate id>/, which is retained with the rest of this run's evidence. A
+#    sub-check that could not be exercised makes the gate BLOCKED, never PASS.
+#    A scope gate with no harness is still written BLOCKED, by name. Nothing
+#    here is inferred from the unit, node:test or Jest suites: those run against
+#    a mocked browser.* API.
 # ---------------------------------------------------------------------------
+scope_gate_harness() {
+  case "$1" in
+    proxy-live-leak-capture) echo "$REPO_ROOT/tests/acceptance/proxy_leak_gate.py" ;;
+    ai-provider-integration) echo "$REPO_ROOT/tests/acceptance/ai_provider_gate.py" ;;
+    *) echo "" ;;
+  esac
+}
+
+# What the harness's verdict.json says, in one line, and whether it agrees with
+# the exit status: prints "<status>\t<summary>". A harness that exits 0 without
+# a PASS verdict bound to THIS candidate is not believed.
+scope_gate_verdict() {
+  python3 - "$1" "$2" "$CAND_SHA" <<'PYV'
+import json, sys
+path, gate, sha = sys.argv[1:4]
+try:
+    d = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError) as e:
+    print(f"NONE\tno readable verdict.json ({e.__class__.__name__})"); sys.exit(0)
+if d.get("gate") != gate or d.get("candidate_sha256") != sha:
+    print("NONE\tverdict.json is for another gate or another candidate"); sys.exit(0)
+subs = d.get("subchecks") or []
+parts = []
+if d.get("blocked_reason"):
+    parts.append("BLOCKED: " + str(d["blocked_reason"]))
+for st in ("FAIL", "BLOCKED"):
+    ids = [s.get("id", "?") for s in subs if s.get("status") == st]
+    if ids:
+        parts.append(f"{st}: " + ", ".join(ids))
+npass = sum(1 for s in subs if s.get("status") == "PASS")
+parts.append(f"{npass}/{len(subs)} sub-checks PASS")
+print(str(d.get("status")) + "\t" + "; ".join(parts).replace("\n", " ")[:900])
+PYV
+}
+
 if SCOPE_GATES="$(python3 "$SCRIPT_DIR/promotion_policy.py" \
       --mandatory "$REPO_ROOT/release/mandatory-gates.json" \
       --scope "$REPO_ROOT/release/scope-manifest.json" --scope-gates 2>"$LOGS/scope-gates.log")"; then
   while IFS=$'\t' read -r gate_id component; do
     [[ -n "$gate_id" ]] || continue
     grep -q "\"id\": \"$gate_id\"" "$GATES_JSON" && continue
-    echo "$gate_id ($component): no installed-candidate harness is wired into this command" \
-      >> "$LOGS/scope-gates.log"
-    record "$gate_id" BLOCKED installed-candidate 77 "$LOGS/scope-gates.log" \
-      "no installed-candidate harness exists for the $component pre-ship gate: it needs a harness that drives the INSTALLED extension in this candidate and observes it from outside the browser (see tests/acceptance/installed-extension-boundary.md)"
+    harness="$(scope_gate_harness "$gate_id")"
+    if [[ -z "$harness" || ! -f "$harness" ]]; then
+      echo "$gate_id ($component): no installed-candidate harness is wired into this command" \
+        >> "$LOGS/scope-gates.log"
+      record "$gate_id" BLOCKED installed-candidate 77 "$LOGS/scope-gates.log" \
+        "no installed-candidate harness exists for the $component pre-ship gate: it needs a harness that drives the INSTALLED extension in this candidate and observes it from outside the browser (see tests/acceptance/installed-extension-boundary.md)"
+      continue
+    fi
+    glog="$LOGS/$gate_id.log"
+    hname="tests/acceptance/$(basename "$harness")"
+    if [[ ! -x "$BIN" ]]; then
+      echo "no executable <install>/openbook in the candidate" > "$glog"
+      record "$gate_id" BLOCKED installed-candidate 3 "$glog" \
+        "$hname not run: no browser binary in the candidate to drive"
+      continue
+    fi
+    python3 "$harness" --binary "$BIN" --out "$LOGS/$gate_id" --candidate-sha256 "$CAND_SHA" \
+      >"$glog" 2>&1 </dev/null
+    rc=$?
+    IFS=$'\t' read -r vstatus vsummary < <(scope_gate_verdict "$LOGS/$gate_id/verdict.json" "$gate_id")
+    cmd="$hname --binary <install>/openbook ($component, installed) — $vsummary"
+    case "$rc" in
+      0)  if [[ "$vstatus" == "PASS" ]]; then
+            record "$gate_id" PASS installed-candidate 0 "$glog" "$cmd"
+          else
+            echo "the harness exited 0 but its verdict is '$vstatus': not accepted as a pass" >> "$glog"
+            record "$gate_id" FAIL installed-candidate 1 "$glog" "$cmd"
+          fi ;;
+      77) record "$gate_id" BLOCKED installed-candidate 77 "$glog" "$cmd" ;;
+      *)  record "$gate_id" FAIL installed-candidate "$rc" "$glog" "$cmd" ;;
+    esac
   done <<<"$SCOPE_GATES"
 else
   # The scope manifest and the mandatory-gate policy disagree. Promotion refuses

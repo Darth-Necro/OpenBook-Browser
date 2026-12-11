@@ -77,12 +77,16 @@ other platform is built, signed, packaged or advertised.
       proxy drop. This is the mandatory promotion gate
       `proxy-live-leak-capture`; it must be recorded by
       `build/scripts/candidate-acceptance.sh` against the candidate's hash.
-      **BLOCKED today:** no installed-candidate harness exists for it.
+      It is run by `tests/acceptance/proxy_leak_gate.py` (needs Docker, root
+      and, for the IPv6 check, a host with IPv6 — without one the gate is
+      BLOCKED, not passed). **Not passed today:** FAIL on the 162.0 test-key
+      candidate (ADR-0046).
 - [ ] AI assistant on a built browser: no provider contact and no host
       permission before opt-in, the browser's own permission prompt, and no
       action without per-action confirmation. This is the mandatory promotion
-      gate `ai-provider-integration`. **BLOCKED today:** no installed-candidate
-      harness exists for it.
+      gate `ai-provider-integration`, run by
+      `tests/acceptance/ai_provider_gate.py` against a local mock provider.
+      **Not passed today:** FAIL on the 162.0 test-key candidate (ADR-0046).
 - [ ] Lockout acceptance in the disposable VM harness (never on a host):
       N failures → data verifiably unrecoverable; counter survives
       power-cycle; software fallback labeled.

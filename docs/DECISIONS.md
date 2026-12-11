@@ -1328,3 +1328,95 @@ checkout paths must not leak into tracked content.
   ai-provider-integration and proxy-live-leak-capture BLOCKED.
 - **Status:** test-key candidate, NOT promotable. A release build needs the
   maintainer key and a host with IPv6 and a disposable VM.
+
+## ADR-0046 — The two installed-extension gates have harnesses; a sub-check that could not run blocks its gate (2026-12-11)
+
+- **Context:** ADR-0039 made `proxy-live-leak-capture` and
+  `ai-provider-integration` mandatory and had `candidate-acceptance.sh` record
+  both `BLOCKED` on every run, because nothing drove the installed extensions.
+- **Decision:** two harnesses under `tests/acceptance/`, run by
+  `candidate-acceptance.sh` for the gate of the same name:
+  `proxy_leak_gate.py` and `ai_provider_gate.py` (shared: `observed_browser.py`,
+  `local_fixtures.py`, `gate_common.py`). Each launches the INSTALLED candidate
+  (install root mounted read-only, throwaway profile, unprivileged uid, no
+  capabilities) in a container whose network namespace is captured by the
+  existing `tests/leak/capture` tcpdump sidecar, and drives the extension's own
+  pages (`popup.html`, `welcome.html`, `settings.html`, `sidebar.html`) over
+  Marionette. The verdict is taken from the packet capture and from the
+  fixtures' own logs, not from what the browser reports about itself; where a
+  sub-check does rest on a pref or an API read, its text says so.
+- **Fixtures only:** a SOCKS5 proxy that dials nothing but the other fixtures and
+  can be killed (listener closed, tunnels reset) and restarted; HTTPS origins
+  under the reserved `.test` suffix; a UDP STUN sink; an Ollama-shaped mock
+  provider on loopback. No real provider, credential or external host. The
+  proxy gate's network is a Docker `--internal` bridge; a default route is added
+  inside the subject namespace so that off-link packets are emitted and
+  captured while the host still drops them. The AI gate's namespace has
+  loopback only.
+- **HTTPS fixtures:** OpenBook locks HTTPS-Only mode and the extension accepts
+  only an `https:` health-check URL, so the origins are HTTPS under a per-run
+  throwaway CA that the harness imports into the THROWAWAY profile. The private
+  keys stay in a temporary directory and are deleted; only the CA certificate is
+  kept as evidence. No shipped pref, policy or extension file is changed.
+- **Only the local provider can be mocked:** the assistant's CSP and
+  `optional_permissions` admit loopback plus ten real HTTPS hosts. A BYOK
+  (OpenAI-compatible) mock would need one of those names, so the BYOK transport
+  is NOT covered by this gate; that an unlisted host is refused without a prompt
+  is.
+- **Positive controls:** every run first proves the observer on raw traffic
+  (on-link TCP, off-link TCP, UDP, a resolver query), then launches the same
+  browser with protection absent ("Normal browsing") and requires its direct
+  connection, its resolver query and a page's STUN binding request to be
+  CAPTURED. A control that captured nothing fails; it cannot pass a gate. The AI
+  gate's control is a deliberate connection to the mock provider's port.
+- **Verdict rule:** FAIL beats BLOCKED beats PASS; no sub-check is BLOCKED.
+  A sub-check that could not be exercised is BLOCKED with its prerequisite and
+  blocks the gate. Exit 0/1/77. `candidate-acceptance.sh` records PASS only when
+  the harness exits 0 AND its `verdict.json` says PASS for this gate and this
+  candidate SHA-256; `acceptance_report.py` retains `logs/<gate id>/` and treats
+  a PASS with no verdict or no capture retained as incomplete evidence.
+  Promotion policy, evidence kinds and the egress gate are unchanged.
+- **Prerequisites (otherwise BLOCKED, by name):** Docker with the two
+  `openbook-egress-*` images, root, `nsenter`, `ip`, `openssl`. The IPv6 wire
+  check additionally needs a host kernel with IPv6 and an IPv6-capable Docker
+  network.
+- **Not verified:** the IPv6 path of the proxy harness has never executed (the
+  only host available has no kernel IPv6), so `ipv6-no-bypass-on-the-wire` is
+  BLOCKED there and the code behind it is untested. The assistant panel is
+  driven as a tab at its `moz-extension://` URL, not docked in the sidebar. The
+  browser's permission doorhanger buttons are clicked from chrome context. A dev
+  variant of the candidate with two extension lines patched was used ONLY to
+  exercise the harness's passing paths (proxy healthy/loss/recovery; provider
+  round trip and confirmation); those runs are not evidence for any candidate.
+- **Result on the 162.0 test-key candidate** (SHA-256
+  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, built from
+  981225d): both gates **FAIL**. Product code was not changed. Observed:
+  1. *First-launch start-up window.* A fresh profile started with URLs on the
+     command line opened a direct TCP connection to the origin about 2 s after
+     launch and sent an OS-resolver query for the page's name; the extension's
+     block was in place about 1 s later. Not seen on a restart of the same
+     profile.
+  2. *DoH bootstrap.* Direct TCP SYNs to `9.9.9.9:443` for several seconds after
+     every launch, including a restart whose state was fail-closed.
+  3. *The proxy never becomes healthy.* On 162.0
+     `privacy.network.peerConnectionEnabled.onChange` fires continuously, the
+     extension re-asserts the setting on every event, and
+     "WebRTC peer connection control could not be confirmed" never clears: health
+     probes reached the SOCKS fixture but the popup stayed Blocked. It fails
+     closed, but proxying is unusable, so the loss/recovery sub-checks are
+     BLOCKED on this candidate. The enforcement source is unchanged on this
+     branch.
+  4. *Assistant request fails.* The installed `ai-sidebar` calls `fetch`
+     un-bound ("'fetch' called on an object that does not implement interface
+     Window"); the mock provider received nothing, so the untrusted-content and
+     confirmation-boundary sub-checks are BLOCKED on this candidate. The current
+     source calls it detached; a rebuilt candidate is needed to observe it.
+  Held on the candidate: off by default with no host permission; no provider
+  contact while off or before Allow; an unlisted host refused with no prompt;
+  the browser's own prompt on enable, Deny leaving nothing granted, Allow
+  granting exactly one loopback origin; revocation on turning off; no WebRTC
+  (`RTCPeerConnection` undefined, no UDP) in every protected state.
+- **Tests:** `tests/release/test_extension_gate_verdicts.py` (verdict logic and
+  fixtures, no browser) and the stub-harness cases in
+  `tests/release/test_candidate_acceptance.py`; both run under
+  `build/scripts/release-gate.sh`.
