@@ -36,6 +36,8 @@ sys.path.insert(0, str(ROOT / "build" / "scripts"))
 
 import package_manifest as pm  # noqa: E402
 import build_provenance as bp  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
+import chain_fixture  # noqa: E402
 
 FAILURES: list[str] = []
 CHECKS = 0
@@ -503,8 +505,9 @@ def _emit_and_sign(src: str):
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
-                    source_revision="testrev0000", repo_root=str(ROOT),
-                    upstream_source_sha256="a" * 64, builder="test-builder",
+                    source_revision="testrev0000",
+                    **chain_fixture.generate_kwargs(),
+                    builder="test-builder",
                     build_flags=["ac_add_options --disable-telemetry"])
     Path(prov).write_text(json.dumps(p))
     if not HAVE_GPG:

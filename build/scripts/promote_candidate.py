@@ -41,7 +41,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -54,6 +56,74 @@ APPROVAL_KIND = "openbook-candidate-approval"
 # status string cannot be silently treated as success.
 NON_PASS = {"FAIL", "FAILED", "SKIP", "SKIPPED", "NOT_RUN", "NOT-RUN", "NOTRUN",
             "BLOCKED", "PARTIAL", "INCOMPLETE", "UNKNOWN", ""}
+
+
+PINS_KIND = "openbook-policy-pins"
+EVIDENCE_DOC_KINDS = {"openbook-evidence-manifest", "openbook-candidate-acceptance"}
+KNOWN_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "SKIPPED", "PARTIAL"}
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_UTC = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+def parse_utc(value: object) -> datetime | None:
+    if not isinstance(value, str) or not _UTC.fullmatch(value):
+        return None
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def age_problem(value: object, max_age: int, what: str, now: datetime) -> str | None:
+    when = parse_utc(value)
+    if when is None:
+        return f"{what} has no valid UTC timestamp (YYYY-MM-DDTHH:MM:SSZ): it cannot be shown to be fresh"
+    age = (now - when).total_seconds()
+    if age < -300:
+        return f"{what} is timestamped {-age:.0f}s in the future"
+    if age > max_age:
+        return f"{what} is {age:.0f}s old; the policy limit is {max_age}s (stale evidence)"
+    return None
+
+
+def pin_problems(pins: object, policy_sha: str, scope_sha: str) -> list[str]:
+    """The policy and scope files must be the REVIEWED ones (release/policy-pins.json)."""
+    if not isinstance(pins, dict) or pins.get("manifest_kind") != PINS_KIND:
+        return ["no release/policy-pins.json: the production policy is not pinned to a reviewed digest, so "
+                "any file named on the command line would define what approval means"]
+    why = []
+    if pins.get("mandatory_gates_sha256") != policy_sha:
+        why.append(f"mandatory-gate policy digest {policy_sha[:12]}… is not the reviewed digest pinned in "
+                   f"release/policy-pins.json ({str(pins.get('mandatory_gates_sha256'))[:12]}…): a weaker or "
+                   f"different policy cannot define production approval")
+    if pins.get("scope_manifest_sha256") != scope_sha:
+        why.append(f"scope manifest digest {scope_sha[:12]}… is not the reviewed digest pinned in "
+                   f"release/policy-pins.json ({str(pins.get('scope_manifest_sha256'))[:12]}…)")
+    return why
+
+
+def evidence_doc_problems(doc: object, name: str) -> list[str]:
+    """Schema of ONE evidence document. Unsigned JSON is a claim; this only rejects claims that are
+    malformed or internally contradictory (signature and freshness are checked separately)."""
+    if not isinstance(doc, dict) or doc.get("manifest_kind") not in EVIDENCE_DOC_KINDS:
+        return [f"{name}: not an evidence document (manifest_kind must be one of {sorted(EVIDENCE_DOC_KINDS)})"]
+    gates = doc.get("gates")
+    if not isinstance(gates, list):
+        return [f"{name}: 'gates' is not a list"]
+    why, seen = [], set()
+    for i, g in enumerate(gates):
+        if not isinstance(g, dict) or not isinstance(g.get("id"), str) or not g["id"]:
+            why.append(f"{name}: gates[{i}] has no string id")
+            continue
+        gid = g["id"]
+        if gid in seen:
+            why.append(f"{name}: duplicate evidence row for gate {gid!r} (the last one used to win silently)")
+        seen.add(gid)
+        if not isinstance(g.get("status"), str) or g["status"].upper() not in KNOWN_STATUSES:
+            why.append(f"{name}: gate {gid!r} has unknown status {g.get('status')!r}")
+        if "candidate_sha256" in g and g["candidate_sha256"] is not None and not (
+                isinstance(g["candidate_sha256"], str) and _HEX64.fullmatch(g["candidate_sha256"].lower())):
+            why.append(f"{name}: gate {gid!r} candidate_sha256 is not a sha256")
+        if "kind" in g and not isinstance(g["kind"], str):
+            why.append(f"{name}: gate {gid!r} kind is not a string")
+    return why
 
 
 def sha256_file(path: Path) -> str:
@@ -86,6 +156,10 @@ def policy_problems(mandatory: object) -> list[str]:
         return ["mandatory-gate policy has no 'gates' (missing or empty): refusing to approve against "
                 "an empty requirement set"]
     problems = []
+    fr = mandatory.get("freshness")
+    for k in ("evidence_max_age_seconds", "pin_currency_max_age_seconds"):
+        if not isinstance(fr, dict) or not isinstance(fr.get(k), int) or isinstance(fr.get(k), bool) or fr[k] <= 0:
+            problems.append(f"mandatory-gate policy has no positive freshness.{k}: evidence would never go stale")
     for gid, rule in gates.items():
         kinds = rule.get("allowed_kinds") if isinstance(rule, dict) else None
         if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) and k for k in kinds):
@@ -170,11 +244,44 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
              provenance: Path | None = None, inventory: Path | None = None,
              keyring: str = "", provenance_key: str = "",
              policy_sha256: str = "", scope_sha256: str = "",
-             evidence_sha256: dict | None = None) -> tuple[list[str], dict]:
+             evidence_sha256: dict | None = None, pins: dict | None = None,
+             evidence_meta: dict | None = None, evidence_problems: list[str] | None = None,
+             pin_currency: dict | None = None, pin_currency_sha256: str = "",
+             evidence_signers: list[str] | None = None,
+             now: datetime | None = None) -> tuple[list[str], dict]:
     """Return (refusals, approval). An empty refusal list means promotable."""
     refusals: list[str] = []
+    now = now or datetime.now(timezone.utc)
     digest = sha256_file(candidate)
     refusals.extend(policy_problems(mandatory))
+    # The policy that defines approval is the REVIEWED one, not whatever file was named.
+    refusals.extend(pin_problems(pins, policy_sha256, scope_sha256))
+    refusals.extend(evidence_problems or [])
+    fresh = (mandatory.get("freshness") if isinstance(mandatory, dict) else None) or {}
+    evidence_meta = evidence_meta or {}
+
+    # ---- upstream freshness: a fresh PASS tied to THIS candidate's upstream version ------
+    up_version = (descriptor.get("upstream") or {}).get("version") or (version.rsplit("-", 1)[0] if version else "")
+    if pin_currency is None:
+        refusals.append("BLOCKED: no upstream pin-currency result (--pin-currency): a release needs a fresh, "
+                        "successful lookup tied to the candidate's upstream version, and a lookup that could not "
+                        "be made is no verdict (ci/mfsa-track.sh --check-pin --release --result-out)")
+    else:
+        if pin_currency.get("manifest_kind") != "openbook-pin-currency":
+            refusals.append("pin-currency result is not an openbook-pin-currency document")
+        elif pin_currency.get("status") != "PASS":
+            refusals.append(f"pin-currency status is {pin_currency.get('status')!r}, not PASS (upstream has a "
+                            f"newer stable, or the lookup failed)")
+        if not up_version:
+            refusals.append("the candidate names no upstream version to tie the pin-currency result to")
+        elif pin_currency.get("pin") != up_version or pin_currency.get("latest") != up_version:
+            refusals.append(f"pin-currency result is for pin {pin_currency.get('pin')!r} / latest "
+                            f"{pin_currency.get('latest')!r}, not this candidate's upstream {up_version!r}")
+        if not (isinstance(pin_currency.get("index_sha256"), str) and _HEX64.fullmatch(pin_currency["index_sha256"])):
+            refusals.append("pin-currency result records no index hash")
+        pa = age_problem(pin_currency.get("checked_at"), int(fresh.get("pin_currency_max_age_seconds") or 1), "pin-currency result", now)
+        if pa:
+            refusals.append(pa)
     if scope is None:
         refusals.append("no scope manifest: the components the release ships (and their acceptance "
                         "gates) cannot be determined")
@@ -238,6 +345,23 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
                 f"satisfied by {sorted(allowed_kinds)} (a unit test cannot stand in for an "
                 f"installed-candidate observation)")
             continue
+        # Every document that supplies a required gate must be fresh.
+        meta = evidence_meta.get(gate_id) or {}
+        ap = age_problem(meta.get("generated_utc"), int(fresh.get("evidence_max_age_seconds") or 1),
+                         f"evidence document {meta.get('doc', '?')!r} (supplies {gate_id!r})", now)
+        if ap:
+            refusals.append(ap)
+        if rule.get("requires_source_identity"):
+            # A component result is about SOURCE inputs. A candidate hash on it is a label anyone can
+            # re-stamp; the source revision and a clean tree are what tie it to this candidate.
+            want_rev = descriptor.get("source_revision")
+            if not g.get("source_revision") or g.get("source_revision") != want_rev:
+                refusals.append(f"gate {gate_id!r} was produced from source revision "
+                                f"{str(g.get('source_revision'))[:12]!r}, not this candidate's {str(want_rev)[:12]!r}: "
+                                f"component results must identify their source inputs")
+            if g.get("source_tree_dirty") is not False:
+                refusals.append(f"gate {gate_id!r} does not state a CLEAN source tree (source_tree_dirty "
+                                f"{g.get('source_tree_dirty')!r})")
         g_hash = (g.get("candidate_sha256") or "").lower()
         if not g_hash:
             refusals.append(
@@ -272,6 +396,10 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
         "policy_sha256": policy_sha256 or None,
         "scope_manifest_sha256": scope_sha256 or None,
         "evidence_sha256": dict(sorted((evidence_sha256 or {}).items())),
+        "policy_pins_sha256": (pins or {}).get("_sha256"),
+        "evidence_signers": sorted(evidence_signers or []),
+        "pin_currency_sha256": pin_currency_sha256 or None,
+        "pin_currency_checked_at": (pin_currency or {}).get("checked_at"),
         "attestation_sha256": (descriptor.get("build_provenance") or {}).get("attestation_sha256"),
         "package_inventory_sha256": (descriptor.get("build_provenance") or {}).get("package_inventory_sha256"),
         "classification": "release",
@@ -296,6 +424,14 @@ def main(argv=None) -> int:
                     help="ISOLATED keyring holding only approved keys")
     ap.add_argument("--provenance-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""),
                     help="40-hex fingerprint the attestation must be signed by")
+    ap.add_argument("--policy-pins", default=str(Path(__file__).resolve().parents[2] / "release" / "policy-pins.json"),
+                    help="release/policy-pins.json: the reviewed digests the policy and scope files must match")
+    ap.add_argument("--evidence-signer", action="append", default=[],
+                    help="40-hex fingerprint of a key that endorses evidence documents (repeatable). Every "
+                         "evidence document and the pin-currency result needs a detached <file>.asc from one of "
+                         "them, verified in the isolated keyring: a boolean in the JSON is not verification")
+    ap.add_argument("--evidence-keyring", default="", help="isolated keyring for evidence signatures (default: --approved-keyring)")
+    ap.add_argument("--pin-currency", default="", help="ci/mfsa-track.sh --result-out document (signed)")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
     ap.add_argument("--version", default="")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
@@ -316,16 +452,48 @@ def main(argv=None) -> int:
     evidence = {"gates": []}
     seen: dict[str, dict] = {}
     evidence_hashes: dict[str, str] = {}
+    evidence_meta: dict[str, dict] = {}
+    evidence_problems: list[str] = []
+    signers = [x.strip().upper() for x in args.evidence_signer]
+    ering = args.evidence_keyring or args.approved_keyring
+
+    def endorsed(path: Path, what: str) -> None:
+        if not signers:
+            evidence_problems.append(f"{what}: no --evidence-signer given; evidence is unsigned JSON and "
+                                     f"a 'signature_verified' field inside it is not verification")
+            return
+        reasons = []
+        for fpr in signers:
+            ok, reason = bp.verify_signature(str(path), approved_key=fpr, keyring=ering)
+            if ok:
+                return
+            reasons.append(reason)
+        evidence_problems.append(f"{what}: not endorsed by any evidence signer ({reasons[-1] if reasons else 'no signer'})")
+
+    seen_names: set[str] = set()
     for src in args.evidence:
-        evidence_hashes[Path(src).name] = sha256_file(Path(src))
+        name = Path(src).name
+        if name in seen_names:
+            print(f"promote: REFUSED — evidence document name {name!r} given twice", file=sys.stderr)
+            return EXIT_REFUSED
+        seen_names.add(name)
+        evidence_hashes[name] = sha256_file(Path(src))
         doc = load_json(Path(src), "evidence manifest")
+        evidence_problems.extend(evidence_doc_problems(doc, name))
+        endorsed(Path(src), f"evidence document {name}")
+        if not isinstance(doc, dict) or not isinstance(doc.get("gates"), list):
+            continue
         for g in doc.get("gates", []):
             if not isinstance(g, dict) or not g.get("id"):
                 continue
             gid = g["id"]
+            prev_doc = (evidence_meta.get(gid) or {}).get("doc")
+            evidence_meta[gid] = {"doc": name, "generated_utc": doc.get("generated_utc")}
             prev = seen.get(gid)
-            if prev is not None and (prev.get("status"), prev.get("candidate_sha256")) != \
-                    (g.get("status"), g.get("candidate_sha256")):
+            if prev is not None and prev_doc == name:
+                continue   # duplicate inside ONE document: already reported by evidence_doc_problems
+            if prev is not None and (prev.get("status"), prev.get("candidate_sha256"), prev.get("kind")) != \
+                    (g.get("status"), g.get("candidate_sha256"), g.get("kind")):
                 # Two documents disagree about the same gate. Refusing is the only
                 # safe reading: taking either one would be choosing the answer.
                 print(f"promote: REFUSED — evidence documents disagree about gate {gid!r}: "
@@ -336,6 +504,17 @@ def main(argv=None) -> int:
     evidence["gates"] = list(seen.values())
     mandatory = load_json(Path(args.mandatory), "mandatory-gate policy")
     scope = load_json(Path(args.scope_manifest), "scope manifest")
+    pins = None
+    if Path(args.policy_pins).is_file():
+        pins = load_json(Path(args.policy_pins), "policy pins")
+        if isinstance(pins, dict):
+            pins["_sha256"] = sha256_file(Path(args.policy_pins))
+    pin_currency, pc_sha = None, ""
+    if args.pin_currency:
+        pc_path = Path(args.pin_currency)
+        pin_currency = load_json(pc_path, "pin-currency result")
+        pc_sha = sha256_file(pc_path)
+        endorsed(pc_path, "pin-currency result")
 
     refusals, approval = evaluate(
         candidate, descriptor, evidence, mandatory, version=args.version, signing_identity=key,
@@ -343,7 +522,9 @@ def main(argv=None) -> int:
         inventory=Path(args.package_inventory) if args.package_inventory else None,
         keyring=args.approved_keyring, provenance_key=(args.provenance_key or "").strip().upper(),
         policy_sha256=sha256_file(Path(args.mandatory)), scope_sha256=sha256_file(Path(args.scope_manifest)),
-        evidence_sha256=evidence_hashes)
+        evidence_sha256=evidence_hashes, pins=pins, evidence_meta=evidence_meta,
+        evidence_problems=evidence_problems, pin_currency=pin_currency, pin_currency_sha256=pc_sha,
+        evidence_signers=signers)
     if refusals:
         print("promote: REFUSED — this candidate may not be promoted to the consumer channel:",
               file=sys.stderr)

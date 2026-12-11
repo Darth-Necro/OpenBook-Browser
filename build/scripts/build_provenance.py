@@ -49,6 +49,9 @@ import subprocess
 import tempfile
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import source_chain as sc  # noqa: E402
+
 PROVENANCE_KIND = "openbook-build-provenance"
 SCHEMA_VERSION = 2
 
@@ -223,8 +226,6 @@ def patch_receipt(repo_root: str) -> dict:
             "patches/SERIES is missing — the applied-patch order cannot be recorded, so the "
             "build identity would not identify the build (OB6-10)")
     entries: list[dict] = []
-    h = hashlib.sha256()
-    h.update(b"openbook-patch-series-v2\n")
     with open(series_path, encoding="utf-8") as fh:
         for raw in fh:
             line = raw.split("#", 1)[0].strip()
@@ -238,11 +239,11 @@ def patch_receipt(repo_root: str) -> dict:
             digest = hashlib.sha256(data).hexdigest()
             idx = len(entries)
             entries.append({"index": idx, "path": line, "sha256": digest})
-            # Position is part of the hash, so reversing SERIES changes it.
-            h.update(f"{idx}\0{line}\0{digest}\n".encode())
     if not entries:
         raise ProvenanceError("patches/SERIES lists no patches — refusing to record an empty transformation")
-    return {"order": entries, "sha256": h.hexdigest()}
+    # Position is part of the hash, so reversing SERIES changes it. One definition
+    # (source_chain.series_receipt_sha256) serves the intended and the applied list.
+    return {"order": entries, "sha256": sc.series_receipt_sha256(entries)}
 
 
 def _patch_set_sha256(repo_root: str) -> str:
@@ -307,7 +308,9 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
              upstream_source_sha256: str = "", build_id: str = "",
              source_date_epoch: str = "", builder: str = "",
              build_flags: list | None = None, release: bool = False,
-             mozconfig: str = "", source_dirty: bool = False) -> dict:
+             mozconfig: str = "", source_dirty: bool = False,
+             upstream_record: dict | None = None, patch_record: dict | None = None,
+             source_tree_sha256: str = "") -> dict:
     """Hash the FULL security-relevant inventory under a build/dist root and record
     the build identity. Run ONLY by build.sh at the trusted-build boundary."""
     if not source_revision:
@@ -322,6 +325,21 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         build_id_note = ""
     build_id = actual_build_id or build_id
     receipt = patch_receipt(repo_root) if repo_root else None
+    if upstream_record is not None:
+        # The digest comes from what fetch-verify-upstream.sh verified. An explicit
+        # value that disagrees is a contradiction, not an override.
+        rec_digest = upstream_record.get("archive_sha256")
+        if upstream_source_sha256 and upstream_source_sha256.lower() != rec_digest:
+            raise ProvenanceError(
+                f"upstream digest {upstream_source_sha256[:12]}… disagrees with the verified upstream "
+                f"record ({str(rec_digest)[:12]}…)")
+        upstream_source_sha256 = rec_digest or ""
+    mozconfig_sha = (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
+                     if mozconfig and os.path.isfile(mozconfig) else None)
+    source_chain = None
+    if upstream_record is not None and patch_record is not None:
+        source_chain = sc.make_chain(upstream_record, patch_record,
+                                     source_tree_sha256=source_tree_sha256, mozconfig_sha256=mozconfig_sha)
     builder = builder or os.environ.get("OPENBOOK_BUILDER") or ""
     if release:
         # OB6-10: release-mode identity gaps are FATAL, never a warning.
@@ -338,6 +356,8 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
             missing.append("applied-patch receipt (no repo root)")
         if source_dirty:
             missing.append("a CLEAN source tree (the working tree has uncommitted changes)")
+        if source_chain is None:
+            missing.append("the source chain (upstream record + patch-application record)")
         if missing:
             raise ProvenanceError(
                 "release build identity is incomplete: " + "; ".join(missing) +
@@ -383,8 +403,10 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         # order produced this build (reversing SERIES changes patch_set_sha256).
         "applied_patches": receipt["order"] if receipt else None,
         "source_dirty": bool(source_dirty),
-        "mozconfig_sha256": (hashlib.sha256(open(mozconfig, "rb").read()).hexdigest()
-                             if mozconfig and os.path.isfile(mozconfig) else None),
+        "mozconfig_sha256": mozconfig_sha,
+        # fetch-verify-upstream.sh -> apply-patches.sh -> build.sh, in one place
+        # (source_chain.py). None for a development build; never release-grade.
+        "source_chain": source_chain,
         "build_id_note": build_id_note or None,
         "source_revision": source_revision,
         "build_id": build_id or None,
@@ -617,6 +639,7 @@ def release_grade_errors(prov: dict) -> list[str]:
         gaps.append("effective build flags are empty")
     if not prov.get("build_id"):
         gaps.append("build_id is empty")
+    gaps.extend(sc.chain_errors(prov))
     return gaps
 
 
@@ -636,12 +659,44 @@ INVENTORY_KIND = "openbook-package-inventory"
 # the pre-package seal. Deliberately tiny: anything else absent from the seal is an
 # UNATTESTED member and is refused. defaults/pref/*.js and *.so are never here.
 PACKAGER_GENERATED = ("omni.ja", "browser/omni.ja", "precomplete", "removed-files")
+# EXACT paths, no globs and no suffix rules. Each is allowed to be ABSENT from the
+# pre-package seal and (if sealed) to differ from it, and nothing more: it must be a
+# regular file, not executable, not setuid/setgid, and `browser/` (the parent of
+# browser/omni.ja) may appear as a directory. The omni.ja members are further
+# checked as zip containers by package_manifest.py. Everything else that differs
+# from, or is missing from, the seal is refused. Not covered, and why: the real
+# `mach package` layout was not available when this list was written, so a layout
+# change fails CLOSED (a new generated file is reported as UNATTESTED) and must be
+# added here deliberately, with a test, after inspecting a real package.
+PACKAGER_GENERATED_TYPE = "file"
 
 _MAX_ELF_BYTES = 1 << 30
 
 
 def sha256_file(path: str) -> str:
     return _sha256_path(path)[0]
+
+
+def normalize_member_name(name: str) -> tuple[list[str], str]:
+    """Split a tar member name into path components, or say why it is unsafe.
+
+    Only leading "./" PREFIXES are dropped. (The previous lstrip("./") removed any
+    run of '.' and '/' characters, so "../firefox/x" became "firefox/x" and was
+    inventoried as a harmless member.) Absolute names, any ".." or "." component and
+    empty components (a//b) are refused rather than normalised away: two spellings
+    of one path are exactly how a duplicate hides."""
+    n = name
+    while n.startswith("./"):
+        n = n[2:]
+    n = n.rstrip("/")
+    if n in ("", "."):
+        return [], ""
+    if n.startswith("/"):
+        return [], "absolute path"
+    parts = n.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return [], "'..', '.' or empty path component"
+    return parts, ""
 
 
 def archive_inventory(path: str) -> tuple[dict, list[str]]:
@@ -658,12 +713,11 @@ def archive_inventory(path: str) -> tuple[dict, list[str]]:
     try:
         with tarfile.open(path, mode="r:*") as tf:
             for ti in tf:
-                nm = ti.name.lstrip("./").rstrip("/") if ti.name not in (".", "./") else ""
-                if not nm:
+                parts, bad = normalize_member_name(ti.name)
+                if bad:
+                    problems.append(f"unsafe member name {ti.name!r}: {bad}")
                     continue
-                parts = nm.split("/")
-                if ti.name.startswith("/") or ".." in parts:
-                    problems.append(f"unsafe member name {ti.name!r}")
+                if not parts:
                     continue
                 tops.add(parts[0])
                 rel = "/".join(parts[1:])
@@ -751,6 +805,11 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
     attested_ids = {rel: (m or {}).get("gnu_build_id") for rel, m in (prov.get("artifacts") or {}).items()}
     for rel, m in sorted(members.items()):
         s = sealed.get(rel)
+        if rel in gen:
+            if m.get("type") != PACKAGER_GENERATED_TYPE:
+                errors.append(f"packager-generated {rel} is a {m.get('type')}, not a regular file")
+            elif m.get("exec") or m.get("setuid") or m.get("setgid"):
+                errors.append(f"packager-generated {rel} is executable or setuid/setgid")
         if s is None:
             if rel in gen or (m.get("type") == "dir" and rel in gen_dirs):
                 continue
@@ -760,6 +819,16 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
         if s.get("type") != m.get("type"):
             errors.append(f"archive member {rel} is a {m.get('type')} but the build produced a {s.get('type')}")
             continue
+        # Metadata outside the approved transformation. Packaging may re-mode files
+        # (tar normalisation, 0444 -> 0644), so read bits are not compared; what it
+        # may never do is add privilege or write access, or make a file executable.
+        for bit in ("setuid", "setgid"):
+            if m.get(bit) and not s.get(bit):
+                errors.append(f"archive member {rel} gained {bit} after the build")
+        if m.get("type") == "file" and m.get("exec") and s.get("exec") is False:
+            errors.append(f"archive member {rel} became executable after the build")
+        if isinstance(m.get("mode"), int) and m["mode"] & 0o022 and not (isinstance(s.get("mode"), int) and s["mode"] & 0o022):
+            errors.append(f"archive member {rel} is group/other-writable (0o{m['mode']:o}) but the build output was not")
         if m.get("type") == "symlink" and s.get("target") != m.get("target"):
             errors.append(f"archive symlink {rel} -> {m.get('target')!r} != built {s.get('target')!r}")
         if m.get("type") != "file" or s.get("sha256") == m.get("sha256"):
@@ -892,6 +961,9 @@ def main(argv=None) -> int:
     p.add_argument("--build-id", default="")
     p.add_argument("--source-date-epoch", default="")
     p.add_argument("--builder", default="")
+    p.add_argument("--upstream-record", default="", help="fetch-verify-upstream.sh record (with --emit)")
+    p.add_argument("--patch-record", default="", help="apply-patches.sh record (with --emit)")
+    p.add_argument("--source-tree-sha256", default="", help="tree hash verified immediately before the build")
     p.add_argument("--release", action="store_true",
                    help="release mode: an incomplete build identity is FATAL (OB6-10)")
     p.add_argument("--source-dirty", action="store_true",
@@ -953,7 +1025,12 @@ def main(argv=None) -> int:
                             release=args.release,
                             source_dirty=args.source_dirty,
                             mozconfig=args.mozconfig,
-                            build_flags=_effective_build_flags(args.build_flag_file))
+                            build_flags=_effective_build_flags(args.build_flag_file),
+                            upstream_record=json.loads(open(args.upstream_record, encoding="utf-8").read())
+                            if args.upstream_record else None,
+                            patch_record=json.loads(open(args.patch_record, encoding="utf-8").read())
+                            if args.patch_record else None,
+                            source_tree_sha256=args.source_tree_sha256)
             text = json.dumps(prov, indent=2, sort_keys=True)
             with open(args.out, "w", encoding="utf-8") as fh:
                 fh.write(text + "\n")

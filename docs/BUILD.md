@@ -147,7 +147,10 @@ OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release-signing.gpg \
 ```
 
 It downloads the source tarball, the Mozilla `SHA256SUMS` manifest, and its detached signature, then
-**fails hard** if the manifest signature or the source checksum does not verify.
+**fails hard** if the manifest signature or the source checksum does not verify. On success it also
+writes `<dest>/.openbook-upstream-record.json`: the verified archive digest, the signer fingerprint
+(parsed from gpg `--status-fd` VALIDSIG records, never from UID text) and the SHA-256 of the extracted
+tree. A refused run leaves no record (a stale one is deleted at the start).
 
 ## Apply patches
 
@@ -156,7 +159,11 @@ build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0
 ```
 
 Ordered series under `patches/{branding,privacy,features}` applied sorted by path; **fails on the
-first conflict**. The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+first conflict**. It reads the upstream record (autodetected beside the source, or
+`--upstream-record FILE`), refuses a tree that does not hash to it (exit 6; release mode,
+`OPENBOOK_BUILD_MODE=release`, also refuses a missing record) and writes `<source>.patch-record.json`
+(`--record-out`): the patches **actually applied**, in order, each hashed from the private copy that was
+applied, plus the resulting tree hash. The patches target firefox-162.0 and are rebased in CI on each upstream stable.
 
 ## Build Firefox (on a suitable build host)
 
@@ -171,7 +178,11 @@ build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target li
 `build.sh` stages `branding/openbook/` into `browser/branding/openbook/` before the build and, after
 it, installs the OpenBook settings layer into the dist via `install-config.sh` (AutoConfig +
 `policies.json`). It **fails closed** if branding, the dist, or the config cannot be installed — a build
-never reports success without the hardening layer. `--skip-config-install` is for local development only
+never reports success without the hardening layer. Before building it verifies the tree against the
+patch record and the records against each other (`source_chain.py verify-chain`); an
+`OPENBOOK_UPSTREAM_SHA256` that disagrees with the record is refused, and release mode requires both
+records and a clean objdir. The build attestation embeds the chain: upstream digest and signer,
+extraction tree, OpenBook revision, applied patches, mozconfig, toolchain and outputs. `--skip-config-install` is for local development only
 and its output must not be released. To install the config into a dist manually:
 
 ```bash
@@ -193,6 +204,31 @@ ci/mfsa-track.sh                                                             # C
 `package.sh` and `sign.sh` **fail closed** when a required packager or signing-key handle is missing —
 they never emit a half-signed or partial artifact. Signing keys live only in HSM/hardware tokens or
 platform signing services, never in the repo or CI plaintext (see `docs/SECURITY.md`).
+
+## Independent rebuild (`build/scripts/repro-build.sh`)
+
+One runnable entry point; the pinned image's `ENTRYPOINT` runs it
+(`build/docker/repro.Dockerfile`, `build/docker/README.md`):
+
+```bash
+build/scripts/repro-build.sh --workdir /abs/empty/work --out /abs/out --source-date-epoch <published> \
+    [--jobs N] [--compare-with <other archive or dir>] [--plan] [--skip-resource-check]
+```
+
+It sets `LC_ALL=C.UTF-8`, `TZ=UTC`, `umask 022`, `PYTHONHASHSEED=0` and the epoch (no default: an
+unset epoch is refused), requires x86_64 Linux, the toolchain and 30 GB / 8 GB (otherwise exit 77,
+BLOCKED), refuses a non-empty workdir, then runs fetch-verify, apply-patches, `build.sh` in release mode
+and `mach package`, copies the one archive to `--out`, and writes `repro-environment.json`: arch,
+kernel, locale/TZ, epoch, jobs, resources, OpenBook revision, toolchain versions, base-image digest
+(`OPENBOOK_BASE_IMAGE_DIGEST`) and the installed versions of the apt build packages. **Those apt versions
+are recorded, not pinned** (no snapshot mirror is configured); two rebuilds are comparable only when the
+two records agree. `--plan` validates and records the environment and builds nothing.
+`--compare-with` runs `tests/repro/repro_diff.py`; "MATCH" is printed only after a comparison of two
+archives actually succeeded. Three different claims, never to be conflated: component-assembly
+determinism (`package-components.sh`, tested), one-host repeatability (two runs here, not yet done) and
+independent full-browser reproducibility (two builders, not demonstrated). The archive compared is the
+raw `mach package` output, before OpenBook packaging/signing. **NOT RUN:** the build itself; only the
+argument handling and failure modes are tested (`tests/repro/test_repro_build.py`).
 
 ## Component release artifacts (no Firefox build host required)
 

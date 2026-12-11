@@ -127,7 +127,10 @@ row = {
     "results": rows,
     "generated_by": "release-gate.sh",
 }
-doc = {"manifest_kind": "openbook-evidence-manifest", "schema_version": 1, "gates": [row]}
+import datetime
+doc = {"manifest_kind": "openbook-evidence-manifest", "schema_version": 1,
+       "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "gates": [row]}
 tmp = os.environ["OB_OUT"] + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
     fh.write(json.dumps(doc, indent=2, sort_keys=True) + "\n")

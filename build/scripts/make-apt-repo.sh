@@ -80,8 +80,12 @@ APPROVAL_SIGNERS="${OPENBOOK_APPROVAL_SIGNERS:-}"
 # gates.json UNION the acceptance_gates of every component release/scope-manifest.json
 # ships. Read from the checkout this script lives in (override only for tests), never
 # from the approval, so a 1-gate approval cannot publish.
-GATES_POLICY="${OPENBOOK_GATES_POLICY:-$HERE/../../release/mandatory-gates.json}"
-SCOPE_MANIFEST="${OPENBOOK_SCOPE_MANIFEST:-$HERE/../../release/scope-manifest.json}"
+# The policy that defines approval is the checkout's, pinned by release/policy-pins.json.
+# There is deliberately NO environment override: an ambient variable must not be able to
+# redefine what production approval requires.
+GATES_POLICY="$HERE/../../release/mandatory-gates.json"
+SCOPE_MANIFEST="$HERE/../../release/scope-manifest.json"
+POLICY_PINS="$HERE/../../release/policy-pins.json"
 # Default freshness window: 7 days. Override with --valid-seconds or
 # OPENBOOK_APT_VALID_SECONDS. Must be > 0; publication time + this = Valid-Until.
 VALID_SECONDS="${OPENBOOK_APT_VALID_SECONDS:-604800}"
@@ -281,9 +285,9 @@ if [[ -n "$APPROVAL" ]]; then
     rm -rf "$_atmp"; refuse "approval signature is not a valid signature by a pinned approval signer"
   fi
   # Schema + policy: exactly the shared candidate-approval contract (schema 1).
-  if ! python3 - "$APPROVAL" "$HERE" "$GATES_POLICY" "$SCOPE_MANIFEST" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
+  if ! python3 - "$APPROVAL" "$HERE" "$GATES_POLICY" "$SCOPE_MANIFEST" "$POLICY_PINS" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
 import hashlib, json, re, sys
-path, here, policy_path, scope_path = sys.argv[1:5]
+path, here, policy_path, scope_path, pins_path = sys.argv[1:6]
 sys.path.insert(0, here)
 def fail(m):
     print(f"approval: {m}", file=sys.stderr); sys.exit(1)
@@ -329,6 +333,12 @@ try:
     policy, scope = json.loads(policy_bytes), json.loads(scope_bytes)
 except Exception as e:  # noqa: BLE001
     fail(f"cannot read the repository-pinned gate policy/scope: {e}")
+try:
+    with open(pins_path, encoding="utf-8") as fh: pins = json.load(fh)
+except Exception as e:  # noqa: BLE001
+    fail(f"cannot read release/policy-pins.json: {e}")
+pp = pc.pin_problems(pins, hashlib.sha256(policy_bytes).hexdigest(), hashlib.sha256(scope_bytes).hexdigest())
+if pp: fail("; ".join(pp))
 bad = pc.policy_problems(policy)
 if bad: fail("repository gate policy unusable: " + "; ".join(bad))
 required = pc.required_gate_ids(policy, scope)

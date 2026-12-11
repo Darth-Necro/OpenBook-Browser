@@ -356,8 +356,15 @@ if (d.get("to") or {}).get("sha256", "").lower() != sha: bad.append("the rehears
 f = d.get("from") or {}
 if not f.get("version") or not f.get("sha256"): bad.append("no 'from' build (version + sha256) — an upgrade needs an older published build")
 if f.get("sha256", "").lower() == sha: bad.append("'from' and 'to' are the same build")
-for k in ("unsigned_package_refused", "downgrade_refused", "upgraded_over_signed_channel"):
+# The flag list is the one rehearse-update.py emits as REQUIRED; a record from an older or
+# hand-written producer that lacks any of them is not a rehearsal of this protocol.
+if d.get("schema_version") != 2: bad.append("schema_version is not 2 (record not produced by rehearse-update.py)")
+for k in ("repo_signatures_verified", "repo_is_dev_unpromotable", "versions_ordered", "installed_n_from_staging",
+          "upgraded_over_signed_channel", "unsigned_package_refused", "wrong_key_refused", "tampered_package_refused",
+          "downgrade_refused", "installed_files_match_package", "profile_preserved", "extension_state_preserved",
+          "protection_state_preserved", "restart_probe_passed", "interrupted_upgrade_recovered"):
     if d.get(k) is not True: bad.append(f"{k} is not true")
+if d.get("blocked_reasons"): bad.append("the record lists blocked_reasons")
 log = d.get("log")
 if not log or not os.path.isfile(os.path.join(os.path.dirname(path), log)):
     bad.append("the rehearsal's own log is not present beside the record")

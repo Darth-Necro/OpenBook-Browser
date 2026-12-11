@@ -6,11 +6,14 @@ TARGET="linux-x64"
 ARTIFACT=0
 SKIP_CONFIG=0
 SKIP_XPI_STAGING=0
+UPSTREAM_RECORD=""
+PATCH_RECORD=""
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
   cat <<USAGE
 Usage: $0 --source DIR --target linux-x64|win-x64|macos-universal [--artifact] [--skip-config-install]
+          [--upstream-record FILE] [--patch-record FILE]
 
 Stages OpenBook branding into the source tree, runs Firefox's mach build with the
 matching mozconfig, then installs the OpenBook AutoConfig + policies into the built
@@ -19,6 +22,14 @@ dist. Fails closed if branding, the dist, or the config cannot be installed.
   --skip-config-install   Build only; do NOT install the OpenBook security config.
                           Local development ONLY — such a build MUST NOT be released
                           (it has no telemetry-off / hardening layer).
+  --upstream-record/--patch-record
+                          The records fetch-verify-upstream.sh and apply-patches.sh
+                          wrote (defaults: <parent of source>/.openbook-upstream-record.json
+                          and <source>.patch-record.json when present). The tree must
+                          hash to the patch record's output immediately before the
+                          build; both records are embedded in the build attestation, and
+                          OPENBOOK_UPSTREAM_SHA256 must agree with them if it is set.
+                          OPENBOOK_BUILD_MODE=release REQUIRES both and a clean objdir.
   --skip-xpi-staging      Do NOT build/stage the first-party extension XPIs.
                           Local development ONLY — `mach package` will then fail
                           on the add-ons the packaging manifest lists.
@@ -57,6 +68,16 @@ while [[ $# -gt 0 ]]; do
     --skip-xpi-staging)
       SKIP_XPI_STAGING=1
       shift
+      ;;
+    --upstream-record)
+      require_value "$1" "$#" "${2:-}"
+      UPSTREAM_RECORD="$2"
+      shift 2
+      ;;
+    --patch-record)
+      require_value "$1" "$#" "${2:-}"
+      PATCH_RECORD="$2"
+      shift 2
       ;;
     -h|--help)
       usage
@@ -97,10 +118,47 @@ if [[ ! -r "$MOZCONFIG_PATH" ]]; then
   exit 3
 fi
 
+# --- the chain from the verified archive to this tree (source_chain.py) ----
+_SRC_ABS="$(cd "$SOURCE_DIR" && pwd)"
+[[ -n "$UPSTREAM_RECORD" || ! -f "$(dirname "$_SRC_ABS")/.openbook-upstream-record.json" ]] \
+  || UPSTREAM_RECORD="$(dirname "$_SRC_ABS")/.openbook-upstream-record.json"
+[[ -n "$PATCH_RECORD" || ! -f "${_SRC_ABS%/}.patch-record.json" ]] || PATCH_RECORD="${_SRC_ABS%/}.patch-record.json"
+SOURCE_TREE_SHA256=""
+if [[ -n "$UPSTREAM_RECORD" || -n "$PATCH_RECORD" ]]; then
+  [[ -f "$UPSTREAM_RECORD" && -f "$PATCH_RECORD" ]] || {
+    echo "Both --upstream-record and --patch-record are needed (got upstream='$UPSTREAM_RECORD' patch='$PATCH_RECORD')." >&2
+    exit 4; }
+  python3 -I "$REPO_ROOT/build/scripts/source_chain.py" verify-chain \
+    --upstream-record "$UPSTREAM_RECORD" --patch-record "$PATCH_RECORD" || exit 4
+  # The tree must be exactly what the patch step produced, hashed NOW, immediately
+  # before the build. This replaces build.sh's own branding staging for a recorded
+  # tree: apply-patches.sh already staged it, and re-staging would change what was
+  # verified. A tree edited, re-patched or re-extracted since is refused.
+  SOURCE_TREE_SHA256="$(python3 -I "$REPO_ROOT/build/scripts/source_chain.py" verify-patched-tree \
+    --patch-record "$PATCH_RECORD" --source "$SOURCE_DIR")" || {
+    echo "Refusing to build: the source tree is not the one apply-patches.sh produced and recorded." >&2; exit 4; }
+  _REC_DIGEST="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["archive_sha256"])' "$UPSTREAM_RECORD")"
+  if [[ -n "${OPENBOOK_UPSTREAM_SHA256:-}" && "${OPENBOOK_UPSTREAM_SHA256,,}" != "$_REC_DIGEST" ]]; then
+    echo "OPENBOOK_UPSTREAM_SHA256 ($OPENBOOK_UPSTREAM_SHA256) disagrees with the digest fetch-verify-upstream.sh" >&2
+    echo "verified ($_REC_DIGEST). Unset it: the attestation takes the digest from the record." >&2
+    exit 4
+  fi
+  export OPENBOOK_UPSTREAM_SHA256="$_REC_DIGEST"
+elif [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]]; then
+  echo "Release mode needs --upstream-record and --patch-record (fetch-verify-upstream.sh + apply-patches.sh)." >&2
+  exit 4
+fi
+if [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && compgen -G "$SOURCE_DIR/obj-openbook-*" >/dev/null; then
+  echo "Release mode refuses a source tree with a pre-existing objdir (stale build state is an unattested input)." >&2
+  exit 4
+fi
+
 # Stage the OpenBook brand directory (browser/branding/openbook — the directory
 # the mozconfig selects with --with-branding) and render its rasters; fails
 # closed if the rasterizer or any referenced asset is missing (Build Plan §13).
-"$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR" || exit 4
+if [[ -z "$SOURCE_TREE_SHA256" ]]; then
+  "$REPO_ROOT/build/scripts/stage-branding.sh" --source "$SOURCE_DIR" || exit 4
+fi
 
 cd "$SOURCE_DIR"
 export MOZCONFIG="$MOZCONFIG_PATH"
@@ -229,6 +287,9 @@ if [[ -f "$REPO_ROOT/VERSION" ]]; then
   # could still consume. Now an incomplete identity yields NO attestation (fatal
   # only in release mode, below) rather than a weak one.
   _release_args=(--release)
+  _chain_args=()
+  [[ -n "$SOURCE_TREE_SHA256" ]] && _chain_args=(--upstream-record "$UPSTREAM_RECORD" --patch-record "$PATCH_RECORD" \
+                                                 --source-tree-sha256 "$SOURCE_TREE_SHA256")
   if git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
      && [[ -n "$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null)" ]]; then
     _release_args+=(--source-dirty)
@@ -241,7 +302,7 @@ if [[ -f "$REPO_ROOT/VERSION" ]]; then
         --upstream-version "$UPSTREAM_VERSION" --source-revision "$SRC_REV" \
         --upstream-digest "$UPSTREAM_DIGEST" --build-id "$BUILD_ID" \
         --mozconfig "$MOZCONFIG_PATH" --build-flag-file "$MOZCONFIG_PATH" \
-        "${_release_args[@]}" \
+        "${_release_args[@]}" "${_chain_args[@]}" \
         --source-date-epoch "$SOURCE_DATE_EPOCH" --out "$OB_PROV"; then
     echo "OpenBook build attestation written: $OB_PROV — SIGN IT (build/scripts/sign.sh) before packaging."
   else
