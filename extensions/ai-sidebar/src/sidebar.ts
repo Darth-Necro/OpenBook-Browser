@@ -105,6 +105,14 @@ const copyToClipboardAction: Action<string> = {
 };
 
 let settings: AssistantSettings = { ...DEFAULT_SETTINGS };
+/**
+ * Load generation. Settings are re-read on every storage change and the reads
+ * are asynchronous, so two of them can finish out of order. Only the reply to
+ * the MOST RECENT read may be applied: an older reply landing late would put
+ * back a configuration (an enabled provider, a previous key) the user has
+ * already replaced.
+ */
+let loadGeneration = 0;
 let inFlight: AbortController | null = null;
 /**
  * The per-action confirmation gate (R4-07). Created lazily from the real DOM
@@ -300,7 +308,11 @@ async function init(): Promise<void> {
   // the document being initialised rather than reusing one bound to another.
   gate = null;
   applyI18n();
-  settings = await loadSettings();
+  const initialGen = ++loadGeneration;
+  const initial = await loadSettings();
+  if (initialGen === loadGeneration) {
+    settings = initial;
+  }
   renderEnabledState();
   show("stop", false);
   byId<HTMLButtonElement>("ask")?.addEventListener("click", () => {
@@ -336,7 +348,9 @@ async function init(): Promise<void> {
   browser.storage.onChanged.addListener((_changes, area) => {
     // "session": a session-only API key was set or cleared (storage.session).
     if (area === "local" || area === "session") {
+      const gen = ++loadGeneration;
       void loadSettings().then((s) => {
+        if (gen !== loadGeneration) return; // a newer read superseded this one
         const reconfigured = !sameActiveProvider(settings, s);
         settings = s;
         renderEnabledState();

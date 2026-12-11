@@ -13,7 +13,11 @@
 //   3. provider construction, which consumes both.
 
 import { type Provider, type ProviderConfig } from "./providers/provider.js";
-import { LocalOllamaProvider, DEFAULT_OLLAMA_BASE_URL } from "./providers/ollama.js";
+import {
+  LocalOllamaProvider,
+  DEFAULT_OLLAMA_BASE_URL,
+  ollamaModelMayRunOffDevice
+} from "./providers/ollama.js";
 import { BringYourOwnKeyProvider } from "./providers/byok.js";
 
 /** Persisted assistant settings. Defaults below are the off-by-default state. */
@@ -27,6 +31,15 @@ export interface AssistantSettings {
    * before the provider is usable. MUST default to false.
    */
   acknowledgedEgress: boolean;
+  /**
+   * The endpoint origin (a `proto://host/*` match pattern) the egress
+   * acknowledgement was given FOR. An acknowledgement is consent to send data to
+   * one operator; it does not carry over when the endpoint changes. When present
+   * and different from the configured endpoint's origin the provider is NOT
+   * active. Absent on records saved before this field existed (accepted as
+   * before) and whenever there is nothing acknowledged.
+   */
+  acknowledgedOrigin?: string;
   /**
    * WHERE a BYOK API key is kept. This is a saved PREFERENCE (it says nothing
    * about whether a key is currently held):
@@ -89,7 +102,7 @@ export interface SettingsLoad {
    * restart) | "unavailable" (this browser has no storage.session). Absent when
    * the key is not session-only.
    */
-  sessionKey?: "present" | "missing" | "unavailable";
+  sessionKey?: "present" | "missing" | "unavailable" | "mismatch";
 }
 
 function isPlainObject(x: unknown): x is Record<string, unknown> {
@@ -167,6 +180,8 @@ export function parseSettings(raw: unknown): SettingsLoad {
 
   const enabled = parseFlag(raw["enabled"]);
   const acknowledgedEgress = parseFlag(raw["acknowledgedEgress"]);
+  const rawAckOrigin = raw["acknowledgedOrigin"];
+  if (rawAckOrigin !== undefined && typeof rawAckOrigin !== "string") return failClosed("corrupt-record");
   if (enabled === undefined || acknowledgedEgress === undefined) {
     return failClosed("corrupt-record");
   }
@@ -195,7 +210,9 @@ export function parseSettings(raw: unknown): SettingsLoad {
     migrated = true;
   }
 
-  return { settings: { enabled, provider, acknowledgedEgress, keyStorage }, problem: null, migrated };
+  const settings: AssistantSettings = { enabled, provider, acknowledgedEgress, keyStorage };
+  if (typeof rawAckOrigin === "string" && rawAckOrigin !== "") settings.acknowledgedOrigin = rawAckOrigin;
+  return { settings, problem: null, migrated };
 }
 
 /** The record to persist. */
@@ -211,13 +228,17 @@ export function toStoredSettings(s: AssistantSettings): StoredSettings {
     if (provider.baseUrl === undefined || provider.baseUrl === "") delete provider.baseUrl;
     if (provider.apiKey === undefined || provider.apiKey === "") delete provider.apiKey;
   }
-  return {
+  const out: StoredSettings = {
     v: SETTINGS_SCHEMA_VERSION,
     enabled: s.enabled === true,
     provider,
     acknowledgedEgress: s.acknowledgedEgress === true,
     keyStorage
   };
+  if (out.acknowledgedEgress && typeof s.acknowledgedOrigin === "string" && s.acknowledgedOrigin !== "") {
+    out.acknowledgedOrigin = s.acknowledgedOrigin;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +357,33 @@ export function classifyEndpoint(providerId: string, raw: string): EndpointResul
 }
 
 /**
+ * The remote origins OpenBook will send a BYOK request to: exactly the https
+ * match patterns manifest.json declares in `optional_permissions` (a nodetest
+ * pins the two lists equal). This is enforced where the provider is CONSTRUCTED
+ * (getActiveProvider), not only in the settings page: a stored record is
+ * untrusted input, and the manifest CSP is the only other barrier.
+ */
+export const REMOTE_PROVIDER_ORIGINS: readonly string[] = [
+  "https://api.openai.com/*",
+  "https://api.anthropic.com/*",
+  "https://api.mistral.ai/*",
+  "https://api.groq.com/*",
+  "https://openrouter.ai/*",
+  "https://api.together.xyz/*",
+  "https://api.deepseek.com/*",
+  "https://api.perplexity.ai/*",
+  "https://generativelanguage.googleapis.com/*",
+  "https://api.cohere.com/*"
+];
+
+/** True when a provider may send to this origin: the loopback pair for the local provider, the allowlist for BYOK. */
+export function isAllowedProviderOrigin(providerId: string, origin: string): boolean {
+  if (providerId === "ollama") return LOCAL_ENDPOINT_HOSTS.some((h) => origin === `http://${h}/*`);
+  if (providerId === "byok") return REMOTE_PROVIDER_ORIGINS.includes(origin);
+  return false;
+}
+
+/**
  * The host permissions a provider needs, as WebExtension match patterns. PURE.
  * Derived from `classifyEndpoint`, so acceptance and grant can never drift:
  * an endpoint we refuse is granted NOTHING, and an endpoint we accept is
@@ -382,13 +430,29 @@ export function getActiveProvider(
 
   const endpoint = classifyEndpoint(cfg.id, cfg.baseUrl ?? "");
   if (!endpoint.ok) return null;
+  // Runtime allowlist: an endpoint that is well-formed but not one OpenBook
+  // declares (and so can never be granted) must not become a provider, whatever
+  // storage says.
+  if (!isAllowedProviderOrigin(cfg.id, endpoint.origin)) return null;
+  // An acknowledgement belongs to the origin it was given for.
+  if (
+    settings.acknowledgedOrigin !== undefined &&
+    settings.acknowledgedOrigin !== endpoint.origin
+  ) {
+    return null;
+  }
 
   const f = fetchImpl ?? (typeof fetch !== "undefined" ? fetch : undefined);
 
   switch (cfg.id) {
-    case "ollama":
-      // "Local" must be provably local AND grantable: see classifyEndpoint.
+    case "ollama": {
+      // The ENDPOINT is provably this machine (and grantable): see
+      // classifyEndpoint. Where the MODEL runs is the daemon's business, and some
+      // names (e.g. "...-cloud") are executed by a hosted service. Those need the
+      // same egress acknowledgement as a remote provider.
+      if (ollamaModelMayRunOffDevice(cfg.model) && settings.acknowledgedEgress !== true) return null;
       return new LocalOllamaProvider(cfg.model || undefined, endpoint.url, f as typeof fetch);
+    }
     case "byok": {
       // Remote provider: require explicit egress acknowledgement + full config.
       if (settings.acknowledgedEgress !== true) return null;
@@ -413,6 +477,7 @@ export function networkAllowed(settings: AssistantSettings): boolean {
 export function sameActiveProvider(a: AssistantSettings, b: AssistantSettings): boolean {
   if (a.enabled !== b.enabled) return false;
   if (a.acknowledgedEgress !== b.acknowledgedEgress) return false;
+  if (a.acknowledgedOrigin !== b.acknowledgedOrigin) return false;
   const p = a.provider;
   const q = b.provider;
   if (p === null || q === null) return p === q;

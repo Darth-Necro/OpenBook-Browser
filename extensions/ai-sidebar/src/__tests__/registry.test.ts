@@ -167,7 +167,10 @@ describe('BYOK activation requires explicit egress acknowledgement', () => {
   const baseCfg = {
     id: 'byok',
     model: 'gpt-4o-mini',
-    baseUrl: 'https://api.example.com/v1',
+    // Allowlisted host: getActiveProvider now enforces the declared-origin
+    // allowlist at runtime, so this fixture must name a declared provider for
+    // the egress-acknowledgement rule under test to be what decides the result.
+    baseUrl: 'https://api.openai.com/v1',
     apiKey: 'sk-test'
   };
 

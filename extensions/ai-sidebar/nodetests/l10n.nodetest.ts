@@ -100,7 +100,7 @@ test("OB-L10N-7: missing-key fallback follows Firefox: requested locale, then de
 
 test("OB-L10N-8: placeholders substitute exactly (including $ and markup characters in values)", () => {
   const get = makeGetMessage("es");
-  assert.equal(get("status_on_local", "Modelo $1 <x>"), "Estado: ACTIVADO — Modelo $1 <x> (solo local).");
+  assert.equal(get("status_on_local", "Modelo $1 <x>"), "Estado: ACTIVADO — Modelo $1 <x> (se conecta solo a este equipo).");  // Track C: wording no longer claims "solo local"
   assert.equal(get("prev_missing", ["A", "localhost"]), "Tu configuración guardada anteriormente (A) no cambió, pero su acceso al host (localhost) ya no está concedido, así que no funcionará hasta que guardes de nuevo.");
 });
 

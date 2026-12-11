@@ -44,9 +44,14 @@ further narrowings back that up:
 A minimal `Provider` interface (`src/providers/provider.ts`) so no remote SDK is
 needed — implementations use plain `fetch`:
 
-- **`LocalOllamaProvider`** (`src/providers/ollama.ts`) — POSTs to a local Ollama
-  daemon (default `http://localhost:11434`). `sendsDataOffDevice === false`:
-  nothing leaves the machine. No API key.
+- **`LocalOllamaProvider`** (`src/providers/ollama.ts`) — POSTs to an Ollama
+  daemon on this computer (default `http://localhost:11434`). The connection is
+  to this machine; where the MODEL runs is Ollama's decision. A model with a
+  `cloud` name segment (e.g. `gpt-oss:120b-cloud`) is run by Ollama's hosting
+  service, so it is flagged `sendsDataOffDevice === true` and needs the same
+  egress acknowledgement as a remote provider. A name without it is not proven
+  local (a local alias of a cloud model cannot be told apart by name). No API
+  key.
 - **`BringYourOwnKeyProvider`** (`src/providers/byok.ts`) — generic
   OpenAI-compatible `/chat/completions`. The **user** supplies the base URL and
   API key; OpenBook ships neither. `sendsDataOffDevice === true`, and the

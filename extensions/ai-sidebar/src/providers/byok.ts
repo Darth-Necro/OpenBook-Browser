@@ -14,6 +14,7 @@ import {
 import {
   OutputAccountant,
   StreamError,
+  sanitizeServerText,
   streamCompletion,
   type FrameResult
 } from "./streaming.js";
@@ -26,38 +27,51 @@ const MAX_TOTAL_OUTPUT_BYTES = 4_194_304;
 const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
- * Parse ONE SSE frame (a delimited "data:" line OR the final residual). The
- * SINGLE parser + accounting path for both (R4-06). Returns content to yield
- * (already counted) and whether this frame is the terminal signal. Throws on a
- * provider error frame or when the byte cap is exceeded.
+ * Parse ONE assembled SSE event (its `data` lines already joined by the SseFramer,
+ * comments / `event:` / `id:` already dropped). The SINGLE parser + accounting
+ * path for delimited events and the final residual (R4-06). Returns content to
+ * yield (already counted) and whether this event is the terminal signal. Throws
+ * on a provider error event, on a malformed event, or when the byte cap is
+ * exceeded.
  *
  * The terminal signal of the OpenAI-compatible stream is the `data: [DONE]`
  * sentinel, and only that. `choices[0].finish_reason` says why the MODEL
  * stopped generating; it arrives on a content chunk, may be followed by further
  * chunks (e.g. usage), and is not the end of the stream — so it is deliberately
  * NOT treated as completion.
+ *
+ * A payload that is not JSON, or is JSON that is not an object, is a PROTOCOL
+ * error. It used to be skipped, which silently dropped a piece of the answer
+ * and could still end in "Done.". Legitimate non-content traffic (comments,
+ * heartbeats, events with no data, objects with no choices) never gets here or
+ * returns an empty result.
  */
-function handleByokFrame(text: string, acct: OutputAccountant): FrameResult {
-  const line = text.trim();
-  if (!line || !line.startsWith("data:")) return {};
-  const payload = line.slice(5).trim();
+function handleByokFrame(text: string, acct: OutputAccountant, isTail = false): FrameResult {
+  const payload = text.trim();
+  if (!payload) return {};
   if (payload === "[DONE]") return { done: true };
   let parsed: unknown;
   try {
     parsed = JSON.parse(payload);
   } catch {
-    return {}; // malformed SSE chunk — skip without crashing the generator
+    throw isTail
+      ? new StreamError("interrupted", "Provider connection ended in the middle of a streaming event")
+      : new StreamError("protocol", "Provider sent a malformed streaming event (not valid JSON)");
   }
-  if (parsed === null || typeof parsed !== "object") return {};
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new StreamError("protocol", "Provider sent a streaming event that is not a JSON object");
+  }
   const chunk = parsed as Record<string, unknown>;
-  // Surface provider-side error frames (normal + tail) rather than ending empty.
-  if (chunk["error"] !== undefined) {
-    const errObj = chunk["error"];
+  // Surface provider-side error events (normal + tail) rather than ending empty.
+  // `"error": null` (sent by some gateways on every chunk) means NO error, as
+  // does an empty string.
+  const errObj = chunk["error"];
+  if (errObj !== undefined && errObj !== null && errObj !== "") {
     const errMsg =
-      errObj !== null && typeof errObj === "object"
+      typeof errObj === "object"
         ? (errObj as Record<string, unknown>)["message"] ?? "provider error"
         : String(errObj);
-    throw new StreamError("provider-error", `Provider error: ${String(errMsg)}`);
+    throw new StreamError("provider-error", `Provider error: ${sanitizeServerText(String(errMsg))}`);
   }
   const choices = chunk["choices"];
   if (!Array.isArray(choices) || choices.length === 0) return {};
@@ -120,6 +134,7 @@ export class BringYourOwnKeyProvider implements Provider {
       timeoutMs: this.timeoutMs,
       maxFrameChars: MAX_FRAME_CHARS,
       maxTotalOutputBytes: MAX_TOTAL_OUTPUT_BYTES,
+      framing: "sse",
       handleFrame: handleByokFrame,
       send: (signal) =>
         fetchImpl(url, {
