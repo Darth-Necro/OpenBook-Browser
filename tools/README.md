@@ -14,9 +14,9 @@ tools/tsrun/run.sh extensions/proxy-manager/nodetests/*.nodetest.ts \
                    extensions/ai-sidebar/nodetests/*.nodetest.ts
 ```
 
-- `run.sh` starts `node --experimental-transform-types --import register.mjs --test`.
+- `run.sh` execs `node --experimental-transform-types --no-warnings --test-force-exit --import register.mjs --test`, with the arguments you pass.
 - `resolve-hook.mjs` maps a relative `./foo.js` import to `./foo.ts` when that file exists. The sources write `.js` specifiers so that `tsc` output resolves.
-- CI runs this in the `node-logic-tests` job (`ci.yml` and `release.yml`). It is a corroborating path. The locked Jest suites under `extensions/*/src/__tests__/` remain the authoritative TypeScript gate.
+- CI runs this in the `node-logic-tests` job of `ci.yml` and `release.yml`. The Jest suites under `extensions/*/src/__tests__/` run in the extension jobs after `npm ci`. This path exists so the regressions stay enforced when the npm registry is unavailable.
 - Node 22 is the pinned runtime.
 
 ## `gate-deps/`: locked parser for the offline gates
