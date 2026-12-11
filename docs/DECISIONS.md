@@ -1222,3 +1222,93 @@ checkout paths must not leak into tracked content.
     silent edit. The grant is already limited to the one endpoint host.
   - *Security contact and release-key publication.* Owner-only: no address or
     fingerprint was invented.
+
+## ADR-0052 — Linux build: remap build paths, drop local symbols at link, pin the state path; full-browser reproducibility measured, not achieved (2026-12-11)
+
+- **Origin.** A reproducibility measurement on 2026-12-11: two clean builds of the
+  verified Firefox 162.0 source with the same patches and
+  `SOURCE_DATE_EPOCH=1796937210` in two directories of equal length (`work2`,
+  `work3`). 8,142 of 8,163 `dist/bin` files were identical and 21 differed.
+- **Cause, per file.** Inspection of the surviving tree showed the absolute build
+  directory in every one of the 16 differing ELF files and in three text files:
+  - `libxul.so` (1,071 path strings): 860 Rust panic locations in vendored crates
+    under `third_party/rust` (in-tree crates already compile with relative paths),
+    the rest C/C++ `__FILE__` strings (dav1d, libwebrtc, libjpeg, cairo, Skia,
+    `storage/mozStorageConnection.cpp`, exported headers under the objdir).
+  - `libfreeblpriv3.so`, `libgkcodecs.so`, `libmozavcodec.so`, `libmozavutil.so`,
+    `libmozinference.so`, `libmozsandbox.so`, `libnss3.so`, `libplc4.so`,
+    `libsoftokn3.so`, `libssl3.so`, `openbook`, `openbook-bin`, `pingsender`,
+    `plugin-container`, `xpcshell`: `__FILE__` strings (1 to 141 per file).
+  - `modules/RFPTargetConstants.sys.mjs`: `extract_rfp_targets.py` prints its three
+    absolute input paths into a header comment.
+  - `.lldbinit`: generated from `build/.lldbinit.in`, contains `@topsrcdir@` by design.
+  - `chrome/toolkit/content/global/buildconfig.html`: prints `MOZ_CONFIGURE_OPTIONS`,
+    which includes `MOZBUILD_STATE_PATH=...` only when the variable was set in the
+    environment; one build had it set and the other relied on the default.
+  - `openbook-build-provenance.json`: derived; it hashes the files above and records
+    absolute `dist/bin` symlink targets. Its `.asc` existed in one tree only, presumably
+    because only that tree had been signed (not checked; the second tree is gone).
+- **Decision.**
+  1. `mozconfig.linux-x64`: `ac_add_options --enable-path-remapping`. The option is
+     defined by the pinned source (`build/moz.configure/toolchain.configure`); it adds
+     `-fdebug-prefix-map=` and `-fmacro-prefix-map=` to C/C++ and
+     `--remap-path-prefix=` to Rust for the sysroot, the objdir and the source
+     directory (`/sysroot/`, `/topobjdir/`, `/topsrcdir/`). Hand-written prefix maps in
+     `CFLAGS`/`RUSTFLAGS` were rejected: they would put a builder's directory into the
+     attested mozconfig, and upstream already orders the three maps correctly for an
+     objdir inside the source directory.
+  2. `mozconfig.linux-x64`: `export LDFLAGS="-Wl,--discard-all"`. Found in the first
+     rebuilt pair: NASM (3.02, no prefix-map option) writes the absolute `.asm` path as
+     a local `STT_FILE` symbol, which reached `.strtab` of `libxul.so`,
+     `libgkcodecs.so`, `libmozavcodec.so` and `libmozavutil.so`, and through
+     `--build-id=sha1` changed the 20-byte GNU build ID, which survives stripping at
+     package time. The flag makes the linker drop input-local symbols. Loaded sections
+     and global symbols are unchanged. `--enable-strip` was rejected because it strips
+     after the link, when the build ID has already been computed.
+  3. `build.sh`: always `export MOZBUILD_STATE_PATH="${MOZBUILD_STATE_PATH:-$HOME/.mozbuild}"`
+     so "set" versus "defaulted" is no longer a hidden input to `buildconfig.html`. The
+     value itself stays a declared input: the compiler path under it is printed on the
+     same page.
+  4. `tests/repro/test_path_remapping_config.py` asserts 1 to 3 are present and active.
+- **Measurement.** Host: 4 cores, 15 GB, Ubuntu 24.04.5, clang 22.1.8 and NASM 3.02 from
+  `--enable-bootstrap`, rustc/cargo 1.97.0, `OPENBOOK_BUILD_JOBS=4`,
+  `MOZBUILD_STATE_PATH=/root/.mozbuild`, `SOURCE_DATE_EPOCH=1796937210`. Tree A in
+  `<scratch>/repro/a/firefox-162.0`, tree B in
+  `<scratch>/repro/second-tree-with-a-longer-path/firefox-162.0` (different length on
+  purpose; the original pair had equal-length paths). Compared with
+  `tests/repro/repro_diff.py` over dereferenced copies of `dist/bin`.
+  - *Round 1, decision 1 and 3 only, freshly extracted and patched trees:* 8,155 of
+    8,162 identical, 7 differ (`libxul.so`, `libgkcodecs.so`, `libmozavcodec.so`,
+    `libmozavutil.so`, `RFPTargetConstants.sys.mjs`, `.lldbinit`, provenance).
+    `libxul.so` A `6d57c609...404ef0`, B `ca1adf32...a0aa4b`; `.text`, `.rodata`,
+    `.data`, `.data.rel.ro`, `.dynsym`, `.dynstr` and `.eh_frame` identical in all four
+    libraries; stripped copies differed in exactly 20 bytes (the build ID). Packaged
+    tree: 39 of 44 identical. Wall time A 62 min; B 54 min, then interrupted by the
+    driver shell's time limit and resumed in the same tree for 10 min.
+  - *Round 2, all decisions, both trees reconfigured and rebuilt in place* (C/C++
+    recompiled and every target relinked; in tree A no Rust library was recompiled,
+    tree B was not checked for that; 49 and 50 min): **8,159 of 8,162 identical, 3 differ**. `libxul.so` identical:
+    `98d03cfc611f74f2c06308901fd084c3c662e8d4f86880737141d1087e2a148b`. Packaged tree
+    **43 of 44 identical**; packaged `libxul.so`
+    `1f16f0210fd99f2e1ecd15b13ec2ca71a7cc959ad82fe010c01e25be2fc77b63`; `omni.ja`
+    differs (A `a1aa006c...4c8795`, B `5c598863...cdb142`) and unpacking both shows
+    `modules/RFPTargetConstants.sys.mjs` as its only differing member.
+- **Still different, and why it was left.**
+  - `RFPTargetConstants.sys.mjs` (shipped inside `omni.ja`): needs a source patch to
+    `toolkit/components/resistfingerprinting/extract_rfp_targets.py` so it prints
+    file names instead of absolute paths. That changes the patch series and
+    `patch_set_sha256` of every recorded candidate, so it is an owner decision and is
+    not made here.
+  - `.lldbinit`: upstream developer helper, contains the source directory by design,
+    not in the package manifest.
+  - `openbook-build-provenance.json`: `build_provenance.py` seals absolute symlink
+    targets of `dist/bin` (7,831 entries) and `.lldbinit`. Every other field matched.
+    Out of scope for a mozconfig change.
+- **Not verified.** A second host, a different user or `MOZBUILD_STATE_PATH`, the
+  container images, a round-2 pair built from freshly extracted trees, Windows and
+  macOS mozconfigs (unchanged), `.deb` output, and whether the built browser launches
+  (no acceptance run; the build and `mach package` succeeded, and
+  `package.sh` then stopped as designed because the attestation was unsigned).
+  The full-browser status is therefore **MISMATCH**, reported as such in
+  `docs/SECURITY.md`.
+

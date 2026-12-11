@@ -46,6 +46,13 @@ carried forward as 162.0 evidence.
   `blocked` precisely so that a future upstream AI feature would arrive off.
 - **Policies.** Every key in `policies.json` is still in the 162.0 policy schema and
   still has a handler. No policy change was needed.
+- **Reproducibility (ADR-0052).** The Linux mozconfig now enables Firefox's own
+  `--enable-path-remapping` and links with `-Wl,--discard-all`, and `build.sh` always
+  exports `MOZBUILD_STATE_PATH`. Two builds in different directories went from 8,142 of
+  8,163 identical `dist/bin` files to **8,159 of 8,162**, with `libxul.so` identical. The
+  browser is still **not** byte-reproducible across build directories: `omni.ja` differs
+  in the packaged tree because an upstream generator writes absolute paths into
+  `RFPTargetConstants.sys.mjs`.
 - **Build toolchain.** Firefox 162.0 requires Rust 1.95.0 (156.0 required 1.90.0); the
   build and reproducibility images are bumped. Neither image has been rebuilt.
 

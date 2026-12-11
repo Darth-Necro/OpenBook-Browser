@@ -53,11 +53,24 @@ A release is blocked if any of these is not satisfied:
 - **Dependencies pinned**; lockfiles committed; a **scoped CycloneDX SBOM** is generated per
   release (`ci/sbom.sh`). It inventories the components the preview ships, **not** the complete
   shipped runtime (Gecko); the full-runtime inventory is outstanding.
-- **Reproducible builds — bounded claim.** The build is containerized with pinned toolchains and
-  `SOURCE_DATE_EPOCH`, and hashes are published. What is *demonstrated* today is deterministic
-  **component** repacking (`ci/repro-diff.sh`, `tests/repro/`). An independent full-browser rebuild
-  producing a byte-identical Gecko has **not** been performed; do not read the component gate as
-  that stronger claim.
+- **Reproducible builds — bounded claim, measured 2026-12-11 (ADR-0052).** The build is
+  containerized with pinned toolchains and `SOURCE_DATE_EPOCH`, and hashes are published.
+  - *Extension XPIs:* byte-identical across rebuilds (deterministic component repacking,
+    `ci/repro-diff.sh`, `tests/repro/`).
+  - *Full browser:* **not reproducible yet.** Firefox 162.0 with the OpenBook layer was built in
+    two different directories on one host with the same toolchain and `SOURCE_DATE_EPOCH`.
+    `dist/bin`: **8,159 of 8,162 files identical, 3 differ**. Packaged tree (`mach package`,
+    what ships): **43 of 44 files identical, 1 differs** (`omni.ja`). `libxul.so` is identical in
+    both trees (SHA-256 `98d03cfc611f74f2c06308901fd084c3c662e8d4f86880737141d1087e2a148b`
+    unstripped, `1f16f0210fd99f2e1ecd15b13ec2ca71a7cc959ad82fe010c01e25be2fc77b63` packaged).
+    The remaining differences all carry the build directory: `modules/RFPTargetConstants.sys.mjs`
+    (an upstream generator prints its absolute input paths into a comment; this is the member
+    that makes `omni.ja` differ), `.lldbinit` (a debugger helper that is not packaged) and
+    `openbook-build-provenance.json` (it records the absolute targets of `dist/bin` symlinks).
+  - *Limits of that measurement:* one host, one day, same user, same `MOZBUILD_STATE_PATH`; the
+    final pair was rebuilt in place after a configuration change, not from freshly extracted
+    trees; no second machine, container image, or independent party has rebuilt it. Do not read
+    it as an independent-rebuild guarantee.
 - **Signing keys** live only in HSM / hardware tokens / platform signing services — **never** in the
   repository or CI plaintext. `build/scripts/sign.sh` refuses to run without a key handle and never
   embeds or generates keys. Rotation is documented and keys are per-purpose (GPG repo signing,
