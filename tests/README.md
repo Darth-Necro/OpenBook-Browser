@@ -14,7 +14,7 @@ two release commands are separate.
 
 | Tier | Where it runs | What a pass means | Entry point |
 |---|---|---|---|
-| 1. Component gates | Any machine, offline; CI job `python-gates` | The sources, settings, packaging logic and fixtures agree with each other | `build/scripts/release-gate.sh` |
+| 1. Component gates | Linux, no browser build; CI job `python-gates` in `ci.yml` and `release.yml` | The sources, settings, packaging logic and fixtures agree with each other | `build/scripts/release-gate.sh` |
 | 2. Installed-browser acceptance | A build host, against an installed candidate | Observed behaviour of a real binary built from the pinned upstream | `build/scripts/candidate-acceptance.sh` |
 | 3. Experimental and manual | `.github/workflows/experimental.yml` (excluded components), or by hand | Excluded components compile and pass their own tests. Manual probes check one thing on one machine | See below |
 
@@ -25,74 +25,71 @@ Exit code `77` means **SKIP**. A SKIP is not a pass, and the project's gates do 
 Run the complete set:
 
 ```bash
-build/scripts/release-gate.sh            # working tree; npm steps need registry access
-build/scripts/release-gate.sh --clean    # pristine git-archive export (see the caveat below)
+build/scripts/release-gate.sh            # working tree; the gate-deps bootstrap needs npm registry access
+build/scripts/release-gate.sh --clean    # pristine export of HEAD (see the caveat below)
 ```
 
-CI does not call `release-gate.sh`. Its `python-gates` job runs the same Python suites, with the
-same globs, each as `python3 <path>`, on a full checkout. It also runs shell checks and the
-first-run egress scaffold. The node:test suites run in their own CI job.
+**The authoritative list is `tests/gate-manifest.json`.** It names 25 scripts and two globs
+(`tests/privacy-regression/test_*.py`, `tests/release/test_*.py`), plus one excluded scaffold with its reason.
+`tests/release/test_gate_manifest.py` fails if a listed gate is missing from `ci.yml`, `release.yml` or
+`build/scripts/release-gate.sh`, and if a `test_*.py` in the tree is neither listed, matched by a glob, nor
+excluded with a reason. A new gate means editing the manifest and all three runners.
 
-| Suite | What it checks | Requirements and notes |
-|---|---|---|
-| `phase0/test_phase0_structure.py` | Required directories and files exist; build scripts are executable; key strings in the fetch-verify and CI files | None |
-| `phase1/test_phase1_config.py` | Structure and content of config, patches and scripts | None |
-| `privacy-regression/test_*.py` (8 files) | AutoConfig and policy hardening, telemetry endpoints, branding selection, mozconfigs, fail-closed build wiring | Static: reads `config/` and `build/`. The shared helper `cfgparse.py` is imported by five of them |
-| `release/test_*.py` (16 files, globbed) | Release-layer gates: scope-manifest agreement, versioning and changelog (`test_release_layer.py`), CI parity and documentation honesty (`test_ci_workflows.py`, `test_doc_consistency.py`), patch scope and series (`test_patch_scope.py`, `test_apply_patches.py`), fetch and signer pinning (`test_fetch_verify_upstream.py`, `test_pin_signer.py`), `.deb` listing (`test_deb_listing.py`), private-window coverage (`test_private_window_coverage.py`), egress scenario definitions (`test_leak_scenarios.py`), MFSA tracker failure classes (`test_mfsa_track.py`), promotion, provenance, package identity, permission validators | `test_build_provenance.py` replays a pre-fix commit from git history and needs a checkout with history |
-| `desktop-integration/test_desktop_and_launcher.py` | The `.desktop` entry and launcher argument safety | As root, pass-through checks run as `$SUDO_USER` or `nobody`, so the working directory must be traversable by that user. `desktop-file-validate` runs only if installed |
-| `install-upgrade/test_deb_build.py` | The `.deb` recipe, on an inert payload | Needs `dpkg-deb` and `fakeroot` |
-| `install-upgrade/test_component_assembly.py` | Extension XPI assembly and dependency closure | Needs the locked parser: `npm ci --prefix tools/gate-deps`. Without it the suite exits 77 |
-| `install-upgrade/test_apt_repo.py` | APT publisher controls, using throwaway keys and inert packages | Needs `dpkg-deb`, `apt-ftparchive` or `dpkg-scanpackages`, and `gpg` |
-| `leak/failclosed_sim.py`, `leak/leak_assertions.py`, `leak/test_egress_classifier.py` | Fail-closed logic simulation on loopback; four static leak controls; typed egress verdicts | Offline |
-| `leak/test_first_run_egress.py` | Scaffold for a first-run egress capture | Exits 77 unless `OPENBOOK_BIN` names a built browser. CI asserts the 77 |
-| `repro/test_repro_diff.py`, `repro/test_docker_base_pinned.py` | The reproducible-build diff logic; Docker base images pinned by digest | Offline |
-| `extensions/proxy-manager/nodetests/*.nodetest.ts`, `extensions/ai-sidebar/nodetests/*.nodetest.ts` | Extension logic, run from the real `.ts` sources through `tools/tsrun/run.sh` (Node type transform and `node:test`) | Node only, no npm dependencies. CI job "Extension logic (deps-free node:test)"; release gate section "node:test regressions" |
+CI does not call `release-gate.sh`. The `python-gates` jobs in `ci.yml` and `release.yml` run the same scripts
+and globs, each as `python3 <path>`. In `ci.yml` that job also runs shell syntax checks and the first-run egress
+scaffold, and it checks out full history (`fetch-depth: 0`). The node:test suites run in their own job, `node-logic-tests`.
 
-### Ungated suites
+| Group | Suites | What they check | Requirements and notes |
+|---|---|---|---|
+| Structure and configuration | `phase0/test_phase0_structure.py`, `phase1/test_phase1_config.py` | Required directories and files; config, patch and script structure | None |
+| Privacy regression | `privacy-regression/test_*.py` (8 files, globbed) | AutoConfig and policy hardening, telemetry endpoints, branding, mozconfigs, fail-closed build wiring | Static checks over the repository. `cfgparse.py`, a helper, is imported by five of the files |
+| Release layer | `release/test_*.py` (29 files, globbed) | Scope, patch series, fetch and signer pinning, promotion, provenance, package identity, permissions, CI and documentation parity | `test_build_provenance.py` replays a pre-fix commit from git history, so it needs full history (see the caveat) |
+| Desktop | `desktop-integration/test_desktop_and_launcher.py` | `.desktop` entry and launcher argument safety | Run as root, its pass-through checks execute as `$SUDO_USER` or `nobody`, so the working directory must be traversable by that user. `desktop-file-validate` runs only if installed |
+| Install and packaging | `install-upgrade/test_deb_build.py`, `test_component_assembly.py`, `test_apt_repo.py`, `test_rehearse_update.py`, `test_ext_dist_fresh.py` | The `.deb` recipe on an inert payload; extension dependency closure; APT publisher controls with throwaway keys; update rehearsal | `test_deb_build.py` needs `fakeroot` and `dpkg-deb`. `test_component_assembly.py` exits 77 without `npm ci --prefix tools/gate-deps`. `test_rehearse_update.py` exits 77 unless it runs as root with `unshare`, `chroot`, `gpg` and `dpkg-deb` present. `test_apt_repo.py` needs `gpg`, `dpkg-deb`, and `apt-ftparchive` or `dpkg-scanpackages` |
+| Leak | `leak/` (10 files, all in the manifest) | Fail-closed simulation; the four leak controls; egress classifier; capture parser and validity; detector mutations; capture hardening | Runs in CI without root and without a browser |
+| Acceptance, offline | `acceptance/test_expectations_are_real_prefs.py`, `test_marionette_probe.py`, `test_marionette_probe_mutations.py`, `test_private_window_plan.py` | Every asserted preference in `acceptance/expect-preview.json` appears in the Firefox 162 pref list, `privacy-regression/known_prefs_162.txt`; the Marionette probe's judgement logic; the private-window plan's judgement on fabricated observations | No browser needed |
+| Reproducible build | `repro/test_repro_diff.py`, `repro/test_repro_build.py`, `repro/test_docker_base_pinned.py` | The comparison logic in `repro_diff.py`; Docker base images pinned by digest | No browser needed |
+| Extension logic | `extensions/proxy-manager/nodetests/*.nodetest.ts`, `extensions/ai-sidebar/nodetests/*.nodetest.ts` | Extension logic run from the real `.ts` sources through `tools/tsrun/run.sh` | Node 22; no npm dependencies. CI job `node-logic-tests`; release gate section "node:test regressions" |
 
-These two offline suites **pass today but no CI job or local gate executes them**:
+### Outside the gate manifest
 
-- `leak/test_capture_parser.py` (18 checks). `release/evidence-manifest.json` cites it as a command, which is why it is listed here.
-- `acceptance/test_expectations_are_real_prefs.py` (33 asserted preferences). It checks `acceptance/expect-preview.json` against `privacy-regression/known_prefs_162.txt`.
+These files under `tests/` are not listed in `tests/gate-manifest.json`:
 
-Run them by hand with `python3 tests/leak/test_capture_parser.py` and `python3 tests/acceptance/test_expectations_are_real_prefs.py`.
-Adding them to the gate lists requires a change to `.github/workflows/ci.yml` and to `build/scripts/release-gate.sh`.
+- `acceptance/private_window_acceptance.py` is a plan and harness. Its header reads `STATUS: NOT RUN`: no build existed where it was written. Do not cite it as evidence that private windows are protected. Its judgement logic is tested by `test_private_window_plan.py`, which is gated.
+- `acceptance/ai-session-key-firefox.py` and `acceptance/l10n-render-firefox.py` are runtime probes. Run them by hand against an installed Firefox with `FIREFOX_BIN` and `GECKODRIVER` set. `candidate-acceptance.sh` does not invoke them.
+- `leak/test_first_run_egress.py` is a specification scaffold. It exits 77 unless `OPENBOOK_BIN` names a built browser. CI runs it with `OPENBOOK_BIN` empty and asserts the 77. `release-gate.sh` does not run it.
 
-### Caveat: `--clean` has no history
+### Caveat: `--clean` exports without history
 
-`--clean` is the only proof that the gates install their own dependencies. It exports `HEAD` with `git archive`, which contains no history, and creates the export directory with `mktemp -d`, which is mode 0700. Two gates therefore FAIL in that run, and the release gate reports both as FAIL:
+`release-gate.sh --clean` re-runs the gates in a pristine export of `HEAD`, without `node_modules`. It proves that the gates install what they need instead of borrowing a developer's leftover files. If the working tree is dirty, the script copies the tree instead of exporting `HEAD`, and it reports which source it used. The export has no git history, and its directory comes from `mktemp -d`, which is mode 0700. Two gates FAIL in that run, and the release gate reports both as FAIL:
 
-- `test_build_provenance.py`: the check that loads a pre-fix revision from git (`pre-fix implementation loadable from git`) cannot find it in an export without history (1 of 33 checks).
-- `test_desktop_and_launcher.py`: run as root, it drops to `nobody` to execute the launcher from the export. `nobody` cannot traverse the 0700 directory (`Permission denied`; 2 of 33 checks).
+- `test_build_provenance.py`: the check `pre-fix implementation loadable from git` cannot find the pre-fix revision in an export without history (1 of 33 checks).
+- `test_desktop_and_launcher.py`: run as root, it drops to `nobody` to execute the launcher from the export, and `nobody` cannot traverse the 0700 directory (2 of 33 checks).
 
-Fixing either one changes the release gate or a test, so it is an owner decision. The working-tree run passes both, because the repository has history and its directories are traversable. Use the working-tree run for day-to-day work.
+Fixing either one changes a gate or a test, so it is an owner decision. The working-tree run has neither FAIL, because the repository has history and its directories are traversable. Use the working-tree run for routine work.
 
 ## Tier 2: installed-browser acceptance
 
-Not part of CI. Run on a build host against an installed candidate:
+Not part of CI. Run on a build host against a built artifact:
 
 ```bash
-build/scripts/candidate-acceptance.sh --candidate <artifact>
+build/scripts/candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
 ```
 
-The script invokes these directly (verified in its source):
+The script runs these directly (verified in its source):
 
-- `build/scripts/verify_payload.py`: checks the installed or staged payload for product identity and scope. It rejects a non-ELF or wrong-architecture binary, a wrong product name, vendor or version, a missing included extension, and any excluded component that leaked into the tree.
-- `acceptance/marionette_probe.py` with `acceptance/expect-preview.json`: asks the running browser, from chrome context, whether each expected preference is present and locked, and whether the add-ons are active.
-- `leak/netns_egress_observer.py`: runs the browser in its own network namespace with a default-deny egress filter and records the capture. It uses `leak/capture/harness.py`, `pcap.py` and `scenarios.py`. It exits 77 (BLOCKED) when a prerequisite is missing.
+- `build/scripts/verify_payload.py` checks the unpacked payload: ELF validity and architecture, product name, vendor and version, that the included extension XPIs are present, and that no excluded component is present.
+- `tests/acceptance/marionette_probe.py` with `tests/acceptance/expect-preview.json` asks the running browser, over Marionette, whether each expected preference is present and locked, and whether the add-ons are active.
+- `tests/leak/netns_egress_observer.py` runs the browser in a dedicated network namespace with a default-deny egress filter and records the capture. It needs root and exits 77 (BLOCKED) when a prerequisite is missing. It uses `tests/leak/capture/harness.py`, `pcap.py` and `scenarios.py`.
+- With `--descriptor`, it also runs `build/scripts/build_provenance.py --verify-package` for an archive, or `build/scripts/deb_binding.py --verify` for a `.deb`.
 
-Runtime probes that the acceptance script does **not** invoke. Run them by hand against an installed Firefox, with geckodriver:
-
-- `acceptance/ai-session-key-firefox.py`: session-only storage of the AI assistant's key.
-- `acceptance/l10n-render-firefox.py`: renders the English and Spanish UI.
-
-`acceptance/installed-extension-boundary.md` is a manual procedure for the installed add-on boundary.
+`tests/acceptance/installed-extension-boundary.md` is a manual procedure for the installed add-on boundary.
 
 ## Tier 3: manual and experimental
 
-- `install-upgrade/apt-enrollment-rehearsal.sh`: rehearses the client-side APT steps from `docs/INSTALL.md`, using a throwaway key and a placeholder package served from `127.0.0.1`. It proves the command sequence and nothing about the real repository.
-- Experimental components (`extensions/vault-ui`, `native/vault-host`, `native/vpn-helper`) are excluded from the preview. `.github/workflows/experimental.yml` runs their `npm test` and their `cargo test` and `cargo clippy -D warnings`. A green run is not evidence about shipped code.
-- `build/docker/vault-harness.Dockerfile` runs the vault host's destructive test suite in a disposable container. Its default `CMD` is `cargo test --locked` for the crate:
+- `install-upgrade/apt-enrollment-rehearsal.sh` rehearses the client-side APT steps from `docs/INSTALL.md`, using a throwaway key and a placeholder package served from `127.0.0.1`. It proves the command sequence and nothing about the real repository.
+- The excluded components (`extensions/vault-ui`, `native/vault-host`, `native/vpn-helper`) are not in the preview. `.github/workflows/experimental.yml` runs `npm ci`, `npm run build` and `npm test` for the vault UI, and `cargo test` and `cargo clippy` with `-D warnings` for each native crate. A green run is not evidence about shipped code.
+- `build/docker/vault-harness.Dockerfile` runs the vault host's tests in a disposable container. Its default `CMD` is `cargo test --locked --manifest-path native/vault-host/Cargo.toml`:
 
   ```bash
   docker build -f build/docker/vault-harness.Dockerfile -t openbook-vault-harness .
@@ -103,13 +100,15 @@ Runtime probes that the acceptance script does **not** invoke. Run them by hand 
 
 | File | Role |
 |---|---|
-| `privacy-regression/cfgparse.py` | Strips JavaScript comments from AutoConfig without corrupting `//` inside string literals |
+| `privacy-regression/cfgparse.py` | Strips JavaScript comments from an AutoConfig file without corrupting `//` inside string literals |
 | `leak/capture/harness.py`, `pcap.py`, `scenarios.py` | Components of the egress observer. `pcap.py` is a standard-library-only pcap reader |
-| `repro/repro_diff.py` | The reproducible-build comparison tool that `test_repro_diff.py` exercises |
+| `lib/result_contract.py` | The machine-readable result contract: four outcomes and their exit codes. Used by the leak tests and `netns_egress_observer.py` |
+| `repro/repro_diff.py` | The reproducible-build comparison that `test_repro_diff.py` exercises |
 
 ## Conventions
 
 - Run Python suites as `python3 <path>`. Do not rely on the executable bit: CI and the release gate both invoke them that way.
-- Fixtures must be synthetic: throwaway keys, inert payloads, crafted packets, and placeholder values such as `fixture-key-not-real`. Never commit a captured pcap, a profile, or a session store. `.gitignore` blocks those extensions.
+- Fixtures must be synthetic: throwaway keys, inert payloads, crafted packets, and placeholder values that are visibly fake (the APT rehearsal's package uses `Maintainer: Test <t@invalid>`).
+- Never commit a captured pcap, a browser profile, or a session store. `.gitignore` blocks `*.pcap`, `*.pcapng`, `*.mozlz4` and `*.jsonlz4`. It cannot recognise a profile directory, so check `git status` before every commit.
 - `release/evidence/` is protected record, not test fixture. Do not regenerate or edit it to make a test pass.
 - A failing gate is reported as FAIL with its log. Do not skip, weaken, or delete it to get a green run.
