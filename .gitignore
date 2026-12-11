@@ -16,6 +16,9 @@ extensions/**/dist/
 # Logs from npm, Jest and ad-hoc runs. This rule used to be repeated in three
 # per-extension .gitignore files; it now lives here as the single source.
 *.log
+# Release-evidence logs are protected records. Keep them addable so that a
+# restored log can be committed with a plain `git add`.
+!release/evidence/**/*.log
 
 # Firefox upstream + build outputs
 /upstream/
