@@ -1048,3 +1048,54 @@ checkout paths must not leak into tracked content.
   so a user can disable or remove the proxy manager. Pinning them needs the
   exact Mozilla policy semantics for bundled add-ons (`normal_installed` and
   `force_installed` require an install URL), which could not be checked offline.
+
+
+## ADR-0035 — Release integrity: a signed package seal over the final archive, strict promotion, root-readable debs (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, findings 3 and 4 (angle 4 F1-F6).
+  Defects reproduced before the change; each has a test that fails on the old code.
+- **Tar identity bound two files, not the package.** ADR-0027 binds the stripped
+  launcher and `libxul.so` by GNU build-id because `mach package` strips them and
+  packs prefs into `omni.ja`, so the pre-package seal cannot match the shipped
+  archive. A build-id is a note copied into any ELF: a repack with the same
+  build-id but different code, plus extra `.so`, prefs and executables, passed.
+  Decision: a second **package seal** (`build_provenance.py --seal-package`)
+  inventories EVERY member of the final archive (type, size, sha256, mode, link
+  target), is pinned to the sha256 of the attestation it was cut from, and is
+  signed by the release key. `package_manifest.py --release` requires it,
+  authenticates seal and attestation itself with the isolated-keyring `gpgv` +
+  `pin-signer.sh` path, and diffs the archive against the seal in both
+  directions (missing, extra, changed; modes directional). The build-id check
+  stays as a cross-check. The bare `--provenance-verified` flag is removed: any
+  caller could pass it. The manifest revision is now derived from the verified
+  attestation and a contradicting `--source-revision` is refused.
+- **Two-step release.** `package.sh` builds the archive and the seal, then exits 7
+  until `${archive}.packageseal.json.asc` exists (sign it with `sign.sh`, keys on
+  the owner's hardware), then `package_manifest.py --release` produces the
+  manifest. The archive must not be rebuilt between the steps. **Unproven end to
+  end:** the producing side was tested against synthetic archives and a throwaway
+  key; the first run on a real `mach package` output happens on the build host.
+- **Acceptance gate trusted an unsigned descriptor.** `candidate-acceptance.sh`
+  checked two booleans in a descriptor anyone can write. It now takes
+  `--package-seal` and `--build-provenance`, re-verifies the archive against the
+  seal and both signatures itself, and requires the descriptor revision to equal
+  the signed attestation's. Without them the gate is BLOCKED, never PASS. It also
+  passes the attestation to `verify_payload.py`.
+- **Promotion evaluator.** Refuses empty or missing `gates`, a rule with empty
+  `allowed_kinds`, any status other than exactly `PASS`, a missing `--version`,
+  and evidence whose `source_revision` is absent or differs from the
+  descriptor's. Duplicate evidence for one gate now also disagrees on `kind`.
+  `promote.sh` passes `VERSION`; the acceptance gate writes the revision.
+- **Hardlinks.** Targets resolve from the archive root and must name a regular
+  file inside it; previously a hardlink to `etc/shadow` resolved relative to its
+  own directory and passed.
+- **Debs.** `package.sh` now sets `umask 022` and `chmod -R u+rwX,go+rX,go-w`
+  (a restrictive builder umask produced a 0700 `/usr/bin`), and
+  `verify_deb_listing.py` asserts owners and modes on the deb that ships.
+- **Test gaps closed:** `status` values other than PASS, `verify_seal` hash
+  comparison (same size and mode, different bytes), XPI `gecko.id`, and the
+  `pin-signer.sh` VALIDSIG count (asserted by reason, since a later parse also
+  rejected the input and hid a weakened count). Each was re-mutated and killed.
+- **Not done here:** the apt-side `pin-signer` primary-prefix cases and any change
+  to the `.deb` manifest path beyond the permission assertion; `promote_candidate.py`
+  still trusts descriptor fields it can recompute only when the archive is present.

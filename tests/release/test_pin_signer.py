@@ -195,6 +195,13 @@ def main() -> int:
         check(p.returncode == 5, "expired signature (EXPSIG) rejected by policy")
         p = pin(synth([good, valid, valid]), a_fpr)
         check(p.returncode == 5, "two VALIDSIG records rejected (exactly one required)")
+        # The later parse would also reject two lines, so assert the REASON: without
+        # this a weakened count check (-ge 1) survives unnoticed (review angle 8).
+        check("exactly one VALIDSIG" in p.stderr, f"two VALIDSIG records are refused by the count check itself ({p.stderr.strip()})")
+        two_distinct = synth([good, valid, f"[GNUPG:] VALIDSIG {b_fpr} 2026-09-04 1788487573 0 4 0 22 10 00 {b_fpr}"])
+        p = pin(two_distinct, f"{a_fpr},{b_fpr}")
+        check(p.returncode == 5 and "exactly one VALIDSIG" in p.stderr,
+              "two VALIDSIG records from DIFFERENT pinned keys are refused, not matched on the first")
         p = pin(synth([valid]), a_fpr)
         check(p.returncode == 5, "VALIDSIG without GOODSIG rejected")
         p = pin(synth([good, f"[GNUPG:] VALIDSIG {a_sub[:39]} 2026-09-04 1 0 4 0 22 10 00 {a_fpr}"]), a_fpr)

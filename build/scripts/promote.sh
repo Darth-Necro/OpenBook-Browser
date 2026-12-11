@@ -70,6 +70,7 @@ python3 "$SCRIPT_DIR/promote_candidate.py" \
   --candidate "$CANDIDATE" --descriptor "$DESCRIPTOR" \
   "${EVIDENCE_ARGS[@]}" --mandatory "$MANDATORY" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
+  --version "$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")" \
   --out "$APPROVAL" || exit 1
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
