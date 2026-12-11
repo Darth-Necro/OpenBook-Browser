@@ -163,7 +163,7 @@ def main() -> int:
             check(shipped == sentinel, "assembly must ship compiled output verbatim (not overwrite it)")
             # i18n catalogs must ship in every XPI whose manifest names a default_locale.
             for ext in ("proxy-manager", "ai-sidebar"):
-                listing = subprocess.run(["unzip", "-Z1", str(Path(out, f"openbook-{ext}-156.0-1.xpi"))],
+                listing = subprocess.run(["unzip", "-Z1", str(Path(out, f"openbook-{ext}-162.0-1.xpi"))],
                                          capture_output=True, text=True).stdout.split()
                 man = json.loads(Path(repo, "extensions", ext, "manifest.json").read_text())
                 dl = man.get("default_locale")
