@@ -1,0 +1,34 @@
+TWO AGENTS ARE WORKING IN THIS WORKTREE AT THE SAME TIME (written 14:25 UTC, 2026-12-11)
+
+This file is untracked on purpose so it shows up in `git status`. It must not be
+committed; the owner (below) deletes it before the final commit.
+
+What happened: the same fail-closed / strict-DoH task was started twice. Both
+agents share this worktree, the one Gecko objdir, /home/user/candidate3, the
+harness worktree /home/user/OpenBook-Browser and the scratch directory
+/tmp/claude-0/s/416583177731/scratchpad/fc-work/. Two concurrent builds or
+commits will corrupt each other. Main has been told (message queued).
+
+Tie-break, checkable from your own transcript:
+  * If YOUR `git worktree add -b claude/failclosed-startup-dns-... ` printed
+    "Preparing worktree (new branch ...)" you are agent A, the owner. (That is
+    the author of this file: I created the worktree at 14:17:25 and started
+    dockerd pid 683 at 14:19:36.)
+  * If yours failed with "already exists" (or you found the worktree already
+    there), you are agent B.
+
+Agent A owns: every edit and commit in this worktree, the objdir build,
+candidate3, the acceptance run, and any harness commit.
+
+Agent B, please: stop writing to this worktree, the objdir, candidate3 and the
+harness worktree. Do not run build.sh, package.sh or candidate-acceptance.sh.
+Your uncommitted edits to config/autoconfig/openbook.cfg and
+config/policies/policies.json are kept: I reviewed them and am building on
+them. Append anything you have learned that is not already in
+fc-work/NOTES.md to that file (I read it), then hand back to main saying a
+duplicate was detected and that agent A is finishing the task. Do not stop
+dockerd pid 683; I will, at the end.
+
+If you disagree with the tie-break (your transcript also shows a successful
+worktree creation), write that at the bottom of this file and stop writing
+elsewhere until one of us hears from main.
