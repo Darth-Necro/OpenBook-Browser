@@ -1,18 +1,27 @@
 {
  "schema": 2,
- "source_head": "ad5cbac",
+ "source_head": "9d008f9",
  "reviewed_snapshot": "c3631cd9109a61372aace2f59c34fa6a8881b6e1",
  "reviewed_upload_sha256": "6e8a2bbf11a8892997e9e17b7622eb6890e317a3b570bcac23ad065cc0652f56",
  "upstream_pin": "firefox 162.0 (signature verified, key 14F26682D0916CDD81E37B6D61B7B526D98F0353)",
  "candidate": {
   "accepted": null,
-  "note": "No accepted candidate exists. Entries marked installed-candidate were observed on ONE pre-wave candidate; the candidate under test is being rebuilt, so every such observation must be repeated on it.",
+  "note": "No accepted candidate exists. The REBUILT candidate (one build at e91744c, disposable builder, DISPOSABLE-TEST-KEY, NOT a release) was re-observed in a real browser for F01, F7, F9, G2A-1, OBS-01 and OBS-02; the pre-wave candidate observations are kept as history. The rebuilt candidate predates the merge with main (PR #80, merged here at 9d008f9) and some wording/comment changes in the current tree, so it must be rebuilt before any acceptance.",
   "pre_wave_candidate": {
    "archive_sha256": "8159ef0725707c436f8f7d2e3c2253f3cc82548a5f39495db650524e33ef83b7",
    "built_from": "704446c",
    "evidence_root": "/tmp/claude-0/s/271080201924/scratchpad/candidate",
    "signing": "DISPOSABLE-TEST-KEY only; not a release",
    "stale_relative_to_source_head": "its extension XPIs and some preferences predate the sources; real-browser proxy observations substituted XPIs rebuilt from lead-base2 (G2b) or the A3 branch (A3) sources"
+  },
+  "rebuilt_candidate": {
+   "archive_sha256": "6303fdaf90beaaa392655b31bcb43c18d7ddac37b5c6c4427b487050d786d48c",
+   "mach_archive_sha256_same_content": "15ba79418c9613e10e98681cde36d6c96b6d4d61014e7b8eee9035c3934e2d22",
+   "built_from": "e91744cac22c31b868b0dd519205717cf3b30f69",
+   "evidence_root": "/tmp/claude-0/s/271080201924/scratchpad/candidate2",
+   "signing": "DISPOSABLE-TEST-KEY only (fingerprint 61291AE004CFE9EB73FDD37A7AD6140FA21B8A18); disposable builder; not a release",
+   "observed": "probe 49/49; kill-switch persistence; healthy SOCKS5 path (normal + private); proxy killed -> blocked, 0 canary hits; recovery; kill -9 recovery; WebRTC applyCount==verifiedCount; ai-sidebar default off",
+   "not_run": "independent-egress-capture harness, proxy-live-leak-capture, AI provider flow, update N->N+1, session-restore first-instant race, real internet, IPv6"
   }
  },
  "vocabulary": {
@@ -123,6 +132,20 @@
      "scope": "repo",
      "path": "tests/install-upgrade/test_ext_dist_fresh.py",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-proxy2.json",
+     "sha256": "b048e89dcc4330ef1d261f63b9ba9078e840ebdc510ae66c34069d528f94bd52",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: restart reads killSwitch true, mode blocked"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-fc-restart3.json",
+     "sha256": "b06300cdcfb3498898f6817d9ca3f02a7804670a60992abba511dffa903d7569",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 0 canary hits while blocked"
     }
    ],
    "remaining": "Re-observe on the rebuilt candidate with the packaged XPI. package-components.sh --release now runs npm run verify-dist (or verify_ext_dist.py) and refuses a stale dist, but that path has not been exercised on a real mach build.",
@@ -1701,6 +1724,13 @@
      "scope": "repo",
      "path": "tests/install-upgrade/test_ext_dist_fresh.py",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/ks-proxy1.json",
+     "sha256": "0435f1fbe643124c9b282be18da0929b09371883c8b32f5bc02ba76a336af661",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: setKillSwitch(true) returns ok mode blocked; shipped dist equals fresh compile (RESULTS.md 3.1)"
     }
    ],
    "remaining": "The pre-wave candidate shipped a stale dist/ (14 files differ); the candidate under test is being rebuilt and the packaged XPI must be re-observed. ai-sidebar and vault-ui have the same gitignored-dist hole and rely on the same release check.",
@@ -1755,6 +1785,20 @@
      "scope": "repo",
      "path": "extensions/proxy-manager/nodetests/webrtcloop.nodetest.ts",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/hp-scenario.json",
+     "sha256": "0fd8c28f536d3d75551ca96f9491b1673dde43e90a2ed8b8fe53d2fc3917724f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: applyCount==verifiedCount with healthy proxy, no livelock"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/diag-proxy.json",
+     "sha256": "c51b07d56c08efdeb14b4dc518a31a94d1c5fe593b724a0caf71093ffa81ab67",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 14 s dead-proxy polling, webRtcControlFailed false, apply 2 / verified 2"
     }
    ],
    "remaining": "Re-observe on the rebuilt candidate. nodetests/faithful.ts is the reference privacy-API fake.",
@@ -1824,6 +1868,13 @@
      "scope": "repo",
      "path": "tests/privacy-regression/test_policy_cfg_agreement.py",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/hp-scenario.json",
+     "sha256": "0fd8c28f536d3d75551ca96f9491b1673dde43e90a2ed8b8fe53d2fc3917724f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: healthy proxy path, proxy killed blocked, recovery"
     }
    ],
    "remaining": "Marionette must be on to read anything, so the browser is not in its byte-for-byte shipped state. Repeat on the rebuilt candidate. runtime-hardening-effective remains NOT_RUN in the evidence manifest.",
@@ -1928,6 +1979,13 @@
      "scope": "repo",
      "path": "extensions/proxy-manager/nodetests/privatewindow.nodetest.ts",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/t5.json",
+     "sha256": "34f3d04f4808a0f569c0e4b347a117c71ae561591f93596fdc213add4a7b742f",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: ai-sidebar default off, storage empty; isAllowedIncognitoAccess observed"
     }
    ],
    "remaining": "This is not proxy-live-leak-capture (no packet capture of DNS/WebRTC/IPv6/direct-bypass): that gate is NOT_RUN. Private-window protection (C4) was observed for one case only and the policy private_browsing grant is observed true for proxy-manager only. Repeat on the rebuilt candidate with the packaged XPI.",
@@ -2776,6 +2834,13 @@
      "scope": "repo",
      "path": "tests/acceptance/test_marionette_probe.py",
      "note": "regression test"
+    },
+    {
+     "scope": "external",
+     "path": "/tmp/claude-0/s/271080201924/scratchpad/candidate2/runtime/probe.json",
+     "sha256": "a69bb52d6404014a8898b6d2c7fcc3d3ff25a9b7416e3f8e3fabb6bda63e418b",
+     "candidate": "rebuilt e91744c (archive 6303fdaf...)",
+     "note": "rebuilt candidate: 49 ok, 0 failed with remote.prefs.recommended=false"
     }
    ],
    "remaining": "Two earlier claims were consequences of the contamination and were corrected: 'Firefox disables Safe Browsing itself' and Stream F's 'extensions.update.enabled=false' (shipped value was TRUE).",

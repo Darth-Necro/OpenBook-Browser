@@ -217,7 +217,7 @@ def main() -> int:
         return 1
     n = len(doc["findings"])
     inst = sorted(e["id"] for e in doc["findings"] if e["verified_boundary"] == "installed-candidate")
-    print(f"OK: ledger valid ({n} entries, {CHECKS} checks); installed-candidate observed: {', '.join(inst)} (pre-wave candidate only)")
+    print(f"OK: ledger valid ({n} entries, {CHECKS} checks); installed-candidate observed: {', '.join(inst)} (pre-wave and rebuilt e91744c candidates only; none accepted)")
     return 0
 
 
