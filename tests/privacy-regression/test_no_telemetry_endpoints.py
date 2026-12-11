@@ -54,19 +54,22 @@ TELEMETRY_HOSTS = (
 # Prefs whose VALUE is a submission endpoint; must be "" in the shipped config.
 SERVER_PREFS = (
     "toolkit.telemetry.server",
-    "toolkit.coverage.endpoint.base",
     "app.normandy.api_url",
     # Firefox 156 endpoints that ship pointing at live Mozilla/partner hosts.
     # Each is a background fetch a fresh profile would otherwise make, so each
     # must be blank for the same reason as the telemetry server above.
     "browser.smartwindow.endpoint",          # Mozilla AI inference
     "browser.topsites.contile.endpoint",     # sponsored tiles
-    "browser.partnerlink.attributionURL",    # sponsored tile attribution
     "browser.urlbar.merino.endpointURL",     # urlbar suggestions
     "browser.urlbar.merino.weather.hourlyEndpointURL",
     "browser.urlbar.merino.weather.reportEndpointURL",
     "browser.ml.modelHubRootUrl",            # ML model downloads
-    "extensions.webcompat-reporter.newIssueEndpoint",
+    # Firefox 162: generated-widgets LLM endpoint (ships empty; locked blank).
+    "browser.widgets.generated.endpoint",
+    # Removed at the 162 re-pin because Firefox 162 no longer has the prefs:
+    # toolkit.coverage.endpoint.base (coverage ping removed),
+    # browser.partnerlink.attributionURL (partner-link attribution removed),
+    # extensions.webcompat-reporter.newIssueEndpoint (legacy reporter removed).
 )
 
 _CALL = re.compile(
