@@ -737,7 +737,277 @@ checkout paths must not leak into tracked content.
   `tests/privacy-regression/*.py` + `tests/phase0/*.py` + `tests/phase1/*.py`
   gate suite green before and after removal.
 
-## ADR-0031 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
+## ADR-0031 — Re-pin to Firefox 162.0; settings layer re-swept against source; no build yet (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `main` pinned Firefox 156.0 (released 2026-09-15). On 2026-12-10
+  `https://product-details.mozilla.org/1.0/firefox_versions.json` reported
+  `LATEST_FIREFOX_VERSION` 162.0, `LAST_RELEASE_DATE` 2026-12-08; the release
+  history lists 156.0.1, 157.0(.1), 158.0(.1), 159.0(.1), 160.0(.1), 161.0(.1)
+  and 162.0 after the pin. Mozilla's known-vulnerabilities page lists eleven
+  desktop advisories for those releases — MFSA 2026-97 (157, high), -104
+  (157.0.1, moderate), -106 (158, high), -111 (158.0.1, high), -118 (159, high),
+  -123 (159.0.1, high), -125 (160, high), -130 (160.0.1, high), -131 (161,
+  high), -139 (161.0.1, high), -136 (162, high). (MFSA 2026-116 is Firefox for
+  Android 158.0.2 and does not apply.) The pin-currency gate
+  (`ci/mfsa-track.sh --check-pin`) was therefore failing on `main`.
+- **Decisions:**
+  1. **Baseline = 162.0**, the latest stable, with no dot release published yet.
+     An older line (e.g. 161.0.1) would knowingly omit MFSA 2026-136, and the
+     ESR line is a different product decision (ADR-0001). `VERSION` is
+     `162.0-1`.
+  2. **Trust mechanism unchanged.** Mozilla's `KEY` file for 162.0 carries the
+     same primary `14F26682D0916CDD81E37B6D61B7B526D98F0353` and the same active
+     signing subkey `827E658608679618CD349F93678E455D76767AA3` (created
+     2026-08-06, expires 2028-08-05) that signed the previous pin. No key
+     rotation, so `MOZ_RELEASE_KEY_FPR` / `DEFAULT_EXPECTED_KEY_FPRS` and
+     `pin-signer.sh` are untouched. The repository still stores no tarball
+     digest: the digest is taken from the signed `SHA256SUMS` at fetch time,
+     which is the existing design (ADR-0026).
+  3. **Patch refresh, not patch rewrite.** Only
+     `privacy/0001-remove-default-telemetry-endpoints.patch` needed work: the
+     trailing context line of its first hunk (`toolkit.telemetry.debugSlowSql`)
+     was deleted upstream, and `--fuzz=0` correctly rejected the hunk. The
+     changed lines are byte-identical; only context and line numbers moved. All
+     four patches now apply with no fuzz and no offset. `apply-patches.sh`
+     itself was not changed: it was exercised against a rejecting hunk, a
+     fuzz-only hunk and an already-applied patch and exits non-zero on each.
+  4. **Dead prefs are removed, not kept "just in case".** Six names
+     `openbook.cfg` locked do not exist in 162.0
+     (`browser.partnerlink.attributionURL`,
+     `extensions.webcompat-reporter.enabled`,
+     `extensions.webcompat-reporter.newIssueEndpoint`,
+     `toolkit.coverage.endpoint.base`, `toolkit.coverage.opt-out`,
+     `toolkit.telemetry.updatePing.enabled`). Consistent with the 156 re-pin
+     (finding P-d), a lock on a pref the browser does not implement is removed
+     and the name is recorded as dead (`DEAD_IN_162`) so it cannot be re-added.
+     `toolkit.telemetry.updatePing.enabled` is the judgment call: the string
+     still appears once in `TelemetryUtils.sys.mjs` as a constant, but its
+     declaration and its only consumer (`UpdatePing.sys.mjs`) are gone, so
+     nothing reads it.
+  5. **New AI surfaces are pinned explicitly even though they were already
+     blocked.** 162.0 adds `browser.ai.control.speechRecognition` and
+     `browser.ai.control.generatedWidgets`. Both resolve to the locked
+     `browser.ai.control.default` = `"blocked"` when left at `"default"`
+     (verified in `dom/media/webspeech/recognition/SpeechRecognition.cpp` and
+     `browser/components/widgets/GeneratedWidgetsFeature.sys.mjs`), so invariant
+     5 held across the jump without any change. They are now locked by name,
+     together with the underlying feature prefs
+     (`media.webspeech.recognition.enable`, which upstream flipped from false to
+     true on desktop, `browser.widgets.generated.enabled` and
+     `browser.widgets.generated.endpoint`), matching how every other AI feature
+     is handled. Cost, stated plainly: the Web Speech recognition API is
+     unavailable to web pages.
+  6. **Not added, deliberately.** New or changed 162.0 prefs that are gated by a
+     control already locked off were left alone rather than accumulating locks
+     that prove nothing: the `browser.smartwindow.*` sub-features that now
+     default true (gated by `browser.smartwindow.enabled` and the Smart Window
+     AI control), `browser.ml.llama.hwInference` (gated by `browser.ml.enable`),
+     the `extensions.formautofill.useml.*` family, the new-tab widget family
+     (the new tab page is replaced by the proxy-manager extension), the
+     `telemetry.fog.*` additions (all default off), and
+     `network.http.akamai_waf_telemetry.enabled` (records a local Glean counter
+     from response headers; makes no request of its own). These are listed in
+     the pull request for review; whether any deserves a lock is a judgment a
+     running 162.0 browser should inform.
+  7. **The built-browser evidence is not carried forward.** Everything observed
+     on the 156.0 candidate (egress capture, add-on activation, locked prefs,
+     built-browser pref sweep) stays recorded as what it is. Docs that named the
+     pin now name 162.0 and say that no 162.0 build exists; the stale-pin doc
+     gate forbids naming 156.0 in user-facing docs from here on.
+     `release/evidence-manifest.json` still describes the 156.0 candidate and
+     was not edited in this change.
+  8. **Build image Rust 1.90.0 -> 1.95.0** (`MINIMUM_RUST_VERSION` in the 162.0
+     tree; `rust.configure` rejects older). Changed from source evidence; the
+     images have not been rebuilt. The experimental workflow's separate 1.90.0
+     pin for the native hosts is left as it is (it builds the Rust hosts, not
+     Firefox) and is no longer "the same compiler as the build image".
+- **Evidence:** `build/scripts/fetch-verify-upstream.sh` on 162.0 (exit 0;
+  `firefox-162.0.source.tar.xz`, 822,339,352 bytes, SHA-256
+  `a153aa09209517df35a7adf2c74a2b91d10f0a7f39603387e6cd926c3074d635`; SHA-512
+  from the signed `SHA512SUMS` also matched, and the tarball's own detached
+  signature verified against the same key); `build/scripts/apply-patches.sh` on
+  the pristine 162.0 tree (4/4 applied, exit 0, no offsets);
+  `OPENBOOK_UPSTREAM_SRC=<162.0> python3 tests/release/test_patch_scope.py`
+  (39 checks); source-tree pref sweep (173 names: 152 declared, 21
+  runtime-referenced, 0 dead); all 35 `policies.json` top-level keys present in
+  the 162.0 `policies-schema.json` with a handler in `Policies.sys.mjs`;
+  `ci/mfsa-track.sh --check-pin` PASS.
+
+## ADR-0031 — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
+
+- **Original behavior (reproduced on b660a8d):** `pruneStaleOrigins()` ignored
+  the boolean returned by `permissions.remove()` and swallowed every
+  exception, so "Forget saved settings" printed "Host access revoked" whenever
+  the record was deleted, whatever Firefox held. Switching provider A -> B
+  pruned A's grant right after B's request was granted and before B's
+  `storage.local.set`; a failed write then pruned *everything* and printed
+  "Nothing was changed" while A's record remained on disk without its grant.
+- **Decision:** all grant changes go through `src/grants.ts`, which verifies
+  against `permissions.getAll()` and returns one of `revoked | nothing |
+  still-granted | unknown`; only the first two may be reported as done.
+  Forget reports record deletion and revocation independently and shows a
+  "Retry revoking host access" control that recomputes what the persisted
+  settings need, so it works after the record is gone and after a page
+  reopen (the page audits grants on open). Enabling a provider is ordered
+  request(new origin) -> commit settings -> prune obsolete; a failed commit
+  releases only origins this attempt acquired, and if the prior grant state
+  was unreadable nothing is released on a guess. A denied request, a
+  non-allowlisted host and a thrown request now change nothing (they
+  previously persisted an *off* record and revoked everything).
+  Disabling is deliberately unchanged in order (revoke first, then write):
+  if the write fails the assistant fails closed, and the message now says so.
+- **Rejected:** prune-then-save (the bug); a try/catch around the old helper
+  (still unverified); revoking "anything not in the old record" on failure
+  (breaks A when B and A share an origin).
+- **Verification level:** real `settings.ts`/`grants.ts` against the fake
+  `browser` in `nodetests/harness.ts`, not a Firefox runtime.
+
+## ADR-0032 — AI settings: session-only API key via storage.session, explicit key-storage choice (2026-12-10)
+
+- **Original behavior:** the BYOK API key was always stored in plain text in
+  `storage.local`; the settings page disclosed it but offered no alternative.
+- **Decision:** add a saved preference `keyStorage: "session" | "remember"`
+  (default `session` for new setups). Session keys live only in
+  `browser.storage.session` under `assistantSessionApiKey`; `toStoredSettings`
+  strips the key from the persisted record in session mode, and `saveSettings`
+  orders the writes so no failure leaves the key somewhere the user did not
+  choose (session: store key, then record, restore on failure; remember: record,
+  then drop the session copy). If `storage.session` is missing, session mode is
+  refused, never downgraded to `storage.local`. Legacy records that hold a key
+  migrate as `remember` (no silent move or drop); a legacy record with no key
+  gets `session`. The schema stays at v2 (additive field), so a rollback to an
+  older build still reads the record and fails closed without a key.
+  Disabling the assistant discards a session key (least retention). The page
+  shows the saved preference and whether a key is currently held as separate
+  facts.
+- **Verified in a real runtime (Firefox 162.0, MV2 temporary add-on):**
+  `storage.session` exists; the key is absent from `storage.local` and from every
+  profile file after shutdown; present after reopening the page; absent after
+  extension reload, disable/enable and browser restart; remember survives a
+  restart; switching remember -> session removes it from `storage.local`.
+  Firefox binary was fetched over the session proxy and not signature-verified;
+  it is a throwaway probe, not a build input.
+- **Rejected:** encrypting the remembered key with a key held in the same
+  profile (no real protection); a silent fallback to `storage.local`; moving
+  legacy keys to session without asking.
+
+## ADR-0033 — English and Spanish localization of first-party extension UI (2026-12-10)
+
+- **Original behavior:** welcome, popup and AI settings strings were hard-coded
+  English literals in HTML and TypeScript.
+- **Decision:** use the WebExtension mechanism only: `_locales/{en,es}/messages.json`
+  with `default_locale: "en"`, resolved by `browser.i18n.getMessage`. A small
+  `src/i18n.ts` per extension applies `data-i18n` / `data-i18n-attr` to static
+  markup and builds `<code>`/`<strong>` fragments as DOM nodes (no innerHTML). A
+  missing key renders the key itself, so a gap is visible in tests rather than
+  blank. Placeholders are positional and validated at generation time.
+- **Privacy-bearing terms** (browser-local proxy, connection blocked, send page
+  content, remember this key, use for this session, permission still granted) are
+  kept as distinct phrases in both languages. Saved preference, granted
+  permission and observed runtime state keep separate wording and separate
+  elements; no string merges them.
+- **Packaging:** `build/scripts/package-components.sh` ships `_locales/*` and
+  fails if the default-locale catalog is missing or invalid JSON.
+- **Deployment fact:** Spanish is shown only when the browser UI locale resolves
+  to es (es-ES language pack or `intl.locale.requested`). Without a language
+  pack Firefox stays en-US and extensions stay English.
+- **Sidebar (integration branch, stacked on the streaming PR):** sidebar.html and
+  sidebar.ts now use the same mechanism, including the stream-ending states.
+  Only the full-stop success label (`sb_done`) means the provider finished;
+  interrupted, timed-out, cancelled and failed each keep a distinct string.
+  Provider-originated error text inside "Request failed" stays as the provider
+  layer produced it.
+- **Deferred:** proxy-manager options and home pages, background-originated
+  error strings and `provider.label` values. These remain English.
+- **Verified:** node tests with a Firefox-faithful getMessage fake (lookup,
+  placeholders, fallback); real Firefox 162.0 render of welcome, popup and AI
+  settings in en and es at 1000 and 360 px (lang, title, no raw keys, no
+  overflow) with screenshots reviewed. Not verified on an installed OpenBook build.
+
+## AI sidebar — a response is finished only when the provider says so; framing is independent of read boundaries (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** Two reviewed defects in `extensions/ai-sidebar`, plus two found
+  while reproducing them against the built pages.
+  1. *Interrupted responses.* Both providers returned normally when the body
+     ended, whatever had been received. A stream that delivered one text frame
+     and then disconnected was therefore shown as “Done.” — and offered for
+     copying — exactly like a finished answer.
+  2. *Chunk-boundary dependence.* The buffer limit was checked on everything a
+     read appended, before the complete frames in it were consumed. The same
+     bytes passed when delivered a frame at a time and failed with “buffer
+     exceeded … without a line delimiter” when delivered in one read (BYOK:
+     1,000 frames of 1,024 characters).
+  3. *Found:* the providers stored `fetch` in a field and called it as
+     `this.fetchImpl(...)`. The platform `fetch` rejects any receiver but the
+     global object (“Illegal invocation”), so with the default `fetch` no
+     request could be issued from a real page at all; every existing test
+     injected an arrow function, which has no receiver to check.
+  4. *Found (accessibility, component-level):* the confirmation dialog had no
+     accessible name, did not take focus, did not contain Tab, ignored Escape
+     and dropped focus on close; pressing Stop from the keyboard dropped focus
+     to `<body>`; and the proxy popup said nothing at all when the background
+     refused a command.
+- **Decisions:**
+  1. **One terminal signal per wire format.** Ollama: the final object's
+     `"done": true`. OpenAI-compatible SSE: the `data: [DONE]` line.
+     `finish_reason` is deliberately *not* accepted as completion: it reports
+     why the model stopped, arrives on a content chunk and may be followed by
+     more chunks, so treating it as the end would reintroduce a “Done.” that the
+     transport never confirmed. Cost, accepted: an endpoint that omits `[DONE]`
+     is labelled interrupted even when its text is whole. Whether every host on
+     the BYOK allowlist sends `[DONE]` has **not** been verified against the
+     real services (no provider credentials are used in this repository's
+     tests); if one does not, the fix is a per-host decision, not a silent
+     relaxation here.
+  2. **Endings are a typed error, not a return value.** A provider stream
+     returns normally only after its terminal signal; otherwise it throws
+     `StreamError` with `kind` ∈ `interrupted | cancelled | timeout |
+     provider-error | limit`. Throwing (rather than yielding a status object)
+     keeps the `AsyncIterable<string>` contract and makes it impossible for a
+     consumer to finish a `for await` loop without noticing. Text already
+     yielded is partial output: the sidebar keeps it on screen, labels it
+     incomplete, and offers the copy action only for a completed response.
+  3. **Limits apply to frames.** Complete frames are consumed incrementally;
+     the per-frame limit (UTF-16 code units; unchanged values) applies to each
+     complete frame and to the unfinished remainder, with distinct messages.
+     The total-output cap (UTF-8 bytes; unchanged values), cancellation and
+     reader cleanup are kept. The decoder is flushed at end of input so a
+     truncated multibyte character is not silently dropped.
+  4. **One loop, not two.** The Ollama and BYOK read loops were copies and had
+     both defects; they are now a single `streamCompletion()` in
+     `providers/streaming.ts`, with only the per-format frame parser left in
+     each provider.
+  5. **`fetch` is called detached.**
+- **Compatibility:** `Provider.complete()` keeps its signature. Callers that
+  relied on a truncated stream returning normally now receive a `StreamError`
+  after the same pieces. Error messages for non-2xx responses and for the
+  total-output and undelimited-input limits keep their wording; the per-frame
+  limit has a new message. Four existing test fixtures that served a body with
+  no terminal signal were updated to end their stream properly (two) or to
+  assert the interruption explicitly while keeping their original assertions
+  (two); no assertion was removed.
+- **Evidence and its limits:** provider behaviour is covered by Jest
+  (`stream-completion`, `chunk-boundaries`, `fetch-binding`) and the sidebar by
+  `node:test` suites that drive the real page controllers. The accessibility
+  work was additionally observed in Chromium against the built pages with a
+  stubbed WebExtension API and a local mock model. That is **component-level
+  evidence only**: nothing here was run in an installed OpenBook/Firefox build
+  or with a screen reader, and the `ai-provider-integration` acceptance gate
+  remains blocked on that.
+- **Not changed:** the response box remains a live region that receives one
+  mutation per chunk (screen-reader verbosity unmeasured); `finish_reason:
+  "length"` followed by `[DONE]` is still shown as “Done.”; settings/proxy form
+  errors are announced but do not move focus to, or mark, the offending field;
+  the proxy *options* page announces a refused kill-switch change but leaves
+  the checkbox showing the unapplied value.
+
+> Numbering note: ADR-0031 to ADR-0033 were each assigned by more than one branch
+> merged on 2026-12-10, and ADR-0038 is reserved by the 162.0 build record. The
+> release-enforcement decisions below therefore start at ADR-0039.
+
+## ADR-0039 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `release/scope-manifest.json` assigns each shipping extension a
@@ -839,7 +1109,7 @@ checkout paths must not leak into tracked content.
   requires each scope gate's evidence row to agree with the component's
   `acceptance_status`.
 
-## ADR-0032 — The pre-fix provenance module is a hash-pinned fixture, so the clean export verifies it without git (2026-12-10)
+## ADR-0040 — The pre-fix provenance module is a hash-pinned fixture, so the clean export verifies it without git (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `build/scripts/release-gate.sh --clean` runs the component
@@ -888,7 +1158,7 @@ checkout paths must not leak into tracked content.
   (provenance 32 checks / 1 failure; launcher 2 of 33). After: see the pull
   request's verification section for the exact run on the final head.
 
-## ADR-0033 — No private vulnerability-reporting route exists; the files no longer present one (2026-12-10)
+## ADR-0041 — No private vulnerability-reporting route exists; the files no longer present one (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `security.txt` published `Contact:
@@ -916,7 +1186,7 @@ checkout paths must not leak into tracked content.
   re-set `Expires`. Not addressed here: `build/scripts/package.sh` still writes
   the same placeholder address into the `.deb` `Maintainer:` field.
 
-## ADR-0034 — A `.deb` is judged from its recorded `data.tar` metadata, under the same policy as a tarball (2026-12-10)
+## ADR-0042 — A `.deb` is judged from its recorded `data.tar` metadata, under the same policy as a tarball (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `candidate-acceptance.sh` hands the candidate to
@@ -948,7 +1218,7 @@ checkout paths must not leak into tracked content.
   inspected by this gate; `conffiles` handling and `postinst` behaviour belong
   to the install/upgrade tests. Only the `usr/lib/openbook` layout is accepted.
 
-## ADR-0035 — `candidate-acceptance.sh` exits 0 only for a complete pass; BLOCKED has its own status (2026-12-10)
+## ADR-0043 — `candidate-acceptance.sh` exits 0 only for a complete pass; BLOCKED has its own status (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** the command returned 0 whenever no gate had FAILED. A run in which
@@ -972,7 +1242,7 @@ checkout paths must not leak into tracked content.
   signed-update and the two extension gates have evidence. That is the intended
   reading.
 
-## ADR-0036 — Acceptance keeps each run's captures and verdicts next to the report, and never deletes an earlier run's (2026-12-10)
+## ADR-0044 — Acceptance keeps each run's captures and verdicts next to the report, and never deletes an earlier run's (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** the egress observer writes its packet captures, verdicts and the
@@ -997,12 +1267,12 @@ checkout paths must not leak into tracked content.
   large); that is an operator decision. `promote.sh` checks the report's
   statement that evidence was retained; it does not re-hash the files.
 
-## ADR-0037 — `signed-update-n-to-n1` has one producer and one record; a rehearsal can never pass it (2026-12-10)
+## ADR-0045 — `signed-update-n-to-n1` has one producer and one record; a rehearsal can never pass it (2026-12-10)
 
 - **Date:** 2026-12-10
 - **Context:** `candidate-acceptance.sh` wrote `signed-update-n-to-n1 = BLOCKED`
   unconditionally. Promotion refuses contradictory records for a gate
-  (ADR-0031), so a genuine PASS filed in a second evidence document could never
+  (ADR-0039), so a genuine PASS filed in a second evidence document could never
   be accepted next to the acceptance report: the gate was unpassable by
   construction, and the documented way to record it was to edit
   `release/evidence-manifest.json` by hand. There was also no tool that

@@ -7,7 +7,7 @@ The human gate for cutting a release. Pipeline detail lives in
 through. Every box is a blocker — there is no "ship anyway."
 
 Versioning (ADR-0017): `<upstream-firefox-version>-<openbook-build>`, e.g.
-`156.0-1`; tag `v156.0-1`. The single source of truth is the `VERSION`
+`162.0-1`; tag `v162.0-1`. The single source of truth is the `VERSION`
 file; the release workflow refuses a tag that does not match it.
 
 Scope: the **Linux x64 developer preview** (`release/scope-manifest.json`). No

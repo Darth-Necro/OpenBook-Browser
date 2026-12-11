@@ -79,6 +79,19 @@ async function collect(iter: AsyncIterable<string>): Promise<string[]> {
   return out;
 }
 
+/** Collect what a stream yields AND how it ended (undefined = returned normally). */
+async function collectWithEnding(
+  iter: AsyncIterable<string>
+): Promise<{ pieces: string[]; kind: string | undefined }> {
+  const pieces: string[] = [];
+  try {
+    for await (const p of iter) pieces.push(p);
+  } catch (e) {
+    return { pieces, kind: String((e as { kind?: unknown }).kind) };
+  }
+  return { pieces, kind: undefined };
+}
+
 // --- Ollama ------------------------------------------------------------------
 test("ollama: normal streaming yields content in order", async () => {
   const { resp } = mockReaderResponse([
@@ -97,7 +110,22 @@ test("ollama: FINAL frame without trailing newline is parsed AND counted (tail u
     '{"message":{"content":"B"}}' // no newline
   ]);
   const p = new LocalOllamaProvider("m", "http://localhost:11434", (async () => resp) as unknown as typeof fetch);
-  assert.deepEqual(await collect(p.complete({ messages: [] })), ["A", "B"]);
+  const r = await collectWithEnding(p.complete({ messages: [] }));
+  assert.deepEqual(r.pieces, ["A", "B"]);
+  // ...and because the body ended without `"done": true`, the stream is
+  // reported as interrupted instead of returning as if it had completed.
+  assert.equal(r.kind, "interrupted");
+});
+
+test("ollama: a FINAL done frame without trailing newline completes the stream", async () => {
+  const { resp } = mockReaderResponse([
+    '{"message":{"content":"A"}}\n',
+    '{"message":{"content":"B"},"done":true}' // no newline
+  ]);
+  const p = new LocalOllamaProvider("m", "http://localhost:11434", (async () => resp) as unknown as typeof fetch);
+  const r = await collectWithEnding(p.complete({ messages: [] }));
+  assert.deepEqual(r.pieces, ["A", "B"]);
+  assert.equal(r.kind, undefined);
 });
 
 test("ollama: trailing error frame is surfaced (same path as delimited frames)", async () => {
@@ -151,7 +179,22 @@ test("byok: FINAL SSE frame without trailing newline is parsed (tail unification
     'data: {"choices":[{"delta":{"content":"Y"}}]}' // no newline, no [DONE]
   ]);
   const p = new BringYourOwnKeyProvider("https://api.example/v1", "k", "m", (async () => resp) as unknown as typeof fetch);
-  assert.deepEqual(await collect(p.complete({ messages: [] })), ["X", "Y"]);
+  const r = await collectWithEnding(p.complete({ messages: [] }));
+  assert.deepEqual(r.pieces, ["X", "Y"]);
+  // ...and because the body ended without `data: [DONE]`, the stream is
+  // reported as interrupted instead of returning as if it had completed.
+  assert.equal(r.kind, "interrupted");
+});
+
+test("byok: a FINAL [DONE] without trailing newline completes the stream", async () => {
+  const { resp } = mockReaderResponse([
+    'data: {"choices":[{"delta":{"content":"X"}}]}\n',
+    "data: [DONE]" // no newline
+  ]);
+  const p = new BringYourOwnKeyProvider("https://api.example/v1", "k", "m", (async () => resp) as unknown as typeof fetch);
+  const r = await collectWithEnding(p.complete({ messages: [] }));
+  assert.deepEqual(r.pieces, ["X"]);
+  assert.equal(r.kind, undefined);
 });
 
 test("byok: null choice / null delta are skipped safely", async () => {

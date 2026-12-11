@@ -11,23 +11,33 @@ import {
   type CompletionRequest,
   type ChatMessage
 } from "./provider.js";
-import { OutputAccountant, assertBufferWithinLimit } from "./streaming.js";
+import {
+  OutputAccountant,
+  StreamError,
+  streamCompletion,
+  type FrameResult
+} from "./streaming.js";
 
-/** In-memory unparsed buffer guard, UTF-16 code units (memory bound). */
-const MAX_BUFFER_CHARS = 1_048_576;
+/** One SSE line / the unfinished remainder, UTF-16 code units (memory bound). */
+const MAX_FRAME_CHARS = 1_048_576;
 /** Total yielded output cap, UTF-8 bytes. */
 const MAX_TOTAL_OUTPUT_BYTES = 4_194_304;
+/** Wall-clock limit for one request. */
+const DEFAULT_TIMEOUT_MS = 120_000;
 
 /**
  * Parse ONE SSE frame (a delimited "data:" line OR the final residual). The
  * SINGLE parser + accounting path for both (R4-06). Returns content to yield
- * (already counted) and whether the stream is done ([DONE]). Throws on a
+ * (already counted) and whether this frame is the terminal signal. Throws on a
  * provider error frame or when the byte cap is exceeded.
+ *
+ * The terminal signal of the OpenAI-compatible stream is the `data: [DONE]`
+ * sentinel, and only that. `choices[0].finish_reason` says why the MODEL
+ * stopped generating; it arrives on a content chunk, may be followed by further
+ * chunks (e.g. usage), and is not the end of the stream — so it is deliberately
+ * NOT treated as completion.
  */
-function handleByokFrame(
-  text: string,
-  acct: OutputAccountant
-): { piece?: string; done?: boolean } {
+function handleByokFrame(text: string, acct: OutputAccountant): FrameResult {
   const line = text.trim();
   if (!line || !line.startsWith("data:")) return {};
   const payload = line.slice(5).trim();
@@ -47,7 +57,7 @@ function handleByokFrame(
       errObj !== null && typeof errObj === "object"
         ? (errObj as Record<string, unknown>)["message"] ?? "provider error"
         : String(errObj);
-    throw new Error(`Provider error: ${String(errMsg)}`);
+    throw new StreamError("provider-error", `Provider error: ${String(errMsg)}`);
   }
   const choices = chunk["choices"];
   if (!Array.isArray(choices) || choices.length === 0) return {};
@@ -74,14 +84,21 @@ export class BringYourOwnKeyProvider implements Provider {
     private readonly apiKey: string,
     private readonly model: string,
     /** Injected for tests; defaults to global fetch. */
-    private readonly fetchImpl: typeof fetch = fetch
+    private readonly fetchImpl: typeof fetch = fetch,
+    /** Wall-clock limit for one request (injected for tests). */
+    private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
   ) {
     if (!baseUrl) throw new Error("BYOK provider requires a base URL");
     if (!apiKey) throw new Error("BYOK provider requires an API key");
     if (!model) throw new Error("BYOK provider requires a model name");
   }
 
-  async *complete(req: CompletionRequest): AsyncIterable<string> {
+  /**
+   * Streams the reply. Returns normally ONLY after `data: [DONE]`; any other
+   * ending throws a StreamError (see streaming.ts) and leaves the text already
+   * yielded as partial output.
+   */
+  complete(req: CompletionRequest): AsyncIterable<string> {
     const url = `${this.baseUrl.replace(/\/+$/, "")}/chat/completions`;
     const body = JSON.stringify({
       model: this.model,
@@ -92,62 +109,32 @@ export class BringYourOwnKeyProvider implements Provider {
       stream: true,
       temperature: req.temperature
     });
-    // Compose the caller's AbortSignal with a wall-clock timeout so a stalled
-    // server (hangs after 200, never terminates the SSE stream) cannot hold the
-    // request open indefinitely.
-    const timeout = AbortSignal.timeout(120_000); // 2-minute hard limit
-    const signal = req.signal
-      ? AbortSignal.any([req.signal, timeout])
-      : timeout;
-    const res = await this.fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`
-      },
-      body,
-      signal,
-      // A 3xx must NOT be followed: the granted host permission covers ONE
-      // origin, and following a redirect would replay this request — API key
-      // header included — to whatever origin the endpoint names.
-      redirect: "error"
+    // Call fetch DETACHED. The platform fetch is an operation of the global
+    // object: invoked as `this.fetchImpl(...)` its receiver would be this
+    // provider, and the browser rejects that ("Illegal invocation") before any
+    // request is made.
+    const fetchImpl = this.fetchImpl;
+    return streamCompletion({
+      who: "Provider",
+      userSignal: req.signal,
+      timeoutMs: this.timeoutMs,
+      maxFrameChars: MAX_FRAME_CHARS,
+      maxTotalOutputBytes: MAX_TOTAL_OUTPUT_BYTES,
+      handleFrame: handleByokFrame,
+      send: (signal) =>
+        fetchImpl(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`
+          },
+          body,
+          signal,
+          // A 3xx must NOT be followed: the granted host permission covers ONE
+          // origin, and following a redirect would replay this request — API key
+          // header included — to whatever origin the endpoint names.
+          redirect: "error"
+        })
     });
-    if (!res.ok || !res.body) {
-      throw new Error(`Provider request failed: ${res.status}`);
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    // ONE accountant shared by delimited frames AND the final frame (R4-06).
-    const acct = new OutputAccountant(MAX_TOTAL_OUTPUT_BYTES);
-    // Always cancel and release the reader in all exit paths (normal end, [DONE],
-    // buffer overflow, abort) so the response body is not held open indefinitely.
-    // cancel() and releaseLock() are distinct operations per the Streams spec.
-    try {
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        assertBufferWithinLimit(buffer, MAX_BUFFER_CHARS, "Provider");
-        // Server-Sent Events: lines prefixed with "data: ".
-        let nl: number;
-        while ((nl = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, nl);
-          buffer = buffer.slice(nl + 1);
-          const r = handleByokFrame(line, acct);
-          if (r.piece) yield r.piece;
-          if (r.done) return;
-        }
-      }
-      // Final residual frame (a last "data:" line without a trailing newline):
-      // SAME parser + SAME accountant, so it is validated and counted too.
-      const tail = handleByokFrame(buffer, acct);
-      if (tail.piece) yield tail.piece;
-    } finally {
-      // cancel() signals the server; releaseLock() releases the reader's hold
-      // on the stream. Both are needed: cancel() alone does not always release.
-      reader.cancel().catch(() => undefined);
-      try { reader.releaseLock(); } catch { /* already released */ }
-    }
   }
 }

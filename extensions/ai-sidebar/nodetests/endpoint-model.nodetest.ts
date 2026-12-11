@@ -17,7 +17,7 @@
 //                  AND every one of those grants is declared in manifest.json.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readManifest, openSettingsPage, flush } from "./harness.js";
+import { readManifest, openSettingsPage, flush, terminatedBody } from "./harness.js";
 import {
   getActiveProvider,
   originsFor,
@@ -49,7 +49,7 @@ function patternCovers(pattern: string, url: string): boolean {
   return rx.test(u.pathname + u.search);
 }
 
-/** A fetch that records the URL and never streams. */
+/** A fetch that records the URL and answers with an empty, properly ended stream. */
 function recordingFetch(): { fetch: typeof fetch; urls: string[]; inits: RequestInit[] } {
   const urls: string[] = [];
   const inits: RequestInit[] = [];
@@ -59,13 +59,7 @@ function recordingFetch(): { fetch: typeof fetch; urls: string[]; inits: Request
     return {
       ok: true,
       status: 200,
-      body: {
-        getReader: () => ({
-          read: async () => ({ value: undefined, done: true }),
-          cancel: async () => undefined,
-          releaseLock: () => undefined
-        })
-      }
+      body: terminatedBody(url)
     } as unknown as Response;
   }) as unknown as typeof fetch;
   return { fetch: f, urls, inits };

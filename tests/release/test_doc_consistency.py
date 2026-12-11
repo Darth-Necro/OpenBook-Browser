@@ -123,7 +123,7 @@ def main() -> int:
         # A pin can also be named without the word "Firefox" next to it
         # ("Exact version pin (145.0.2)"), so the superseded pins are forbidden
         # outright. Add a pin here whenever the project re-pins.
-        for stale in ("145.0.2", "155.0.1"):
+        for stale in ("145.0.2", "155.0.1", "156.0"):
             if stale in text:
                 line = text[: text.index(stale)].count("\n") + 1
                 check("OB6-16-DOC-PIN", False,
@@ -191,8 +191,9 @@ def main() -> int:
     # Claims that a control runs when it does not.
     forbidden = [
         # Understating is dishonest too: the live first-run capture HAS been run
-        # against the built 156.0 candidate (zero routable flows, with a negative
-        # control). "Not yet automated in CI" now reads as "never done".
+        # against a built candidate (the 156.0 one; zero routable flows, with a
+        # negative control). It has not been re-run on the 162.0 pin, and the
+        # docs must say that too — but "never automated" is still wrong. "Not yet automated in CI" now reads as "never done".
         ("README.md", "not yet automated in CI",
          "stale: the live capture runs via build/scripts/candidate-acceptance.sh "
          "against a built candidate and has been executed"),

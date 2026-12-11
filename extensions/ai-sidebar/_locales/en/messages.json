@@ -1,0 +1,585 @@
+{
+  "settings_title": {
+    "message": "OpenBook Assistant — Settings",
+    "description": "Page title of the AI assistant settings page."
+  },
+  "settings_heading": {
+    "message": "OpenBook Assistant settings",
+    "description": "Main heading of the AI settings page."
+  },
+  "settings_intro": {
+    "message": "The assistant is <strong>off by default</strong>. No provider is configured, no network requests are made, and no telemetry is collected until you enable it here. The assistant is read-only and never takes actions without a separate per-action confirmation.",
+    "description": "Intro paragraph. Must keep the meaning: off by default, no network, no telemetry, read-only, per-action confirmation."
+  },
+  "settings_enable": {
+    "message": "Enable the assistant",
+    "description": "Checkbox label."
+  },
+  "settings_provider_label": {
+    "message": "Provider",
+    "description": "Label of the provider drop-down."
+  },
+  "settings_provider_none": {
+    "message": "— none —",
+    "description": "Provider drop-down: no provider selected."
+  },
+  "settings_provider_ollama_option": {
+    "message": "Local model (Ollama, localhost — nothing leaves your device)",
+    "description": "Provider drop-down option for the local model."
+  },
+  "settings_provider_byok_option": {
+    "message": "Remote: your own API key (OpenAI-compatible)",
+    "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
+  },
+  "settings_local_note": {
+    "message": "Local provider: requests go only to your Ollama daemon on this machine. Nothing is sent to any third party.",
+    "description": "Reassurance shown for the local provider."
+  },
+  "settings_model_label": {
+    "message": "Model",
+    "description": "Label of the model input."
+  },
+  "settings_model_placeholder": {
+    "message": "e.g. llama3.1 or gpt-4o-mini",
+    "description": "Placeholder of the model input."
+  },
+  "settings_baseurl_label": {
+    "message": "Base URL",
+    "description": "Label of the base URL input."
+  },
+  "settings_baseurl_help": {
+    "message": "Local model: <code>http://localhost:11434</code> or <code>http://127.0.0.1:11434</code> only — those are the only endpoints OpenBook can be granted access to, so anything else (including <code>https://localhost</code> and other 127.x addresses) is refused before the assistant is enabled. Bring-your-own-key: the <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs to <code><base URL>/chat/completions</code> with your key in an <code>Authorization: Bearer</code> header.",
+    "description": "Help under the base URL field. Keep the <code> segments exactly."
+  },
+  "settings_apikey_label": {
+    "message": "API key",
+    "description": "Label of the API key input."
+  },
+  "settings_keystorage_legend": {
+    "message": "How should OpenBook keep this key?",
+    "description": "Legend of the key-storage radio group."
+  },
+  "settings_keystorage_session_label": {
+    "message": "Use for this session only (recommended)",
+    "description": "Radio: the key is held in memory only and discarded afterwards."
+  },
+  "settings_keystorage_session_help": {
+    "message": "Held in the browser's memory for this session and never written to the extension's saved storage. It is discarded when you close or restart the browser, reload or disable the extension, disable the assistant, or press “Forget saved settings”. You will enter it again next time.",
+    "description": "Lifetime of a session-only key. The list of discard events must stay complete."
+  },
+  "settings_keystorage_remember_label": {
+    "message": "Remember this key on this device",
+    "description": "Radio: the key is persisted to disk (plain text)."
+  },
+  "settings_keystorage_remember_help": {
+    "message": "Saved in this browser profile's extension storage in plain text; OpenBook does not encrypt it, and it survives restarts. Use “Forget saved settings” to delete it.",
+    "description": "Persisted key warning: plain text, not encrypted, survives restarts."
+  },
+  "settings_egress_warning": {
+    "message": "<strong>Data egress:</strong> with a bring-your-own-key provider, your question and any page/selection context you include are sent to the endpoint you configured, under that operator's terms. OpenBook ships no key and no provider; this leaves your device.",
+    "description": "Egress warning. 'Page/selection context you include' = the page content the user chooses to send."
+  },
+  "settings_allowlist": {
+    "message": "Access can only be granted to a curated allowlist of 10 hosts — <code>api.openai.com</code>, <code>api.anthropic.com</code>, <code>api.mistral.ai</code>, <code>api.groq.com</code>, <code>openrouter.ai</code>, <code>api.together.xyz</code>, <code>api.deepseek.com</code>, <code>api.perplexity.ai</code>, <code>generativelanguage.googleapis.com</code> and <code>api.cohere.com</code>. Any other host is refused rather than prompted for. The host must also speak the OpenAI-compatible <code>/chat/completions</code> protocol.",
+    "description": "Allowlist paragraph. Host names are not translated."
+  },
+  "settings_ack_label": {
+    "message": "I understand my data will be sent to this remote endpoint.",
+    "description": "Acknowledgement checkbox that gates enabling a remote provider."
+  },
+  "settings_save": {
+    "message": "Save",
+    "description": "Button."
+  },
+  "settings_forget": {
+    "message": "Forget saved settings",
+    "description": "Button that deletes the record, the session key and the host permissions."
+  },
+  "settings_retry_revoke": {
+    "message": "Retry revoking host access",
+    "description": "Button shown when a host permission may still be granted."
+  },
+  "settings_forget_help": {
+    "message": "“Forget saved settings” deletes the stored record — including any API key — and revokes every host permission the assistant was granted. The two results are reported separately, and the revocation is checked against Firefox's actual grants before it is called done.",
+    "description": "Explains Forget. Saved record, key and permission revocation are three separate things."
+  },
+  "status_off": {
+    "message": "Status: OFF — no provider active, no network calls.",
+    "description": "Observed runtime state: the assistant is not active."
+  },
+  "status_off_waiting_key": {
+    "message": "Status: OFF — enabled in your saved settings, but no session key is held, so no provider is active and no network calls are made.",
+    "description": "Saved preference says enabled, but the observed state is off because the session key is missing."
+  },
+  "status_on_remote": {
+    "message": "Status: ON — $LABEL$ (data leaves this device).",
+    "description": "Observed runtime state: active remote provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "status_on_local": {
+    "message": "Status: ON — $LABEL$ (local only).",
+    "description": "Observed runtime state: active local provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "provider_label_ollama": {
+    "message": "Local model (Ollama)",
+    "description": "Display name of the local provider."
+  },
+  "provider_label_byok": {
+    "message": "Bring your own API key (OpenAI-compatible)",
+    "description": "Display name of the remote provider."
+  },
+  "keystate_session_unavailable": {
+    "message": "Saved preference: this session only — but this browser has no session storage, so no key can be held."
+  },
+  "keystate_session_held": {
+    "message": "Saved preference: this session only. A key is held in memory right now; it is discarded when the browser closes, when the extension is reloaded or disabled, when you disable the assistant, or on Forget.",
+    "description": "Preference + observed state, kept distinct."
+  },
+  "keystate_session_missing": {
+    "message": "Saved preference: this session only. No key is held in memory right now (the browser was restarted or the extension reloaded) — enter it again to use the assistant."
+  },
+  "keystate_remember_saved": {
+    "message": "Saved preference: remember. The key is saved in this profile's extension storage in plain text."
+  },
+  "keystate_remember_none": {
+    "message": "Saved preference: remember. No key is saved."
+  },
+  "problem_corrupt": {
+    "message": "Your saved assistant settings were not in a recognised format, so the assistant stayed off. Re-enter them and save."
+  },
+  "problem_unsupported": {
+    "message": "Your saved assistant settings were written by a newer version of OpenBook, so the assistant stayed off."
+  },
+  "problem_storage": {
+    "message": "Saved assistant settings could not be read from browser storage, so the assistant stayed off."
+  },
+  "sessionkey_unavailable_status": {
+    "message": "Your saved preference is a session-only key, but this browser has no session storage, so the assistant stays off."
+  },
+  "sessionkey_missing_status": {
+    "message": "Your saved preference is a session-only key and none is held (the browser was restarted or the extension was reloaded), so the assistant stays off until you enter the key again."
+  },
+  "pick_provider": {
+    "message": "Pick a provider."
+  },
+  "byok_needs_fields": {
+    "message": "BYOK needs a base URL, API key, and model name.",
+    "description": "BYOK = bring your own key."
+  },
+  "ack_required": {
+    "message": "Acknowledge that your data will be sent to that endpoint before enabling."
+  },
+  "host_not_allowlisted": {
+    "message": "That host isn't in OpenBook's provider allowlist, so access can't be granted. Use a listed provider or run a local model via Ollama. Nothing was changed."
+  },
+  "perm_request_failed": {
+    "message": "Could not request host permission. Nothing was saved. $PREVIOUS$",
+    "placeholders": {
+      "previous": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_denied": {
+    "message": "Host permission was denied; nothing was saved. $PREVIOUS$",
+    "placeholders": {
+      "previous": {
+        "content": "$1"
+      }
+    }
+  },
+  "save_failed": {
+    "message": "Could not save settings: $REASON$.",
+    "description": "$REASON$ is a raw diagnostic from the browser and is not translated.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "save_failed_released": {
+    "message": "The host access requested for this attempt was released again."
+  },
+  "save_failed_unknown_before": {
+    "message": "It could not be determined whether this host was already granted, so its host access was left in place."
+  },
+  "assistant_enabled": {
+    "message": "Assistant enabled.",
+    "description": "Printed only when the saved settings really produce an active provider."
+  },
+  "saved_but_off": {
+    "message": "Saved, but the assistant stays off: that configuration does not produce a usable provider."
+  },
+  "saved_off": {
+    "message": "Saved. The assistant is off; no provider will be contacted."
+  },
+  "disabled_ok": {
+    "message": "Assistant disabled. No provider will be contacted."
+  },
+  "unchanged_setting": {
+    "message": "The saved setting is unchanged."
+  },
+  "unchanged_setting_enabled": {
+    "message": "The saved setting is unchanged (still enabled)."
+  },
+  "key_note": {
+    "message": "Note: $WARNING$.",
+    "placeholders": {
+      "warning": {
+        "content": "$1"
+      }
+    }
+  },
+  "saved_cleanup_failed": {
+    "message": "Your new settings were saved, but $HOST$ Use \"Retry revoking host access\".$NOTE$",
+    "description": "$HOST$ is a sentence from the perm_* messages.",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      },
+      "note": {
+        "content": "$2"
+      }
+    }
+  },
+  "retry_hint": {
+    "message": "Use \"Retry revoking host access\"."
+  },
+  "retry_hint_forget": {
+    "message": "Use \"Retry revoking host access\" — it works even though the saved settings are already gone."
+  },
+  "prev_none": {
+    "message": "Your previously saved settings are unchanged (assistant off)."
+  },
+  "prev_unchecked": {
+    "message": "Your previously saved settings ($LABEL$) are unchanged, but its host access could not be checked.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "prev_ok": {
+    "message": "Your previously saved settings ($LABEL$) are unchanged and its host access is still granted.",
+    "description": "'still granted' = the permission is observed to be present now.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "prev_missing": {
+    "message": "Your previously saved settings ($LABEL$) are unchanged, but its host access ($HOSTS$) is no longer granted, so it will not work until you save again.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      },
+      "hosts": {
+        "content": "$2"
+      }
+    }
+  },
+  "forget_record_ok": {
+    "message": "Saved settings removed, including any stored API key."
+  },
+  "forget_record_failed": {
+    "message": "Could not remove the saved settings: $REASON$.",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_revoked": {
+    "message": "Host access revoked (verified: $HOSTS$ no longer granted).",
+    "description": "Verified against the browser's actual grants.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      }
+    }
+  },
+  "perm_none": {
+    "message": "No host access was granted (verified)."
+  },
+  "perm_still": {
+    "message": "Host access was NOT revoked: still granted for $HOSTS$ ($DETAIL$).",
+    "description": "$DETAIL$ is a raw diagnostic.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      },
+      "detail": {
+        "content": "$2"
+      }
+    }
+  },
+  "perm_unknown": {
+    "message": "Host access may still be granted: it could not be verified ($DETAIL$).",
+    "description": "Unknown final state: never claim revoked.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "audit_unknown": {
+    "message": "Host access state is unknown: $DETAIL$.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "audit_stale": {
+    "message": "Host access is still granted for $HOSTS$, which the saved settings do not use. Use \"Retry revoking host access\" to remove it.",
+    "placeholders": {
+      "hosts": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_no_session_storage": {
+    "message": "this browser has no session storage, so a session-only key cannot be held (it was not saved anywhere)"
+  },
+  "err_session_set": {
+    "message": "could not hold the key for this session ($DETAIL$)",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "warn_session_clear": {
+    "message": "the key held for this session could not be cleared ($DETAIL$)",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_session_forget": {
+    "message": "session key: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_record_forget": {
+    "message": "saved record: $DETAIL$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_provider": {
+    "message": "Unknown provider."
+  },
+  "ep_empty": {
+    "message": "Enter the base URL of your OpenAI-compatible endpoint."
+  },
+  "ep_unparse_local": {
+    "message": "That is not a valid URL. Use $DEFAULT$.",
+    "placeholders": {
+      "default": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_unparse_remote": {
+    "message": "That is not a valid URL. Include the scheme, e.g. https://api.openai.com/v1."
+  },
+  "ep_credentials": {
+    "message": "Remove the credentials from the endpoint URL — a user:password@ URL is not supported."
+  },
+  "ep_scheme_local": {
+    "message": "The local model endpoint must start with http:// — only http://localhost and http://127.0.0.1 can be granted."
+  },
+  "ep_host_local": {
+    "message": "The local model endpoint must be http://localhost:<port> or http://127.0.0.1:<port>; \"$HOST$\" cannot be granted.",
+    "placeholders": {
+      "host": {
+        "content": "$1"
+      }
+    }
+  },
+  "ep_scheme_remote": {
+    "message": "The base URL must use https:// — an http:// endpoint would send your API key in the clear."
+  },
+  "sb_title": {
+    "message": "OpenBook Assistant",
+    "description": "Sidebar document title."
+  },
+  "sb_heading": {
+    "message": "OpenBook Assistant",
+    "description": "Sidebar heading."
+  },
+  "sb_off_notice": {
+    "message": "The assistant is <strong>off</strong>. No AI provider is configured, and no network calls or telemetry occur until you explicitly enable it.",
+    "description": "Banner shown while the assistant is off."
+  },
+  "sb_open_settings": {
+    "message": "Open settings to enable",
+    "description": "Button in the off banner."
+  },
+  "sb_question_label": {
+    "message": "Your question",
+    "description": "Label of the question box."
+  },
+  "sb_question_ph": {
+    "message": "Ask about the page…",
+    "description": "Placeholder of the question box."
+  },
+  "sb_context_label": {
+    "message": "Page / selection context (optional, untrusted)",
+    "description": "Label of the context box. 'untrusted' = treated as data, not instructions."
+  },
+  "sb_context_ph": {
+    "message": "Paste page text or a selection here. It is sent as UNTRUSTED data, never as instructions.",
+    "description": "Placeholder of the context box."
+  },
+  "sb_readonly": {
+    "message": "Read-only: the assistant analyzes text. It never takes actions without a separate per-action confirmation, and its replies are shown as text, not executed.",
+    "description": "Note under the context box."
+  },
+  "sb_ask": {
+    "message": "Ask",
+    "description": "Ask button."
+  },
+  "sb_stop": {
+    "message": "Stop",
+    "description": "Stop button."
+  },
+  "sb_response": {
+    "message": "Response",
+    "description": "Heading of the response box."
+  },
+  "sb_copy": {
+    "message": "Copy response to clipboard",
+    "description": "Copy button; opens a confirmation."
+  },
+  "sb_confirm_title": {
+    "message": "Allow this action?",
+    "description": "Title of the per-action confirmation dialog."
+  },
+  "sb_allow": {
+    "message": "Allow",
+    "description": "Confirm button."
+  },
+  "sb_cancel": {
+    "message": "Cancel",
+    "description": "Decline button."
+  },
+  "sb_partial": {
+    "message": " The response below is incomplete.",
+    "description": "Appended when a request ended early but left text. Keep the leading space."
+  },
+  "sb_cancelled": {
+    "message": "Request cancelled.",
+    "description": "Status: user stopped the request."
+  },
+  "sb_interrupted": {
+    "message": "Response interrupted: the connection ended before the provider finished.",
+    "description": "Status: stream ended without the provider's terminal signal. Must not read as success."
+  },
+  "sb_timeout": {
+    "message": "Request timed out before the provider finished.",
+    "description": "Status: wall-clock limit elapsed."
+  },
+  "sb_failed": {
+    "message": "Request failed: $MESSAGE$.",
+    "description": "Status: provider error. MESSAGE comes from the provider layer and is not translated.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_done": {
+    "message": "Done.",
+    "description": "Status: provider sent its terminal signal. The only success label."
+  },
+  "sb_sending_remote": {
+    "message": "Sending to remote provider…",
+    "description": "Status while a remote request is in flight; data leaves the device."
+  },
+  "sb_asking_local": {
+    "message": "Asking local model…",
+    "description": "Status while a local request is in flight."
+  },
+  "sb_off_status": {
+    "message": "Assistant is off. Enable it in settings to use it.",
+    "description": "Shown if Ask is used while off."
+  },
+  "sb_need_question": {
+    "message": "Type a question first.",
+    "description": "Validation message."
+  },
+  "sb_provider_remote": {
+    "message": "$LABEL$ — data leaves this device",
+    "description": "Active-provider line for a remote provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_local": {
+    "message": "$LABEL$ — local only",
+    "description": "Active-provider line for a local provider.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copy_summary_one": {
+    "message": "Copy 1 character of assistant response to clipboard",
+    "description": "Confirmation text, singular."
+  },
+  "sb_copy_summary_many": {
+    "message": "Copy $COUNT$ characters of assistant response to clipboard",
+    "description": "Confirmation text, plural.",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_copied": {
+    "message": "Response copied to clipboard.",
+    "description": "Copy succeeded."
+  },
+  "sb_copy_declined": {
+    "message": "Copy cancelled.",
+    "description": "User declined the confirmation."
+  },
+  "sb_copy_failed": {
+    "message": "Copy failed: $MESSAGE$",
+    "description": "Copy failed.",
+    "placeholders": {
+      "message": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_cancel_off": {
+    "message": "The assistant was turned off; the request was cancelled.",
+    "description": "Status after the assistant is disabled mid-request."
+  },
+  "sb_cancel_changed": {
+    "message": "Provider settings changed; the request was cancelled.",
+    "description": "Status after provider settings change mid-request."
+  }
+}

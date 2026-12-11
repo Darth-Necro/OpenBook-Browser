@@ -1,9 +1,12 @@
 # OpenBook click-to-install / click-to-launch (Linux x64 preview)
 
-Status: **implemented, with runtime acceptance partly BLOCKED.** A real Firefox
-156.0 OpenBook build now exists and has been packaged and observed, so several
-rows below that were once "needs a build" are now narrower: what remains is
-graphical acceptance on a desktop session.
+Status: **implemented, with runtime acceptance partly BLOCKED.** A real
+OpenBook build has been produced, packaged and observed, so several rows below
+that were once "needs a build" are now narrower: what remains is graphical
+acceptance on a desktop session. That build was made from the previous upstream
+pin. The pin is now Firefox 162.0 and no 162.0 build exists yet, so every
+runtime observation here predates the current pin and must be repeated on a
+162.0 candidate before it is relied on.
 The user contract is: download → graphical install → click the OpenBook icon →
 browse, with no terminal, no dev tools, and one explicit first-run connection
 choice. This document records what is implemented and unit/gate-tested here, and
@@ -126,9 +129,9 @@ links must use Gecko remoting/profile-lock (single instance, correct profile).
 
 1. **Build** on a linux-x64 build host: `OPENBOOK_UPSTREAM_GPG_KEYRING=<keyring>
    build/scripts/fetch-verify-upstream.sh --dest <dir>` (verifies Firefox
-   156.0 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
-   `build/scripts/apply-patches.sh --source <dir>/firefox-156.0` →
-   `build/scripts/build.sh --source <dir>/firefox-156.0 --target linux-x64`.
+   162.0 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
+   `build/scripts/apply-patches.sh --source <dir>/firefox-162.0` →
+   `build/scripts/build.sh --source <dir>/firefox-162.0 --target linux-x64`.
    Expected: a `dist/bin` tree with the OpenBook `openbook` binary + hardening.
 2. **Icons**: `build/scripts/generate-icons.sh --out <dir> --linux` on a host
    with `librsvg2-bin`. Expected: full hicolor PNG set + scalable SVG.

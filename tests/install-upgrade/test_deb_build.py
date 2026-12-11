@@ -47,7 +47,7 @@ def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
 
 
 ELF_X86_64 = _valid_elf()
-APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=156.0\n"
+APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
 # The real AutoConfig loader — ACTIVE statements, not a comment (OBT4-02).
 REAL_LOADER = (b'pref("general.config.filename", "openbook.cfg");\n'
@@ -116,7 +116,7 @@ def _emit_and_sign(src: str, env: dict) -> None:
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     try:
-        p = bp.generate(distbin, ob_version="156.0-1", upstream_version="156.0",
+        p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
                         source_revision="testrev0000", repo_root=str(ROOT))
     except bp.ProvenanceError:
         # An intentionally-incomplete negative dist cannot produce an attestation;
@@ -167,7 +167,7 @@ def test_deb_build_under_fakeroot() -> None:
         src = make_fake_source(d)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode == 0, f"deb build must succeed under fakeroot; rc={cp.returncode}\n{cp.stderr}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-156.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
         check(deb.exists(), "the .deb artifact must be produced")
         if not deb.exists():
             return
@@ -193,7 +193,7 @@ def test_deb_build_under_fakeroot() -> None:
         # control metadata
         info = subprocess.run(["dpkg-deb", "--field", str(deb), "Package", "Version", "Architecture"],
                               capture_output=True, text=True).stdout
-        check("openbook" in info and "156.0-1" in info and "amd64" in info,
+        check("openbook" in info and "162.0-1" in info and "amd64" in info,
               f".deb control metadata wrong: {info!r}")
         # provenance manifest
         man = Path(str(deb)[:-4] + ".manifest.json")
@@ -225,7 +225,7 @@ def _deb_build_should_fail(label: str, **kw) -> None:
         src = make_fake_source(d, **kw)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode != 0, f".deb build must FAIL for: {label}\n{cp.stderr[-400:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-156.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
         check(not deb.exists(), f"no .deb artifact should be produced for: {label}")
 
 
@@ -239,7 +239,7 @@ def test_deb_rejects_missing_libxul() -> None:
 
 def test_deb_rejects_wrong_product_identity() -> None:
     _deb_build_should_fail("wrong application Name",
-                           app_ini=b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=156.0\n")
+                           app_ini=b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=162.0\n")
 
 
 def test_deb_rejects_missing_included_extension() -> None:
