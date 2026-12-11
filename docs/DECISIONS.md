@@ -1152,3 +1152,151 @@ not agreed to.
   there.
 - Evidence is `node:test` and Jest at component level. Nothing was run in an
   installed OpenBook/Firefox build.
+
+## ADR-0036 — Track B: release gates bind package bytes, derive the full gate set and refuse vacuous evidence (2026-12-11)
+
+### Release gates - package binding, promotion, source integrity, egress harness, workflow freshness (Track B)
+
+Status: accepted. Supersedes the parts of earlier release-gate ADRs that treated a
+build-ID match, self-asserted evidence booleans, a skipped lookup or a quiet
+capture as sufficient.
+
+### Context
+
+The supply-chain and test-validity reviews (pass3 F1-F9, pass4 H1-H5/M1-M8,
+pass5 findings 3,4,5,9-13) showed that several release gates could pass without
+establishing what their names claim: an archive could carry members the signed
+build never produced, a promotion could be approved on an empty or partial
+policy, an egress observation could pass on zero packets, and the freshness of
+the upstream pin could be "checked" by a skipped lookup.
+
+### Decisions
+
+1. Package binding (signed post-packaging inventory).
+   `mach package` strips ELF and packs omni.ja, so the archive cannot be compared
+   member-for-member with the build-time seal. The packaging host now emits an
+   `openbook-package-inventory` (hash, mode, type, owner of EVERY archive member,
+   computed on the final archive), signs it with the same approved key as the
+   build attestation, and binds it to the attestation sha256 and the archive
+   sha256. Verification (`build_provenance.verify_package_inventory`, reused by
+   package_manifest.py, promotion and candidate-acceptance) is an exact two-way
+   diff via the shared `compare_inventories` (extra OR missing member fails) plus
+   `seal_consistency` against the signed seal: a member that has a sealed
+   counterpart must match it; the only members allowed without one are the
+   packager-generated `omni.ja`, `browser/omni.ja`, `precomplete`,
+   `removed-files`. omni.ja must be a valid zip and any entry with a sealed loose
+   counterpart must match its bytes. The GNU build-id is now a diagnostic, never
+   an authentication factor. Release packaging requires the inventory
+   (package.sh dies without `OPENBOOK_GPG_KEY_ID`).
+   Residual limit: non-pref chrome content inside omni.ja with no loose sealed
+   counterpart is bound only by the signed inventory, i.e. the trust root is the
+   packaging step and its key, not an independent re-derivation. `.deb`
+   candidates are bound through the staged-tree payload verification, not by an
+   inventory.
+
+2. Release-grade attestation is unconditional for packages.
+   `verify_tree` and build.sh apply `release_grade_errors` (clean source tree,
+   upstream source sha256, patch receipt, builder, build flags, build id)
+   regardless of `OPENBOOK_BUILD_MODE`. Non-release mode no longer weakens what a
+   package may be built from.
+
+3. Promotion derives and records the full gate set.
+   Required gates = `release/mandatory-gates.json` gates UNION the
+   `acceptance_gates` of every component INCLUDED in `release/scope-manifest.json`
+   (`proxy-live-leak-capture`, `ai-provider-integration`, both added to
+   mandatory-gates.json with `allowed_kinds: ["installed-candidate"]`, with
+   NOT_RUN evidence rows). promote_candidate.py refuses an empty policy, a missing
+   `gates` key, a rule without `allowed_kinds`, and a scope gate without a rule.
+   The approval records `policy_sha256`, `scope_manifest_sha256`,
+   `required_gate_ids`, `evidence_sha256`, `attestation_sha256`,
+   `package_inventory_sha256`. Promotion RE-VERIFIES the attestation signature,
+   identity and (for archives) the signed inventory instead of trusting
+   self-asserted booleans in the descriptor. make-apt-repo.sh recomputes the
+   required set from the checkout and rejects an approval whose set, policy hash
+   or scope hash differs. promote.sh re-hashes the candidate and sign.sh takes
+   `--expect-sha256` (checked before and after signing; a changed file discards
+   the signature), so only the approved bytes are signed.
+
+4. Gate producers.
+   release-gate.sh emits a machine-readable `component-gates` row
+   (`--evidence-out`, kind fixture-integration; PASS/FAIL/BLOCKED/NOT_RUN; per
+   check log hashes; candidate sha256 or null; source revision; tree dirty).
+   candidate-acceptance.sh emits the update gate under the single id
+   `signed-update-n-to-n1`; it is BLOCKED unless `--update-rehearsal` names a
+   record bound to THIS candidate (from-build differing, unsigned package refused,
+   downgrade refused, upgrade over the signed channel, log hash matching). The
+   record is validated but self-attested: it is evidence a human/CI rehearsal ran,
+   not proof by itself. Package identity in acceptance is re-verified
+   (signature + signed inventory) or BLOCKED, never copied from the descriptor.
+   verify_release_permissions.py reads `.deb` archives (ar + xz/gz/bz2/zstd data
+   member), maps `usr/lib/openbook` onto the install root, and rejects non-root
+   owner NAMES as well as ids; only an unreadable archive fails as unreadable.
+
+5. Source integrity.
+   fetch-verify-upstream.sh extracts into a scratch directory and moves a single
+   verified top directory into place; an existing target is refused unless
+   `--reuse-existing`, and then it must be byte-identical (`diff -r`) to the
+   verified extraction. `OPENBOOK_EXPECTED_KEY_FPRS` is refused unless
+   `--allow-key-pin-override` is given, prints a loud banner and writes
+   `.openbook-key-pin-override` into the tree.
+
+6. Egress harness.
+   An observation is valid only if the capture is sound: >=1 packet, known link
+   type, no truncation, no bytes left unparsed, no undecoded ethertype/IP protocol
+   (ARP excepted), a collector that proved readiness (pcap header on disk,
+   container running), stayed alive, exited 0, dropped nothing and printed
+   capture statistics, and the scenario's own canary (unique TEST-NET-1
+   address+port+token, sent before and after the workload through the same
+   collector) was seen at both ends. Non-TCP/UDP protocols and non-first
+   fragments are flows and are judged; every SNI/DNS name on an endpoint is
+   judged per connection (no last-writer-wins); only datagrams from port 53 can
+   teach a name. Set-aside traffic is exact (loopback, link-scope multicast,
+   inbound replies to the subject's own address, the bridge gateway reported by
+   docker); `HARNESS_NETWORKS` is empty and 169.254/16 and wider-scope multicast
+   are judged. Negative-control probes are matched by exact destination and
+   set-aside traffic cannot satisfy them (IPv6 may be satisfied by link-scope v6
+   decoding only when the control reports no v6 default route, and that is
+   recorded as a warning). Scenarios: returning-profile uses one profile
+   directory, requires a clean (exit 0) shutdown and asserts a pref the browser
+   itself persisted, then relaunches the same directory; ai-disabled-default
+   plants a hostile user.js against the install's AI locks and asserts they hold;
+   each scenario must print its own `SCENARIO-OK <id> launches=<n>` line.
+   candidate-acceptance.sh keeps the egress evidence next to the evidence file
+   (tree hash and file count on the row) and records the scenarios that were NOT
+   run. A bare .deb is BLOCKED (OPENBOOK_BIN must name an extracted root).
+   test_capture_parser.py and test_egress_observer_logic.py are in release-gate.sh
+   and CI.
+
+7. Workflows and freshness.
+   `ci/mfsa-track.sh --release` (or `OPENBOOK_MFSA_RELEASE=1`) never skips: curl
+   6/7/28 and a missing curl exit 5. `--result-out` records pin/latest/status/time/
+   index hash; `--verify-result` checks offline that it is a PASS for this
+   checkout's pin and recent. ci.yml's pin-currency runs daily (scheduled run in
+   release mode). release.yml has a pin-currency job (fresh, bound to the pin)
+   that gates `assemble`; `assemble` is read-only and runs `npm ci
+   --ignore-scripts`; the draft release is created by a separate job that holds
+   `contents: write` and runs no package manager, after re-verifying SHA256SUMS.
+   No checkout persists credentials. The .deb job installs fakeroot.
+
+### Consequences / known limits
+
+- The real `mach package` archive layout was not available; the
+  `PACKAGER_GENERATED` allowlist and the omni.ja inner-entry rule may need
+  adjusting against a real package.
+- The signed inventory and the attestation are signed by the same packaging
+  host/key: a compromised packaging host is not detected by this layer.
+- build.sh still receives the upstream digest from the environment
+  (`OPENBOOK_UPSTREAM_SHA256`); linking it to fetch-verify-upstream's verified
+  digest is not done.
+- Docker/network namespaces and a real browser were not available, so the
+  harness logic is tested against a scripted fake docker and a fake browser; the
+  assumption that Gecko exits 0 on SIGTERM and persists a user.js pref into
+  prefs.js at shutdown is unverified (a wrong assumption fails the scenario
+  closed).
+- Names in captured traffic are still partly claimed by the traffic itself
+  (SNI of an allowed host sent to an arbitrary address is judged allowed unless
+  the policy pins addresses); all names are now judged, but destination-address
+  binding for non-DoH hosts is not added.
+- The evidence-manifest rows for `proxy-live-leak-capture` and
+  `ai-provider-integration` are NOT_RUN: promotion is correctly refused until
+  real installed-candidate evidence exists.
