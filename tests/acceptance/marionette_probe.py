@@ -260,10 +260,14 @@ def launch(binary: Path, profile: Path, port: int, log: Path) -> subprocess.Pope
     env = dict(os.environ)
     env["MOZ_MARIONETTE"] = "1"
     env.setdefault("MOZ_HEADLESS", "1")
-    # Firefox 156 gates chrome-context automation behind an explicit opt-in
+    # Firefox gates chrome-context automation behind an explicit opt-in
     # (assert.hasSystemAccess); without it Marionette:SetContext refuses with
-    # "System access is required". This flag only affects THIS probe launch.
-    cmd = [str(binary), "-marionette", "-remote-allow-system-access",
+    # "System access is required". 156 took the opt-in as the command-line flag
+    # -remote-allow-system-access; 162 no longer recognizes that flag and reads
+    # the MOZ_REMOTE_ALLOW_SYSTEM_ACCESS environment variable instead (observed
+    # on the built 162.0 candidate). It only affects THIS probe launch.
+    env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"
+    cmd = [str(binary), "-marionette",
            "-headless", "-no-remote", "-profile", str(profile), "about:blank"]
     return subprocess.Popen(cmd, env=env, stdout=log.open("wb"),
                             stderr=subprocess.STDOUT)

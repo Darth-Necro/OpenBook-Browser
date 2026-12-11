@@ -833,3 +833,32 @@ checkout paths must not leak into tracked content.
   runtime-referenced, 0 dead); all 35 `policies.json` top-level keys present in
   the 162.0 `policies-schema.json` with a handler in `Policies.sys.mjs`;
   `ci/mfsa-track.sh --check-pin` PASS.
+
+## ADR-0038 — First 162.0 build: two harness defects fixed, candidate recorded, not promotable (2026-12-11)
+
+- **Context:** ADR-0031 re-pinned to 162.0 without a build. The tree was then
+  built and packaged on a 4-core container host (no KVM, no IPv6 in the kernel)
+  with `build/scripts/build.sh --target linux-x64` and
+  `build/scripts/package.sh --format tar.xz`, the attestation signed with a
+  DISPOSABLE test key. Number 0038 is used because 0031–0037 are also taken on
+  the release-enforcement branch.
+- **Decision 1:** `tests/acceptance/marionette_probe.py` passes the chrome-context
+  opt-in as `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`. On the built 162.0 the
+  `-remote-allow-system-access` flag is not honoured and the probe failed with
+  "System access is required". Probe-launch only; no shipped file changes.
+- **Decision 2:** `build/scripts/sign.sh` writes no `.sha256` sidecar when the
+  artifact is `openbook-build-provenance.json`. The sidecar landed inside the
+  sealed tree and `build_provenance.py --verify` (correctly) refused it as an
+  uncovered member, so the documented build → sign → package sequence could not
+  complete. The seal and its exclusion list are unchanged.
+- **Evidence (this candidate only):** `openbook-162.0.en-US.linux-x86_64.tar.xz`,
+  86,824,024 bytes, SHA-256
+  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, BuildID
+  20261210211330. With the release-enforcement branch merged locally,
+  `candidate-acceptance.sh` exited 5: permissions, identity/seal, launch, runtime
+  hardening (37/37) and extension activation PASS; independent-egress-capture
+  FAIL (the observer's control could not demonstrate IPv6 capture on a kernel
+  without IPv6, so no browser verdict was issued); signed-update,
+  ai-provider-integration and proxy-live-leak-capture BLOCKED.
+- **Status:** test-key candidate, NOT promotable. A release build needs the
+  maintainer key and a host with IPv6 and a disposable VM.
