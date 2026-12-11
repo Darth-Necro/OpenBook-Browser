@@ -270,6 +270,81 @@ fi
 # Only an authenticated attestation marks the manifest verified=true.
 _verified_arg=(); [[ "$PROV_VERIFIED" -eq 1 ]] && _verified_arg=(--provenance-verified)
 
+# SOURCE REVISION (F4): a manifest names the revision the shipped bytes were BUILT
+# from, and that is what the attestation records. The repo HEAD at packaging time
+# is a different fact (the real 162.0 build was attested at 704446c and packaged
+# from a checkout at 7471e02, and the manifest named 7471e02). So the attested
+# revision wins, and an explicit OPENBOOK_SOURCE_REVISION that disagrees is refused
+# in release mode (a warning under --dev) rather than silently overridden. Git HEAD
+# is only the fallback for a build with no attestation at all (dev).
+if [[ -f "$OB_PROV" ]]; then
+  _ATT_REV="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("source_revision") or "")' "$OB_PROV" 2>/dev/null || true)"
+  if [[ -n "$_ATT_REV" ]]; then
+    if [[ -n "${OPENBOOK_SOURCE_REVISION:-}" && "$OPENBOOK_SOURCE_REVISION" != "$_ATT_REV" ]]; then
+      if [[ "$RELEASE_MODE" -eq 1 ]]; then
+        die 6 "OPENBOOK_SOURCE_REVISION ($OPENBOOK_SOURCE_REVISION) != the build attestation's source_revision ($_ATT_REV): refusing to label the package with a revision the bytes were not built from"
+      fi
+      echo "$PROG: WARNING: OPENBOOK_SOURCE_REVISION ($OPENBOOK_SOURCE_REVISION) != attested source_revision ($_ATT_REV); using the attested one (--dev)." >&2
+    fi
+    SRC_REV="$_ATT_REV"
+  fi
+fi
+
+# Pick the ONE fresh archive `mach package` just produced (shared by the tar.xz and
+# deb paths: both ship this archive's tree).
+select_fresh_archive() {
+  mapfile -t _FRESH_ARCHIVES < <(
+    find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f -newer "$_BEFORE_PACKAGE_STAMP" \
+      -name "*.tar.xz" 2>/dev/null | LC_ALL=C sort
+  )
+  rm -f "$_BEFORE_PACKAGE_STAMP"
+  if [[ "${#_FRESH_ARCHIVES[@]}" -eq 0 ]]; then
+    die 6 "'mach package' exited 0 but produced no fresh .tar.xz under $SOURCE_DIR/$objdir/dist — packaging failed or the build is incomplete. (Only .tar.xz is accepted; a .tar.gz or .tar.bz2 would indicate a mozconfig mismatch.)"
+  fi
+  if [[ "${#_FRESH_ARCHIVES[@]}" -gt 1 ]]; then
+    die 6 "'mach package' produced ${#_FRESH_ARCHIVES[@]} fresh .tar.xz archives — expected exactly one. Ambiguous output; aborting to avoid publishing the wrong artifact: ${_FRESH_ARCHIVES[*]}"
+  fi
+  OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
+}
+
+# R4-03 + F1: inventory every member of $OB_ARCHIVE AFTER `mach package`'s
+# transformations, have the approved key sign it (release), then validate the
+# archive's identity against the attestation and the signed inventory and write
+# the manifest to $1. Used for the tar.xz artifact itself and, for the .deb, to
+# certify the very archive the .deb is staged from.
+certify_archive() {
+  local manifest_out="$1"
+  command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
+  local _inv_arg=()
+  if [[ -f "$OB_PROV" ]]; then
+    OB_INV="${OB_ARCHIVE%.tar.xz}.inventory.json"
+    rm -f "$OB_INV" "$OB_INV.asc" "$OB_INV.sha256"
+    python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit-package-inventory \
+        --archive "$OB_ARCHIVE" --provenance "$OB_PROV" --out "$OB_INV" \
+      || die 6 "cannot inventory the packaged archive (F1) — refusing to certify it"
+    if [[ "$RELEASE_MODE" -eq 1 ]]; then
+      [[ -n "${OPENBOOK_GPG_KEY_ID:-}" ]] \
+        || die 5 "release packaging must SIGN the post-packaging inventory: export OPENBOOK_GPG_KEY_ID (the approved release key, in its hardware-backed agent). Without a signed inventory no archive member is bound to the attestation (F1)."
+      "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_INV" --purpose release \
+        || die 6 "signing the package inventory failed"
+      _inv_arg=(--package-inventory "$OB_INV" --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
+                --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING")
+    fi
+  fi
+  local _dev_flag="--dev"; [[ "$RELEASE_MODE" -eq 1 ]] && _dev_flag="--release"
+  local _scope_arg=(); [[ -f "$SCOPE_MANIFEST" ]] && _scope_arg=(--scope-manifest "$SCOPE_MANIFEST")
+  local _rev_arg=();   [[ -n "$SRC_REV" ]] && _rev_arg=(--source-revision "$SRC_REV")
+  # --build-root lets package_manifest re-derive the omni.ja manifest flattening
+  # from the sealed source files (F1); it is the tree the attestation was verified
+  # against above.
+  python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
+      --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
+      --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
+      --build-root "$dist_dir" \
+      "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "${_inv_arg[@]}" "$_dev_flag" --out "$manifest_out" \
+    || die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
+}
+
 # --- per-format orchestration -----------------------------------------------
 # Each branch verifies its prerequisite tool, then runs the packager. The actual
 # spec/recipe files (control files, .spec, manifests, .desktop, AppDir layout,
@@ -289,26 +364,10 @@ case "$FORMAT" in
     # release is assembled.
     #
     # Find archives that are strictly newer than the stamp file we created just
-    # before running `mach package`. A pre-existing stale archive (from a prior
-    # run) will be older than the stamp and is rejected. This prevents silently
-    # re-publishing an old artifact when the current build failed to produce one.
-    #
-    # Only match the exact compression format requested: accepting .tar.gz when
-    # --format tar.xz was specified would mean the caller receives a different
-    # artifact than requested without warning — a silent format substitution.
-    mapfile -t _FRESH_ARCHIVES < <(
-      find "$SOURCE_DIR/$objdir/dist" -maxdepth 1 -type f -newer "$_BEFORE_PACKAGE_STAMP" \
-        -name "*.tar.xz" 2>/dev/null | LC_ALL=C sort
-    )
-    rm -f "$_BEFORE_PACKAGE_STAMP"
-    # Require exactly one fresh archive.
-    if [[ "${#_FRESH_ARCHIVES[@]}" -eq 0 ]]; then
-      die 6 "'mach package' exited 0 but produced no fresh .tar.xz under $SOURCE_DIR/$objdir/dist — packaging failed or the build is incomplete. (Only .tar.xz is accepted for --format tar.xz; a .tar.gz or .tar.bz2 would indicate a mozconfig mismatch.)"
-    fi
-    if [[ "${#_FRESH_ARCHIVES[@]}" -gt 1 ]]; then
-      die 6 "'mach package' produced ${#_FRESH_ARCHIVES[@]} fresh .tar.xz archives — expected exactly one. Ambiguous output; aborting to avoid publishing the wrong artifact: ${_FRESH_ARCHIVES[*]}"
-    fi
-    OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
+    # before running `mach package` (see select_fresh_archive): a pre-existing stale
+    # archive is rejected, and only the requested compression is accepted, so there
+    # is no silent substitution of an old or different artifact.
+    select_fresh_archive
     OB_ARCHIVE_NAME="$(basename "$OB_ARCHIVE")"
 
     # §11 (RELEASE BLOCKER): verify the WHOLE shipped payload (executable,
@@ -335,37 +394,8 @@ case "$FORMAT" in
     # serializer and re-parses it. An identity mismatch is ALWAYS fatal (even
     # under --dev): --dev only relaxes the root-ownership gate, never "is this
     # the right artifact". Downstream/signing binds to content_sha256.
-    command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
     OB_MANIFEST="${OB_ARCHIVE%.tar.xz}.manifest.json"
-    # F1: inventory EVERY archive member AFTER `mach package`'s transformations,
-    # still inside this trusted step, and have the approved key sign it. Release
-    # packaging refuses to certify an archive whose members are not all in a
-    # signed inventory (an extra omni.ja/.so/defaults/pref/*.js, a swapped file).
-    _inv_arg=()
-    if [[ -f "$OB_PROV" ]]; then
-      OB_INV="${OB_ARCHIVE%.tar.xz}.inventory.json"
-      rm -f "$OB_INV" "$OB_INV.asc" "$OB_INV.sha256"
-      python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit-package-inventory \
-          --archive "$OB_ARCHIVE" --provenance "$OB_PROV" --out "$OB_INV" \
-        || die 6 "cannot inventory the packaged archive (F1) — refusing to certify it"
-      if [[ "$RELEASE_MODE" -eq 1 ]]; then
-        [[ -n "${OPENBOOK_GPG_KEY_ID:-}" ]] \
-          || die 5 "release packaging must SIGN the post-packaging inventory: export OPENBOOK_GPG_KEY_ID (the approved release key, in its hardware-backed agent). Without a signed inventory no archive member is bound to the attestation (F1)."
-        "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_INV" --purpose release \
-          || die 6 "signing the package inventory failed"
-        _inv_arg=(--package-inventory "$OB_INV" --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
-                  --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING")
-      fi
-    fi
-    _dev_flag="--dev"; [[ "$RELEASE_MODE" -eq 1 ]] && _dev_flag="--release"
-    _scope_arg=(); [[ -f "$SCOPE_MANIFEST" ]] && _scope_arg=(--scope-manifest "$SCOPE_MANIFEST")
-    _rev_arg=();   [[ -n "$SRC_REV" ]] && _rev_arg=(--source-revision "$SRC_REV")
-    if ! python3 "$REPO_ROOT/build/scripts/package_manifest.py" \
-        --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
-        --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
-        "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "${_inv_arg[@]}" "$_dev_flag" --out "$OB_MANIFEST"; then
-      die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
-    fi
+    certify_archive "$OB_MANIFEST"
     echo "$PROG: manifest written: $OB_MANIFEST"
     ;;
 
@@ -388,12 +418,27 @@ case "$FORMAT" in
              "$BUILDROOT/usr/share/icons/hicolor/scalable/apps" \
              "$BUILDROOT/DEBIAN"
 
-    # Payload: the built browser dist (includes openbook.cfg, defaults/pref/
-    # autoconfig.js, distribution/policies.json installed by install-config.sh).
-    cp -a "$dist_dir/." "$INSTALL_ROOT/"
-    for rel in openbook.cfg defaults/pref/autoconfig.js distribution/policies.json; do
+    # Payload: the tree `mach package` PACKAGED, i.e. exactly what the tar.xz ships
+    # (F4). Staging the raw build output (cp -a dist/bin) shipped 7832 symlinks
+    # into the build host, a symlink where channel-prefs.js belongs and a link
+    # escaping the root, and shipped unstripped binaries and loose chrome that the
+    # tar path packs. So the .deb is staged FROM the archive, after that archive
+    # has passed the same identity/attestation/inventory validation the tar.xz
+    # artifact gets (certify_archive), and extracted by a helper that writes
+    # regular files and directories only and hash-checks each file against the
+    # inventory it just computed.
+    select_fresh_archive
+    echo "$PROG: certifying the mach-packaged archive the .deb is staged from: $OB_ARCHIVE"
+    certify_archive "$BUILDROOT/payload-archive.manifest.json"
+    rm -f "$BUILDROOT/payload-archive.manifest.json"
+    python3 "$REPO_ROOT/build/scripts/build_provenance.py" --stage-archive \
+        --archive "$OB_ARCHIVE" --stage-into "$INSTALL_ROOT" \
+      || die 6 "staging the packaged archive into the .deb root failed (F4)"
+    for rel in openbook.cfg distribution/policies.json; do
       [[ -f "$INSTALL_ROOT/$rel" ]] || die 7 "staged payload missing privileged file: $rel"
     done
+    # The AutoConfig loader is packed into omni.ja by `mach package` (validated by
+    # verify_payload.py below, which reads it from there when it is not loose).
     [[ -x "$INSTALL_ROOT/openbook" ]] || die 7 "staged payload missing the openbook binary ($INSTALL_ROOT/openbook)"
 
     # Stable launcher entry (safe arg handling; never a source script).
@@ -466,7 +511,7 @@ PRERM
     echo "$PROG: validating staged browser payload identity + scope: $INSTALL_ROOT"
     python3 "$REPO_ROOT/build/scripts/verify_payload.py" \
       --root "$INSTALL_ROOT" --upstream-version "$UPSTREAM_VERSION" \
-      --version "$OB_VERSION" --scope-manifest "$SCOPE_MANIFEST" "${_prov_arg[@]}" \
+      --version "$OB_VERSION" --scope-manifest "$SCOPE_MANIFEST" \
       || die 6 "staged .deb payload failed identity/scope validation (T2-06/09)"
 
     # §11 FULL-tree integrity (T2-07): EVERY file/dir (executable, libraries,

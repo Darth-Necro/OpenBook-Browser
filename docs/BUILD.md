@@ -201,6 +201,13 @@ ci/repro-diff.sh DIR_A DIR_B                                                 # r
 ci/mfsa-track.sh                                                             # CVE coverage vs the pin
 ```
 
+The `.deb` is staged from the archive `mach package` produced (links dereferenced, ELF stripped, chrome in
+`omni.ja`), after that archive passes the same identity, attestation and signed-inventory checks as the
+`.tar.xz`; it is not a copy of `dist/bin`. A manifest's `source_revision` is the revision the build
+attestation records, never the packaging checkout's HEAD. The seal records what each build-output symlink
+resolves to, so a link `mach package` dereferences is bound by content; `browser/.purgecaches` (deleted by
+Firefox on first launch) is the one path the seal does not cover. See `docs/adr-pending/G1.md`.
+
 `package.sh` and `sign.sh` **fail closed** when a required packager or signing-key handle is missing —
 they never emit a half-signed or partial artifact. Signing keys live only in HSM/hardware tokens or
 platform signing services, never in the repo or CI plaintext (see `docs/SECURITY.md`).
