@@ -10,6 +10,7 @@
 // table lives in endpoint-model.nodetest.ts.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { consented } from "./harness.js";
 import {
   classifyEndpoint,
   originsFor,
@@ -69,7 +70,8 @@ test("ollama with localhost endpoint constructs a provider", () => {
     provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
     acknowledgedEgress: false
   };
-  assert.ok(getActiveProvider(s), "localhost ollama endpoint should construct a provider");
+  assert.equal(getActiveProvider(s), null, "the connection is local but where the model runs is not verified: acknowledge first");
+  assert.ok(getActiveProvider(consented(s)), "localhost ollama endpoint constructs a provider once acknowledged");
 });
 
 test("byok requires explicit egress acknowledgement + full config", () => {
@@ -82,5 +84,5 @@ test("byok requires explicit egress acknowledgement + full config", () => {
     acknowledgedEgress: false
   };
   assert.equal(getActiveProvider(base), null, "no egress ack -> null");
-  assert.ok(getActiveProvider({ ...base, acknowledgedEgress: true }), "ack + full config -> provider");
+  assert.ok(getActiveProvider(consented(base)), "ack + full config -> provider");
 });

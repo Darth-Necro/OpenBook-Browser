@@ -110,9 +110,9 @@ export function revokeAllExcept(keep: string[]): Promise<RevokeOutcome> {
   return revoke(keep, null);
 }
 
-/** Revoke exactly these origins (e.g. ones acquired by a failed attempt); verified. */
-export function revokeOrigins(origins: string[]): Promise<RevokeOutcome> {
-  return revoke([], origins);
+/** Revoke exactly these origins (e.g. ones acquired by a failed attempt), except any in `keep`; verified. */
+export function revokeOrigins(origins: string[], keep: string[] = []): Promise<RevokeOutcome> {
+  return revoke(keep, origins);
 }
 
 /** True only when the outcome PROVES no targeted grant remains. */

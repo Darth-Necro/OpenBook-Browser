@@ -32,7 +32,7 @@
     "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
   },
   "settings_local_note": {
-    "message": "Esta extensión solo se conecta al servicio de Ollama de este equipo. Dónde se ejecuta un modelo lo decide Ollama, no OpenBook: un modelo con nombre de nube (por ejemplo, terminado en -cloud) lo ejecuta el servicio alojado de Ollama y tus datos saldrían de este dispositivo. Esos modelos requieren la confirmación de abajo.",
+    "message": "Esta extensión solo se conecta al servicio de Ollama de este equipo. OpenBook puede comprobar que la conexión se queda en este equipo, pero no dónde ejecuta Ollama el modelo: algunas configuraciones de Ollama pueden pasar las peticiones al servicio en línea de Ollama, y un modelo con nombre de nube (por ejemplo, terminado en -cloud) se ejecuta allí. Ollama tiene un ajuste para desactivar sus funciones en la nube; consulta la documentación de Ollama. OpenBook no puede ver ni comprobar ese ajuste. Por eso todos los modelos de Ollama requieren la confirmación de abajo.",
     "description": "Reassurance shown for the local provider."
   },
   "settings_model_label": {
@@ -48,7 +48,7 @@
     "description": "Label of the base URL input."
   },
   "settings_baseurl_help": {
-    "message": "Modelo local: solo <code>http://localhost:11434</code> o <code>http://127.0.0.1:11434</code>. Son los únicos destinos a los que se puede conceder acceso a OpenBook, así que cualquier otro (incluidos <code>https://localhost</code> y otras direcciones 127.x) se rechaza antes de activar el asistente. Con tu propia clave: la URL base <code>https://</code> de una API compatible con OpenAI; OpenBook envía un POST a <code><URL base>/chat/completions</code> con tu clave en una cabecera <code>Authorization: Bearer</code>.",
+    "message": "Modelo local: solo <code>http://localhost:11434</code> o <code>http://127.0.0.1:11434</code>. Son los únicos destinos a los que se puede conceder acceso a OpenBook, así que cualquier otro (incluidos <code>https://localhost</code> y otras direcciones 127.x) se rechaza antes de activar el asistente. Con tu propia clave: la URL base <code>https://</code> de una API compatible con OpenAI; OpenBook envía un POST a <code><URL base>/chat/completions</code> con tu clave en una cabecera <code>Authorization: Bearer</code>. Las direcciones con tu propia clave usan solo el puerto HTTPS estándar; un número de puerto se rechaza.",
     "description": "Help under the base URL field. Keep the <code> segments exactly."
   },
   "settings_apikey_label": {
@@ -585,5 +585,94 @@
   "endpoint_changed_reenter": {
     "message": "Cambiaste el endpoint, así que se borraron la clave de API y la confirmación de salida de datos. Introduce la clave del nuevo endpoint y confirma de nuevo antes de guardar.",
     "description": "Shown when the base URL or provider changes to a different operator."
+  },
+  "settings_egress_unknown": {
+    "message": "<strong>No se comprueba dónde se ejecuta el modelo:</strong> OpenBook solo puede confirmar que la conexión es con este equipo. No puede saber si tu Ollama ejecuta este modelo aquí o si pasa tu pregunta y el contenido de la página o la selección que incluyas a un servicio en línea; si lo hace, ese servicio los recibe bajo sus propias condiciones. No se envía nada hasta que lo confirmes y actives el asistente.",
+    "description": "Warning for a loopback model whose inference location cannot be verified."
+  },
+  "settings_ack_label_unknown": {
+    "message": "Entiendo que OpenBook no puede comprobar dónde se ejecuta este modelo y que mis datos pueden salir de este dispositivo si no se ejecuta aquí.",
+    "description": "Acknowledgement checkbox for a model whose location is not verified."
+  },
+  "status_on_unverified": {
+    "message": "Estado: ACTIVADO — $LABEL$ (se conecta a este equipo; no se comprueba dónde se ejecuta el modelo).",
+    "description": "Observed runtime state: active Ollama provider, inference location not verified.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_unverified": {
+    "message": "$LABEL$ — se conecta a este equipo; no se comprueba dónde se ejecuta el modelo",
+    "description": "Active-provider line for Ollama.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_asking_unverified": {
+    "message": "Consultando el servicio de este equipo (no se comprueba dónde se ejecuta el modelo)…",
+    "description": "Status while an Ollama request is in flight."
+  },
+  "status_off_blocked": {
+    "message": "Estado: DESACTIVADO — el último guardado no se pudo completar limpiamente, así que el asistente está bloqueado. Guarda de nuevo o usa «Olvidar la configuración guardada».",
+    "description": "Observed state: blocked after a failed rollback."
+  },
+  "blocked_status": {
+    "message": "Un guardado anterior no se pudo deshacer por completo, así que el asistente está bloqueado y no hace peticiones. Guarda de nuevo tu configuración o usa «Olvidar la configuración guardada».",
+    "description": "Shown on page open when the assistant is blocked."
+  },
+  "err_superseded": {
+    "message": "No se guardó nada: la configuración del asistente se cambió o se borró en otro lugar mientras esto esperaba. El formulario muestra ahora la configuración actual; revísala y guarda de nuevo si aún lo quieres.",
+    "description": "A Save that was overtaken by a later change."
+  },
+  "err_perm_missing": {
+    "message": "el acceso al host ya no está concedido para esta dirección, así que no se guardó nada",
+    "description": "Reason fragment after 'Could not save settings:'."
+  },
+  "err_rollback_failed": {
+    "message": "no se pudo escribir la nueva configuración y tampoco se pudo eliminar la copia temporal de la clave ($DETAIL$); el asistente queda bloqueado hasta que guardes de nuevo u olvides la configuración guardada",
+    "description": "Reason fragment: failed rollback.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unreachable": {
+    "message": "el servicio de configuración no respondió ($DETAIL$)",
+    "description": "Reason fragment: the background owner could not be reached.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unsupported_address": {
+    "message": "Esta extensión no puede usar esta dirección: queda fuera de lo que se le permite conectar. No se solicitó ni se guardó nada.",
+    "description": "Refusal for an address that fails the endpoint/CSP contract."
+  },
+  "ep_port": {
+    "message": "Con tu propia clave solo se admite el puerto HTTPS estándar; quita el número de puerto. No se solicitó ni se guardó nada.",
+    "description": "Refusal for a non-default port."
+  },
+  "changed_elsewhere": {
+    "message": "La configuración se cambió en otra ventana; el formulario muestra ahora la configuración guardada.",
+    "description": "Shown when another window changed the settings."
+  },
+  "locality_changed_reack": {
+    "message": "Cambió el tipo de modelo, así que se borró la confirmación. Lee el aviso y confírmalo de nuevo.",
+    "description": "Shown when the model change alters what must be acknowledged."
+  },
+  "warn_stale_credential": {
+    "message": "no se pudo eliminar una copia anterior de la clave guardada ($DETAIL$)",
+    "description": "Warning fragment.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
   }
 }

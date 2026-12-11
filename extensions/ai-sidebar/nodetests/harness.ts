@@ -9,6 +9,8 @@
 // what the page did (or, more importantly, did NOT do).
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createOwner, type Owner } from "../src/owner.js";
+import { classifyEndpoint, identityOf, inferenceLocality } from "../src/registry.js";
 
 export type Listener = (ev?: unknown) => void;
 
@@ -118,6 +120,8 @@ export interface FakeBrowserOptions {
   stored?: Record<string, unknown>;
   /** Initially granted optional origins. */
   granted?: string[];
+  /** When false, permissions.request resolves without adding a grant (an ALREADY-granted result delivered late). */
+  requestAddsGrant?: boolean;
   /** What permissions.request resolves to (default true). */
   requestResult?: boolean | (() => boolean | Promise<boolean>);
   /** Make storage.local.set reject with this error. */
@@ -134,7 +138,24 @@ export interface FakeBrowserOptions {
   faults?: PermissionFaults;
   /** Manifest returned by runtime.getManifest (default: the real one). */
   manifest?: unknown;
+  /**
+   * Called before every storage operation; may await (to HOLD the operation) or
+   * throw (to FAIL it). Mutable later through FakeBrowser.hooks.
+   */
+  storageHook?: StorageHook;
 }
+
+export interface StorageOp {
+  area: "local" | "session";
+  op: "get" | "set" | "remove";
+  keys: string[];
+}
+/**
+ * A hook may await (HOLD the operation), throw (FAIL it) or, for a `get`, return
+ * a record that REPLACES the answer (a read that was logically issued earlier
+ * and is delivered late).
+ */
+export type StorageHook = (op: StorageOp) => void | Record<string, unknown> | Promise<void | Record<string, unknown>>;
 
 /** Fault injection for permissions.* (mutable at any point in a test). */
 export interface PermissionFaults {
@@ -166,6 +187,15 @@ export interface FakeBrowser {
   /** Fire storage.onChanged as Firefox would after an external write. */
   fireChanged(area?: string): Promise<void>;
   setFailSet(err: Error | undefined): void;
+  /** Install/clear the storage hook (hold or fail an operation). */
+  setStorageHook(h: StorageHook | undefined): void;
+  /** Install/clear a hook that runs before the owner receives each command (to HOLD a message). */
+  setMessageHook(h: ((msg: { cmd: string }) => void | Promise<void>) | undefined): void;
+  /** Every command sent to the owner, in arrival order. */
+  messages: Array<{ cmd: string }>;
+  readonly owner: Owner;
+  restartOwner(): void;
+  setRequestResult(r: FakeBrowserOptions["requestResult"]): void;
 }
 
 /**
@@ -212,7 +242,42 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   const session: Record<string, unknown> = { ...(opts.session ?? {}) };
   let failSessionSet = opts.failSessionSet;
   const faults: PermissionFaults = { ...(opts.faults ?? {}) };
+  let storageHook = opts.storageHook;
+  let requestResult = opts.requestResult;
+  let messageHook: ((msg: { cmd: string }) => void | Promise<void>) | undefined;
+  const messages: Array<{ cmd: string }> = [];
+  let owner = createOwner();
+  const hook = async (area: "local" | "session", op: "get" | "set" | "remove", keys: string[]): Promise<Record<string, unknown> | undefined> => {
+    if (!storageHook) return undefined;
+    const r = await storageHook({ area, op, keys });
+    return r && typeof r === "object" ? r : undefined;
+  };
+  const keysOf = (k: unknown): string[] =>
+    k === null || k === undefined ? [] : Array.isArray(k) ? (k as string[]) : typeof k === "string" ? [k] : Object.keys(k as object);
+  const pick = (store: Record<string, unknown>, k: unknown): Record<string, unknown> => {
+    if (k === null || k === undefined) return { ...store };
+    const out: Record<string, unknown> = {};
+    for (const key of keysOf(k)) if (key in store) out[key] = store[key];
+    return out;
+  };
   const fb: FakeBrowser = {
+    messages,
+    get owner() {
+      return owner;
+    },
+    /** Simulate the background page being unloaded and restarted: all in-memory owner state is lost. */
+    restartOwner() {
+      owner = createOwner();
+    },
+    setRequestResult(r) {
+      requestResult = r;
+    },
+    setStorageHook(h) {
+      storageHook = h;
+    },
+    setMessageHook(h) {
+      messageHook = h;
+    },
     session,
     setFailSessionSet(err) {
       failSessionSet = err;
@@ -236,40 +301,54 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
   const browser = {
     storage: {
       local: {
-        async get(key: string) {
-          log.push(`storage.get:${key}`);
+        async get(key: unknown) {
+          const ks = keysOf(key);
+          log.push(`storage.get:${key === null ? "*" : ks.join(",")}`);
+          const replaced = await hook("local", "get", ks);
           if (opts.failGet) throw opts.failGet;
-          return { [key]: data[key] };
+          if (replaced) return structuredClone(replaced);
+          // A snapshot taken when the read is ANSWERED (after any hold).
+          return structuredClone(pick(data, key));
         },
         async set(obj: Record<string, unknown>) {
           log.push(`storage.set:${Object.keys(obj).join(",")}`);
+          await hook("local", "set", Object.keys(obj));
           if (failSet) throw failSet;
-          Object.assign(data, obj);
+          Object.assign(data, structuredClone(obj));
           // Firefox fires onChanged for every context, including the writer.
           for (const cb of [...changedListeners]) cb(obj, "local");
         },
-        async remove(key: string) {
-          log.push(`storage.remove:${key}`);
-          delete data[key];
+        async remove(key: string | string[]) {
+          const ks = keysOf(key);
+          log.push(`storage.remove:${ks.join(",")}`);
+          await hook("local", "remove", ks);
+          for (const k of ks) delete data[k];
+          for (const cb of [...changedListeners]) cb({}, "local");
         }
       },
       ...(opts.noSessionStorage
         ? {}
         : {
             session: {
-              async get(key: string) {
-                log.push(`storage.session.get:${key}`);
-                return key in session ? { [key]: session[key] } : {};
+              async get(key: unknown) {
+                const ks = keysOf(key);
+                log.push(`storage.session.get:${key === null ? "*" : ks.join(",")}`);
+                const replaced = await hook("session", "get", ks);
+                if (replaced) return structuredClone(replaced);
+                return structuredClone(pick(session, key));
               },
               async set(obj: Record<string, unknown>) {
                 log.push(`storage.session.set:${Object.keys(obj).join(",")}`);
+                await hook("session", "set", Object.keys(obj));
                 if (failSessionSet) throw failSessionSet;
-                Object.assign(session, obj);
+                Object.assign(session, structuredClone(obj));
                 for (const cb of [...changedListeners]) cb(obj, "session");
               },
-              async remove(key: string) {
-                log.push(`storage.session.remove:${key}`);
-                delete session[key];
+              async remove(key: string | string[]) {
+                const ks = keysOf(key);
+                log.push(`storage.session.remove:${ks.join(",")}`);
+                await hook("session", "remove", ks);
+                for (const k of ks) delete session[k];
                 for (const cb of [...changedListeners]) cb({}, "session");
               }
             }
@@ -285,9 +364,9 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
         const o = [...(p.origins ?? [])];
         requests.push(o);
         log.push(`permissions.request:${o.join(",")}`);
-        const r = opts.requestResult;
+        const r = requestResult;
         const ok = typeof r === "function" ? await r() : r ?? true;
-        if (ok) for (const x of o) granted.add(x);
+        if (ok && opts.requestAddsGrant !== false) for (const x of o) granted.add(x);
         return ok;
       },
       async contains(p: { origins?: string[] }) {
@@ -320,6 +399,13 @@ export function installFakeBrowser(opts: FakeBrowserOptions = {}): FakeBrowser {
       getUILanguage: () => opts.locale ?? "en"
     },
     runtime: {
+      id: "ai-sidebar@openbook.browser",
+      /** Routed to the REAL owner (src/owner.ts), as the background page would receive it. */
+      async sendMessage(msg: { cmd: string }) {
+        messages.push(msg);
+        if (messageHook) await messageHook(msg);
+        return owner.handle(msg, { id: "ai-sidebar@openbook.browser" });
+      },
       getManifest() {
         return manifest;
       },
@@ -464,12 +550,9 @@ let sidebarDoc: FakeDocument | null = null;
 export async function openSettingsPage(
   opts: FakeBrowserOptions = {}
 ): Promise<{ doc: FakeDocument; fb: FakeBrowser }> {
-  if (!settingsDoc) {
-    settingsDoc = new FakeDocument(idsFromHtml("settings.html"));
-    (globalThis as unknown as { document: unknown }).document = settingsDoc;
-  } else {
-    settingsDoc.reset();
-  }
+  if (!settingsDoc) settingsDoc = new FakeDocument(idsFromHtml("settings.html"));
+  else settingsDoc.reset();
+  (globalThis as unknown as { document: unknown }).document = settingsDoc;
   const fb = installFakeBrowser(opts);
   await import("../src/settings.js");
   await settingsDoc.load();
@@ -481,20 +564,118 @@ export async function openSidebarPage(
   opts: FakeBrowserOptions & { fetch?: typeof fetch } = {}
 ): Promise<{ doc: FakeDocument; fb: FakeBrowser }> {
   if (opts.fetch) (globalThis as unknown as { fetch: typeof fetch }).fetch = opts.fetch;
+  installNavigator();
+  if (!sidebarDoc) sidebarDoc = new FakeDocument(idsFromHtml("sidebar.html"));
+  else sidebarDoc.reset();
+  (globalThis as unknown as { document: unknown }).document = sidebarDoc;
+  const fb = installFakeBrowser(opts);
+  await import("../src/sidebar.js");
+  await sidebarDoc.load();
+  return { doc: sidebarDoc, fb };
+}
+
+function installNavigator(): void {
   // globalThis.navigator is a getter-only accessor in Node, so assignment throws.
   Object.defineProperty(globalThis, "navigator", {
     value: { clipboard: { writeText: async () => undefined } },
     configurable: true,
     writable: true
   });
-  if (!sidebarDoc) {
-    sidebarDoc = new FakeDocument(idsFromHtml("sidebar.html"));
-    (globalThis as unknown as { document: unknown }).document = sidebarDoc;
-  } else {
-    sidebarDoc.reset();
+}
+
+// --- additional INDEPENDENT contexts ------------------------------------------
+// A second settings window / sidebar panel is a second controller over its own
+// document, talking to the SAME browser (storage, permissions, owner). These
+// run the production factories (createSettingsPage / createSidebarPage); only
+// the document differs.
+
+/** Open another settings window against the CURRENT fake browser (no new browser is installed). */
+export async function newSettingsContext(): Promise<{ doc: FakeDocument }> {
+  if (!(globalThis as { document?: unknown }).document) {
+    (globalThis as unknown as { document: unknown }).document = new FakeDocument([]);
   }
-  const fb = installFakeBrowser(opts);
-  await import("../src/sidebar.js");
-  await sidebarDoc.load();
-  return { doc: sidebarDoc, fb };
+  const mod = await import("../src/settings.js");
+  const doc = new FakeDocument(idsFromHtml("settings.html"));
+  await mod.createSettingsPage(doc as unknown as Document).init();
+  await flush();
+  return { doc };
+}
+
+/** Open another sidebar panel against the CURRENT fake browser. */
+export async function newSidebarContext(
+  opts: { fetch?: typeof fetch } = {}
+): Promise<{ doc: FakeDocument }> {
+  if (opts.fetch) (globalThis as unknown as { fetch: typeof fetch }).fetch = opts.fetch;
+  installNavigator();
+  if (!(globalThis as { document?: unknown }).document) {
+    (globalThis as unknown as { document: unknown }).document = new FakeDocument([]);
+  }
+  const mod = await import("../src/sidebar.js");
+  const doc = new FakeDocument(idsFromHtml("sidebar.html"));
+  await mod.createSidebarPage(doc as unknown as Document).init();
+  await flush();
+  return { doc };
+}
+
+/**
+ * Settings with the acknowledgement a user gives in the settings page for THIS
+ * endpoint and model: bound to the endpoint identity and the locality that is
+ * disclosed for it (what the owner derives when it commits a Save).
+ */
+export function consented<T extends { provider: { id: string; model: string; baseUrl?: string } | null; acknowledgedEgress: boolean }>(s: T): T & {
+  acknowledgedIdentity?: string;
+  acknowledgedLocality?: "cloud" | "unknown";
+} {
+  const out = { ...s, acknowledgedEgress: true } as T & { acknowledgedIdentity?: string; acknowledgedLocality?: "cloud" | "unknown" };
+  const p = s.provider;
+  if (p) {
+    const id = identityOf(p.id, p.baseUrl);
+    if (id !== null) out.acknowledgedIdentity = id;
+    out.acknowledgedLocality = inferenceLocality(p.id, p.model);
+  }
+  return out;
+}
+
+// --- schema-3 fixtures ---------------------------------------------------------
+
+/** An immutable credential record as the owner stages it. */
+export function credRecord(rev: number, baseUrl: string, key: string, providerId = "byok"): { v: 1; rev: number; identity: string; key: string } {
+  return { v: 1, rev, identity: identityOf(providerId, baseUrl) ?? "unparseable", key };
+}
+
+/** A committed schema-3 configuration record (never holds a key; references credRev). */
+export function configRecord(o: {
+  rev: number;
+  credRev?: number;
+  baseUrl: string;
+  model?: string;
+  enabled?: boolean;
+  keyStorage?: "session" | "remember";
+  providerId?: "byok" | "ollama";
+  ack?: boolean;
+}): Record<string, unknown> {
+  const providerId = o.providerId ?? "byok";
+  const model = o.model ?? "gpt-4o-mini";
+  const rec: Record<string, unknown> = {
+    v: 3,
+    rev: o.rev,
+    enabled: o.enabled ?? true,
+    provider: { id: providerId, model, baseUrl: o.baseUrl },
+    acknowledgedEgress: o.ack ?? true,
+    keyStorage: o.keyStorage ?? "session",
+    identity: identityOf(providerId, o.baseUrl)
+  };
+  if (o.ack ?? true) {
+    const ep = classifyEndpoint(providerId, o.baseUrl);
+    if (ep.ok) rec["acknowledgedOrigin"] = ep.origin;
+    rec["acknowledgedIdentity"] = identityOf(providerId, o.baseUrl);
+    rec["acknowledgedLocality"] = inferenceLocality(providerId, model);
+  }
+  if (o.credRev !== undefined) rec["credRev"] = o.credRev;
+  return rec;
+}
+
+/** Send a command to the REAL owner exactly as a page would. */
+export function send(fb: FakeBrowser, cmd: Record<string, unknown>): Promise<import("../src/owner.js").OwnerReply> {
+  return (globalThis as unknown as { browser: { runtime: { sendMessage: (m: unknown) => Promise<import("../src/owner.js").OwnerReply> } } }).browser.runtime.sendMessage(cmd);
 }

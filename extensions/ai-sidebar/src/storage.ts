@@ -1,53 +1,59 @@
 // SPDX-License-Identifier: MPL-2.0
 // OpenBook Assistant — settings persistence. Browser glue only.
 //
-// The VALIDATION lives in registry.ts (parseSettings / toStoredSettings) next
-// to the types it protects; this module only talks to storage.local and turns
-// its failures into values instead of exceptions.
+// TWO kinds of record, written ONLY by the owner (owner.ts):
+//
+//   configuration  storage.local "assistantSettings" — what the assistant is
+//                  configured to do, schema 3, NEVER holding an API key. It
+//                  carries a monotonic `rev` and a reference `credRev`.
+//   credential     "assistantCred.<rev>" — an IMMUTABLE record {rev, identity,
+//                  key}. Session-only keys live in storage.session, remembered
+//                  keys in storage.local. A credential record is never updated
+//                  in place: a new key is staged under a NEW revision and only
+//                  becomes usable when the configuration that references that
+//                  revision is committed.
+//
+// A reader therefore never combines an old endpoint with a newer key: the
+// credential is used only when its revision is the one the configuration
+// commits to AND its identity equals the identity of the configuration's
+// endpoint. Readers publish ONE coherent snapshot, after every await, and only
+// after re-reading the configuration to confirm it did not change underneath
+// them.
 
 import {
   type AssistantSettings,
   type SettingsLoad,
   DEFAULT_SETTINGS,
-  classifyEndpoint,
-  parseSettings,
-  toStoredSettings
+  identityOf,
+  parseSettings
 } from "./registry.js";
 
-const KEY = "assistantSettings";
-/**
- * storage.session key for a session-only API key. Lives in memory only. Its
- * value is `{ key, origin }`: the key is BOUND to the endpoint origin it was
- * entered for, and is handed to a provider only when that origin is the one the
- * stored configuration now names. Two contexts can read the settings at any
- * moment and the key and the record are written one after the other, so
- * without the binding a reader between the two writes (or after a failed second
- * write) could pair the key for one operator with the endpoint of another.
- */
-const SESSION_KEY = "assistantSessionApiKey";
+export const SETTINGS_KEY = "assistantSettings";
+/** Highest revision ever issued. Survives Forget so a revision is never reused. */
+export const REV_KEY = "assistantRevision";
+export const CRED_PREFIX = "assistantCred.";
+/** storage.session marker written when a failed rollback leaves a commit unverifiable. */
+export const QUARANTINE_KEY = "assistantQuarantine";
+/** Pre-identity session key record: never trusted, only removed (its destination is ambiguous). */
+export const LEGACY_SESSION_KEY = "assistantSessionApiKey";
 
-/** The origin a session key is bound to, from the endpoint it is entered for. */
-function sessionOrigin(baseUrl: string | undefined): string | null {
-  const r = classifyEndpoint("byok", baseUrl ?? "");
-  return r.ok ? r.origin : null;
+/** Where a credential is kept: the explicit user choice. */
+export type CredWhere = "session" | "remember";
+
+/** An immutable credential record. */
+export interface CredentialRecord {
+  v: 1;
+  rev: number;
+  /** Identity of the endpoint this key was entered for (registry.identityOf). */
+  identity: string;
+  key: string;
 }
 
-/** Outcome of a write. Never throws: a caller that cannot see a failure will
- * happily tell the user "saved" when nothing was saved. `warning` is set when
- * the write succeeded but a cleanup step did not; it never contains a key. */
-export type SaveResult =
-  | { ok: true; warning?: { code: "session-clear"; detail: string } }
-  | {
-      ok: false;
-      /** What failed. The settings page turns this into a localized sentence. */
-      code: "no-session-storage" | "session-set" | "write" | "forget";
-      /** Raw diagnostic from the browser (never a key); not translated. */
-      message: string;
-      /** For "forget": which removals failed. */
-      parts?: Array<{ what: "record" | "session"; detail: string }>;
-    };
+export function credStorageKey(rev: number): string {
+  return `${CRED_PREFIX}${rev}`;
+}
 
-function describe(e: unknown): string {
+export function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -61,62 +67,131 @@ function sessionArea(): browser.storage.StorageArea {
   return (browser.storage as unknown as { session: browser.storage.StorageArea }).session;
 }
 
-async function readSessionKey(): Promise<
-  { state: "present"; key: string; origin: string } | { state: "missing" | "unavailable" }
-> {
-  if (!sessionStorageAvailable()) return { state: "unavailable" };
-  try {
-    const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
-    const v = got[SESSION_KEY];
-    // Only the bound shape is accepted. A bare string (written by a build that
-    // did not bind keys) has no origin to check, so it is not trusted.
-    if (v !== null && typeof v === "object") {
-      const rec = v as Record<string, unknown>;
-      if (typeof rec["key"] === "string" && rec["key"] !== "" && typeof rec["origin"] === "string") {
-        return { state: "present", key: rec["key"], origin: rec["origin"] };
-      }
-    }
-    return { state: "missing" };
-  } catch {
-    return { state: "unavailable" };
+function areaFor(where: CredWhere): browser.storage.StorageArea {
+  return where === "session" ? sessionArea() : browser.storage.local;
+}
+
+function parseCredential(raw: unknown, wantRev: number, wantIdentity: string | null): CredentialRecord | "mismatch" | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) return "mismatch";
+  const r = raw as Record<string, unknown>;
+  if (
+    r["v"] !== 1 ||
+    typeof r["rev"] !== "number" ||
+    typeof r["identity"] !== "string" ||
+    typeof r["key"] !== "string" ||
+    r["key"] === ""
+  ) {
+    return "mismatch";
   }
+  if (r["rev"] !== wantRev || wantIdentity === null || r["identity"] !== wantIdentity) return "mismatch";
+  return { v: 1, rev: wantRev, identity: r["identity"], key: r["key"] };
+}
+
+function counterOf(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+}
+
+const MAX_READ_ATTEMPTS = 5;
+
+/** The off-by-default baseline, used when storage cannot be read coherently. */
+function storageError(): SettingsLoad {
+  return { settings: { ...DEFAULT_SETTINGS }, problem: "storage-error", migrated: false, rev: 0 };
 }
 
 /**
- * Read + VALIDATE the persisted settings, with a diagnostic. Whatever is in
- * storage.local is untrusted input: anything unreadable or unrecognised yields
- * the off-by-default baseline, so a corrupt record can never activate a
- * provider. The diagnostic is a code, never the offending value (the record can
- * hold an API key).
+ * Read + VALIDATE the persisted settings as ONE coherent snapshot. Whatever is
+ * in storage is untrusted input: anything unreadable or unrecognised yields the
+ * off-by-default baseline, so a corrupt record can never activate a provider.
+ * The diagnostic is a code, never the offending value.
  *
- * For a session-only BYOK record the key is merged in from storage.session; if
- * it is not there (browser restarted, extension reloaded) the provider simply
- * has no key and therefore is not active — it is never recovered from disk.
+ * The configuration and its credential are separate records read by separate
+ * awaits, so the result is published only after the configuration is re-read
+ * and found unchanged (same record, same revision). If it did change, the read
+ * is repeated; after a few attempts the reader fails closed.
  */
 export async function loadSettingsResult(): Promise<SettingsLoad> {
+  for (let attempt = 0; attempt < MAX_READ_ATTEMPTS; attempt++) {
+    let first: Record<string, unknown>;
+    try {
+      first = (await browser.storage.local.get([SETTINGS_KEY, REV_KEY])) as Record<string, unknown>;
+    } catch {
+      return storageError();
+    }
+    const load = parseSettings(first[SETTINGS_KEY]);
+    load.rev = Math.max(load.rev, counterOf(first[REV_KEY]));
+    const fingerprint = JSON.stringify([first[SETTINGS_KEY] ?? null, counterOf(first[REV_KEY])]);
+
+    await attachCredential(load);
+    await readQuarantine(load);
+
+    let second: Record<string, unknown>;
+    try {
+      second = (await browser.storage.local.get([SETTINGS_KEY, REV_KEY])) as Record<string, unknown>;
+    } catch {
+      return storageError();
+    }
+    if (JSON.stringify([second[SETTINGS_KEY] ?? null, counterOf(second[REV_KEY])]) === fingerprint) return load;
+  }
+  return storageError();
+}
+
+/** Merge the credential the configuration commits to (when it is valid for it) into `load`. */
+async function attachCredential(load: SettingsLoad): Promise<void> {
+  const { settings } = load;
+  const p = settings.provider;
+  if (!p || p.id !== "byok") return;
+  const byokSession = settings.keyStorage === "session";
+
+  if (load.legacyInlineKey) {
+    // Schema <3: key and endpoint were written in ONE record, so the key is
+    // bound to this record's endpoint by construction.
+    return;
+  }
+
+  const identity = identityOf(p.id, p.baseUrl);
+  if (load.credRev === undefined) {
+    if (byokSession) load.sessionKey = sessionStorageAvailable() ? "missing" : "unavailable";
+    return;
+  }
+  const where: CredWhere = byokSession ? "session" : "remember";
+  if (where === "session" && !sessionStorageAvailable()) {
+    load.sessionKey = "unavailable";
+    return;
+  }
   let raw: unknown;
   try {
-    const got = (await browser.storage.local.get(KEY)) as Record<string, unknown>;
-    raw = got[KEY];
+    const k = credStorageKey(load.credRev);
+    const got = (await areaFor(where).get(k)) as Record<string, unknown>;
+    raw = got[k];
   } catch {
-    return { settings: { ...DEFAULT_SETTINGS }, problem: "storage-error", migrated: false };
+    if (where === "session") load.sessionKey = "unavailable";
+    return;
   }
-  const load = parseSettings(raw);
-  const { settings } = load;
-  if (settings.keyStorage === "session" && settings.provider?.id === "byok") {
-    const k = await readSessionKey();
-    load.sessionKey = k.state;
-    if (k.state === "present") {
-      if (k.origin === sessionOrigin(settings.provider.baseUrl)) {
-        settings.provider = { ...settings.provider, apiKey: k.key };
-      } else {
-        // The held key was entered for a different endpoint: never pair it with
-        // this one. The provider has no key and so is not active.
-        load.sessionKey = "mismatch";
-      }
+  const cred = parseCredential(raw, load.credRev, identity);
+  if (cred === null) {
+    if (where === "session") load.sessionKey = "missing";
+  } else if (cred === "mismatch") {
+    // Present but not the credential THIS configuration committed to (wrong
+    // revision or identity, or malformed): never paired with this endpoint.
+    if (where === "session") load.sessionKey = "mismatch";
+  } else {
+    settings.provider = { ...p, apiKey: cred.key };
+    if (where === "session") load.sessionKey = "present";
+  }
+}
+
+async function readQuarantine(load: SettingsLoad): Promise<void> {
+  if (!sessionStorageAvailable()) return;
+  try {
+    const got = (await sessionArea().get(QUARANTINE_KEY)) as Record<string, unknown>;
+    const q = got[QUARANTINE_KEY];
+    if (q !== null && typeof q === "object" && typeof (q as Record<string, unknown>)["upTo"] === "number") {
+      if (load.rev <= ((q as Record<string, unknown>)["upTo"] as number)) load.blocked = "rollback-failed";
     }
+  } catch {
+    /* unreadable marker: the provider is not blocked by it, the record is coherent */
   }
-  return load;
 }
 
 /** Read the persisted settings, falling back to the off-by-default baseline. */
@@ -124,96 +199,77 @@ export async function loadSettings(): Promise<AssistantSettings> {
   return (await loadSettingsResult()).settings;
 }
 
-/**
- * Persist settings in the current schema version. Reports failure, never throws.
- *
- * Key placement is part of the transaction, in an order that never leaves the
- * key in a place the user did not choose. The key and the record are two
- * writes, so what a concurrent reader can observe BETWEEN them is made safe by
- * binding the session key to its endpoint origin (see SESSION_KEY): the new key
- * next to the old record reads as a mismatch, which means "no key", never "this
- * key for that operator".
- *   session mode : put the key in storage.session FIRST, then write the record
- *                  (which toStoredSettings guarantees has no key). If the record
- *                  write fails the previous session value is restored. If
- *                  storage.session is unavailable the save is REFUSED — it never
- *                  falls back to storage.local.
- *   remember mode: write the record (with the key), then drop any session copy.
- * Writing the record replaces the whole object, which is what removes a
- * previously remembered key when switching to session mode.
- */
-export async function saveSettings(settings: AssistantSettings): Promise<SaveResult> {
-  const stored = toStoredSettings(settings);
-  const wantsSessionKey =
-    settings.keyStorage === "session" &&
-    settings.enabled === true &&
-    settings.provider?.id === "byok" &&
-    !!settings.provider.apiKey;
+// --- owner-only writers -----------------------------------------------------
 
-  let previousSession: { had: boolean; value?: unknown } | null = null;
-  if (wantsSessionKey) {
-    if (!sessionStorageAvailable()) {
-      return { ok: false, code: "no-session-storage", message: "no session storage" };
-    }
-    const origin = sessionOrigin(settings.provider!.baseUrl);
-    if (origin === null) {
-      return { ok: false, code: "session-set", message: "the endpoint is not valid, so the key cannot be bound to it" };
-    }
-    try {
-      const got = (await sessionArea().get(SESSION_KEY)) as Record<string, unknown>;
-      previousSession = { had: SESSION_KEY in got, value: got[SESSION_KEY] };
-      await sessionArea().set({ [SESSION_KEY]: { key: settings.provider!.apiKey, origin } });
-    } catch (e) {
-      return { ok: false, code: "session-set", message: describe(e) };
-    }
-  }
+/** Stage an immutable credential record under a NEW revision. Throws on failure. */
+export async function stageCredential(where: CredWhere, rev: number, identity: string, key: string): Promise<void> {
+  const rec: CredentialRecord = { v: 1, rev, identity, key };
+  await areaFor(where).set({ [credStorageKey(rev)]: rec });
+}
 
-  try {
-    await browser.storage.local.set({ [KEY]: stored });
-  } catch (e) {
-    if (wantsSessionKey && previousSession) {
-      try {
-        if (previousSession.had) await sessionArea().set({ [SESSION_KEY]: previousSession.value });
-        else await sessionArea().remove(SESSION_KEY);
-      } catch {
-        /* the key stays in memory only; nothing was written to disk */
-      }
-    }
-    return { ok: false, code: "write", message: describe(e) };
-  }
+/** Remove one staged credential. Throws on failure. */
+export async function dropCredential(where: CredWhere, rev: number): Promise<void> {
+  await areaFor(where).remove(credStorageKey(rev));
+}
 
-  // Committed. A session key that the committed settings do not call for is
-  // discarded: remembered mode, a non-BYOK provider, or the assistant disabled.
-  if (!wantsSessionKey && sessionStorageAvailable()) {
-    try {
-      await sessionArea().remove(SESSION_KEY);
-    } catch (e) {
-      return { ok: true, warning: { code: "session-clear", detail: describe(e) } };
-    }
+/** Every credential revision present in an area (throws when it cannot be listed). */
+export async function listCredentialRevs(where: CredWhere): Promise<number[]> {
+  if (where === "session" && !sessionStorageAvailable()) return [];
+  const all = (await areaFor(where).get(null as unknown as string)) as Record<string, unknown>;
+  const out: number[] = [];
+  for (const k of Object.keys(all)) {
+    if (!k.startsWith(CRED_PREFIX)) continue;
+    const n = Number(k.slice(CRED_PREFIX.length));
+    if (Number.isInteger(n) && n >= 1) out.push(n);
   }
-  return { ok: true };
+  return out;
 }
 
 /**
- * Delete the persisted record outright, including any stored API key, AND the
- * session-only key. The two removals are attempted independently; the result
- * names whichever failed.
+ * Remove every credential record except `keep` (the one the CURRENT committed
+ * configuration references), plus the pre-identity session key. Run by the
+ * owner after a commit, so an abandoned staged record is cleaned and a
+ * credential referenced by the newest configuration never is. Returns what
+ * could not be removed.
  */
-export async function forgetSettings(): Promise<SaveResult> {
-  const parts: Array<{ what: "record" | "session"; detail: string }> = [];
-  try {
-    await browser.storage.local.remove(KEY);
-  } catch (e) {
-    parts.push({ what: "record", detail: describe(e) });
+export async function dropCredentialsExcept(
+  keep: { where: CredWhere; rev: number } | null
+): Promise<Array<{ where: CredWhere; detail: string }>> {
+  const failures: Array<{ where: CredWhere; detail: string }> = [];
+  for (const where of ["session", "remember"] as CredWhere[]) {
+    if (where === "session" && !sessionStorageAvailable()) continue;
+    let revs: number[];
+    try {
+      revs = await listCredentialRevs(where);
+    } catch (e) {
+      failures.push({ where, detail: describe(e) });
+      continue;
+    }
+    for (const rev of revs) {
+      if (keep && keep.where === where && keep.rev === rev) continue;
+      try {
+        await dropCredential(where, rev);
+      } catch (e) {
+        failures.push({ where, detail: describe(e) });
+      }
+    }
   }
   if (sessionStorageAvailable()) {
     try {
-      await sessionArea().remove(SESSION_KEY);
+      await sessionArea().remove(LEGACY_SESSION_KEY);
     } catch (e) {
-      parts.push({ what: "session", detail: describe(e) });
+      failures.push({ where: "session", detail: describe(e) });
     }
   }
-  return parts.length === 0
-    ? { ok: true }
-    : { ok: false, code: "forget", message: parts.map((p) => p.detail).join("; "), parts };
+  return failures;
+}
+
+export async function writeQuarantine(upTo: number): Promise<void> {
+  if (!sessionStorageAvailable()) throw new Error("no session storage");
+  await sessionArea().set({ [QUARANTINE_KEY]: { upTo } });
+}
+
+export async function clearQuarantine(): Promise<void> {
+  if (!sessionStorageAvailable()) return;
+  await sessionArea().remove(QUARANTINE_KEY);
 }

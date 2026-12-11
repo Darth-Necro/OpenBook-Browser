@@ -26,7 +26,7 @@ const recordA = {
   v: 2,
   enabled: true,
   provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
-  acknowledgedEgress: false
+  acknowledgedEgress: true // every Ollama model is acknowledged (where it runs is not verified)
 };
 const recordB = {
   v: 2,
@@ -50,6 +50,7 @@ async function switchToB(p: Page): Promise<void> {
   p.doc.el("api-key").value = "fixture-key-not-real";
   p.doc.el("enabled").checked = true;
   p.doc.el("ack-egress").checked = true;
+  p.doc.el("ack-egress").dispatch("change"); // the person ticks the box for THIS provider
   p.doc.el("save").click();
   await flush();
 }

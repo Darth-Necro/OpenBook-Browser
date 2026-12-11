@@ -32,8 +32,8 @@
     "description": "Provider drop-down option for a remote provider. 'Remote' = data leaves the device."
   },
   "settings_local_note": {
-    "message": "This extension only connects to the Ollama service on this computer. Where a model runs is decided by Ollama, not by OpenBook: a model with a cloud name (for example ending in -cloud) is run by Ollama's hosting service, and your data would leave this device. Those models need the acknowledgement below.",
-    "description": "Reassurance shown for the local provider."
+    "message": "This extension connects only to the Ollama service on this computer. OpenBook can verify that the connection stays on this computer, but not where Ollama runs the model: some Ollama setups can pass requests on to Ollama's online service, and a model with a cloud name (for example ending in -cloud) is run there. Ollama has a setting to turn its cloud features off; see Ollama's documentation. OpenBook cannot see or verify that setting. Every Ollama model therefore needs the acknowledgement below.",
+    "description": "Notice shown for the Ollama provider."
   },
   "settings_model_label": {
     "message": "Model",
@@ -48,7 +48,7 @@
     "description": "Label of the base URL input."
   },
   "settings_baseurl_help": {
-    "message": "Local model: <code>http://localhost:11434</code> or <code>http://127.0.0.1:11434</code> only — those are the only endpoints OpenBook can be granted access to, so anything else (including <code>https://localhost</code> and other 127.x addresses) is refused before the assistant is enabled. Bring-your-own-key: the <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs to <code><base URL>/chat/completions</code> with your key in an <code>Authorization: Bearer</code> header.",
+    "message": "Local model: <code>http://localhost:11434</code> or <code>http://127.0.0.1:11434</code> only — those are the only endpoints OpenBook can be granted access to, so anything else (including <code>https://localhost</code> and other 127.x addresses) is refused before the assistant is enabled. Bring-your-own-key: the <code>https://</code> base URL of an OpenAI-compatible API; OpenBook POSTs to <code><base URL>/chat/completions</code> with your key in an <code>Authorization: Bearer</code> header. Bring-your-own-key addresses use the standard HTTPS port only; a port number is refused.",
     "description": "Help under the base URL field. Keep the <code> segments exactly."
   },
   "settings_apikey_label": {
@@ -585,5 +585,94 @@
   "endpoint_changed_reenter": {
     "message": "You changed the endpoint, so the API key and the data-egress acknowledgement were cleared. Enter the key for the new endpoint and acknowledge again before saving.",
     "description": "Shown when the base URL or provider changes to a different operator."
+  },
+  "settings_egress_unknown": {
+    "message": "<strong>Where the model runs is not verified:</strong> OpenBook can only confirm that the connection is to this computer. It cannot tell whether your Ollama runs this model here or passes your question and any page or selection context you include on to an online service; if it does, that service receives them under its own terms. Nothing is sent until you acknowledge this and enable the assistant.",
+    "description": "Warning for a loopback model whose inference location cannot be verified."
+  },
+  "settings_ack_label_unknown": {
+    "message": "I understand OpenBook cannot verify where this model runs, and that my data may leave this device if it does not run here.",
+    "description": "Acknowledgement checkbox for a model whose location is not verified."
+  },
+  "status_on_unverified": {
+    "message": "Status: ON — $LABEL$ (connects to this computer; where the model runs is not verified).",
+    "description": "Observed runtime state: active Ollama provider, inference location not verified.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_provider_unverified": {
+    "message": "$LABEL$ — connects to this computer; where the model runs is not verified",
+    "description": "Active-provider line for Ollama.",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "sb_asking_unverified": {
+    "message": "Asking the service on this computer (where the model runs is not verified)…",
+    "description": "Status while an Ollama request is in flight."
+  },
+  "status_off_blocked": {
+    "message": "Status: OFF — the last save could not be completed cleanly, so the assistant is blocked. Save again or use “Forget saved settings”.",
+    "description": "Observed state: blocked after a failed rollback."
+  },
+  "blocked_status": {
+    "message": "A previous save could not be undone completely, so the assistant is blocked and makes no requests. Save your settings again, or use “Forget saved settings”.",
+    "description": "Shown on page open when the assistant is blocked."
+  },
+  "err_superseded": {
+    "message": "Nothing was saved: the assistant's settings were changed or cleared somewhere else while this was waiting. The form now shows the current settings; review it and save again if you still want this.",
+    "description": "A Save that was overtaken by a later change."
+  },
+  "err_perm_missing": {
+    "message": "host access is no longer granted for this address, so nothing was saved",
+    "description": "Reason fragment after 'Could not save settings:'."
+  },
+  "err_rollback_failed": {
+    "message": "the new settings could not be written and the temporary copy of the key could not be removed ($DETAIL$); the assistant is blocked until you save again or forget the saved settings",
+    "description": "Reason fragment: failed rollback.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unreachable": {
+    "message": "the settings service did not answer ($DETAIL$)",
+    "description": "Reason fragment: the background owner could not be reached.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "err_unsupported_address": {
+    "message": "This address cannot be used by this extension: it is outside what the extension is allowed to connect to. Nothing was requested or saved.",
+    "description": "Refusal for an address that fails the endpoint/CSP contract."
+  },
+  "ep_port": {
+    "message": "Only the standard HTTPS port is supported for a bring-your-own-key address; remove the port number. Nothing was requested or saved.",
+    "description": "Refusal for a non-default port."
+  },
+  "changed_elsewhere": {
+    "message": "The settings were changed in another window; the form now shows the saved settings.",
+    "description": "Shown when another window changed the settings."
+  },
+  "locality_changed_reack": {
+    "message": "The kind of model changed, so the acknowledgement was cleared. Read the notice and acknowledge it again.",
+    "description": "Shown when the model change alters what must be acknowledged."
+  },
+  "warn_stale_credential": {
+    "message": "an earlier saved copy of the key could not be removed ($DETAIL$)",
+    "description": "Warning fragment.",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
   }
 }
