@@ -235,6 +235,9 @@ for root, dirs, files in os.walk(ext_dir):
             or rel.endswith(".html")
             or rel.endswith(".css")
             or (rel.startswith("dist/") and rel.endswith(".js"))
+            # WebExtension i18n catalogs: without them a manifest that names a
+            # default_locale is rejected by Firefox, and every label is a raw key.
+            or (rel.startswith("_locales/") and rel.endswith("/messages.json"))
         )
         if ship:
             entries.append(rel)
@@ -243,6 +246,18 @@ if "manifest.json" not in entries:
     sys.exit("manifest.json missing from ship set")
 if not any(e.startswith("dist/") for e in entries):
     sys.exit("no compiled dist/*.js in ship set")
+
+# i18n closure: a declared default_locale must ship its catalog, and every
+# shipped locale must be valid JSON. (A missing catalog is a hard load failure
+# in Firefox, not a cosmetic one.)
+import json as _j0
+_man0 = _j0.loads(open(os.path.join(ext_dir, "manifest.json"), encoding="utf-8").read())
+_dl = _man0.get("default_locale")
+if _dl and f"_locales/{_dl}/messages.json" not in entries:
+    sys.exit(f"default_locale '{_dl}' declared but _locales/{_dl}/messages.json is not in the ship set")
+for _e in entries:
+    if _e.startswith("_locales/"):
+        _j0.loads(open(os.path.join(ext_dir, _e), encoding="utf-8").read())
 
 # T2-11: validate the manifest's declared ENTRYPOINTS actually ship — accepting
 # "any dist/*.js" is not enough. Every page/script the manifest references must

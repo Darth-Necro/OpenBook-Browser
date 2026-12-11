@@ -21,6 +21,101 @@ installed from**, not a second privileged writer inside the browser:
   an Authenticode-signed NSIS updater and a signed+notarized `.pkg`. Out of scope
   for the Linux preview; do not advertise until their own gates pass.
 
+## Publication inputs still required (owner action)
+
+**Status as of 2026-12-10: none of these exist**, so the end-user enrollment
+below is a verified *procedure*, not yet a working *route*. Checked: the
+repository has no tags and no GitHub releases, and a search of the tree finds no
+APT URL, no public release key and no maintainer-verified fingerprint
+(`docs/INSTALL.md` previously said they were in this file; they were not). The
+maintainer (Carlos) must supply, and the project must not invent:
+
+1. **Repository base URL** (HTTPS), serving `dists/` and `pool/` from the
+   `make-apt-repo.sh` output, and the **suite** name (the consumer suite
+   `make-apt-repo.sh --approval` publishes to; `dev` is never user-facing).
+2. **The public release key** as an ASCII-armored file at a stable location
+   (in this repository and/or on the repository host).
+3. **The full 40-hex fingerprint** of that key, **verified by the maintainer
+   against the hardware-held key** (e.g. `gpg --show-keys --with-fingerprint`
+   on the signing machine), published here **and** on at least one channel
+   independent of the repository host (project website over HTTPS, signed git
+   tag, or `.well-known/security.txt` once a real contact exists).
+4. **A published release** (`.deb` + `SHA256SUMS` + `SHA256SUMS.asc`) that has
+   passed `build/scripts/promote.sh`, so there is something to install.
+5. Confirmation of supported client baselines (this procedure was rehearsed
+   on Ubuntu 24.04 with apt 2.8.4; add the distributions you intend to support).
+
+Until 1–4 are filled in, do not advertise the repository to users. When they
+are, replace each `<…>` placeholder below with the real value (nothing else in
+the procedure changes) and re-run the rehearsal against the real endpoint on a
+disposable VM.
+
+## Client enrollment
+
+`tests/install-upgrade/apt-enrollment-rehearsal.sh` executes exactly this
+sequence on a disposable Debian/Ubuntu system against a **throwaway key and
+placeholder package** (14 checks passed on Ubuntu 24.04.5, apt 2.8.4; it is evidence for the
+*mechanics* only, not for any real OpenBook endpoint). Placeholders:
+`<APT_URL>`, `<SUITE>`, `<KEY_URL>`, `<FINGERPRINT>` (see above).
+
+1. **Download the key and verify its fingerprint before trusting it.**
+
+   ```bash
+   curl -fsSLO <KEY_URL>        # saves openbook-release.asc
+   gpg --show-keys --with-fingerprint openbook-release.asc
+   ```
+
+   The 40-hex fingerprint printed must equal `<FINGERPRINT>` exactly, and
+   `<FINGERPRINT>` must match the independent second channel. Any difference:
+   stop and report it (`docs/SECURITY.md`).
+
+2. **Install it as a repository-scoped keyring** (not `apt-key`, not
+   `trusted.gpg.d`):
+
+   ```bash
+   sudo install -d -m 0755 /etc/apt/keyrings
+   gpg --dearmor < openbook-release.asc | sudo tee /etc/apt/keyrings/openbook.gpg >/dev/null
+   sudo chmod 0644 /etc/apt/keyrings/openbook.gpg
+   ```
+
+3. **Add the source**, bound to that keyring. Leave `Check-Valid-Until` at its
+   default; never use `[trusted=yes]`.
+
+   ```bash
+   sudo tee /etc/apt/sources.list.d/openbook.sources >/dev/null <<'SRC'
+   Types: deb
+   URIs: <APT_URL>
+   Suites: <SUITE>
+   Components: main
+   Architectures: amd64
+   Signed-By: /etc/apt/keyrings/openbook.gpg
+   SRC
+   sudo apt-get update
+   ```
+
+4. **Install and verify package origin.**
+
+   ```bash
+   sudo apt-get install openbook
+   apt-cache policy openbook      # the candidate and installed version must list <APT_URL>
+   ```
+
+5. **Update.** `sudo apt-get update && sudo apt-get install --only-upgrade openbook`
+   (or your Software application). A repository whose metadata is older than its
+   `Valid-Until` window makes `apt-get update` fail visibly; do not work around it.
+
+### Removing the repository
+
+```bash
+sudo rm /etc/apt/sources.list.d/openbook.sources /etc/apt/keyrings/openbook.gpg
+sudo apt-get update
+sudo apt-get remove openbook      # optional; your profile is not touched
+```
+
+The rehearsal also confirms that after removal `apt-cache policy openbook` no
+longer lists the repository, and that `apt-get update` fails visibly when the
+keyring does not match the repository's signer.
+
 ## Identity bound at every step
 
 The candidate is identified by the **content SHA-256** recorded in its

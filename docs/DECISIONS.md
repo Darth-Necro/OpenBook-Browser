@@ -833,3 +833,172 @@ checkout paths must not leak into tracked content.
   runtime-referenced, 0 dead); all 35 `policies.json` top-level keys present in
   the 162.0 `policies-schema.json` with a handler in `Policies.sys.mjs`;
   `ci/mfsa-track.sh --check-pin` PASS.
+
+## ADR-0031 — AI settings: verified grant revocation and a commit-then-prune permission transaction (2026-12-10)
+
+- **Original behavior (reproduced on b660a8d):** `pruneStaleOrigins()` ignored
+  the boolean returned by `permissions.remove()` and swallowed every
+  exception, so "Forget saved settings" printed "Host access revoked" whenever
+  the record was deleted, whatever Firefox held. Switching provider A -> B
+  pruned A's grant right after B's request was granted and before B's
+  `storage.local.set`; a failed write then pruned *everything* and printed
+  "Nothing was changed" while A's record remained on disk without its grant.
+- **Decision:** all grant changes go through `src/grants.ts`, which verifies
+  against `permissions.getAll()` and returns one of `revoked | nothing |
+  still-granted | unknown`; only the first two may be reported as done.
+  Forget reports record deletion and revocation independently and shows a
+  "Retry revoking host access" control that recomputes what the persisted
+  settings need, so it works after the record is gone and after a page
+  reopen (the page audits grants on open). Enabling a provider is ordered
+  request(new origin) -> commit settings -> prune obsolete; a failed commit
+  releases only origins this attempt acquired, and if the prior grant state
+  was unreadable nothing is released on a guess. A denied request, a
+  non-allowlisted host and a thrown request now change nothing (they
+  previously persisted an *off* record and revoked everything).
+  Disabling is deliberately unchanged in order (revoke first, then write):
+  if the write fails the assistant fails closed, and the message now says so.
+- **Rejected:** prune-then-save (the bug); a try/catch around the old helper
+  (still unverified); revoking "anything not in the old record" on failure
+  (breaks A when B and A share an origin).
+- **Verification level:** real `settings.ts`/`grants.ts` against the fake
+  `browser` in `nodetests/harness.ts`, not a Firefox runtime.
+
+## ADR-0032 — AI settings: session-only API key via storage.session, explicit key-storage choice (2026-12-10)
+
+- **Original behavior:** the BYOK API key was always stored in plain text in
+  `storage.local`; the settings page disclosed it but offered no alternative.
+- **Decision:** add a saved preference `keyStorage: "session" | "remember"`
+  (default `session` for new setups). Session keys live only in
+  `browser.storage.session` under `assistantSessionApiKey`; `toStoredSettings`
+  strips the key from the persisted record in session mode, and `saveSettings`
+  orders the writes so no failure leaves the key somewhere the user did not
+  choose (session: store key, then record, restore on failure; remember: record,
+  then drop the session copy). If `storage.session` is missing, session mode is
+  refused, never downgraded to `storage.local`. Legacy records that hold a key
+  migrate as `remember` (no silent move or drop); a legacy record with no key
+  gets `session`. The schema stays at v2 (additive field), so a rollback to an
+  older build still reads the record and fails closed without a key.
+  Disabling the assistant discards a session key (least retention). The page
+  shows the saved preference and whether a key is currently held as separate
+  facts.
+- **Verified in a real runtime (Firefox 162.0, MV2 temporary add-on):**
+  `storage.session` exists; the key is absent from `storage.local` and from every
+  profile file after shutdown; present after reopening the page; absent after
+  extension reload, disable/enable and browser restart; remember survives a
+  restart; switching remember -> session removes it from `storage.local`.
+  Firefox binary was fetched over the session proxy and not signature-verified;
+  it is a throwaway probe, not a build input.
+- **Rejected:** encrypting the remembered key with a key held in the same
+  profile (no real protection); a silent fallback to `storage.local`; moving
+  legacy keys to session without asking.
+
+## ADR-0033 — English and Spanish localization of first-party extension UI (2026-12-10)
+
+- **Original behavior:** welcome, popup and AI settings strings were hard-coded
+  English literals in HTML and TypeScript.
+- **Decision:** use the WebExtension mechanism only: `_locales/{en,es}/messages.json`
+  with `default_locale: "en"`, resolved by `browser.i18n.getMessage`. A small
+  `src/i18n.ts` per extension applies `data-i18n` / `data-i18n-attr` to static
+  markup and builds `<code>`/`<strong>` fragments as DOM nodes (no innerHTML). A
+  missing key renders the key itself, so a gap is visible in tests rather than
+  blank. Placeholders are positional and validated at generation time.
+- **Privacy-bearing terms** (browser-local proxy, connection blocked, send page
+  content, remember this key, use for this session, permission still granted) are
+  kept as distinct phrases in both languages. Saved preference, granted
+  permission and observed runtime state keep separate wording and separate
+  elements; no string merges them.
+- **Packaging:** `build/scripts/package-components.sh` ships `_locales/*` and
+  fails if the default-locale catalog is missing or invalid JSON.
+- **Deployment fact:** Spanish is shown only when the browser UI locale resolves
+  to es (es-ES language pack or `intl.locale.requested`). Without a language
+  pack Firefox stays en-US and extensions stay English.
+- **Sidebar (integration branch, stacked on the streaming PR):** sidebar.html and
+  sidebar.ts now use the same mechanism, including the stream-ending states.
+  Only the full-stop success label (`sb_done`) means the provider finished;
+  interrupted, timed-out, cancelled and failed each keep a distinct string.
+  Provider-originated error text inside "Request failed" stays as the provider
+  layer produced it.
+- **Deferred:** proxy-manager options and home pages, background-originated
+  error strings and `provider.label` values. These remain English.
+- **Verified:** node tests with a Firefox-faithful getMessage fake (lookup,
+  placeholders, fallback); real Firefox 162.0 render of welcome, popup and AI
+  settings in en and es at 1000 and 360 px (lang, title, no raw keys, no
+  overflow) with screenshots reviewed. Not verified on an installed OpenBook build.
+
+## AI sidebar — a response is finished only when the provider says so; framing is independent of read boundaries (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** Two reviewed defects in `extensions/ai-sidebar`, plus two found
+  while reproducing them against the built pages.
+  1. *Interrupted responses.* Both providers returned normally when the body
+     ended, whatever had been received. A stream that delivered one text frame
+     and then disconnected was therefore shown as “Done.” — and offered for
+     copying — exactly like a finished answer.
+  2. *Chunk-boundary dependence.* The buffer limit was checked on everything a
+     read appended, before the complete frames in it were consumed. The same
+     bytes passed when delivered a frame at a time and failed with “buffer
+     exceeded … without a line delimiter” when delivered in one read (BYOK:
+     1,000 frames of 1,024 characters).
+  3. *Found:* the providers stored `fetch` in a field and called it as
+     `this.fetchImpl(...)`. The platform `fetch` rejects any receiver but the
+     global object (“Illegal invocation”), so with the default `fetch` no
+     request could be issued from a real page at all; every existing test
+     injected an arrow function, which has no receiver to check.
+  4. *Found (accessibility, component-level):* the confirmation dialog had no
+     accessible name, did not take focus, did not contain Tab, ignored Escape
+     and dropped focus on close; pressing Stop from the keyboard dropped focus
+     to `<body>`; and the proxy popup said nothing at all when the background
+     refused a command.
+- **Decisions:**
+  1. **One terminal signal per wire format.** Ollama: the final object's
+     `"done": true`. OpenAI-compatible SSE: the `data: [DONE]` line.
+     `finish_reason` is deliberately *not* accepted as completion: it reports
+     why the model stopped, arrives on a content chunk and may be followed by
+     more chunks, so treating it as the end would reintroduce a “Done.” that the
+     transport never confirmed. Cost, accepted: an endpoint that omits `[DONE]`
+     is labelled interrupted even when its text is whole. Whether every host on
+     the BYOK allowlist sends `[DONE]` has **not** been verified against the
+     real services (no provider credentials are used in this repository's
+     tests); if one does not, the fix is a per-host decision, not a silent
+     relaxation here.
+  2. **Endings are a typed error, not a return value.** A provider stream
+     returns normally only after its terminal signal; otherwise it throws
+     `StreamError` with `kind` ∈ `interrupted | cancelled | timeout |
+     provider-error | limit`. Throwing (rather than yielding a status object)
+     keeps the `AsyncIterable<string>` contract and makes it impossible for a
+     consumer to finish a `for await` loop without noticing. Text already
+     yielded is partial output: the sidebar keeps it on screen, labels it
+     incomplete, and offers the copy action only for a completed response.
+  3. **Limits apply to frames.** Complete frames are consumed incrementally;
+     the per-frame limit (UTF-16 code units; unchanged values) applies to each
+     complete frame and to the unfinished remainder, with distinct messages.
+     The total-output cap (UTF-8 bytes; unchanged values), cancellation and
+     reader cleanup are kept. The decoder is flushed at end of input so a
+     truncated multibyte character is not silently dropped.
+  4. **One loop, not two.** The Ollama and BYOK read loops were copies and had
+     both defects; they are now a single `streamCompletion()` in
+     `providers/streaming.ts`, with only the per-format frame parser left in
+     each provider.
+  5. **`fetch` is called detached.**
+- **Compatibility:** `Provider.complete()` keeps its signature. Callers that
+  relied on a truncated stream returning normally now receive a `StreamError`
+  after the same pieces. Error messages for non-2xx responses and for the
+  total-output and undelimited-input limits keep their wording; the per-frame
+  limit has a new message. Four existing test fixtures that served a body with
+  no terminal signal were updated to end their stream properly (two) or to
+  assert the interruption explicitly while keeping their original assertions
+  (two); no assertion was removed.
+- **Evidence and its limits:** provider behaviour is covered by Jest
+  (`stream-completion`, `chunk-boundaries`, `fetch-binding`) and the sidebar by
+  `node:test` suites that drive the real page controllers. The accessibility
+  work was additionally observed in Chromium against the built pages with a
+  stubbed WebExtension API and a local mock model. That is **component-level
+  evidence only**: nothing here was run in an installed OpenBook/Firefox build
+  or with a screen reader, and the `ai-provider-integration` acceptance gate
+  remains blocked on that.
+- **Not changed:** the response box remains a live region that receives one
+  mutation per chunk (screen-reader verbosity unmeasured); `finish_reason:
+  "length"` followed by `[DONE]` is still shown as “Done.”; settings/proxy form
+  errors are announced but do not move focus to, or mark, the offending field;
+  the proxy *options* page announces a refused kill-switch change but leaves
+  the checkbox showing the unapplied value.

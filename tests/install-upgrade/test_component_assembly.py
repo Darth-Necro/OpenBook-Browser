@@ -17,6 +17,7 @@ Run: python3 tests/install-upgrade/test_component_assembly.py
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -160,6 +161,15 @@ def main() -> int:
                                       str(Path(out, "openbook-proxy-manager-162.0-1.xpi")),
                                       "dist/background.js"], capture_output=True).stdout
             check(shipped == sentinel, "assembly must ship compiled output verbatim (not overwrite it)")
+            # i18n catalogs must ship in every XPI whose manifest names a default_locale.
+            for ext in ("proxy-manager", "ai-sidebar"):
+                listing = subprocess.run(["unzip", "-Z1", str(Path(out, f"openbook-{ext}-156.0-1.xpi"))],
+                                         capture_output=True, text=True).stdout.split()
+                man = json.loads(Path(repo, "extensions", ext, "manifest.json").read_text())
+                dl = man.get("default_locale")
+                if dl:
+                    check(f"_locales/{dl}/messages.json" in listing and "_locales/es/messages.json" in listing,
+                          f"{ext} XPI ships its en + es message catalogs")
 
         # T3-11: an unexpected leftover in the output dir must be REJECTED.
         Path(out, "unexpected-note.txt").write_text("stray\n")

@@ -11,6 +11,8 @@
 // an error and re-enables retry. A returning protected user is never silently
 // switched to direct (chooseNormal is an explicit, user-initiated action).
 
+import { t, applyI18n } from "./i18n.js";
+
 /** The exact message the explicit "Start Browsing" action must send. */
 export function startBrowsingMessage(): { cmd: "chooseNormal" } {
   return { cmd: "chooseNormal" };
@@ -66,14 +68,14 @@ export function wireWelcome(root: WelcomeRoot, deps: WelcomeDeps): void {
           deps.done(); // dismiss ONLY on confirmed, persisted ok
         } else {
           deps.onError(
-            res && res.error ? String(res.error) : "Could not start normal browsing. Please try again."
+            res && res.error ? String(res.error) : t("welcome_err_start")
           );
           deps.setPending(false);
           inFlight = false; // keep visible, allow retry
         }
       })
       .catch((e: unknown) => {
-        deps.onError(e instanceof Error ? e.message : "Could not start normal browsing. Please try again.");
+        deps.onError(e instanceof Error ? e.message : t("welcome_err_start"));
         deps.setPending(false);
         inFlight = false;
       });
@@ -88,8 +90,8 @@ export function wireWelcome(root: WelcomeRoot, deps: WelcomeDeps): void {
       .catch((e: unknown) => {
         deps.onError(
           e instanceof Error && e.message
-            ? `Could not open proxy settings: ${e.message}`
-            : "Could not open proxy settings. Please try again."
+            ? t("welcome_err_open", e.message)
+            : t("welcome_err_open_generic")
         );
       });
   });
@@ -100,6 +102,7 @@ export function bootstrap(doc: Document, runtime: {
   sendMessage: (m: unknown) => Promise<unknown>;
   openOptionsPage: () => Promise<void> | void;
 }, win: { close: () => void }): void {
+  applyI18n(doc);
   const errEl = doc.getElementById("welcome-error");
   const startBtn = doc.getElementById("start-browsing") as HTMLButtonElement | null;
   const root: WelcomeRoot = { getButton: (id) => doc.getElementById(id) as Clickable | null };
