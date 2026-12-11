@@ -15,8 +15,7 @@
     }
   },
   "background": {
-    "scripts": ["dist/background.js"],
-    "type": "module",
+    "page": "background.html",
     "persistent": false
   },
   "permissions": [

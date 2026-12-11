@@ -273,7 +273,7 @@ network calls possible are provider calls that happen **after** explicit opt-in
   staged-credential primitives the owner uses. Pages never write configuration.
 - `src/owner.ts` — the ONE writer: commands (`begin`, `commit`, `disable`,
   `forget`, `reconcile`) executed strictly serially.
-- `src/background.ts` — hosts the owner in the extension's background page.
+- `background.html` / `src/background.ts` — hosts the owner in the extension's background page.
 - `src/ownerclient.ts` — how pages call the owner (fails closed if unreachable).
 - `src/contract.ts` — `checkEndpointContract`: endpoint, allowlist, manifest
   permission, the appended request URL and the shipped CSP as one contract.
