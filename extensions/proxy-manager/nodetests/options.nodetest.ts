@@ -201,3 +201,17 @@ test("Track C F3: options wires a 'use normal browsing' control that sends choos
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(sent, ["chooseNormal"]);
 });
+
+// --- Stream A2: the options status line names the real routing status ------------
+import { describeConnection } from "../src/options.js";
+test("A2: options describe the real status; pending/unavailable/corrupt/paused/unverified are never 'direct' or 'protected'", () => {
+  const lines = new Set<string>();
+  for (const status of ["pending", "unavailable", "corrupt", "paused", "unverified", "blocked"]) {
+    const line = describeConnection({ ok: true, status, mode: "normal" });
+    assert.doesNotMatch(line, /^(direct|protected)\b/, status);
+    assert.ok(!lines.has(line), `${status} must read differently`);
+    lines.add(line);
+  }
+  assert.match(describeConnection({ ok: true, status: "protected", pending: true }), /change is being saved/);
+  assert.equal(describeConnection({ ok: true, mode: "proxy-active" }), "proxy-active", "older replies fall back to the mode");
+});

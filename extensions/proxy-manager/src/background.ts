@@ -391,6 +391,15 @@ function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState):
     }
     state = next;
     const gen = ++stateGeneration;
+    if (stateCorrupt || loadFailed) {
+      // The in-memory state is a fail-closed stand-in, NOT the user's record. A
+      // derived (health / enforcement-flag) write would replace whatever the
+      // stored record still holds - possibly recoverable endpoint fields - with
+      // that stand-in before the user has chosen anything. Keep it in memory
+      // only; the next explicit user choice writes a coherent record.
+      committedState = next;
+      return;
+    }
     try {
       await browser.storage.local.set({ [STORAGE_KEY]: next });
     } catch (e) {
@@ -714,7 +723,29 @@ type PopupMessage =
  * state, a closed safety latch, a probe-health write that did not land).
  */
 function effectiveStatus(): DisplayStatus {
-  return routingDecision().cancel ? "blocked" : displayStatus(state);
+  // The defaults held before the initial load finished are NOT the user's saved
+  // configuration: never present them as loaded state.
+  if (!initialized) return "pending";
+  if (loadFailed) return "unavailable";
+  if (stateCorrupt) return "corrupt";
+  if (routingDecision().cancel) {
+    if (transitionPending()) return "pending";
+    const c = committedState;
+    if (c.connectionChoice === "proxy" && !c.proxyEnabled && c.proxy !== null) return "paused";
+    // Proxy path proven for the installed route, but the effective WebRTC value
+    // is not verified for the required policy: protected-UNVERIFIED, blocked.
+    if (
+      routeKey(c) !== "none" &&
+      pathProvenKey === routeKey(c) &&
+      webRtcVerifiedKey !== policyKey(requiredPolicy())
+    ) {
+      return "unverified";
+    }
+    return "blocked";
+  }
+  // Traffic is allowed: describe the ACKNOWLEDGED route that is in force (never
+  // the live intention, which may be a pending relaxation).
+  return displayStatus(committedState);
 }
 
 /** Common state fields shared by success and failure responses (NO `ok` key,
@@ -724,12 +755,21 @@ function baseResponse(): {
   mode: ReturnType<typeof connectionMode>;
   status: DisplayStatus;
   corrupt: boolean;
+  /** "loading" until the saved state was read; "failed" when it could not be. */
+  init: "loading" | "ready" | "failed";
+  /** True while a live intention is awaiting its durable acknowledgement. */
+  pending: boolean;
+  /** The route the registered callbacks currently authorize. */
+  route: AuthorizedRoute;
 } {
   return {
     state,
     mode: connectionMode(state, stateCorrupt, routingDecision().cancel),
     status: effectiveStatus(),
-    corrupt: stateCorrupt
+    corrupt: stateCorrupt,
+    init: !initialized ? "loading" : loadFailed ? "failed" : "ready",
+    pending: transitionPending(),
+    route: authorizedRoute()
   };
 }
 function okResponse(): { ok: true } & ReturnType<typeof baseResponse> {
@@ -1002,5 +1042,7 @@ export function getGeneration(): number { return stateGeneration; }
 export function isInitialized(): boolean { return initialized; }
 export function getCommittedState(): ProxyManagerState { return committedState; }
 export function wouldCancel(): boolean { return routingDecision().cancel; }
+/** Test-only: the route the two registered callbacks currently authorize. */
+export function authorizedRouteNow(): AuthorizedRoute { return authorizedRoute(); }
 /** Test-only: why the synchronous safety latch is currently closed. */
 export function safetyDenyReason(): string { return currentlyCertified() ? "" : safetyReason; }

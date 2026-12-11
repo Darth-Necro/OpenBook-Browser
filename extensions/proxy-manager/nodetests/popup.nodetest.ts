@@ -217,3 +217,31 @@ test("Track C F3: the normal-browsing control is hidden when already browsing no
   await settle();
   assert.equal(d.el("normal").hidden, true);
 });
+
+// --- Stream A2: distinct, truthful states ---------------------------------------
+test("A2: pending, unavailable, corrupt, paused and protected-unverified each render distinctly and never as direct/protected", async () => {
+  const texts = new Map<string, string>();
+  for (const status of ["pending", "unavailable", "corrupt", "paused", "unverified", "blocked"]) {
+    const d = await openPopup(() => ({ ok: true, state: baseState, status }));
+    d.el("probe").fire("click");
+    await settle();
+    assert.match(d.el("status").className, new RegExp(`status-${status}`));
+    const text = d.el("status-text").textContent;
+    assert.ok(text.length > 0 && !/^…$/.test(text), status);
+    assert.doesNotMatch(text, /^(Protected \(|Direct)/, `${status} must not read as protected/direct`);
+    for (const [other, t] of texts) assert.notEqual(t, text, `${status} and ${other} must read differently`);
+    texts.set(status, text);
+  }
+});
+
+test("A2: a change awaiting its write while the acknowledged route stays in force is flagged, not hidden", async () => {
+  const d = await openPopup(() => ({ ok: true, state: baseState, status: "protected", pending: true }));
+  d.el("probe").fire("click");
+  await settle();
+  assert.match(d.el("status").className, /status-protected/);
+  assert.match(d.el("status-note").textContent, /being saved/i);
+  reply = () => ({ ok: true, state: baseState, status: "protected", pending: false });
+  d.el("probe").fire("click");
+  await settle();
+  assert.equal(d.el("status-note").textContent, "");
+});

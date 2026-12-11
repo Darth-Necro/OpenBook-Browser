@@ -183,5 +183,25 @@
   "popup_normal_help": {
     "message": "Normal browsing sends traffic directly over your own connection. It is not a VPN and does not hide your IP address. Your saved proxy settings are kept.",
     "description": "Explains what the button above does."
+  },
+  "status_pending": {
+    "message": "Pending — waiting for your saved settings to load or for a change to be saved. Traffic is blocked meanwhile.",
+    "description": "Observed state: connection blocked while a change or the initial load is in progress."
+  },
+  "status_unavailable": {
+    "message": "Unavailable — your saved settings could not be read. Traffic is blocked (fail-closed) until you choose a connection.",
+    "description": "Observed state: connection blocked because storage could not be read."
+  },
+  "status_corrupt": {
+    "message": "Blocked — your saved settings are invalid and are treated as unsafe. Re-enter your proxy or choose normal browsing.",
+    "description": "Observed state: connection blocked because the saved state is corrupt."
+  },
+  "status_unverified": {
+    "message": "Not verified — the proxy answers, but the WebRTC leak control is not confirmed. Traffic is blocked until it is.",
+    "description": "Observed state: protected-unverified; connection blocked."
+  },
+  "status_pending_note": {
+    "message": "A change is being saved. The previous route stays in effect until it is confirmed.",
+    "description": "Shown while a change awaits its durable write."
   }
 }

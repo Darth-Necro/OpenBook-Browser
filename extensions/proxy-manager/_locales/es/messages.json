@@ -183,5 +183,25 @@
   "popup_normal_help": {
     "message": "La navegación normal envía el tráfico directamente por tu propia conexión. No es una VPN y no oculta tu dirección IP. Se conservan los ajustes de proxy guardados.",
     "description": "Explica qué hace el botón de arriba."
+  },
+  "status_pending": {
+    "message": "Pendiente: se esperan los ajustes guardados o que se guarde un cambio. Mientras tanto el tráfico está bloqueado.",
+    "description": "Estado observado: conexión bloqueada mientras se carga o se guarda un cambio."
+  },
+  "status_unavailable": {
+    "message": "No disponible: no se pudieron leer tus ajustes guardados. El tráfico está bloqueado (fail-closed) hasta que elijas una conexión.",
+    "description": "Estado observado: conexión bloqueada porque no se pudo leer el almacenamiento."
+  },
+  "status_corrupt": {
+    "message": "Bloqueado: tus ajustes guardados no son válidos y se consideran inseguros. Vuelve a introducir tu proxy o elige la navegación normal.",
+    "description": "Estado observado: conexión bloqueada porque el estado guardado está dañado."
+  },
+  "status_unverified": {
+    "message": "Sin verificar: el proxy responde, pero el control de fugas de WebRTC no está confirmado. El tráfico está bloqueado hasta que lo esté.",
+    "description": "Estado observado: protegido sin verificar; conexión bloqueada."
+  },
+  "status_pending_note": {
+    "message": "Se está guardando un cambio. La ruta anterior sigue activa hasta que se confirme.",
+    "description": "Se muestra mientras un cambio espera su escritura duradera."
   }
 }
