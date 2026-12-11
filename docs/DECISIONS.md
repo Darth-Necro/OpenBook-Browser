@@ -1099,3 +1099,40 @@ checkout paths must not leak into tracked content.
 - **Not done here:** the apt-side `pin-signer` primary-prefix cases and any change
   to the `.deb` manifest path beyond the permission assertion; `promote_candidate.py`
   still trusts descriptor fields it can recompute only when the archive is present.
+
+## ADR-0036 — Supply chain: pinned signer is not overridable by environment, clean extraction, verified-upstream record, exact-context patches (2026-12-11)
+
+- **Origin:** ten-angle review of `c3631cd`, angle 3 (SI-1 to SI-5). Each item
+  has a test that fails on the previous scripts.
+- **Signer pin (SI-4).** `OPENBOOK_EXPECTED_KEY_FPRS` replaced the pinned Mozilla
+  fingerprint whenever it was set, so a stray CI variable re-rooted source trust.
+  It is now honoured only with `--allow-key-rotation`; set without the flag the
+  script exits 2, and a rotation is recorded in the verified record and warned
+  about. `docs/DECISIONS.md` must record any real rotation before a release.
+- **Dirty destination (SI-2).** The tarball was extracted over whatever already
+  sat in the destination, and the script then reported "Verified". It now
+  extracts into a fresh staging directory, requires exactly one safe top-level
+  directory, replaces any existing tree, and removes the staging directory.
+  Consequence: re-running the fetch discards applied patches; run
+  `apply-patches.sh` again afterwards.
+- **Verified record (SI-1).** `build.sh` took the upstream digest from
+  `OPENBOOK_UPSTREAM_SHA256`, so a release attestation depended on a variable
+  nobody verified. `fetch-verify-upstream.sh` now writes
+  `.openbook-verified.json` (tarball digest, `SHA256SUMS` digest, signer
+  fingerprint, rotation flag, extracted directory) atomically and only after the
+  signature, pin and checksum all pass, and removes any previous record first.
+  `build.sh` reads the digest from the record next to the source directory and
+  only if version and directory match; the environment variable is gone.
+  A record is evidence about the TARBALL, not about the patched tree; the patch
+  receipt in the attestation covers the patches.
+- **Patch application (SI-3, SI-5).** In a git tree `git am --3way` fell back to
+  a three-way merge when context had drifted, defeating the `--fuzz=0` rule the
+  non-git path enforces. It is now `git apply --check` then `git apply`
+  (exact context, tree untouched on failure, exit 5). `patches/SERIES` is
+  authoritative in both directions: a patch on disk it omits, an entry that is
+  absolute or contains `..`, and a duplicate entry all fail with exit 4. The
+  earlier decision (line 14, `git am --3way`) is superseded for the git path.
+- **Not done here:** hermetic builds (SI-6, SI-7) and a stale-config check need
+  the build host; the real Mozilla fetch has not been run from this session
+  (the network policy blocks `ftp.mozilla.org`), so the fetch path is tested
+  with a local `curl` shim and a throwaway key only.

@@ -420,7 +420,7 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         # OB6-10: release-mode identity gaps are FATAL, never a warning.
         missing = []
         if not upstream_source_sha256:
-            missing.append("upstream source_sha256 (set OPENBOOK_UPSTREAM_SHA256)")
+            missing.append("upstream source_sha256 (run build/scripts/fetch-verify-upstream.sh; it writes .openbook-verified.json)")
         if not build_id:
             missing.append("build_id (application.ini had none)")
         if not builder:
