@@ -11,7 +11,8 @@
 # against its SHA-256 so build/scripts/promote.sh can refuse stale evidence.
 #
 #   candidate-acceptance.sh --candidate <.tar.xz|.deb> [--descriptor <manifest.json>]
-#                           [--provenance <signed attestation>] [--package-inventory <signed>]
+#                           [--provenance|--build-provenance <signed attestation>]
+#                           [--package-inventory|--package-seal <signed>]
 #                           [--deb-inventory <signed deb inventory>]
 #                           [--approved-keyring <isolated.gpg>] [--approved-key <40-hex>]
 #                           [--update-rehearsal <record.json> --evidence-signer <40-hex> ...
@@ -52,8 +53,8 @@ while [[ $# -gt 0 ]]; do
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --out) OUT="${2:?}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    --provenance) PROVENANCE="${2:?}"; shift 2 ;;
-    --package-inventory) INVENTORY="${2:?}"; shift 2 ;;
+    --provenance|--build-provenance) PROVENANCE="${2:?}"; shift 2 ;;
+    --package-inventory|--package-seal) INVENTORY="${2:?}"; shift 2 ;;
     --deb-inventory) DEB_INVENTORY="${2:?}"; shift 2 ;;
     --evidence-signer) EVIDENCE_SIGNERS="${EVIDENCE_SIGNERS:+$EVIDENCE_SIGNERS,}${2:?}"; shift 2 ;;
     --evidence-keyring) EVIDENCE_KEYRING="${2:?}"; shift 2 ;;
@@ -146,6 +147,7 @@ OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
      --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
+     ${PROVENANCE:+--build-provenance "$PROVENANCE"} \
      >"$LOGS/payload.log" 2>&1; then
   payload_rc=0
 else
@@ -163,10 +165,15 @@ elif [[ -z "$DESCRIPTOR" ]]; then
   record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
     "verify_payload.py passed; re-run with --descriptor <artifact>.manifest.json to bind this artifact to its signed build"
 else
-  python3 - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" \
+  # The descriptor is an UNSIGNED summary: it is never trusted on its own. It is
+  # checked for internal consistency here (this artifact, version, revision); the
+  # signed seal/inventory and the attestation signature are RE-VERIFIED below with
+  # build_provenance.py --verify-package (archive) or deb_binding.py --verify (.deb),
+  # independently of package_manifest.py (main ADR-0035; review findings 3 and 4).
+  python3 -I - "$DESCRIPTOR" "$CAND_SHA" "$(basename "$CANDIDATE")" "$OB_VERSION" "${PROVENANCE:-}" \
       >>"$LOGS/payload.log" 2>&1 <<'PYD'
 import json, sys
-desc_path, sha, archive, version = sys.argv[1:5]
+desc_path, sha, archive, version, prov_path = sys.argv[1:6]
 d = json.load(open(desc_path, encoding="utf-8"))
 problems = []
 if (d.get("content_sha256") or "").lower() != sha:
@@ -178,6 +185,15 @@ if version and d.get("version") != version:
 prov = d.get("build_provenance") or {}
 if not prov.get("verified") or not prov.get("authenticated_signature"):
     problems.append("the descriptor records no AUTHENTICATED build attestation")
+if prov_path:
+    # The descriptor's revision must equal the attestation's (the signature on the
+    # attestation is verified below); evidence then carries that revision.
+    try:
+        rev = str(json.load(open(prov_path, encoding="utf-8")).get("source_revision") or "")
+    except (OSError, ValueError):
+        rev = ""
+    if not rev or d.get("source_revision") != rev:
+        problems.append("descriptor source_revision does not equal the attestation's")
 if problems:
     print("descriptor does not bind this artifact to a signed build:")
     for p in problems:
@@ -452,10 +468,20 @@ fi
 # ---------------------------------------------------------------------------
 # 8. Emit the evidence, keyed by the candidate hash.
 # ---------------------------------------------------------------------------
-python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" "${EXTRAS:-}" <<'PY'
+python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" "${EXTRAS:-}" "${DESCRIPTOR:-}" <<'PY'
 import json, sys, datetime, os, shutil
 gates_path, out, sha, archive, logs = sys.argv[1:6]
 extras_path = sys.argv[6] if len(sys.argv) > 6 else ""
+descriptor_path = sys.argv[7] if len(sys.argv) > 7 else ""
+# The evidence names the source revision the candidate was built from, taken from
+# the descriptor the candidate shipped with. promote_candidate.py refuses evidence
+# whose revision is absent or differs from the descriptor's (review finding 4).
+source_revision = ""
+if descriptor_path:
+    try:
+        source_revision = str(json.load(open(descriptor_path, encoding="utf-8")).get("source_revision") or "")
+    except (OSError, ValueError):
+        source_revision = ""
 gates = [json.loads(l) for l in open(gates_path, encoding="utf-8") if l.strip()]
 extras = json.load(open(extras_path)) if extras_path and os.path.isfile(extras_path) else {}
 for g in gates:
@@ -474,6 +500,7 @@ doc = {
     "manifest_kind": "openbook-candidate-acceptance",
     "schema_version": 1,
     "candidate": {"archive": archive, "sha256": sha},
+    "source_revision": source_revision,
     "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "note": ("Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its "
              "prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED "

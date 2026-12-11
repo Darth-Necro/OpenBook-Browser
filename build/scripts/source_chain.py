@@ -189,6 +189,17 @@ def build_upstream_record(*, version: str, archive_name: str, archive_path: str,
         "pin_overridden": bool(pin_overridden),
         "compiled_in_pin": MOZILLA_RELEASE_KEY_FPR,
         "extraction": ext,
+        # Flat view of the same facts, for the consumers that read the record without
+        # this module (build.sh's digest read, main ADR-0036). They are NOT a second
+        # source of truth: upstream_record_errors() refuses a record whose flat fields
+        # contradict the structured ones.
+        "firefox_version": version,
+        "source_name": archive_name,
+        "tarball_sha256": sha256_file(archive_path),
+        "signer_fingerprint": signer.get("primary_fpr") if isinstance(signer, dict) else None,
+        "pinned_fingerprints": ",".join(sorted(p.upper() for p in accepted_pins)),
+        "key_rotation": bool(pin_overridden),
+        "extracted_dir": tree_name if ext else "",
     }
 
 
@@ -229,6 +240,12 @@ def upstream_record_errors(rec: object) -> list[str]:
                     "built tree is not linked to the verified archive")
     signer = rec.get("signer") or {}
     pins = rec.get("accepted_pins") or []
+    for flat, structured, label in (("tarball_sha256", rec.get("archive_sha256"), "archive_sha256"),
+                                    ("signer_fingerprint", signer.get("primary_fpr"), "signer.primary_fpr"),
+                                    ("key_rotation", bool(rec.get("pin_overridden")), "pin_overridden"),
+                                    ("firefox_version", rec.get("version"), "version")):
+        if flat in rec and rec[flat] != structured:
+            errs.append(f"upstream record {flat} contradicts {label}")
     if rec.get("pin_overridden"):
         errs.append("upstream signer pin was OVERRIDDEN (--allow-key-pin-override): not an approved signer")
     if rec.get("compiled_in_pin") != MOZILLA_RELEASE_KEY_FPR:

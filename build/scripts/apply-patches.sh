@@ -27,7 +27,7 @@ privacy, then features — sorting within each phase under LC_ALL=C.
   --upstream-record FILE
                   The record fetch-verify-upstream.sh wrote. The tree in --source
                   must hash to the extraction recorded there, or nothing is
-                  applied. Default: <parent of --source>/.openbook-upstream-record.json
+                  applied. Default: <parent of --source>/.openbook-verified.json
                   when present. Without any record a DEVELOPMENT run proceeds with a
                   warning and its patch record names no upstream record (the result
                   is not promotable); OPENBOOK_BUILD_MODE=release refuses.
@@ -116,13 +116,40 @@ if [[ -f "${PATCH_ROOT}/SERIES" ]]; then
     line="${line#"${line%%[![:space:]]*}"}"
     line="${line%"${line##*[![:space:]]}"}"
     [[ -z "$line" ]] && continue
+    # An entry is a path INSIDE the patch root. An absolute path or a '..'
+    # component would let SERIES name a file elsewhere on the build host.
+    case "$line" in
+      /*|..|../*|*/..|*/../*)
+        echo "SERIES entry escapes the patch root: ${line}" >&2
+        exit 4
+        ;;
+    esac
     p="${PATCH_ROOT}/${line}"
     if [[ ! -f "$p" ]]; then
       echo "SERIES entry not found: ${line}" >&2
       exit 4
     fi
+    for seen in "${patches[@]:-}"; do
+      if [[ "$seen" == "$p" ]]; then
+        echo "SERIES lists ${line} more than once." >&2
+        exit 4
+      fi
+    done
     patches+=("$p")
   done < "${PATCH_ROOT}/SERIES"
+  # SERIES is authoritative, so a patch on disk that it does not list would be
+  # silently dropped from the build (and from the recorded patch-set identity).
+  while IFS= read -r on_disk; do
+    listed=0
+    for p in "${patches[@]:-}"; do
+      [[ "$p" == "$on_disk" ]] && { listed=1; break; }
+    done
+    if [[ "$listed" -eq 0 ]]; then
+      echo "Patch on disk is not listed in SERIES: ${on_disk#"${PATCH_ROOT}/"}" >&2
+      echo "SERIES must list EVERY patch; add it or remove the file." >&2
+      exit 4
+    fi
+  done < <(find "$PATCH_ROOT" -type f \( -name '*.patch' -o -name '*.diff' \) | LC_ALL=C sort)
 else
   patch_phase_dirs=(branding privacy features)
   for phase in "${patch_phase_dirs[@]}"; do
@@ -151,8 +178,8 @@ SOURCE_DIR="$(cd "$SOURCE_DIR" && pwd)"
 [[ -n "$RECORD_OUT" ]] || RECORD_OUT="${SOURCE_DIR%/}.patch-record.json"
 
 # Link to the verified upstream extraction (build/scripts/source_chain.py).
-if [[ -z "$UPSTREAM_RECORD" && -f "$(dirname "$SOURCE_DIR")/.openbook-upstream-record.json" ]]; then
-  UPSTREAM_RECORD="$(dirname "$SOURCE_DIR")/.openbook-upstream-record.json"
+if [[ -z "$UPSTREAM_RECORD" && -f "$(dirname "$SOURCE_DIR")/.openbook-verified.json" ]]; then
+  UPSTREAM_RECORD="$(dirname "$SOURCE_DIR")/.openbook-verified.json"
 fi
 if [[ -n "$UPSTREAM_RECORD" ]]; then
   [[ -f "$UPSTREAM_RECORD" ]] || { echo "Upstream record not found: $UPSTREAM_RECORD" >&2; exit 3; }
@@ -196,7 +223,13 @@ for patch_file in "${patches[@]}"; do
   idx=$((idx + 1))
   patch_file="$applied_copy"
   if [[ -d .git ]]; then
-    git am --3way "$patch_file"
+    # EXACT context only. `git am --3way` falls back to a three-way merge when the
+    # context has drifted, which can apply a privacy hunk at a place the patch never
+    # described - the very thing --fuzz=0 below exists to refuse. `git apply` has no
+    # fuzz; --check first so a failing patch leaves the tree untouched.
+    git apply --check "$patch_file" \
+      || { echo "Patch does not apply with exact context: ${patch_file}" >&2; exit 5; }
+    git apply "$patch_file"
   else
     # --fuzz=0: a privacy/security hunk applying at a drifted offset is a
     # silent semantic change; demand exact context or fail hard.

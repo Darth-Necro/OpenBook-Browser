@@ -620,11 +620,12 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
         except bp.ProvenanceError as e:
             raise IdentityError(str(e))
         attested = build_prov.get("artifacts") or {}
-        # BUILD-ID IS DIAGNOSTIC ONLY. A GNU build-id is an editable PT_NOTE: it
-        # was the sole binding for the two stripped files and an attacker who
-        # copies the note passes it. It is still compared and REPORTED, so a
-        # reviewer sees a disagreement, but the binding is the signed per-member
-        # inventory verified below.
+        # BUILD-ID IS A CROSS-CHECK, NOT THE BINDING. A GNU build-id is an editable
+        # PT_NOTE: it was the sole binding for the two stripped files and an attacker
+        # who copies the note passes it, so the binding is the signed per-member
+        # inventory verified below. It is still compared: a build-id that is MISSING
+        # on either side is reported as a diagnostic, one that CONTRADICTS the
+        # attestation is refused.
         for rel, shipped_bytes in STRIPPED_BY_PACKAGING.items():
             meta = attested.get(rel)
             want = ((meta or {}).get("gnu_build_id") or "").lower()
@@ -634,7 +635,11 @@ def read_archive_identity(path: str, upstream_version: str, scope: dict | None =
             elif not want or not got:
                 diagnostics.append(f"{rel}: build-id unavailable (attested {want[:16] or '-'}, shipped {got[:16] or '-'})")
             elif got != want:
-                diagnostics.append(f"{rel}: build-id {got[:16]} != attested {want[:16]}")
+                # Two SIGNED documents disagree about the same launcher/runtime: `mach package`
+                # strips but preserves the note, so there is no honest way to differ (main
+                # ADR-0035 keeps the build-id as a cross-check; a contradiction is refused).
+                raise IdentityError(f"{rel}: shipped build-id {got[:16]} contradicts the attested build-id "
+                                    f"{want[:16]}: the shipped bytes are not the attested build")
         # EVERY archive member, after packaging's final transformations: nothing
         # may be in the archive that the signed build seal / signed inventory does
         # not account for (extra omni.ja, .so, defaults/pref/*.js ...).
@@ -943,12 +948,26 @@ def build_manifest(args) -> dict:
         source_revision = attested_rev or source_revision
     if args.release and not source_revision:
         raise IdentityError("release manifest requires a source revision (provenance); refusing null for a promotable candidate")
-    # A release manifest may be emitted ONLY for an attestation whose signature was
-    # authenticated against the approved key (package.sh sets --provenance-verified).
-    # Hash-binding alone (matching a possibly-unsigned record) is not origin proof —
-    # that was the tester5 circularity (T5-01).
-    if args.release and not args.provenance_verified:
-        raise IdentityError("release requires an AUTHENTICATED build attestation (--provenance-verified): the attestation's signature must verify against the approved key. An unsigned/self-generated record is developer-only, never a promotable release (T5-01).")
+    # AUTHENTICATION (one trust chain). The attestation's detached signature is
+    # verified HERE, in this process, against the approved key in an isolated
+    # keyring; there is no caller-supplied "already verified" flag (main ADR-0035:
+    # `--provenance-verified` was removed because anything could pass it). The
+    # post-packaging package seal (= the signed package inventory, 3d below) is
+    # authenticated the same way, is pinned to this attestation's sha256, and must
+    # match the archive member for member. Hash-binding alone (matching a
+    # possibly-unsigned record) is not origin proof: the tester5 circularity (T5-01).
+    approved_key = getattr(args, "approved_key", "") or os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", "")
+    approved_ring = getattr(args, "approved_keyring", "") or os.environ.get("OPENBOOK_PROVENANCE_KEYRING", "")
+    att_authenticated = False
+    att_why = "no build attestation supplied"
+    if build_prov is not None:
+        att_authenticated, att_why = bp.verify_signature(args.build_provenance, approved_key=approved_key,
+                                                         keyring=approved_ring)
+    if args.release and not att_authenticated:
+        raise IdentityError(
+            "release requires an AUTHENTICATED build attestation: its signature must verify against the "
+            f"approved key in the isolated keyring ({att_why}). An unsigned or self-generated record is "
+            "developer-only, never a promotable release (T5-01).")
     # 3c. content identity + runtime + hardening + scope, no extraction to disk
     scope_obj = None
     if args.scope_manifest:
@@ -967,21 +986,23 @@ def build_manifest(args) -> dict:
             inventory = json.loads(open(args.package_inventory, encoding="utf-8").read())
         except (OSError, json.JSONDecodeError) as e:
             raise IdentityError(f"package inventory unreadable: {e}")
-        ok, reason = bp.verify_signature(args.package_inventory,
-                                         approved_key=getattr(args, "approved_key", "") or "",
-                                         keyring=getattr(args, "approved_keyring", "") or "")
+        ok, reason = bp.verify_signature(args.package_inventory, approved_key=approved_key,
+                                         keyring=approved_ring)
         if not ok:
             raise IdentityError(f"package inventory signature not authenticated: {reason}")
         inventory_sig = reason
     elif args.release:
-        raise IdentityError("release packaging requires --package-inventory: a SIGNED inventory of every "
-                            "archive member computed after packaging's transformations, so no member "
-                            "(extra omni.ja, .so, defaults/pref/*.js) escapes the attestation (F1)")
+        raise IdentityError("release requires --package-seal (alias --package-inventory): a SIGNED inventory of "
+                            "every member of the FINAL archive computed after packaging's transformations, so "
+                            "no member (extra omni.ja, .so, defaults/pref/*.js) escapes the attestation and a "
+                            "GNU build-id no longer stands in for the other members (F1; main review finding 3). "
+                            "Produce it with build_provenance.py --seal-package and sign it with sign.sh.")
     content = read_archive_identity(path, args.upstream_version, scope_obj,
                                     build_prov=build_prov, ob_version=args.version,
                                     package_inventory=inventory,
                                     provenance_path=getattr(args, "build_provenance", "") or "",
                                     build_root=getattr(args, "build_root", "") or "")
+    authenticated = bool(att_authenticated and inventory is not None and inventory_sig)
     # 4. content hash (downstream/signing binds to THIS)
     digest = sha256_file(path)
     scope = scope_identity(args.scope_manifest)
@@ -1011,8 +1032,9 @@ def build_manifest(args) -> dict:
         "scope_manifest": scope,
         "build_provenance": {
             "hash_bound": content.get("build_provenance_verified", False),
-            "authenticated_signature": bool(args.provenance_verified),
-            "verified": bool(args.provenance_verified),
+            "authenticated_signature": authenticated,
+            "verified": authenticated,
+            "package_sealed": inventory is not None and build_prov is not None,
             "source_revision": (build_prov or {}).get("source_revision") if build_prov else None,
             "attestation_sha256": (sha256_file(args.build_provenance) if build_prov else None),
             "package_inventory_bound": bool(content.get("package_inventory_bound")),
@@ -1038,8 +1060,7 @@ def main(argv=None) -> int:
     p.add_argument("--upstream-digest", default="", help="Firefox source tarball SHA-256 (optional)")
     p.add_argument("--source-revision", default="", help="git revision of this repo (optional)")
     p.add_argument("--build-provenance", default="", help="path to the build-provenance attestation (build_provenance.py). REQUIRED for --release: binds shipped bytes to the build (OBT4-01/T5-01).")
-    p.add_argument("--provenance-verified", action="store_true", help="the attestation's signature was authenticated against the approved key (set by package.sh). Only then is the manifest verified=true.")
-    p.add_argument("--package-inventory", default="", help="SIGNED post-packaging member inventory (build_provenance.py --emit-package-inventory + sign.sh). REQUIRED for --release (F1).")
+    p.add_argument("--package-inventory", "--package-seal", dest="package_inventory", default="", help="SIGNED post-packaging inventory of the FINAL archive = the package seal (build_provenance.py --emit-package-inventory / --seal-package + sign.sh). REQUIRED for --release: binds every shipped member, not just two build-ids (F1).")
     p.add_argument("--approved-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""), help="approved signing key fingerprint that must have signed the inventory")
     p.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""), help="ISOLATED keyring holding only approved keys")
     p.add_argument("--build-root", default="", help="the verified build tree (<objdir>/dist/bin). Optional: lets the omni.ja manifest flattening be re-derived byte-for-byte from the sealed source files instead of bound by the signed inventory alone (F1).")

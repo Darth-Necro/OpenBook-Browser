@@ -120,12 +120,13 @@ def good_pin_currency(version: str = "156.0", **over) -> dict:
 
 
 def run(tmp: Path, *, descriptor: dict, evidence: dict, candidate: bytes | None = None,
-        signing_key: str = KEY, version: str = "156.0-1", mandatory: Path | None = None,
+        signing_key: str = KEY, version: str | None = "156.0-1", mandatory: Path | dict | None = None,
         provenance: bool = True, att: dict | None = None, extra: list | None = None,
         cand_name: str = "openbook-156.0-1-linux-x64.deb", sign_evidence: bool = True,
         pin_currency: dict | None | str = "default", sign_pin_currency: bool = True,
         evidence_signer: str | None = None, evidence_signed_by: tuple | None = None,
-        pins: Path | None = None, inventories: bool = True) -> subprocess.CompletedProcess:
+        pins: Path | None = None, inventories: bool = True,
+        extra_evidence: dict | None = None) -> subprocess.CompletedProcess:
     att = att or ATT
     cand = tmp / cand_name
     cand.write_bytes(CHAIN["deb"].read_bytes() if candidate is None else candidate)
@@ -143,7 +144,8 @@ def run(tmp: Path, *, descriptor: dict, evidence: dict, candidate: bytes | None 
     argv = [sys.executable, str(PROMOTE), "--candidate", str(cand),
             "--descriptor", str(tmp / "d.json"), "--evidence", str(tmp / "e.json"),
             "--signing-key", signing_key,
-            "--version", version, "--out", str(tmp / "approval.json"),
+            *(["--version", version] if version is not None else []),
+            "--out", str(tmp / "approval.json"),
             "--approved-keyring", str(att["keyring"]), "--provenance-key", att["fpr"],
             *([] if evidence_signer == "" else ["--evidence-signer", evidence_signer or att["fpr"]])]
     if pins is not None or mandatory is not None:
@@ -157,6 +159,12 @@ def run(tmp: Path, *, descriptor: dict, evidence: dict, candidate: bytes | None 
         argv += ["--package-inventory", str(CHAIN["inventory"]), "--deb-inventory", str(CHAIN["deb_inventory"])]
     if extra and "--no-inventories" in extra:
         extra = [x for x in extra if x != "--no-inventories"]
+    if extra_evidence is not None:
+        e2 = {**extra_evidence, "generated_utc": utc(-30)} if extra_evidence.get("manifest_kind") else extra_evidence
+        (tmp / "e2.json").write_text(json.dumps(e2))
+        (tmp / "e2.json.asc").unlink(missing_ok=True)
+        endorse(tmp / "e2.json", att)
+        argv += ["--evidence", str(tmp / "e2.json")]
     if pin_currency is not None:
         pcd = good_pin_currency() if pin_currency == "default" else pin_currency
         (tmp / "pc.json").write_text(json.dumps(pcd))
@@ -195,7 +203,7 @@ def good_evidence(digest: str) -> dict:
         if rule.get("requires_source_identity"):
             row.update(source_revision="b" * 40, source_tree_dirty=False)
         gates.append(row)
-    return {"manifest_kind": "openbook-evidence-manifest", "gates": gates}
+    return {"manifest_kind": "openbook-evidence-manifest", "source_revision": "b" * 40, "gates": gates}
 
 
 def build_tar_with_extra(arc: Path) -> bytes:
@@ -296,6 +304,52 @@ def main() -> int:
 
         d = good_descriptor(digest); d["version"] = "155.0.1-1"
         refuses("a version mismatch", descriptor=d, evidence=ev)
+
+        # ---- review finding 4 / angle 4 F3: the evaluator must not be satisfiable by an
+        # empty or lax policy, a sloppy status, a missing version, or unbound evidence ----
+        for label, pol in (("an empty gates policy", {"gates": {}}),
+                           ("a policy with no gates key", {"manifest_kind": "x"}),
+                           ("a policy whose gates is not an object", {"gates": []})):
+            cp = run(tmp, descriptor=good_descriptor(digest), evidence=ev, mandatory=pol)
+            check(cp.returncode == 1, f"REFUSES {label} (an empty loop would approve anything)")
+
+        lax = json.loads(MANDATORY.read_text())
+        first = next(iter(lax["gates"]))
+        lax["gates"][first].pop("allowed_kinds")
+        wk = json.loads(json.dumps(ev))
+        for g in wk["gates"]:
+            if g["id"] == first:
+                g["kind"] = "unit"
+        cp = run(tmp, descriptor=good_descriptor(digest), evidence=wk, mandatory=lax)
+        check(cp.returncode == 1, "REFUSES a gate rule with no allowed_kinds (any kind would satisfy it)")
+
+        for odd in ("pass", "Pass", "MAYBE", "OK", "", "PASSED"):
+            sloppy = json.loads(json.dumps(ev))
+            for g in sloppy["gates"]:
+                if g["id"] == "independent-egress-capture":
+                    g["status"] = odd
+            refuses(f"a gate whose status is {odd!r}, which is not exactly PASS",
+                    descriptor=good_descriptor(digest), evidence=sloppy)
+
+        cp = run(tmp, descriptor=good_descriptor(digest), evidence=ev, version=None)
+        check(cp.returncode == 2, "REFUSES a missing --version (an empty one skips the version check)")
+
+        unrev = json.loads(json.dumps(ev)); unrev.pop("source_revision")
+        refuses("evidence that names no source revision", descriptor=good_descriptor(digest),
+                evidence=unrev)
+        other_rev = json.loads(json.dumps(ev)); other_rev["source_revision"] = "e" * 40
+        refuses("evidence produced from a DIFFERENT source revision",
+                descriptor=good_descriptor(digest), evidence=other_rev)
+
+        # Two evidence documents that disagree ONLY on kind: the last one used to win,
+        # so a unit test could stand in for an installed-candidate gate by being first.
+        weak = json.loads(json.dumps(ev))
+        for g in weak["gates"]:
+            if g["id"] == "independent-egress-capture":
+                g["kind"] = "unit"
+        for order, (a, b) in (("bad first", (weak, ev)), ("good first", (ev, weak))):
+            cp = run(tmp, descriptor=good_descriptor(digest), evidence=a, extra_evidence=b)
+            check(cp.returncode == 1, f"REFUSES evidence documents that differ only in kind ({order})")
 
         cp = run(tmp, descriptor=good_descriptor(digest), evidence=ev, signing_key=KEY[:16])
         check(cp.returncode == 2, "REFUSES a short (16-hex) signing-key id")

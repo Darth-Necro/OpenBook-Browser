@@ -262,6 +262,45 @@ def test_archive_hardlink_cfg() -> None:
     _expect(not res.ok, "hardlink in place of a required file must be REJECTED")
 
 
+def _tree_with_extra(extra) -> TarBuilder:
+    b = TarBuilder().valid_tree()
+    extra(b)
+    return b
+
+
+def test_archive_hardlink_outside_root_rejected() -> None:
+    # tar hardlink targets are archive-root-relative. Resolved against the member's
+    # own directory (the old behaviour) "etc/shadow" looked like openbook/lib/etc/shadow
+    # and stayed "inside" the root; extracted, it links the system file (angle 4 F6).
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="etc/shadow"))))
+    _expect(not res.ok, "a hardlink whose archive-root-relative target is outside the install root "
+                        "must be REJECTED")
+
+
+def test_archive_hardlink_dotdot_rejected() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="openbook/../etc/shadow"))))
+    _expect(not res.ok, "a hardlink target that climbs out of the root with '..' must be REJECTED")
+
+
+def test_archive_hardlink_missing_target_rejected() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/helper", kind="hardlink", linkname="openbook/lib/nope"))))
+    _expect(not res.ok, "a hardlink to a member that is not in the archive must be REJECTED")
+
+
+def test_archive_hardlink_inside_root_allowed() -> None:
+    res = run_archive(_tree_with_extra(lambda b: (
+        b.add("openbook/lib", kind="dir", mode=0o755),
+        b.add("openbook/lib/real.so", mode=0o755),
+        b.add("openbook/lib/alias.so", kind="hardlink", linkname="openbook/lib/real.so"))))
+    _expect(res.ok, f"a hardlink to an existing in-root regular file must still PASS: {_reasons(res)}")
+
+
 def test_archive_missing_required_file() -> None:
     b = TarBuilder()
     b.add("openbook", kind="dir", mode=0o755)

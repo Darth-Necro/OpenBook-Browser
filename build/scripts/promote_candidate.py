@@ -54,10 +54,8 @@ import build_provenance as bp  # noqa: E402
 EXIT_OK, EXIT_REFUSED, EXIT_USAGE, EXIT_MISSING = 0, 1, 2, 3
 
 APPROVAL_KIND = "openbook-candidate-approval"
-# Anything that is not an affirmative PASS refuses. Listed explicitly so a new
-# status string cannot be silently treated as success.
-NON_PASS = {"FAIL", "FAILED", "SKIP", "SKIPPED", "NOT_RUN", "NOT-RUN", "NOTRUN",
-            "BLOCKED", "PARTIAL", "INCOMPLETE", "UNKNOWN", ""}
+# Only the exact string "PASS" is an affirmative status; every other value (any
+# case, any new word) refuses, so no status string can be silently treated as success.
 
 
 PINS_KIND = "openbook-policy-pins"
@@ -356,12 +354,18 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
     for gate_id in required:
         rule = rules.get(gate_id) or {}
         allowed_kinds = set(rule.get("allowed_kinds") or [])
+        if not allowed_kinds:
+            refusals.append(
+                f"mandatory gate {gate_id!r} names no allowed_kinds, so any kind of evidence "
+                f"(a unit test included) would satisfy it")
+            continue
         g = gates.get(gate_id)
         if g is None:
             refusals.append(f"mandatory gate {gate_id!r} is absent from the evidence manifest")
             continue
-        status = str(g.get("status", "")).upper()
-        if status in NON_PASS or status != "PASS":
+        # Exact match. Normalising case would turn 'pass' or 'Pass' written by a
+        # hand-edited or foreign document into a PASS.
+        if g.get("status") != "PASS":
             refusals.append(f"mandatory gate {gate_id!r} status is {g.get('status')!r}, not PASS")
             continue
         kind = str(g.get("kind", ""))
@@ -547,7 +551,8 @@ def main(argv=None) -> int:
     ap.add_argument("--evidence-keyring", default="", help="isolated keyring for evidence signatures (default: --approved-keyring)")
     ap.add_argument("--pin-currency", default="", help="ci/mfsa-track.sh --result-out document (signed)")
     ap.add_argument("--signing-key", required=True, help="40-hex fingerprint of the approved release key")
-    ap.add_argument("--version", default="")
+    ap.add_argument("--version", required=True,
+                    help="the OpenBook version being promoted; the descriptor must name exactly this")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
     ap.add_argument("--out", default="", help="where to write the approval (default: <candidate>.approval.json)")
     # R3-02: the policy, the scope manifest and their pins are the CHECKOUT's. They are not
@@ -638,6 +643,15 @@ def _decide(args, fz: Frozen, key: str, candidate_in: Path, mandatory_src: str, 
         fpath = fz.freeze(src, "evidence")
         doc, evidence_hashes[name] = load_frozen(fpath, "evidence manifest")
         evidence_problems.extend(evidence_doc_problems(doc, name))
+        # Evidence must say which source it was produced from, and that must be the source
+        # the descriptor was built from: hand-written or stale PASS records bound only to a
+        # hash anyone can copy are not evidence (main ADR-0035, review finding 4).
+        doc_rev = str(doc.get("source_revision") or "") if isinstance(doc, dict) else ""
+        want_rev = str(descriptor.get("source_revision") or "") if isinstance(descriptor, dict) else ""
+        if not doc_rev or not want_rev or doc_rev != want_rev:
+            evidence_problems.append(
+                f"evidence document {name} names source revision {doc_rev[:12] or '<none>'}, the descriptor "
+                f"names {want_rev[:12] or '<none>'}: evidence must be produced from the candidate's source")
         endorsed(fpath, f"evidence document {name}")
         docs.append((name, doc))
     merged, evidence_meta, merge_problems = merge_evidence(docs)

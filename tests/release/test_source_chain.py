@@ -120,7 +120,7 @@ def apply_tests(tmp: Path) -> None:
     def prep(name: str) -> tuple[Path, Path, Path]:
         w = tmp / name; w.mkdir()
         t = make_tree(w)
-        rec = w / ".openbook-upstream-record.json"
+        rec = w / ".openbook-verified.json"
         rec.write_text(json.dumps(upstream_record_for(t, w)))
         return w, t, rec
 
@@ -222,7 +222,7 @@ def build_tests(tmp: Path) -> None:
         t = make_tree(w)
         (t / "mach").write_text(f"#!/bin/sh\necho ran > '{w}/mach-ran'\nexit 0\n"); os.chmod(t / "mach", 0o755)
         # `mach` is part of the fixture tree, so the record is made AFTER it exists.
-        (w / ".openbook-upstream-record.json").write_text(json.dumps(upstream_record_for(t, w)))
+        (w / ".openbook-verified.json").write_text(json.dumps(upstream_record_for(t, w)))
         cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
         assert cp.returncode == 0, cp.stderr
         return w, t
@@ -248,13 +248,13 @@ def build_tests(tmp: Path) -> None:
           f"OPENBOOK_UPSTREAM_SHA256 that disagrees with the verified digest is refused (rc={cp.returncode})")
 
     w, t = prep("b4")
-    rec = json.loads((w / ".openbook-upstream-record.json").read_text())
+    rec = json.loads((w / ".openbook-verified.json").read_text())
     cp = run(w, t, e={"OPENBOOK_UPSTREAM_SHA256": rec["archive_sha256"].upper()})
     check((w / "mach-ran").exists(), "an env digest that AGREES with the record is accepted (case-insensitive)")
 
     w, t = prep("b5")
     (w / "firefox-162.0.patch-record.json").unlink()
-    (w / ".openbook-upstream-record.json").unlink()
+    (w / ".openbook-verified.json").unlink()
     cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
     check(cp.returncode == 4 and not (w / "mach-ran").exists(), f"release mode refuses a tree with no records (rc={cp.returncode})")
 
@@ -283,7 +283,7 @@ def build_tests(tmp: Path) -> None:
     check("changed during the build" not in cp.stderr, "bytecode written by mach does not count as drift")
 
     w, t = prep("b7")
-    (w / ".openbook-upstream-record.json").unlink()
+    (w / ".openbook-verified.json").unlink()
     cp = run(w, t)
     check(cp.returncode == 4 and not (w / "mach-ran").exists(),
           "a patch record without its upstream record is refused (half a chain is not a chain)")

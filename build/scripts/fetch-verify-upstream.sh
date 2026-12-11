@@ -26,7 +26,7 @@ REUSE_EXISTING=0
 # Comma-separated list of accepted signer fingerprints (no spaces).
 # Primary: Mozilla Software Releases <release@mozilla.com>, key 0x61B7B526D98F0353
 # A documented key rotation may REPLACE the pin via OPENBOOK_EXPECTED_KEY_FPRS, but
-# only together with --allow-key-pin-override: an ambient environment variable must
+# only together with --allow-key-rotation (alias --allow-key-pin-override): an ambient environment variable must
 # never silently re-root source trust (an override used to be accepted and left no
 # trace). The override is announced loudly and recorded next to the source.
 DEFAULT_EXPECTED_KEY_FPRS="14F26682D0916CDD81E37B6D61B7B526D98F0353"
@@ -35,7 +35,7 @@ ALLOW_PIN_OVERRIDE=0
 
 usage() {
   cat <<USAGE
-Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-pin-override]
+Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-rotation]
 
   --reuse-existing  Do not re-download files already present in DEST (the
                     tarball, SHA256SUMS, SHA256SUMS.asc); they are still fully
@@ -44,7 +44,7 @@ Usage: $0 [--dest DIR] [--no-extract] [--reuse-existing] [--allow-key-pin-overri
                     extracted into a FRESH directory; an existing
                     firefox-<version>/ must be byte-identical to it or the run is
                     refused (a planted or stale file never enters the tree).
-  --allow-key-pin-override
+  --allow-key-rotation (alias --allow-key-pin-override)
                     Required for OPENBOOK_EXPECTED_KEY_FPRS to take effect. Prints
                     a loud warning and records the override in DEST.
 
@@ -55,7 +55,9 @@ Environment:
                                  is omitted.
   OPENBOOK_EXPECTED_KEY_FPRS     Comma-separated fingerprint allowlist REPLACING the
                                  compiled-in Mozilla pin. Refused unless
-                                 --allow-key-pin-override is also given.
+                                 --allow-key-rotation (alias
+                                 --allow-key-pin-override) is also given; record the
+                                 rotation in docs/DECISIONS.md before a release.
 USAGE
 }
 
@@ -83,7 +85,7 @@ while [[ $# -gt 0 ]]; do
       REUSE_EXISTING=1
       shift
       ;;
-    --allow-key-pin-override)
+    --allow-key-pin-override|--allow-key-rotation)
       ALLOW_PIN_OVERRIDE=1
       shift
       ;;
@@ -108,7 +110,7 @@ require_cmd() {
 
 if [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
   if [[ "$ALLOW_PIN_OVERRIDE" -ne 1 ]]; then
-    echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-pin-override was not given." >&2
+    echo "OPENBOOK_EXPECTED_KEY_FPRS is set but --allow-key-rotation (alias --allow-key-pin-override) was not given." >&2
     echo "Refusing: the environment alone may not replace the pinned Mozilla release key." >&2
     exit 2
   fi
@@ -121,7 +123,7 @@ if [[ -n "${OPENBOOK_EXPECTED_KEY_FPRS:-}" ]]; then
     echo "*****************************************************************"
   } >&2
 elif [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
-  echo "--allow-key-pin-override given but OPENBOOK_EXPECTED_KEY_FPRS is empty; nothing to override." >&2
+  echo "--allow-key-rotation given but OPENBOOK_EXPECTED_KEY_FPRS is empty; nothing to override (it requires the new fingerprint(s))." >&2
   exit 2
 fi
 
@@ -154,6 +156,9 @@ OPENBOOK_UPSTREAM_GPG_KEYRING="$(realpath -- "$OPENBOOK_UPSTREAM_GPG_KEYRING")" 
 
 mkdir -p "$DEST_DIR"
 cd "$DEST_DIR"
+# A previous run's record must never vouch for this run's bytes: remove it first and write
+# a new one only after every check below has passed.
+rm -f -- "$DEST_DIR/.openbook-verified.json"
 if [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]]; then
   {
     echo "signer pin overridden at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -202,10 +207,11 @@ fi
 # pinning only the subkey fingerprint rejected a genuine 155.0.1 signature
 # (subkey 827E…7AA3 of primary 14F2…0353) on 2026-09-15. Expired/revoked keys
 # or signatures, short ids, and multiple/malformed VALIDSIG records are refused.
-if ! "$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS"; then
+if ! pin_out="$("$SCRIPT_DIR/pin-signer.sh" "$status_file" "$EXPECTED_KEY_FPRS")"; then
   echo "Signer is not pinned to the expected Mozilla release key (${EXPECTED_KEY_FPRS})." >&2
   exit 5
 fi
+echo "$pin_out"
 
 echo "Verifying source tarball checksum."
 expected_line="$(awk -v path="source/${SOURCE_NAME}" '$2 == path { print $0 }' "$PRIV/SHA256SUMS")"
@@ -221,7 +227,7 @@ printf '%s\n' "$expected_line" | sed "s#source/${SOURCE_NAME}#${SOURCE_NAME}#" |
 # attestation embeds it, so the digest in the attestation is the one verified here
 # and not a value taken from the environment. A stale record is removed first so a
 # failed run can never leave an earlier run's record next to this run's tree.
-RECORD_OUT="$DEST_DIR/.openbook-upstream-record.json"
+RECORD_OUT="$DEST_DIR/.openbook-verified.json"
 rm -f -- "$RECORD_OUT"
 _pin_flag=0; [[ "$ALLOW_PIN_OVERRIDE" -eq 1 ]] && _pin_flag=1
 write_record() {  # write_record EXTRACTED_TREE_DIR_OR_EMPTY
@@ -232,6 +238,7 @@ write_record() {  # write_record EXTRACTED_TREE_DIR_OR_EMPTY
       echo "Could not write the upstream record." >&2; exit 6; }
 }
 
+extracted=""
 if [[ "$EXTRACT" -eq 1 ]]; then
   echo "Extracting ${SOURCE_NAME} into a fresh directory."
   # Never extract over an existing tree: tar would leave every file already there

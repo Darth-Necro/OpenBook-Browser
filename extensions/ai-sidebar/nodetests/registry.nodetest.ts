@@ -86,3 +86,43 @@ test("byok requires explicit egress acknowledgement + full config", () => {
   assert.equal(getActiveProvider(base), null, "no egress ack -> null");
   assert.ok(getActiveProvider(consented(base)), "ack + full config -> provider");
 });
+
+// Review angle 8 survivor: `settings.enabled !== true` weakened to a truthiness test
+// survived every existing case, because each used the literal `true` or `false`.
+// Settings come straight from storage, so a stored string or number must NOT switch
+// the assistant on: only the boolean `true` does (invariant 5, AI off by default).
+test("only the literal boolean true enables the assistant (no truthiness)", () => {
+  // Merge note: the fixture is fully consented (harness `consented`, this branch's credential
+  // identity + locality records), so the ONLY thing that can decide the outcome is the
+  // truthiness of `enabled`; main's fixture predates those records and its control would
+  // have been null for an unrelated reason.
+  const base = consented({
+    provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
+    acknowledgedEgress: false
+  });
+  for (const enabled of ["false", "true", "yes", "on", 1, 2, {}, [], "0", " "] as unknown[]) {
+    assert.equal(
+      getActiveProvider({ ...base, enabled } as unknown as AssistantSettings),
+      null,
+      `enabled=${JSON.stringify(enabled)} must not construct a provider`
+    );
+  }
+  assert.ok(getActiveProvider({ ...base, enabled: true } as AssistantSettings), "control: boolean true does");
+});
+
+test("byok egress acknowledgement must be the literal boolean true", () => {
+  const base = consented({
+    enabled: true,
+    // an allowlisted host: the runtime allowlist (Track C) must not be what refuses it
+    provider: { id: "byok", model: "gpt", baseUrl: "https://api.openai.com/v1", apiKey: "k" },
+    acknowledgedEgress: false
+  });
+  for (const acknowledgedEgress of ["true", 1, "yes", {}, []] as unknown[]) {
+    assert.equal(
+      getActiveProvider({ ...base, acknowledgedEgress } as unknown as AssistantSettings),
+      null,
+      `acknowledgedEgress=${JSON.stringify(acknowledgedEgress)} must not count as consent`
+    );
+  }
+  assert.ok(getActiveProvider({ ...base, acknowledgedEgress: true } as AssistantSettings), "control: boolean true does");
+});

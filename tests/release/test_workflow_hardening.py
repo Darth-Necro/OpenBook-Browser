@@ -93,9 +93,9 @@ def problems(ci: str, rel: str, exp: str = "") -> list:
             out.append(f"release.yml assemble runs `{m.group(0).strip()}` without --ignore-scripts")
     if "npm" not in code(asm):
         out.append("release.yml assemble no longer builds the extensions (test is stale)")
-    dr = rj.get("draft-release", "")
+    dr = rj.get("publish", "")
     if not re.search(r"contents:\s*write", code(dr)) or "assemble" not in dr:
-        out.append("release.yml has no write-scoped draft-release job that follows assemble")
+        out.append("release.yml has no write-scoped publish job that follows assemble")
     for name, text in (("ci.yml", ci), ("release.yml", rel), ("experimental.yml", exp)):
         # M40: EVERY action reference is a full 40-hex commit SHA (a tag or branch moves).
         for m in re.finditer(r"^\s*(?:-\s*)?uses:\s*(\S+)", code(text), re.MULTILINE):
@@ -114,9 +114,9 @@ def problems(ci: str, rel: str, exp: str = "") -> list:
     if "scheduled-pin-check-fresh" not in (re.search(r"needs:\s*(.*)", asm).group(1) if re.search(r"needs:\s*(.*)", asm) else ""):
         out.append("release.yml assemble does not depend on the scheduled-run freshness assertion")
     if "ASSEMBLED_SUMS_SHA256" not in code(dr):
-        out.append("release.yml draft-release does not check SHA256SUMS against the assembler's job output")
+        out.append("release.yml publish does not check SHA256SUMS against the assembler's job output")
     if re.search(r"\$UPLOAD_FILES\b", code(dr)):
-        out.append("release.yml draft-release expands UPLOAD_FILES unquoted")
+        out.append("release.yml publish expands UPLOAD_FILES unquoted")
     for name, text in (("ci.yml", ci), ("release.yml", rel)):
         for m in re.finditer(r"uses:\s*actions/checkout@\S+[^\n]*\n((?:\s{8,}.*\n)*)", text):
             if "persist-credentials: false" not in m.group(1):

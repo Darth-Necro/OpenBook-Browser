@@ -33,6 +33,7 @@ test("OBT4-06B (Track C F6): a mutation arriving while the initial read is pendi
   assert.equal(isNormalConfirmed(res), false, "no choice is acknowledged before the saved state is loaded");
   assert.equal(res.error, "not-ready");
   assert.equal(mod.getState().connectionChoice, "unset", "still the fail-closed default");
+  assert.equal(mod.wouldCancel(), true, "traffic stays blocked while the load is pending");
   assert.equal((mock.store["proxyManagerState"] as { connectionChoice?: string }).connectionChoice, "unset",
     "disk still holds the saved record: nothing was overwritten");
 

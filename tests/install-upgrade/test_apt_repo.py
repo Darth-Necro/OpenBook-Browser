@@ -99,6 +99,17 @@ REAL_DEB_NAME = "openbook-156.0-1-linux-x64.deb"  # exactly what package.sh emit
 V1, V2 = "156.0-1", "156.0-2"
 
 
+REQUIRE_TOOLS = os.environ.get("OPENBOOK_REQUIRE_TOOLS") == "1"
+
+
+def skip_tool(reason: str) -> None:
+    """SKIP on a developer machine, FAILURE in CI (OPENBOOK_REQUIRE_TOOLS=1)."""
+    if REQUIRE_TOOLS:
+        check(False, f"{reason} (OPENBOOK_REQUIRE_TOOLS=1: a missing tool is a failure, not a skip)")
+    else:
+        print(f"  SKIP: {reason}", file=sys.stderr)
+
+
 def check(cond: bool, msg: str) -> None:
     global CHECKS
     CHECKS += 1
@@ -396,10 +407,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not shutil.which("dpkg-deb"):
         # A wholly skipped suite is NOT a pass (c3631cd review, finding 11): exit
-        # 77 is the project's non-success SKIP/BLOCKED convention.
+        # 77 is the project's non-success SKIP/BLOCKED convention. In CI
+        # (OPENBOOK_REQUIRE_TOOLS=1) a missing tool is a hard FAILURE (main ADR-0037).
+        skip_tool("dpkg-deb unavailable")
         print("  BLOCKED: dpkg-deb unavailable — ZERO apt controls executed", file=sys.stderr)
         print("BLOCKED: apt repo — 0 checks executed (not a pass)")
-        return 77
+        return 1 if REQUIRE_TOOLS else 77
     have_gpg = shutil.which("gpg") is not None and shutil.which("gpgv") is not None
 
     pub, pub_ok = make_public_fixture_root()
@@ -461,12 +474,12 @@ def _main_controls(priv: str, pub: str, pub_ok: bool, have_gpg: bool) -> bool:
 
     # ---- signing-dependent controls ------------------------------------------
     if not have_gpg:
-        print("  SKIP: gpg/gpgv unavailable — signing-dependent controls skipped", file=sys.stderr)
+        skip_tool("gpg/gpgv unavailable — signing-dependent controls skipped")
         return False
     gnupghome = os.path.join(priv, "gnupg")
     keyid = make_disposable_key(gnupghome)
     if not keyid:
-        print("  SKIP: could not create a disposable gpg key", file=sys.stderr)
+        skip_tool("could not create a disposable gpg key")
         return False
     signenv = {"GNUPGHOME": gnupghome, "OPENBOOK_APT_SIGN_KEY": keyid,
                "OPENBOOK_APT_VALID_SECONDS": "3600"}

@@ -110,8 +110,8 @@ esac
         # --- the chain record: what was verified, in a form the build consumes ---
         sys.path.insert(0, str(ROOT / "build" / "scripts"))
         import source_chain as sc
-        recp = d / ".openbook-upstream-record.json"
-        check(recp.is_file(), "a verified run writes .openbook-upstream-record.json")
+        recp = d / ".openbook-verified.json"
+        check(recp.is_file(), "a verified run writes .openbook-verified.json")
         rec = json.loads(recp.read_text())
         check(rec["archive_sha256"] == hashlib.sha256(tarball.read_bytes()).hexdigest(),
               "the record's archive digest is the digest of the verified tarball")
@@ -126,7 +126,7 @@ esac
         check(not (d / ".extract.leftover").exists() and not list(d.glob(".extract.*")), "no scratch extraction is left behind")
         dn = tmp / "d-noextract"
         cp = run(dn, "--allow-key-pin-override", "--no-extract")
-        check(cp.returncode == 0 and json.loads((dn / ".openbook-upstream-record.json").read_text())["extraction"] is None,
+        check(cp.returncode == 0 and json.loads((dn / ".openbook-verified.json").read_text())["extraction"] is None,
               "--no-extract records no tree hash (so it cannot link a tree to the archive)")
 
         # --- planted file in a pre-existing tree --------------------------------
@@ -152,9 +152,9 @@ esac
         (d / f"firefox-{VER}" / "browser" / "real.cpp").write_text("int tampered;\n")
         cp = run(d, "--allow-key-pin-override", "--reuse-existing")
         check(cp.returncode != 0, f"--reuse-existing over a MODIFIED tree REFUSES (rc={cp.returncode})")
-        check(not (d / ".openbook-upstream-record.json").exists(),
+        check(not (d / ".openbook-verified.json").exists(),
               "a refused run removes the record: no record is left beside a tree that was not verified")
-        check(not (tmp / "d-planted" / ".openbook-upstream-record.json").exists(),
+        check(not (tmp / "d-planted" / ".openbook-verified.json").exists(),
               "no record exists next to a tree with a planted file")
 
         # --- M49: even an IDENTICAL existing tree is refused without --reuse-existing -------
@@ -182,7 +182,7 @@ esac
         real = d / f"firefox-{VER}" / "browser" / "real.cpp"
         check(cp.returncode == 0 and real.exists() and real.read_text() == "int real;\n",
               f"the tree is extracted from the verified bytes even if the downloaded file is swapped (rc={cp.returncode})")
-        rec = json.loads((d / ".openbook-upstream-record.json").read_text()) if (d / ".openbook-upstream-record.json").exists() else {}
+        rec = json.loads((d / ".openbook-verified.json").read_text()) if (d / ".openbook-verified.json").exists() else {}
         check(rec.get("archive_sha256") == hashlib.sha256(tarball.read_bytes()).hexdigest(),
               "the record names the verified archive digest, not the swapped file's")
 

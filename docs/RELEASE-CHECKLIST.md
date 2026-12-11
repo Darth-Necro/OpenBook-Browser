@@ -101,6 +101,17 @@ other platform is built, signed, packaged or advertised.
 - [ ] `build/scripts/package.sh --target linux-x64 --format tar.xz` and
       `--format deb`. These two are the whole delivery surface for the preview;
       no other format or platform is produced.
+- [ ] **Tar release binds the final archive through ONE signed seal.** `package.sh`
+      writes `<archive>.packageseal.json` (the signed package inventory: every member
+      of the final archive with type, size, sha256, mode, owner and link target, pinned
+      to the attestation and the archive's own hash). With `OPENBOOK_GPG_KEY_ID` naming
+      the approved key it signs the seal in the same run; without it, it stops with
+      exit 7: sign the seal with `sign.sh`, then run the `package_manifest.py --release`
+      command `package.sh` prints. Do not rebuild the archive between the steps; the
+      manifest refuses any member the seal does not cover, verifies the attestation and
+      seal signatures itself (there is no `--provenance-verified` flag), and for a
+      `.deb` the signed deb inventory binds the package to that same seal (ADR-0035,
+      ADR-0041, ADR-0044, ADR-0053).
 - [ ] **Permissions invariant audit** on every package:
       `build/scripts/verify-release-permissions.sh` — `openbook.cfg`,
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
@@ -130,7 +141,10 @@ other platform is built, signed, packaged or advertised.
 ## 6. Accept the candidate
 
 - [ ] `build/scripts/candidate-acceptance.sh` run against the packaged
-      candidate; its results are recorded against that artifact's hash.
+      candidate with `--descriptor`, `--package-seal` and `--build-provenance`
+      (and the approved key and keyring); results are recorded against that
+      artifact's hash. Without the seal and attestation the package-identity gate
+      is BLOCKED.
 - [ ] `build/scripts/promote.sh` approves the candidate. It refuses unless
       every gate in `release/mandatory-gates.json` is PASS **for that exact
       hash** — missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refuse

@@ -149,7 +149,7 @@ OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release-signing.gpg \
 
 It downloads the source tarball, the Mozilla `SHA256SUMS` manifest, and its detached signature, then
 **fails hard** if the manifest signature or the source checksum does not verify. On success it also
-writes `<dest>/.openbook-upstream-record.json`: the verified archive digest, the signer fingerprint
+writes `<dest>/.openbook-verified.json`: the verified archive digest, the signer fingerprint
 (parsed from gpg `--status-fd` VALIDSIG records, never from UID text) and the SHA-256 of the extracted
 tree. A refused run leaves no record (a stale one is deleted at the start). The tarball, `SHA256SUMS` and
 its signature are copied once into a private 0700 directory and the signature check, checksum check,

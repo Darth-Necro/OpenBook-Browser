@@ -278,10 +278,11 @@ elif npm ci --prefix tools/gate-deps >"$gd_log" 2>&1; then
   echo "  PASS-INTEGRATION npm ci --prefix tools/gate-deps (es-module-lexer $(node -p "require('./tools/gate-deps/node_modules/es-module-lexer/package.json').version" 2>/dev/null || echo '?'))"
 elif _is_network_failure "$gd_log"; then
   if [[ -f "$LEXER" ]]; then
-    echo "  BLOCKED npm registry unavailable — reusing the already-installed locked parser"
     # Reusing a parser that could not be re-verified against the lockfile is not a
-    # clean pass: record it so the final result cannot end PASS (c3631cd review).
-    gatedeps_blocked=1
+    # clean pass: record it AND count it so the final result cannot end PASS
+    # (c3631cd review; main review CI-06).
+    echo "  BLOCKED npm registry unavailable — reusing an already-installed parser that was NOT verified against the lockfile"
+    gatedeps_blocked=1; blocked=1
     rec "gate-deps npm ci" BLOCKED 1 "$gd_log"
   else
     echo "  BLOCKED npm registry unavailable and no parser installed: $(tail -1 "$gd_log" 2>/dev/null)"

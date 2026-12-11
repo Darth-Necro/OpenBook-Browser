@@ -27,7 +27,7 @@ _HOSTILE_USER_JS = (
 
 
 def _script(scenario_id: str, browser_root: str, *, launches: int, seconds: int,
-            ai_check: bool = False) -> list:
+            ai_check: bool = False, urls: tuple = ("about:blank",)) -> list:
     """The in-subject workload as a bash program.
 
     The wrapper polls the browser for the whole window and exits non-zero the
@@ -42,7 +42,12 @@ def _script(scenario_id: str, browser_root: str, *, launches: int, seconds: int,
     must have been persisted BY THE BROWSER into prefs.js, and launch 2 is
     started on that very directory. A returning-profile scenario that quietly
     built a fresh profile for each launch would measure first launch twice.
+
+    `urls` are opened as tabs. The default about:blank never touches the new-tab
+    page or about:preferences, the surfaces that carry the sponsored/remote-content
+    code paths, so scenarios aimed at those pass them explicitly (review A5-5).
     """
+    pages = " ".join(shlex.quote(u) for u in urls)
     root = shlex.quote(browser_root)
     mark = f"ob-marker-{scenario_id}"
     user_js = f'user_pref("openbook.harness.marker", "{mark}");\n'
@@ -62,7 +67,7 @@ def _script(scenario_id: str, browser_root: str, *, launches: int, seconds: int,
         *pre,
         'BP=""',
         "launch() {",
-        f'  {root}/openbook -headless -no-remote -profile "$P" about:blank > /tmp/browser-$1.log 2>&1 &',
+        f'  {root}/openbook -headless -no-remote -profile "$P" {pages} > /tmp/browser-$1.log 2>&1 &',
         "  BP=$!",
         f"  for i in $(seq 1 {seconds}); do sleep 1;",
         '    if ! kill -0 $BP 2>/dev/null; then',
@@ -94,9 +99,10 @@ def _script(scenario_id: str, browser_root: str, *, launches: int, seconds: int,
     return ["bash", "-c", "\n".join(lines)]
 
 
-def _launch(scenario_id: str, seconds: int, *, launches: int = 1, ai_check: bool = False):
+def _launch(scenario_id: str, seconds: int, *, launches: int = 1, ai_check: bool = False,
+            urls: tuple = ("about:blank",)):
     def build(browser_root: str) -> list:
-        return _script(scenario_id, browser_root, launches=launches, seconds=seconds, ai_check=ai_check)
+        return _script(scenario_id, browser_root, launches=launches, seconds=seconds, ai_check=ai_check, urls=urls)
     return build
 
 
@@ -119,13 +125,22 @@ BROWSER_SCENARIOS = [
         "command": _launch("returning-profile", 45, launches=2),
     },
     {
+        "id": "newtab-and-preferences",
+        "why": ("the new-tab page and about:preferences opened on a fresh profile: sponsored tiles, "
+                "Merino/weather, discovery-stream and remote-content fetches start only when these "
+                "pages load, so an about:blank launch cannot see them"),
+        "seconds": 90,
+        "launches": 1,
+        "command": _launch("newtab-and-preferences", 60, urls=("about:newtab", "about:preferences")),
+    },
+    {
         "id": "ai-disabled-default",
         "why": ("the assistant is off by default and a hostile profile (user.js enabling every AI "
                 "surface) must not change that: the install must lock the AI prefs, the profile must "
                 "not be able to override them, and no provider endpoint may be contacted"),
         "seconds": 90,
         "launches": 1,
-        "command": _launch("ai-disabled-default", 45, ai_check=True),
+        "command": _launch("ai-disabled-default", 45, ai_check=True, urls=("about:addons",)),
     },
 ]
 

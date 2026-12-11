@@ -216,6 +216,24 @@ def main() -> int:
         check(not verify(mod, work, base),
               "the attestation, its signature and the package manifest are outside the seal")
 
+        # Review angle 8: same size, same mode, DIFFERENT bytes. Only the hash can see
+        # this; a weakened verify_seal that compared size and mode alone survived.
+        work = tmp / "samesize"
+        shutil.copytree(dist, work, symlinks=True)
+        base = gen(mod, work)
+        victim = next(pth for pth in sorted(work.rglob("*"))
+                      if pth.is_file() and not pth.is_symlink() and pth.stat().st_size >= 4
+                      and pth.name not in ("openbook-build-provenance.json",))
+        raw = bytearray(victim.read_bytes()); raw[0] ^= 0x01
+        mode = victim.stat().st_mode
+        victim.write_bytes(bytes(raw)); os.chmod(victim, mode & 0o7777)
+        # verify_seal ALONE: verify_tree also hashes the six core artifacts, which
+        # would mask a weakened seal comparison for those files.
+        errs = mod.verify_seal(str(work), base)
+        check(any("sha256" in e for e in errs),
+              f"verify_seal catches a same-size, same-mode content change by hash ({victim.name}): {errs[:1]}")
+        shutil.rmtree(work, ignore_errors=True)
+
         # ---------------- OB6-01: only the approved key authenticates --------
         home = tmp / "gnupg"
         home.mkdir(mode=0o700)

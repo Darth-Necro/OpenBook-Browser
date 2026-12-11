@@ -424,7 +424,7 @@ def generate(dist_root: str, *, ob_version: str, upstream_version: str,
         # OB6-10: release-mode identity gaps are FATAL, never a warning.
         missing = []
         if not upstream_source_sha256:
-            missing.append("upstream source_sha256 (set OPENBOOK_UPSTREAM_SHA256)")
+            missing.append("upstream source_sha256 (run build/scripts/fetch-verify-upstream.sh; it writes .openbook-verified.json)")
         if not build_id:
             missing.append("build_id (application.ini had none)")
         if not builder:
@@ -885,6 +885,14 @@ def build_package_inventory(archive: str, provenance_path: str) -> dict:
     }
 
 
+def build_package_seal(archive: str, attestation_path: str) -> dict:
+    """Name used by the signed-seal flow (main ADR-0035). The package seal and the
+    signed package inventory are the SAME document: one inventory of every member of
+    the FINAL archive (type, size, sha256, mode, owner, link target), bound to the
+    archive's own hash and to the attestation's sha256, signed by the release key."""
+    return build_package_inventory(archive, attestation_path)
+
+
 def _check_dereferenced(rel: str, m: dict, s: dict) -> tuple[list[str], list[str], dict]:
     """F2: the build output has a SYMLINK where `mach package` shipped a regular file
     (it copies what the link points at). Accept that only when the shipped bytes
@@ -1126,6 +1134,14 @@ def verify_package_inventory(inv: dict, archive: str, prov: dict, *, provenance_
     return errors, diags
 
 
+def verify_package_seal(archive: str, seal: dict, *, attestation_path: str) -> list[str]:
+    """Errors from checking `archive` against its package seal (signature checked
+    separately by the caller). Same check as verify_package_inventory."""
+    prov = load(attestation_path)
+    errors, _diags = verify_package_inventory(seal, archive, prov, provenance_path=attestation_path)
+    return errors
+
+
 def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
                      keyring: str = "") -> tuple[bool, str]:
     """Authenticate the attestation's detached signature. Returns (ok, reason).
@@ -1196,6 +1212,9 @@ def main(argv=None) -> int:
     sub.add_argument("--verify", action="store_true", help="verify a tree + signature against an attestation")
     sub.add_argument("--emit-package-inventory", action="store_true",
                      help="inventory a packaged archive AFTER packaging (trusted step); SIGN the output (sign.sh)")
+    sub.add_argument("--seal-package", metavar="ARCHIVE",
+                     help="alias of --emit-package-inventory for ARCHIVE: the package seal and the signed package "
+                          "inventory are ONE document (write with --out, pin to --provenance); SIGN it with sign.sh")
     sub.add_argument("--stage-archive", action="store_true",
                      help="extract --archive into --stage-into (regular files only; hash-checked while written)")
     sub.add_argument("--verify-package", action="store_true",
@@ -1235,7 +1254,9 @@ def main(argv=None) -> int:
         return EXIT_USAGE
 
     try:
-        if args.emit_package_inventory:
+        if args.emit_package_inventory or args.seal_package:
+            if args.seal_package:
+                args.archive = args.seal_package
             if not (args.archive and args.provenance and args.out):
                 print("--emit-package-inventory requires --archive --provenance --out", file=sys.stderr)
                 return EXIT_USAGE

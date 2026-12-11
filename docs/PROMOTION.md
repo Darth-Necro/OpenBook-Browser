@@ -21,7 +21,7 @@ build/scripts/promote.sh \
   --candidate  dist/openbook-162.0-1-linux-x64.deb \
   --descriptor dist/openbook-162.0-1-linux-x64.manifest.json \
   --provenance dist/openbook-build-provenance.json \
-  --package-inventory dist/openbook-162.0-1-linux-x64.package-inventory.json \
+  --package-inventory dist/<archive>.tar.xz.packageseal.json \
   --deb-inventory     dist/openbook-162.0-1-linux-x64.deb-inventory.json \
   --evidence   component-gates.json --evidence candidate.acceptance.json \
   --pin-currency pin-currency.json \

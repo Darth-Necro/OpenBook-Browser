@@ -38,6 +38,8 @@ def make_records(upstream_version: str = "162.0", archive_sha: str = "a" * 64, r
             accepted_pins=[sc.MOZILLA_RELEASE_KEY_FPR], pin_overridden=False, extracted_tree=None,
             tree_name=f"firefox-{upstream_version}")
     up["archive_sha256"] = archive_sha
+    up["tarball_sha256"] = archive_sha  # the flat view must agree with the structured field
+    up["extracted_dir"] = f"firefox-{upstream_version}"
     up["extraction"] = {"tree_name": f"firefox-{upstream_version}", "tree_sha256": TREE_UP, "member_count": 3}
     applied = bp.patch_receipt(repo_root)["order"]
     pt = sc.build_patch_record(upstream_record=up, upstream_record_path="", tree_before=TREE_UP,

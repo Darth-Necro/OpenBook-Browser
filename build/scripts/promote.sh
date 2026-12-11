@@ -15,6 +15,7 @@
 #              --pin-currency <signed pin-currency.json> \
 #              [--evidence-signer <40-hex> ...] [--evidence-keyring <isolated.gpg>] \
 #              --approved-keyring <isolated.gpg> --signing-key <40-hex> \
+#              [--version <openbook-version>; default: this checkout's VERSION] \
 #              [--publish-apt <repo dir> [--apt-args "..."]] [--dry-run]
 #
 # The mandatory-gate policy, the scope manifest and their pins are release/ of THIS
@@ -36,7 +37,7 @@ PROG="$(basename "$0")"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 
-CANDIDATE="" DESCRIPTOR="" KEYRING="" SIGNING_KEY=""
+CANDIDATE="" DESCRIPTOR="" KEYRING="" SIGNING_KEY="" VERSION_ARG=""
 PROVENANCE="" INVENTORY="" DEB_INVENTORY=""
 # The policy inputs are NOT taken from the environment (an ambient MANDATORY=/POLICY_PINS=
 # used to redefine production approval).
@@ -55,6 +56,7 @@ usage() { sed -n '4,22p' "$0" | sed 's/^# \{0,1\}//'; }
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --candidate) CANDIDATE="${2:?}"; shift 2 ;;
+    --version) VERSION_ARG="${2:?}"; shift 2 ;;
     --descriptor) DESCRIPTOR="${2:?}"; shift 2 ;;
     --evidence) EVIDENCE_ARGS+=(--evidence "${2:?}"); shift 2 ;;
     --dev-override-inputs) DEV_OVERRIDE=1; DEV_ARGS+=(--dev-override-inputs); shift ;;
@@ -77,6 +79,10 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# The version being promoted is always named (the descriptor must carry exactly it); the
+# default is this checkout's VERSION (main ADR-0035: an empty one skipped the check).
+[[ -n "$VERSION_ARG" ]] || VERSION_ARG="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null || true)"
+[[ -n "$VERSION_ARG" ]] || die 2 "no --version given and $REPO_ROOT/VERSION is unreadable"
 [[ -n "$CANDIDATE" && -n "$DESCRIPTOR" && -n "$SIGNING_KEY" ]] \
   || die 2 "--candidate, --descriptor and --signing-key are required"
 [[ -f "$CANDIDATE" ]] || die 2 "candidate not found: $CANDIDATE"
@@ -141,6 +147,7 @@ python3 "$SCRIPT_DIR/promote_candidate.py" \
   --evidence-keyring "${EVIDENCE_KEYRING:-$KEYRING}" \
   --approved-keyring "$KEYRING" --provenance-key "${OPENBOOK_PROVENANCE_PUBKEY:-$SIGNING_KEY}" \
   --signing-key "$SIGNING_KEY" --approved-utc "$APPROVED_UTC" \
+  --version "$VERSION_ARG" \
   --out "$APPROVAL" || exit 1
 # The bytes the decision was made about. Everything that signs or publishes below
 # re-hashes the candidate and refuses if it is no longer these bytes (TOCTOU).

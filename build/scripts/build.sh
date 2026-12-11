@@ -24,7 +24,7 @@ dist. Fails closed if branding, the dist, or the config cannot be installed.
                           (it has no telemetry-off / hardening layer).
   --upstream-record/--patch-record
                           The records fetch-verify-upstream.sh and apply-patches.sh
-                          wrote (defaults: <parent of source>/.openbook-upstream-record.json
+                          wrote (defaults: <parent of source>/.openbook-verified.json
                           and <source>.patch-record.json when present). The tree must
                           hash to the patch record's output immediately before the
                           build; both records are embedded in the build attestation, and
@@ -120,8 +120,8 @@ fi
 
 # --- the chain from the verified archive to this tree (source_chain.py) ----
 _SRC_ABS="$(cd "$SOURCE_DIR" && pwd)"
-[[ -n "$UPSTREAM_RECORD" || ! -f "$(dirname "$_SRC_ABS")/.openbook-upstream-record.json" ]] \
-  || UPSTREAM_RECORD="$(dirname "$_SRC_ABS")/.openbook-upstream-record.json"
+[[ -n "$UPSTREAM_RECORD" || ! -f "$(dirname "$_SRC_ABS")/.openbook-verified.json" ]] \
+  || UPSTREAM_RECORD="$(dirname "$_SRC_ABS")/.openbook-verified.json"
 [[ -n "$PATCH_RECORD" || ! -f "${_SRC_ABS%/}.patch-record.json" ]] || PATCH_RECORD="${_SRC_ABS%/}.patch-record.json"
 SOURCE_TREE_SHA256=""
 PRE_BUILD_TREE=""
@@ -290,7 +290,32 @@ if [[ -f "$REPO_ROOT/VERSION" ]]; then
   OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
   UPSTREAM_VERSION="${OB_VERSION%-*}"
   SRC_REV="${OPENBOOK_SOURCE_REVISION:-$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
-  UPSTREAM_DIGEST="${OPENBOOK_UPSTREAM_SHA256:-}"
+  # The upstream digest comes from the record fetch-verify-upstream.sh wrote AFTER it
+  # verified the Mozilla signature and checksum - never from an environment variable
+  # (review SI-1: an unset or attacker-set variable made the attestation lie, or
+  # refuse, depending on the day). No matching record means no digest.
+  UPSTREAM_DIGEST=""
+  _src_abs="$(cd "$SOURCE_DIR" && pwd)"
+  _rec="$(dirname "$_src_abs")/.openbook-verified.json"
+  if [[ -f "$_rec" ]]; then
+    UPSTREAM_DIGEST="$(python3 - "$_rec" "$(basename "$_src_abs")" "$UPSTREAM_VERSION" <<'PYREC'
+import json, re, sys
+rec, top, ver = sys.argv[1:4]
+try:
+    d = json.load(open(rec, encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(0)
+ok = (d.get("schema_version") == 1 and d.get("firefox_version") == ver
+      and d.get("extracted_dir") == top
+      and re.fullmatch(r"[0-9a-f]{64}", str(d.get("tarball_sha256", ""))))
+if ok:
+    print(d["tarball_sha256"])
+PYREC
+)"
+  fi
+  if [[ -z "$UPSTREAM_DIGEST" ]]; then
+    echo "WARNING: no verified-upstream record for $(basename "$_src_abs") (run build/scripts/fetch-verify-upstream.sh); the attestation will carry no upstream digest." >&2
+  fi
   # The real BuildID is read from the built application.ini by build_provenance;
   # this is only the deterministic value we asked Gecko to use.
   BUILD_ID="${MOZ_BUILD_DATE:-$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo "")}"

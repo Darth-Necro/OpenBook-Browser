@@ -90,6 +90,25 @@ let initialized = false;
  * kill-switch toggle) would destroy the stored config. Such reducers refuse.
  */
 let loadFailed = false;
+/**
+ * Resolves when the INITIAL persisted-state read has been applied (or has failed
+ * closed). Every durable mutation waits on it, so a mutation that races startup
+ * is computed over the LOADED state and can never replace a returning user's
+ * saved configuration with a default-based record (review findings F2/F3).
+ * loadState() never rejects: it fails closed internally.
+ */
+let initialLoad: Promise<void> = Promise.resolve();
+
+/**
+ * Number of proxy CONFIGURATION changes whose commit has not settled. A health
+ * probe must not run while this is non-zero: setProxy revokes the live
+ * identity synchronously, but its commit may be queued behind another slow write,
+ * so the live state can still describe the previous proxy. A probe started in
+ * that window would certify a proxy that was never probed (review finding F4).
+ * Only proxy changes count: a probe also verifies WebRTC enforcement, and that
+ * must keep running while an unrelated write is held open (OB6-04).
+ */
+let pendingConfigChanges = 0;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 /**
  * Exact URL of the probe currently in flight (carries a fresh random nonce),
@@ -352,6 +371,7 @@ function rollbackRevoke(reason: string): void {
  */
 function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
+    await initialLoad;
     const next = reduce(committedState);
     // Validate with the LOADER's own rules BEFORE touching live state or
     // storage: a state a restart would reject or reinterpret is never written
@@ -400,6 +420,7 @@ function commit(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise
  */
 function persistDerived(reduce: (base: ProxyManagerState) => ProxyManagerState): Promise<void> {
   return enqueue(async () => {
+    await initialLoad;
     const next = reduce(state);
     const unloadable = unloadableReason(next);
     if (unloadable !== null) {
@@ -599,6 +620,9 @@ async function runProbe(): Promise<void> {
   const identity = routeKey(committedState);
   if (routeKey(state) !== identity || identity === "none") {
     return;
+  }
+  if (pendingConfigChanges > 0) {
+    return; // a proxy change is pending: never probe a stale view (review F4)
   }
   const checkUrl = state.proxy.checkUrl;
   if (!checkUrl) {
@@ -940,6 +964,7 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
       // rejected write leaves the old config installed and re-proven by the
       // re-probe rollbackRevoke() schedules.
       revokeSafety("config-change-requested");
+      pendingConfigChanges++;
       if (activeProbeController) activeProbeController.abort();
       try {
         // Reducer runs against the last ACKNOWLEDGED durable state (T5-03), so a
@@ -985,7 +1010,15 @@ async function handleMessage(msg: PopupMessage): Promise<unknown> {
         // proxy is configured. commit() already restored the acknowledged state
         // and ran rollbackRevoke() (fresh apply + readback, obsolete verification
         // dropped, re-probe of whatever is installed).
+        //
+        // Merge note (main review F4): runProbe() refuses while a proxy change is
+        // pending, and this change is still counted until the finally below. Re-run
+        // the probe of the restored config once it has settled, so the guard can
+        // never leave the rolled-back proxy unprobed.
+        queueMicrotask(() => { void runProbe(); });
         return errResponse(persistError(e));
+      } finally {
+        pendingConfigChanges--;
       }
       // An explicit setProxy replaces the record knowingly: it ends both a
       // corrupt-record and an unreadable-record state.
@@ -1116,7 +1149,8 @@ function installWelcomeOnFirstRun(): void {
 installWelcomeOnFirstRun();
 
 async function init(): Promise<void> {
-  await loadState();
+  initialLoad = loadState();
+  await initialLoad;
   initialized = true;
   // Verify WebRTC enforcement for the loaded state before proving the path.
   await enforcement.request();

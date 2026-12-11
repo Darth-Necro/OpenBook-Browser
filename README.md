@@ -129,6 +129,9 @@ Read `docs/PROTECTED-MODE.md` before relying on the proxy manager. In short:
   `release/tester6-ledger.json` and `CHANGELOG.md` survives), so that result cannot be re-audited
   and is **not acceptance evidence for the current pin**. The capture has **not** been re-run on a
   build of the current pin; no such build has been accepted.
+  These are **not** zero connections: the claim is "nothing unsolicited that is not a security
+  service" (and none to telemetry, Normandy, Pocket, accounts, Sync or crash reporting), not "no
+  network traffic".
 - **Privacy hardening** via Firefox AutoConfig (`openbook.cfg`) and enterprise policy (`policies.json`).
 - **Cryptographic lockout** — hardware-bound, data-at-rest protection for a lost or stolen device,
   in the model of iOS Data Protection / OS full-disk encryption. "Erase" means cryptographic erasure
@@ -238,7 +241,8 @@ Mozilla trademarks; OpenBook ships its own branding (`branding/`) and no Firefox
 See `docs/SECURITY.md` and `.well-known/security.txt`. Do not file public issues for vulnerabilities.
 **There is currently no monitored private reporting channel**: the `security.txt` contact is a
 labelled placeholder and GitHub private vulnerability reporting is not enabled. Until the owner
-decisions in `docs/remediation/owner-actions.md` are made, a report cannot be promised a response.
+decisions in `docs/remediation/owner-actions.md` are made, a report cannot be promised a response. A monitored channel is a release requirement
+(`docs/RELEASE-CHECKLIST.md`).
 
 ## Funding posture
 

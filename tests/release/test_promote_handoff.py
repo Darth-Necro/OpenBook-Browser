@@ -98,7 +98,7 @@ exec {real_gpg} "$@"
                                  "--evidence", str(d / "ev.json"),
                                  "--package-inventory", str(chain["inventory"]), "--deb-inventory", str(chain["deb_inventory"]),
                                  "--provenance", str(att["path"]), "--approved-keyring", str(att["keyring"]),
-                                 "--signing-key", att["fpr"],
+                                 "--signing-key", att["fpr"], "--version", "156.0-1",
                                  "--pin-currency", str(d / "pc.json"), "--evidence-signer", att["fpr"],
                                  "--evidence-keyring", str(att["keyring"]), *extra],
                                 capture_output=True, text=True, env=env)

@@ -267,8 +267,9 @@ fi
 if [[ "$RELEASE_MODE" -eq 1 && "$PROV_VERIFIED" -ne 1 ]]; then
   die 6 "release requires a SIGNED build attestation verified against OPENBOOK_PROVENANCE_PUBKEY in the isolated keyring OPENBOOK_PROVENANCE_KEYRING (T5-01, OB6-01). The packager does not create it — build.sh emits it, sign.sh signs it. Without an authenticated attestation this is a DEV build only (pass --dev)."
 fi
-# Only an authenticated attestation marks the manifest verified=true.
-_verified_arg=(); [[ "$PROV_VERIFIED" -eq 1 ]] && _verified_arg=(--provenance-verified)
+# package_manifest.py authenticates the attestation and the package seal itself
+# (it no longer trusts a flag from this script); PROV_VERIFIED above is only the
+# early fail-fast gate and the .deb manifest input.
 
 # SOURCE REVISION (F4): a manifest names the revision the shipped bytes were BUILT
 # from, and that is what the attestation records. The repo HEAD at packaging time
@@ -317,16 +318,25 @@ certify_archive() {
   command -v python3 >/dev/null 2>&1 || die 4 "python3 is required for package identity validation"
   local _inv_arg=()
   if [[ -f "$OB_PROV" ]]; then
-    OB_INV="${OB_ARCHIVE%.tar.xz}.inventory.json"
+    OB_INV="${OB_ARCHIVE}.packageseal.json"
     rm -f "$OB_INV" "$OB_INV.asc" "$OB_INV.sha256"
     python3 "$REPO_ROOT/build/scripts/build_provenance.py" --emit-package-inventory \
         --archive "$OB_ARCHIVE" --provenance "$OB_PROV" --out "$OB_INV" \
       || die 6 "cannot inventory the packaged archive (F1) — refusing to certify it"
     if [[ "$RELEASE_MODE" -eq 1 ]]; then
-      [[ -n "${OPENBOOK_GPG_KEY_ID:-}" ]] \
-        || die 5 "release packaging must SIGN the post-packaging inventory: export OPENBOOK_GPG_KEY_ID (the approved release key, in its hardware-backed agent). Without a signed inventory no archive member is bound to the attestation (F1)."
-      "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_INV" --purpose release \
-        || die 6 "signing the package inventory failed"
+      if [[ -n "${OPENBOOK_GPG_KEY_ID:-}" ]]; then
+        "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_INV" --purpose release \
+          || die 6 "signing the package seal failed"
+      else
+        # TWO-STEP release (main ADR-0035): without a key handle in this process the
+        # operator signs the seal (keys on the owner's hardware), then creates the
+        # manifest. The archive must not be rebuilt in between: the seal pins its bytes.
+        echo "$PROG: the archive and its package seal (the signed inventory of every archive member) are built, but the seal is not signed yet: $OB_INV" >&2
+        echo "$PROG: sign it, then create the release manifest (do NOT rebuild the archive in between), or export OPENBOOK_GPG_KEY_ID to sign in this run:" >&2
+        echo "  OPENBOOK_GPG_KEY_ID=<key> build/scripts/sign.sh --target $TARGET --artifact $OB_INV --purpose release" >&2
+        echo "  python3 build/scripts/package_manifest.py --archive $OB_ARCHIVE --target $TARGET --format tar.xz --version $OB_VERSION --upstream-version $UPSTREAM_VERSION --build-provenance $OB_PROV --package-seal $OB_INV --scope-manifest $SCOPE_MANIFEST --build-root $dist_dir --release --out ${OB_ARCHIVE%.tar.xz}.manifest.json" >&2
+        exit 7
+      fi
       _inv_arg=(--package-inventory "$OB_INV" --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
                 --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING")
     fi
@@ -341,7 +351,7 @@ certify_archive() {
       --archive "$OB_ARCHIVE" --target "$TARGET" --format tar.xz \
       --version "$OB_VERSION" --upstream-version "$UPSTREAM_VERSION" \
       --build-root "$dist_dir" \
-      "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_verified_arg[@]}" "${_inv_arg[@]}" "$_dev_flag" --out "$manifest_out" \
+      "${_scope_arg[@]}" "${_rev_arg[@]}" "${_prov_arg[@]}" "${_inv_arg[@]}" "$_dev_flag" --out "$manifest_out" \
     || die 6 "package identity validation failed (R4-03) — refusing to publish a mislabeled/wrong artifact"
 }
 
@@ -427,6 +437,10 @@ case "$FORMAT" in
     # artifact gets (certify_archive), and extracted by a helper that writes
     # regular files and directories only and hash-checks each file against the
     # inventory it just computed.
+    # A restrictive builder umask must not produce 0700 directories in the payload
+    # (main ADR-0035); the staged tree is also normalised below and the built .deb's
+    # owners and modes are asserted by verify_deb_listing.py.
+    umask 022
     select_fresh_archive
     echo "$PROG: certifying the mach-packaged archive the .deb is staged from: $OB_ARCHIVE"
     certify_archive "$BUILDROOT/payload-archive.manifest.json"
@@ -502,7 +516,10 @@ PRERM
     # Normalize modes: privileged config/dirs must NOT be group/other-writable
     # (§11). The build dist inherits the dev umask (often 0664/0775); strip all
     # group+other write bits across the staged tree.
-    chmod -R go-w "$BUILDROOT"
+    # ...and a restrictive umask (e.g. 077) must not produce 0700 directories: a
+    # normal user could not even reach /usr/bin/openbook. Grant read/traverse to all,
+    # remove write from group/other.
+    chmod -R u+rwX,go+rX,go-w "$BUILDROOT"
 
     # PRODUCT IDENTITY + SCOPE (T2-06/T2-09): the SAME contract as the tar path.
     # Reject a non-ELF/wrong-arch stub, missing Gecko runtime, wrong product
@@ -532,6 +549,12 @@ PRERM
     # reader in deb_binding.py and dpkg-deb decode the same two tarballs.
     dpkg-deb --root-owner-group -Zxz --build "$BUILDROOT" "$OB_DEB" \
       || die 6 "dpkg-deb build failed"
+    # Assert owners and modes on the package that actually ships, not only on the
+    # staging tree it was built from.
+    if ! python3 "$REPO_ROOT/build/scripts/verify_deb_listing.py" "$OB_DEB"; then
+      [[ "$RELEASE_MODE" -eq 1 ]] && die 6 "the built .deb has wrong owners/modes (release blocker)"
+      echo "$PROG: WARNING: the built .deb has wrong owners/modes (--dev). DEV/TEST ONLY." >&2
+    fi
 
     # R3-01: bind the BUILT .deb to the signed build. The deb inventory lists every data
     # and control member (maintainer scripts included) and ties the payload to the SIGNED

@@ -149,19 +149,19 @@ fi
 UP="$WORKDIR/upstream"
 "$REPO_ROOT/build/scripts/fetch-verify-upstream.sh" --dest "$UP" || die 1 "upstream fetch/verification failed"
 SRC="$(ls -d "$UP"/firefox-*/ 2>/dev/null | head -n1)"; SRC="${SRC%/}"
-[[ -d "$SRC" && -f "$UP/.openbook-upstream-record.json" ]] || die 1 "no verified source tree / upstream record under $UP"
-"$REPO_ROOT/build/scripts/apply-patches.sh" --source "$SRC" --upstream-record "$UP/.openbook-upstream-record.json" \
+[[ -d "$SRC" && -f "$UP/.openbook-verified.json" ]] || die 1 "no verified source tree / upstream record under $UP"
+"$REPO_ROOT/build/scripts/apply-patches.sh" --source "$SRC" --upstream-record "$UP/.openbook-verified.json" \
   --record-out "$SRC.patch-record.json" || die 1 "patch application failed"
 export MOZ_MAKE_FLAGS="-j$JOBS" MACH_BUILD_JOBS="$JOBS"
 OPENBOOK_BUILD_MODE=release "$REPO_ROOT/build/scripts/build.sh" --source "$SRC" --target "$TARGET" \
-  --upstream-record "$UP/.openbook-upstream-record.json" --patch-record "$SRC.patch-record.json" || die 1 "build failed"
+  --upstream-record "$UP/.openbook-verified.json" --patch-record "$SRC.patch-record.json" || die 1 "build failed"
 
 objdir="$SRC/obj-openbook-$TARGET"
 mapfile -t arcs < <(cd "$SRC" && MOZCONFIG="$REPO_ROOT/build/mozconfig/mozconfig.$TARGET" ./mach package >/dev/null 2>&1; ls "$objdir"/dist/*.tar.xz 2>/dev/null)
 (( ${#arcs[@]} == 1 )) || die 1 "expected exactly one mach package archive, found ${#arcs[@]}"
 ARCHIVE="$OUT/$(basename "${arcs[0]}")"
 cp -- "${arcs[0]}" "$ARCHIVE"
-cp -- "$UP/.openbook-upstream-record.json" "$SRC.patch-record.json" "$OUT/"
+cp -- "$UP/.openbook-verified.json" "$SRC.patch-record.json" "$OUT/"
 sha256sum "$ARCHIVE" > "$ARCHIVE.sha256"
 record_environment 1
 echo "$PROG: ONE build produced $ARCHIVE ($(cut -d' ' -f1 "$ARCHIVE.sha256")). This is NOT reproducibility evidence by itself."
