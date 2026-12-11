@@ -5,14 +5,15 @@
 ADR-0052. Two builds of the same verified source in different directories
 differed in every ELF file because the absolute source/object paths were
 compiled in (__FILE__ strings, Rust panic locations). The remedy is Firefox's
-own ``--enable-path-remapping`` configure option in the release mozconfig, plus
-an always-exported MOZBUILD_STATE_PATH in build.sh so "variable set" versus
+own ``--enable-path-remapping`` configure option in the release mozconfig, a
+linker flag that drops the local file symbols NASM objects carry, and an
+always-exported MOZBUILD_STATE_PATH in build.sh so "variable set" versus
 "variable defaulted" cannot change about:buildconfig.
 
 This test only proves the configuration is PRESENT and not commented out. It
 does not prove a build is reproducible; that takes two real builds compared
-with tests/repro/repro_diff.py (see docs/REPRODUCIBILITY.md for the measured
-result).
+with tests/repro/repro_diff.py (docs/SECURITY.md and ADR-0052 record the
+measured result).
 
 Run: python3 tests/repro/test_path_remapping_config.py
 """
@@ -54,6 +55,19 @@ def test_linux_mozconfig_adds_no_build_path_literals() -> None:
     for ln in active_lines(MOZCONFIG.read_text(encoding="utf-8")):
         assert "-prefix-map=" not in ln and "--remap-path-prefix" not in ln, \
             f"use --enable-path-remapping, not a literal prefix map: {ln}"
+
+
+def test_linux_mozconfig_discards_local_symbols_at_link() -> None:
+    # NASM objects carry the absolute .asm path as a local STT_FILE symbol and
+    # NASM has no prefix map; the linker must drop local symbols or the path
+    # (and a build ID hashed over it) reaches the shipped libraries.
+    lines = active_lines(MOZCONFIG.read_text(encoding="utf-8"))
+    hits = [ln for ln in lines if re.match(r"export\s+LDFLAGS=", ln)]
+    assert len(hits) == 1, f"expected exactly one LDFLAGS export, found {hits}"
+    flags = hits[0].split("=", 1)[1].strip("\"'").split()
+    assert "-Wl,--discard-all" in flags, f"LDFLAGS must carry -Wl,--discard-all, got {flags}"
+    assert not any(f.startswith("-Wl,--build-id") for f in flags), \
+        "do not override the build-id style here; configure selects sha1 for release builds"
 
 
 def test_build_sh_pins_state_path_before_mach_build() -> None:

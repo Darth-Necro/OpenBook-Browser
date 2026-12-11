@@ -81,6 +81,16 @@ ac_add_options --disable-debug-symbols
 # paths (modules/RFPTargetConstants.sys.mjs, .lldbinit); those still differ
 # between build directories and are reported, not hidden.
 ac_add_options --enable-path-remapping
+# NASM has no prefix-map option (checked: NASM 3.02, the version this source
+# bootstraps), so every .asm object carries its absolute source path as a local
+# STT_FILE symbol. Those symbols land in .symtab/.strtab of libxul, libgkcodecs,
+# libmozavcodec and libmozavutil, and because the linker's --build-id=sha1
+# hashes the whole output, they also change the 20-byte GNU build ID, which
+# survives `mach package` stripping. --discard-all makes the linker drop local
+# symbols of the input objects (global symbols and all loaded sections are
+# untouched), so neither the paths nor a path-dependent build ID are emitted.
+# This is a link option, not post-processing of a finished binary.
+export LDFLAGS="-Wl,--discard-all"
 
 mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-openbook-linux-x64
 # Build-host memory guard: the gkrust LTO link needs several GB on top of the
