@@ -5,11 +5,11 @@
 // here is evidence about an installed browser or a real screen reader.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSidebarPage, streamingFetch, flush, readPkgFile } from "./harness.js";
+import { openSidebarPage, streamingFetch, flush, readPkgFile, activeStore } from "./harness.js";
 
 const KEY = "assistantSettings";
-const OLLAMA = { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" };
-const STORED = { [KEY]: { v: 2, enabled: true, provider: OLLAMA, acknowledgedEgress: false } };
+const OLLAMA = { id: "ollama" as const, model: "llama3.1", baseUrl: "http://localhost:11434" };
+const STORED = activeStore(OLLAMA);
 const html = readPkgFile("sidebar.html");
 
 /** The opening tag of the element with this id, whitespace-normalised. */

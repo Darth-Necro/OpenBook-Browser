@@ -38,7 +38,7 @@ A build is reproducible when the **same source** + the **same toolchain** + the
    (`build/docker/repro.Dockerfile` — pinned base image digest, pinned Rust/clang/
    Node, pinned `mach` bootstrap). No "latest" anywhere. See `build/docker/README.md`.
 2. **Pinned, verified source.** `build/scripts/fetch-verify-upstream.sh` pins the
-   exact Firefox stable release (**145.0.2**) and verifies Mozilla's SHA-256
+   exact Firefox stable release (**162.0**) and verifies Mozilla's SHA-256
    manifest + detached signature before anything is built. The OpenBook patch
    series is applied deterministically (`apply-patches.sh`, fail-on-conflict).
 3. **`SOURCE_DATE_EPOCH`.** Export a fixed `SOURCE_DATE_EPOCH` (e.g. the upstream
@@ -54,6 +54,16 @@ A build is reproducible when the **same source** + the **same toolchain** + the
 
 ## How a distrustful user verifies
 
+> **Status: runnable entry point exists, the build is NOT RUN.** The image's
+> `ENTRYPOINT` is `build/scripts/repro-build.sh` (verified source, patches, build,
+> `mach package`, `repro-environment.json`, optional `--compare-with`). Its argument handling
+> and failure modes are tested (`test_repro_build.py`); no full Firefox build has been run, so
+> **no match between two builds has been observed**. The apt build packages are recorded, not
+> pinned. Independent full-browser reproducibility is not demonstrated (`docs/SECURITY.md`).
+> Distinguish: (a) component-assembly determinism (tested), (b) one-host repeatability (two
+> runs on one host; not done), (c) independent reproducibility (two builders with agreeing
+> `repro-environment.json`; not done). Compare only archives whose environment records agree.
+
 ```sh
 # 1. Build the published image from the pinned Dockerfile.
 docker build -f build/docker/repro.Dockerfile -t openbook-repro .
@@ -61,10 +71,11 @@ docker build -f build/docker/repro.Dockerfile -t openbook-repro .
 # 2. Rebuild OpenBook from the pinned, verified source inside the container,
 #    exporting the same SOURCE_DATE_EPOCH the release used.
 docker run --rm -e SOURCE_DATE_EPOCH=<published-value> \
-  -v "$PWD/out:/out" openbook-repro
+  -e OPENBOOK_UPSTREAM_GPG_KEYRING=/keys/mozilla.gpg -v "$PWD:/src:ro" -v "$KEYS:/keys:ro" \
+  -v "$PWD/out:/out" -v "$(mktemp -d):/work" openbook-repro --compare-with /out/../published/<archive>
 
 # 3. Download the published artifact and diff it against the local rebuild.
-python3 tests/repro/repro_diff.py ./out/openbook-145.0.2-linux-x64 ./published/openbook-145.0.2-linux-x64
+python3 tests/repro/repro_diff.py ./out/<archive>.tar.xz ./published/<archive>.tar.xz   # what --compare-with does
 #   MATCH   -> exit 0: the published binary corresponds to this source.
 #   MISMATCH-> exit 1: investigate (toolchain drift, non-determinism, tampering).
 ```

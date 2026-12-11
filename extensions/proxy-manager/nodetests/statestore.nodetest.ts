@@ -45,7 +45,10 @@ test("review #1: a stored kill switch under the explicit normal choice survives 
   assert.equal(r.corrupt, false);
   assert.equal(r.state.connectionChoice, "normal");
   assert.equal(r.state.killSwitch, true, "the user's saved kill switch must not be silently disabled");
-  assert.equal(connectionMode(r.state, r.corrupt), "config-error", "no proxy + kill switch blocks, not direct");
+  // Merge note: main labelled this "config-error"; the proxy-state contract (ADR-0042) names a
+  // saved kill switch "blocked" (an intentional user state, not a configuration fault). Both
+  // agree on the security property asserted here: it is NOT "normal"/direct.
+  assert.equal(connectionMode(r.state, r.corrupt), "blocked", "no proxy + kill switch blocks, not direct");
 });
 
 test("review #1: a legacy normal record with no killSwitch key still means direct", () => {

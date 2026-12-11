@@ -33,6 +33,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import chain_fixture  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "build" / "scripts" / "build_provenance.py"
 # Last commit before the OB6-01/OB6-02 rewrite; used to reproduce both defects.
@@ -116,10 +119,14 @@ def make_dist(root: Path, ext_dir: str) -> None:
 
 
 def gen(mod, root: Path) -> dict:
+    # The current module needs the source chain to be release-grade; the pre-fix
+    # module (loaded from git to reproduce the old defects) predates it.
+    chain = chain_fixture.generate_kwargs(upstream_version="156.0") if hasattr(mod, "sc") else {}
     return mod.generate(str(root), ob_version="156.0-1", upstream_version="156.0",
-                        source_revision="0" * 40, repo_root=str(ROOT),
+                        source_revision="0" * 40, **({"repo_root": str(ROOT)} | chain),
                         upstream_source_sha256="a" * 64, build_id="20260916172247",
-                        source_date_epoch="1789562946", builder="test")
+                        source_date_epoch="1789562946", builder="test",
+                        build_flags=["ac_add_options --disable-telemetry"])
 
 
 def verify(mod, root: Path, prov: dict) -> list[str]:
@@ -145,6 +152,24 @@ def main() -> int:
         make_dist(dist, ext_dir)
         prov = gen(mod, dist)
         check(not verify(mod, dist, prov), "an untouched tree verifies against its own attestation")
+        # F4: an attestation emitted WITHOUT --release (dirty tree, no upstream
+        # digest, no builder, no flags) must not be accepted for packaging, whatever
+        # flags emitted it.
+        weak = mod.generate(str(dist), ob_version="156.0-1", upstream_version="156.0",
+                            source_revision="0" * 40, repo_root=str(ROOT), source_dirty=True)
+        weak_errs = verify(mod, dist, weak)
+        check(any("release-grade" in e for e in weak_errs),
+              f"a non-release-emitted attestation is refused at verify time ({len(weak_errs)} errors)")
+        for field, label in (("source_dirty", "dirty source tree"), ("builder", "no builder"),
+                             ("build_flags", "no build flags"), ("applied_patches", "no patch receipt")):
+            broken = json.loads(json.dumps(prov))
+            broken[field] = {"source_dirty": True, "builder": "", "build_flags": [], "applied_patches": None}[field]
+            check(any("release-grade" in e for e in verify(mod, dist, broken)),
+                  f"verify_tree refuses an attestation with {label}")
+        noup = json.loads(json.dumps(prov)); noup["upstream"]["source_sha256"] = None
+        check(any("release-grade" in e for e in verify(mod, dist, noup)),
+              "verify_tree refuses an attestation with no upstream source digest")
+
         check(prov.get("sealed_member_count", 0) >= 12,
               f"attestation seals the whole tree ({prov.get('sealed_member_count')} members), not six paths")
 
@@ -335,16 +360,20 @@ def main() -> int:
         # Release mode: an incomplete identity is fatal, not a warning.
         def release_gen(**kw):
             args = dict(ob_version="156.0-1", upstream_version="156.0", source_revision="0" * 40,
-                        repo_root=str(repo), upstream_source_sha256="a" * 64,
-                        builder="build-host-1", build_flags=["--disable-eme"], release=True)
+                        upstream_source_sha256="a" * 64,
+                        builder="build-host-1", build_flags=["--disable-eme"], release=True,
+                        **chain_fixture.generate_kwargs(upstream_version="156.0", repo_root=str(repo)))
             args.update(kw)
             return mod.generate(str(bdist), **args)
 
         check(bool(release_gen()), "a complete release identity is accepted")
-        for label, kw in (("missing upstream source digest", {"upstream_source_sha256": ""}),
+        for label, kw in (("missing upstream source digest (and no record to take it from)",
+                           {"upstream_source_sha256": "", "upstream_record": None, "patch_record": None}),
                           ("missing builder identity", {"builder": ""}),
                           ("missing effective build flags", {"build_flags": []}),
-                          ("a dirty source tree", {"source_dirty": True})):
+                          ("a dirty source tree", {"source_dirty": True}),
+                          ("no source chain (env-supplied digest only)",
+                           {"upstream_record": None, "patch_record": None})):
             try:
                 release_gen(**kw)
                 check(False, f"release mode must REFUSE {label}")

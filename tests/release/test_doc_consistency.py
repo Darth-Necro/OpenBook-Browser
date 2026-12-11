@@ -57,6 +57,23 @@ OWNED_DOCS = [
     "ci/release-pipeline.md",
     "branding/README.md",
     "release/README.md",
+    # Added after the c3631cd review: these carried stale pins the gate never saw.
+    "tests/repro/README.md",
+    "config/policies/README.md",
+    "docs/PROMOTION.md",
+    "docs/BUILD.md",
+    # Stream E: claims/scope documentation reconciled with the implementation.
+    "CONTRIBUTING.md",
+    "docs/ACCEPTANCE.md",
+    "docs/PROTECTED-MODE.md",
+    "docs/SECURITY-AUDIT-PROCESS.md",
+    "docs/remediation/open-claims.md",
+    "docs/remediation/owner-actions.md",
+    "docs/remediation/design-decisions.md",
+    "extensions/proxy-manager/README.md",
+    "extensions/ai-sidebar/README.md",
+    "tests/privacy-regression/FIRST_RUN_EGRESS.md",
+    "tests/acceptance/installed-extension-boundary.md",
 ]
 
 # Repo-relative path prefixes that unambiguously name a file in THIS repo when
@@ -142,6 +159,16 @@ def main() -> int:
     for rel in present:
         text = read(rel)
         for tok in sorted(path_like_tokens(text)):
+            if "::" in tok:
+                # pytest-style `path.py::test_name`: the file must exist AND define
+                # that function — a stale name is as dead as a deleted file.
+                fpath, _, fn = tok.partition("::")
+                f = ROOT / fpath
+                ok = f.is_file() and re.search(r"^\s*def %s\b" % re.escape(fn),
+                                              f.read_text(encoding="utf-8"), re.M) is not None
+                check("OB6-16-DOC-DEAD", ok,
+                      f"{rel}: references `{tok}`, but that file/function does not exist in the repo")
+                continue
             check("OB6-16-DOC-DEAD", (ROOT / tok).exists(),
                   f"{rel}: references `{tok}`, which does not exist in the repo")
 
@@ -343,6 +370,68 @@ def main() -> int:
         check("OB6-16-DOC-SECTXT", "openbook.browser" in text,
               f"{rel}: placeholder contact was replaced with an invented address — "
               f"a real channel must come from the maintainer, not from this repo")
+
+    # ------------------------------------------------------------ CLAIMS ---
+    # Public claims must not exceed the implementation (stream E). Wording that
+    # promises network silence, or summarizes an invalid first capture as a
+    # result, is a regression; the gap must be listed as an open claim instead.
+    for rel in present + ["CHANGELOG.md", "ci/release-pipeline.md"]:
+        text = read(rel)
+        for needle in ("zero routable flows", "zero routable", "zero outbound connections",
+                       "zero unexpected outbound", "stays silent on first run"):
+            for block in re.split(r"\n\s*\n", text):
+                if needle not in block.lower():
+                    continue
+                # A paragraph that QUOTES the phrase in order to correct it is the
+                # fix this check exists to produce; it must say so explicitly.
+                corrected = re.search(r"(?i)\binvalid\b|\bwrong\b|\bmust not be repeated\b|\bnot a [\"']?zero", block)
+                check("OB-E-CLAIMS", corrected is not None,
+                      f"{rel}: contains {needle!r} without correcting it; the egress contract is "
+                      f"'no telemetry and no unattributed connection' (release/egress-policy.json), "
+                      f"and the first capture was invalid")
+    for rel, needle, why in (
+        ("README.md", "release/egress-policy.json",
+         "README must point at the typed egress policy that defines approved services"),
+        ("README.md", "no plaintext fallback",
+         "README must state the DoH-only default has no plaintext fallback (trr.mode 3, Fallback false)"),
+        ("README.md", "owner confirmation pending",
+         "README must say the DoH-only default is not yet confirmed by the owner"),
+        ("README.md", "invalid",
+         "README must say the original first egress observation was invalid"),
+        ("docs/SECURITY.md", "OWNER-ACCEPTANCE-PENDING",
+         "intake expectations are a proposal until the owner accepts them"),
+        ("docs/SECURITY.md", "private vulnerability reporting is disabled",
+         "the security policy must say there is no private channel today"),
+        ("docs/THREAT-MODEL.md", "isAllowedIncognitoAccess",
+         "private-window claims need the access API, behavior and traffic"),
+        ("docs/PROTECTED-MODE.md", "isAllowedIncognitoAccess",
+         "private-window claims need the access API, behavior and traffic"),
+        ("tests/acceptance/installed-extension-boundary.md", "isAllowedIncognitoAccess",
+         "step 6 must evaluate the access API, not the manifest key alone"),
+        ("docs/PROTECTED-MODE.md", "Extension-lifetime boundary",
+         "the extension-lifetime boundary must be stated"),
+        ("docs/REMEDIATION-HISTORY.md", "invalid",
+         "the history must correct the 'zero routable flows' summary"),
+        ("docs/ACCEPTANCE.md", "Historical results are not current-pin results",
+         "acceptance doc must mark previous-pin results as historical"),
+        ("docs/remediation/owner-actions.md", "Private vulnerability reporting",
+         "the exact owner decision list for intake"),
+    ):
+        check("OB-E-CLAIMS", (ROOT / rel).exists() and needle in read(rel),
+              f"{rel}: must exist and mention {needle!r} - {why}")
+    boundary = read("tests/acceptance/installed-extension-boundary.md")
+    check("OB-E-CLAIMS", "absent/`\"not_allowed\"`, private windows run with NO" not in boundary,
+          "installed-extension-boundary.md step 6 must not treat an absent incognito key alone as failure")
+    claims_path = ROOT / "docs/remediation/open-claims.md"
+    check("OB-E-CLAIMS", claims_path.exists(), "docs/remediation/open-claims.md must exist")
+    if claims_path.exists():
+        claims = claims_path.read_text(encoding="utf-8")
+        for n in range(1, 13):
+            check("OB-E-CLAIMS", f"| C{n} |" in claims,
+                  f"open-claims.md must keep row C{n} (rows close only by code/evidence)")
+    # Excluded experiments must not be advertised as shipped features.
+    for m in re.finditer(r"(?i)\bprofile encryption\b[^.\n]{0,40}\b(is|are) (available|shipped|enabled)\b", readme):
+        check("OB-E-CLAIMS", False, f"README: profile encryption is UNAVAILABLE ({m.group(0)!r})")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} documentation-consistency checks",

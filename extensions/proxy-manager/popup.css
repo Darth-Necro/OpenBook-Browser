@@ -48,6 +48,10 @@ header { display: flex; align-items: center; justify-content: space-between; }
 .status-leaky .dot { background: #d18b1d; }
 .status-leaky { color: #d18b1d; }
 .status-direct { color: var(--muted); }
+.status-pending .dot { background: #d18b1d; }
+.status-pending { color: #d18b1d; }
+.status-unverified .dot, .status-unavailable .dot, .status-corrupt .dot, .status-paused .dot { background: var(--block); }
+.status-unverified, .status-unavailable, .status-corrupt, .status-paused { color: var(--block); }
 
 label { display: block; font-weight: 600; margin: 0.6rem 0 0.2rem; font-size: 0.85rem; }
 input, select {

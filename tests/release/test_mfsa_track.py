@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -72,15 +73,25 @@ API = "https://api.github.com/repos/mozilla/foundation-security-advisories/conte
 YEAR = datetime.datetime.now(datetime.timezone.utc).year
 
 
-def run(stub_dir: Path, args: list[str]) -> subprocess.CompletedProcess:
+def run(stub_dir: Path, args: list[str], *, no_curl: bool = False, env_extra: dict | None = None) -> subprocess.CompletedProcess:
     bindir = stub_dir / "bin"
     bindir.mkdir(exist_ok=True)
-    curl = bindir / "curl"
-    if not curl.exists():
-        curl.write_text(STUB)
-        curl.chmod(0o755)
-    env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_DIR=str(stub_dir), TMPDIR=str(stub_dir))
+    if no_curl:
+        # A PATH that has every tool the script needs EXCEPT curl.
+        for tool in ("bash", "sed", "head", "mktemp", "rm", "date", "cat", "dirname", "basename", "python3", "env"):
+            real = shutil.which(tool)
+            if real and not (bindir / tool).exists():
+                (bindir / tool).symlink_to(real)
+        env = dict(os.environ, PATH=str(bindir), STUB_DIR=str(stub_dir), TMPDIR=str(stub_dir))
+    else:
+        curl = bindir / "curl"
+        if not curl.exists():
+            curl.write_text(STUB)
+            curl.chmod(0o755)
+        env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", STUB_DIR=str(stub_dir), TMPDIR=str(stub_dir))
     env.pop("GITHUB_TOKEN", None)
+    env.pop("OPENBOOK_MFSA_RELEASE", None)
+    env.update(env_extra or {})
     return subprocess.run([str(SCRIPT), *args], env=env, capture_output=True, text=True, timeout=60)
 
 
@@ -138,6 +149,64 @@ def main() -> int:
     case("report advisory newer than pin", {lst: listing, body_url: good}, rep, 0, r"mfsa9999-01", forbid_text=(r"SKIP",))
     case("report bodies network drop", {lst: listing, body_url: 28}, rep, 0, r"network dropped while fetching advisory bodies \(curl exit 28\)")
     case("report bodies unparseable (no fixed_in)", {lst: listing, body_url: "title: nothing useful\n"}, rep, 3, r"NONE had a parseable")
+
+    # ---- RELEASE MODE never skips: "could not look" is not a verdict --------
+    for code in (6, 7, 28):
+        case(f"release check-pin network curl={code}", {PD: code}, cp + ["--release"], 5,
+             r"RELEASE MODE: no verdict", forbid_text=(r"SKIP", r"PASS"))
+        case(f"release report listing network curl={code}", {lst: code}, rep + ["--release"], 5,
+             r"RELEASE MODE: no verdict", forbid_text=(r"SKIP",))
+    case("release report bodies network drop", {lst: listing, body_url: 28}, rep + ["--release"], 5, r"RELEASE MODE")
+    case("release mode still passes a current pin", {PD: '{"LATEST_FIREFOX_VERSION":"156.0"}'}, cp + ["--release"], 0, r"PASS")
+    case("release mode still fails a stale pin", {PD: '{"LATEST_FIREFOX_VERSION":"157.0"}'}, cp + ["--release"], 1, r"PIN NOT CURRENT")
+    case("release mode keeps HTTP errors at 4", {PD: 22}, cp + ["--release"], 4, r"answered with an error")
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        r = run(d, cp, no_curl=True)
+        check(r.returncode == 0 and "curl not found" in r.stderr, f"no curl, advisory mode: SKIP exit 0 (rc={r.returncode})")
+        r = run(d, cp + ["--release"], no_curl=True)
+        check(r.returncode == 5 and "curl is not installed" in r.stderr, f"no curl, release mode: exit 5 (rc={r.returncode}: {r.stderr[-200:]})")
+        r = run(d, cp, no_curl=True, env_extra={"OPENBOOK_MFSA_RELEASE": "1"})
+        check(r.returncode == 5, f"OPENBOOK_MFSA_RELEASE=1 selects release mode (rc={r.returncode})")
+
+    # ---- a fresh result BOUND to the pin ------------------------------------
+    import json as _json, datetime as _dt
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        (d / f"{key(PD)}.body").write_text('{"LATEST_FIREFOX_VERSION":"156.0"}')
+        res = d / "res.json"
+        r = run(d, cp + ["--release", "--result-out", str(res)])
+        rec = _json.loads(res.read_text()) if res.exists() else {}
+        check(r.returncode == 0 and rec.get("status") == "PASS" and rec.get("pin") == "156.0"
+              and len(rec.get("index_sha256", "")) == 64 and rec.get("manifest_kind") == "openbook-pin-currency",
+              f"--result-out records pin, latest, status, time and the index hash ({rec})")
+        v = lambda f, *a: run(d, ["--verify-result", str(f), *a])
+        r = v(res, "--pin", "156.0")
+        check(r.returncode == 0 and "verified" in r.stdout, f"a fresh PASS for this pin verifies ({r.stdout.strip()[-80:]})")
+        r = v(res, "--pin", "157.0")
+        check(r.returncode == 1 and "this checkout pins" in r.stderr, "a PASS for a DIFFERENT pin is refused")
+        old = dict(rec, checked_at=(_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        (d / "old.json").write_text(_json.dumps(old))
+        r = v(d / "old.json", "--pin", "156.0")
+        check(r.returncode == 1 and "old" in r.stderr, "a stale result is refused")
+        r = v(d / "old.json", "--pin", "156.0", "--max-age", "999999")
+        check(r.returncode == 0, "the age limit is the caller's, explicit")
+        fut = dict(rec, checked_at=(_dt.datetime.now(_dt.timezone.utc) + _dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        (d / "fut.json").write_text(_json.dumps(fut))
+        check(v(d / "fut.json", "--pin", "156.0").returncode == 1, "a result from the future is refused")
+        (d / "fail.json").write_text(_json.dumps(dict(rec, status="FAIL", latest="157.0")))
+        check(v(d / "fail.json", "--pin", "156.0").returncode == 1, "a FAIL result is refused")
+        (d / "kind.json").write_text(_json.dumps(dict(rec, manifest_kind="other")))
+        check(v(d / "kind.json", "--pin", "156.0").returncode == 1, "a file of another kind is refused")
+        (d / "junk.json").write_text("not json")
+        check(v(d / "junk.json", "--pin", "156.0").returncode == 1, "an unreadable file is refused")
+        check(v(d / "absent.json", "--pin", "156.0").returncode == 1, "a missing file is refused")
+        # stale pin -> result says FAIL and verify refuses it
+        (d / f"{key(PD)}.body").write_text('{"LATEST_FIREFOX_VERSION":"157.0"}')
+        res2 = d / "res2.json"
+        r = run(d, cp + ["--release", "--result-out", str(res2)])
+        check(r.returncode == 1 and _json.loads(res2.read_text())["status"] == "FAIL"
+              and v(res2, "--pin", "156.0").returncode == 1, "a stale-pin check records FAIL, and the FAIL cannot be verified")
 
     # ---- the pin must not have been touched by running the tests ------------
     check(PIN_FILE.read_bytes() == pin_before, "the Firefox pin file is byte-identical after the run")

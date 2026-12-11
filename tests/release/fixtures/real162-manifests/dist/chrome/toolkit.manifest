@@ -1,0 +1,21 @@
+content extensions toolkit/content/extensions/
+content global toolkit/content/global/
+content mozapps toolkit/content/mozapps/
+content passwordmgr toolkit/content/passwordmgr/
+override chrome://mozapps/skin/extensions/category-dictionaries.svg chrome://mozapps/skin/extensions/dictionaryGeneric.svg
+override chrome://mozapps/skin/extensions/category-languages.svg chrome://mozapps/skin/extensions/localeGeneric.svg
+override chrome://mozapps/skin/extensions/category-themes.svg chrome://mozapps/skin/extensions/themeGeneric.svg
+override chrome://mozapps/skin/extensions/localeGeneric.svg chrome://mozapps/skin/extensions/dictionaryGeneric.svg
+override chrome://mozapps/skin/xpinstall/xpinstallItemGeneric.png chrome://mozapps/skin/extensions/extensionGeneric.svg
+resource autofill toolkit/res/autofill/
+resource content-accessible resource://gre/contentaccessible/ contentaccessible=yes
+resource default-theme toolkit/content/mozapps/extensions/default-theme/
+resource gre-resources toolkit/res/
+resource messaging-system toolkit/res/messaging-system/
+resource nimbus toolkit/res/nimbus/
+resource normandy toolkit/res/normandy/
+resource normandy-vendor toolkit/res/normandy/vendor/
+resource passwordmgr toolkit/passwordmgr/
+skin global classic/1.0 toolkit/skin/classic/global/
+skin help classic/1.0 toolkit/skin/classic/help/
+skin mozapps classic/1.0 toolkit/skin/classic/mozapps/

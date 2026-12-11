@@ -97,6 +97,22 @@ def main() -> int:
     for g in ev.get("gates", []):
         check(g.get("status") in valid_status, f"gate {g.get('id')} has invalid status {g.get('status')!r}")
 
+    # --- F2: a shipped component's acceptance gate is a REQUIRED gate -----------
+    # Promotion's required set is mandatory-gates.json UNION these. The policy file
+    # must also carry a rule (allowed_kinds) for each, and the evidence manifest a
+    # row for it, so "a retained feature ships only after its live gate passes" is
+    # enforced rather than described.
+    mand = json.loads(read("release/mandatory-gates.json"))
+    ev_ids = {g.get("id") for g in ev.get("gates", [])}
+    for c in prev["components"]["included"]:
+        for gid in c.get("acceptance_gates") or []:
+            rule = mand["gates"].get(gid)
+            check(isinstance(rule, dict) and rule.get("allowed_kinds"),
+                  f"component {c['id']}: acceptance gate {gid!r} has no rule with allowed_kinds in mandatory-gates.json")
+            check(gid in ev_ids, f"component {c['id']}: acceptance gate {gid!r} has no row in the evidence manifest")
+    for gid in mand["gates"]:
+        check(gid in ev_ids, f"mandatory gate {gid!r} has no row in the evidence manifest")
+
     # --- included extension source dirs exist -------------------------------
     for eid in inc_ext_ids:
         check((ROOT / "extensions" / eid).is_dir(), f"included extension source missing: extensions/{eid}")

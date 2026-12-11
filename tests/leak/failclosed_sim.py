@@ -22,6 +22,12 @@
 # documented in README.md; this file is the offline gate for the fail-closed
 # vector specifically.
 #
+# SCOPE (stated by stream D2): the FailClosedClient below is defined IN THIS FILE.
+# This is a model of the policy, not a test of extensions/proxy-manager, so a pass
+# here proves the sinks and the model agree and nothing about the shipped code. The
+# behavioural evidence for proxy-manager is its own node:test/Jest suites (run by
+# release-gate.sh) and, for the installed browser, the independent egress observer.
+#
 # Exit code: 0 on success (all assertions hold), nonzero on any failure.
 
 import socket

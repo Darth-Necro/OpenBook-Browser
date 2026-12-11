@@ -2,7 +2,7 @@
 // OpenBook Proxy — popup controller. Browser glue; pure logic is imported.
 
 import { t, applyI18n } from "./i18n.js";
-import { type ProxyManagerState, type ProxyConfig, type ProxyType } from "./types.js";
+import { type ProxyManagerState, type ProxyConfig, type ProxyType, type DisplayStatus } from "./types.js";
 import { displayStatus, isValidCheckUrl, isValidEndpoint } from "./failclosed.js";
 import { webrtcPolicyFor, ipv6WarningFor } from "./leakcontrols.js";
 
@@ -22,8 +22,23 @@ async function send<T = unknown>(msg: Record<string, unknown>): Promise<T> {
 interface StateResponse {
   ok: boolean;
   state?: ProxyManagerState;
+  /** The status derived by the background from the real routing decision. */
+  status?: DisplayStatus;
+  /** True while a change awaits its durable write (the acknowledged route stays in force). */
+  pending?: boolean;
+  /** True only when the EFFECTIVE WebRTC value was read back as the required policy. */
+  webRtcVerified?: boolean;
   error?: string;
 }
+
+/**
+ * Reply ordering: replies to overlapping commands can arrive out of order. Each
+ * command takes a number when it is SENT; a reply may paint the view only if no
+ * reply to a command sent LATER has already painted it, so an older reply can
+ * never overwrite a newer state.
+ */
+let sentSeq = 0;
+let renderedSeq = 0;
 
 /**
  * Send a command and SAY what happened. A refusal ({ok:false}) or a failed
@@ -41,38 +56,65 @@ async function command(
   keepForm = false
 ): Promise<void> {
   let res: StateResponse;
+  const seq = ++sentSeq;
   try {
     res = await send<StateResponse>(msg);
   } catch (e) {
     setText("form-error", `${failure}: ${e instanceof Error && e.message ? e.message : "no response"}.`);
     return;
   }
+  const fresh = seq > renderedSeq;
   if (res && res.ok) {
-    if (res.state) render(res.state);
-    setText("form-error", "");
+    if (fresh) {
+      renderedSeq = seq;
+      if (res.state) render(res.state, res.status, res.pending, res.webRtcVerified);
+      setText("form-error", "");
+    }
   } else {
-    if (res && res.state && !keepForm) render(res.state);
+    if (fresh && res && res.state && !keepForm) {
+      renderedSeq = seq;
+      render(res.state, res.status, res.pending, res.webRtcVerified);
+    }
+    // A refusal is always reported (the user's change was NOT applied), even
+    // when a newer reply already painted the state.
     setText("form-error", `${failure}: ${res && res.error ? String(res.error) : "no response"}.`);
   }
 }
 
-function render(state: ProxyManagerState): void {
-  // Status pill.
-  const status = displayStatus(state);
+function render(
+  state: ProxyManagerState,
+  reported?: DisplayStatus,
+  pending?: boolean,
+  webRtcVerified?: boolean
+): void {
+  // Status pill. The background derives the status from the SAME routing
+  // decision the request callbacks use; the local fallback only exists for a
+  // reply that predates that field.
+  const status = reported ?? displayStatus(state);
+  const paused = state.connectionChoice === "proxy" && !state.proxyEnabled && state.proxy !== null;
   const statusEl = byId("status");
   if (statusEl) statusEl.className = `status status-${status}`;
   const statusText: Record<typeof status, string> = {
     protected: t("status_protected"),
     "proxied-dns-local": t("status_partial"),
-    blocked: state.webRtcControlFailed
+    blocked: paused
+      ? t("status_blocked_paused")
+      : state.webRtcControlFailed
       ? t("status_blocked_webrtc")
       : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
         ? t("status_blocked_nocheck")
         : t("status_blocked"),
     leaky: t("status_leaky"),
-    direct: t("status_direct")
+    direct: t("status_direct"),
+    pending: t("status_pending"),
+    unavailable: t("status_unavailable"),
+    corrupt: t("status_corrupt"),
+    paused: t("status_blocked_paused"),
+    unverified: t("status_unverified")
   };
   setText("status-text", statusText[status]);
+  // A change that is being saved while the acknowledged route stays in force.
+  setText("status-note", pending && status !== "pending" ? t("status_pending_note") : "");
 
   // Form fields.
   if (state.proxy) {
@@ -85,6 +127,10 @@ function render(state: ProxyManagerState): void {
     const checkUrl = byId<HTMLInputElement>("checkurl");
     if (checkUrl) checkUrl.value = state.proxy.checkUrl ?? "";
   }
+  // The explicit way out of a blocked/proxy profile: hidden only when already
+  // browsing normally.
+  const normalBtn = byId<HTMLButtonElement>("normal");
+  if (normalBtn) normalBtn.hidden = state.connectionChoice === "normal" && !state.killSwitch;
   const enabled = byId<HTMLInputElement>("enabled");
   if (enabled) enabled.checked = state.proxyEnabled;
   const ks = byId<HTMLInputElement>("killswitch");
@@ -92,7 +138,23 @@ function render(state: ProxyManagerState): void {
 
   // Leak controls summary (derived from pure helpers).
   const webrtc = webrtcPolicyFor(state);
-  setText("ctl-webrtc", t(webrtc.peerConnectionEnabled ? "ctl_webrtc_default" : "ctl_webrtc_off"));
+  // The line describes the EFFECTIVE, verified state, not the configuration: a
+  // policy that wants peer connections off is only "disabled" when the
+  // background read the effective value back as applied.
+  const rtcVerified = webRtcVerified ?? !state.webRtcControlFailed;
+  setText(
+    "ctl-webrtc",
+    t(
+      webrtc.peerConnectionEnabled
+        ? "ctl_webrtc_default"
+        : rtcVerified && !state.webRtcControlFailed
+        ? "ctl_webrtc_off"
+        : "ctl_webrtc_unverified"
+    )
+  );
+  // What is known: this extension REQUESTS proxy-side resolution (proxyDNS) for
+  // a SOCKS endpoint. It cannot read the resolver preference or observe where
+  // lookups go, so nothing here claims more than the request.
   const isSocks = state.proxy?.type === "socks" || state.proxy?.type === "socks4";
   setText("ctl-dns", t(isSocks && state.proxy?.proxyDNS ? "ctl_dns_proxy" : "ctl_dns_local"));
   // We do not know the tunnel's v6 coverage from the browser; assume v4-only
@@ -158,6 +220,10 @@ async function onKillSwitch(): Promise<void> {
   );
 }
 
+async function onNormal(): Promise<void> {
+  await command({ cmd: "chooseNormal" }, "Normal browsing was not applied");
+}
+
 async function onProbe(): Promise<void> {
   await command({ cmd: "probeNow" }, "The re-check did not run");
 }
@@ -169,6 +235,9 @@ function init(): void {
   });
   byId<HTMLInputElement>("killswitch")?.addEventListener("change", () => {
     void onKillSwitch();
+  });
+  byId<HTMLButtonElement>("normal")?.addEventListener("click", () => {
+    void onNormal();
   });
   byId<HTMLButtonElement>("probe")?.addEventListener("click", () => {
     void onProbe();

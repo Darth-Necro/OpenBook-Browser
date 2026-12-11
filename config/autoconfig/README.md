@@ -74,7 +74,7 @@ packaging step copy these into place; see the per-platform packaging scripts in
 
 Per `docs/OpenBook-Browser-Build-Plan.md` §4 and §11, `openbook.cfg` and
 `defaults/pref/*.js` are privileged. **They must be installed root-owned and not
-user-writable** (mode `0644`, in a non-user-writable directory). A user-writable
+user-writable** (installed mode `0444` by `install-config.sh`; any mode that is not user-writable satisfies the rule, in a non-user-writable directory). A user-writable
 privileged-JS config is a local privilege-escalation / code-execution hole — the
 same class of finding documented against misconfigured Firefox enterprise
 deployments. Packaging asserts ownership and mode; the privacy-regression /

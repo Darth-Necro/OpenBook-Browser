@@ -17,7 +17,7 @@ other platform is built, signed, packaged or advertised.
 
 - [ ] Upstream pin is current: check `ci/mfsa-track.sh` output; any MFSA at or
       after the pinned version that is fixed upstream means **re-pin first**
-      (SLA: ~1–2 days behind upstream stable on security releases).
+      (aspiration: ~1–2 days behind upstream stable on security releases; no person is alerted when the scheduled pin-currency job fails, see `docs/PROMOTION.md`).
 - [ ] The pin agrees in its **two** places: `FIREFOX_VERSION` in
       `build/scripts/fetch-verify-upstream.sh` and the `VERSION` file prefix.
       (`ci/mfsa-track.sh` reads the fetch script rather than holding its own
@@ -26,6 +26,10 @@ other platform is built, signed, packaged or advertised.
 - [ ] `VERSION` bumped (`-<n+1>` for a rebuild over the same upstream; reset to
       `-1` on a new upstream).
 - [ ] `CHANGELOG.md` has a section for this exact version.
+- [ ] Security intake is real: the `security.txt` contact is monitored and GitHub
+      private vulnerability reporting is enabled (`docs/remediation/owner-actions.md`).
+      While the contact is still the `TODO-maintainer` placeholder, no public
+      release is permitted.
 - [ ] New decisions since the last release are recorded in `docs/DECISIONS.md`.
 
 ## 2. Offline gates (anywhere)
@@ -57,10 +61,22 @@ other platform is built, signed, packaged or advertised.
       container, `SOURCE_DATE_EPOCH` set).
 - [ ] Live first-run egress capture on the built browser, observed from
       **outside** it (`tests/privacy-regression/FIRST_RUN_EGRESS.md`, run by
-      `build/scripts/candidate-acceptance.sh`): **zero** unexpected outbound
-      connections, with a deliberately leaking negative control proving the
-      collector is not blind. CI does not run this; it runs the static
-      pref/policy gates only.
+      `build/scripts/candidate-acceptance.sh`): every observed connection
+      matches a rule in `release/egress-policy.json` (approved security services
+      may connect; "zero connections" is NOT the criterion and must not be
+      recorded), with a deliberately leaking negative control proving the
+      collector is not blind and a liveness assertion proving the browser ran.
+      CI does not run this; it runs the static pref/policy gates only. This gate
+      cannot PASS from a partial run (ADR-0047): every driven scenario must be
+      automated or evidenced first; until then it is BLOCKED by design.
+- [ ] **Private-window acceptance** (`tests/acceptance/installed-extension-boundary.md`,
+      step 6): `browser.extension.isAllowedIncognitoAccess()` from the installed
+      extension, observed private-window behavior, **and** captured traffic. An
+      omitted `incognito` manifest key alone is not a failure and
+      `"incognito":"spanning"` alone is not a pass.
+- [ ] **Release-blocking claims list reviewed**: every entry in
+      `docs/remediation/open-claims.md` is either closed by evidence or still
+      absent from user-facing text. Wording changes do not close an entry.
 - [ ] Effective hardening confirmed by asking the **running** browser, not by
       reading a profile's `prefs.js`: `tests/acceptance/marionette_probe.py`
       checks each expected pref value *and* `prefIsLocked()`, the AddonManager
@@ -75,28 +91,34 @@ other platform is built, signed, packaged or advertised.
 - [ ] Live leak harness on a built browser (`tests/leak/README.md`): WebRTC,
       DNS, IPv6, and tunnel-failure vectors all hold, including fail-closed on
       proxy drop.
-- [ ] Lockout acceptance in the disposable VM harness (never on a host):
-      N failures → data verifiably unrecoverable; counter survives
-      power-cycle; software fallback labeled.
+- [ ] ~~Lockout acceptance in the disposable VM harness~~ — **not applicable to
+      the preview.** Lockout, profile encryption and cryptographic erasure are
+      EXCLUDED experiments (UNAVAILABLE); they are not release gates until they
+      are brought back into scope in `release/scope-manifest.json`.
 
 ## 4. Package
 
 - [ ] `build/scripts/package.sh --target linux-x64 --format tar.xz` and
       `--format deb`. These two are the whole delivery surface for the preview;
       no other format or platform is produced.
-- [ ] **Tar release is two steps.** `package.sh` stops with exit 7 after writing
-      `<archive>.packageseal.json` (a signed-inventory of every member of the final
-      archive). Sign the seal with `sign.sh`, then run the
-      `package_manifest.py --release` command `package.sh` prints. Do not rebuild
-      the archive between the steps; the manifest refuses any member the seal does
-      not cover (ADR-0035).
+- [ ] **Tar release binds the final archive through ONE signed seal.** `package.sh`
+      writes `<archive>.packageseal.json` (the signed package inventory: every member
+      of the final archive with type, size, sha256, mode, owner and link target, pinned
+      to the attestation and the archive's own hash). With `OPENBOOK_GPG_KEY_ID` naming
+      the approved key it signs the seal in the same run; without it, it stops with
+      exit 7: sign the seal with `sign.sh`, then run the `package_manifest.py --release`
+      command `package.sh` prints. Do not rebuild the archive between the steps; the
+      manifest refuses any member the seal does not cover, verifies the attestation and
+      seal signatures itself (there is no `--provenance-verified` flag), and for a
+      `.deb` the signed deb inventory binds the package to that same seal (ADR-0035,
+      ADR-0041, ADR-0044, ADR-0053).
 - [ ] **Permissions invariant audit** on every package:
       `build/scripts/verify-release-permissions.sh` — `openbook.cfg`,
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
       not user-writable. A violation is a release blocker (§11).
 - [ ] Component artifacts assembled: `build/scripts/package-components.sh`
-      (extension XPIs, native-host binaries + manifests, settings overlay
-      bundle, SHA256SUMS) — this is what the tag-driven release workflow
+      (extension XPIs, settings overlay bundle, SHA256SUMS; no native host
+      ships in the preview) — this is what the tag-driven release workflow
       produces automatically as a draft.
 
 ## 5. Reproducibility, SBOM, signing

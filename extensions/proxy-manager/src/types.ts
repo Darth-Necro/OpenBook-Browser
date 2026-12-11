@@ -89,6 +89,8 @@ export type ConnectionMode =
   | "proxy-connecting" // proxy selected, health not yet proven — traffic blocked
   | "proxy-active" // proxy selected, healthy, leak controls verified
   | "proxy-blocked" // proxy selected but failing/unverified — traffic blocked
+  | "proxy-paused" // proxy configured but switched off — traffic blocked until normal is chosen or it is re-enabled
+  | "blocked" // explicit normal choice with the kill switch on — traffic blocked by the user's choice
   | "config-error"; // saved state is invalid/corrupt — fail closed, needs user action
 
 /**
@@ -99,8 +101,28 @@ export type ConnectionMode =
  *   blocked         — fail-closed is cancelling all traffic.
  *   leaky           — proxy off but kill-switch on; direct would leak.
  *   direct          — no proxy, no kill-switch; plain browsing.
+ *
+ * The background reports these additional, distinct states (A2); none of them
+ * is ever shown as direct or protected:
+ *   pending     — the saved state has not loaded yet, or a change is awaiting
+ *                 its durable write and traffic is blocked meanwhile.
+ *   unavailable — the saved state could not be read at all (storage failure).
+ *   corrupt     — the saved state was invalid and is being treated as unsafe.
+ *   paused      — a proxy is configured but switched off; traffic blocked.
+ *   unverified  — the proxy path was proven but the effective leak control
+ *                 (WebRTC) is not verified: protected-unverified, traffic blocked.
  */
-export type DisplayStatus = "protected" | "proxied-dns-local" | "blocked" | "leaky" | "direct";
+export type DisplayStatus =
+  | "protected"
+  | "proxied-dns-local"
+  | "blocked"
+  | "leaky"
+  | "direct"
+  | "pending"
+  | "unavailable"
+  | "corrupt"
+  | "paused"
+  | "unverified";
 
 /** IPv6 handling preference (leak control 3). */
 export interface IPv6Preference {

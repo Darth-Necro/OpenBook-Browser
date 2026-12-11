@@ -26,13 +26,40 @@ export interface StateResponse {
   state?: ProxyManagerState;
   mode?: string;
   corrupt?: boolean;
+  /** Status derived by the background from the real routing decision. */
+  status?: string;
+  /** A change is awaiting its durable write. */
+  pending?: boolean;
+}
+
+/**
+ * The line shown for the connection. It names the REAL status the background
+ * derived from routing (never "direct" while callbacks block, never "protected"
+ * while enforcement is unverified). The options page is English-only today.
+ */
+export function describeConnection(res: StateResponse): string {
+  const base = res.mode ? String(res.mode) : "unknown";
+  const text: Record<string, string> = {
+    pending: "pending (traffic blocked until your settings load or the change is saved)",
+    unavailable: "unavailable (saved settings could not be read; traffic blocked)",
+    corrupt: "corrupt (saved settings are invalid; traffic blocked)",
+    paused: "paused (proxy switched off; traffic blocked)",
+    unverified: "not verified (proxy path works but the WebRTC control is unconfirmed; traffic blocked)",
+    blocked: "blocked (fail-closed)",
+    protected: "protected",
+    "proxied-dns-local": "proxied (DNS not proxied)",
+    direct: "direct"
+  };
+  const label = res.status !== undefined && res.status in text ? text[res.status]! : base;
+  return res.pending && res.status !== "pending" ? `${label}; a change is being saved` : label;
 }
 
 /** Outbound message shapes (must match background.ts PopupMessage). */
 export type OptionsMessage =
   | { cmd: "getState" }
   | { cmd: "setProxy"; proxy: ProxyConfig | null; proxyEnabled: boolean }
-  | { cmd: "setKillSwitch"; killSwitch: boolean };
+  | { cmd: "setKillSwitch"; killSwitch: boolean }
+  | { cmd: "chooseNormal" };
 
 /** Injected messaging port (browser.runtime.sendMessage in production). */
 export interface OptionsPort {
@@ -51,6 +78,8 @@ export interface OptionsView {
   clearError(): void;
   onSubmit(cb: () => void): void;
   onKillSwitchToggle(cb: () => void): void;
+  /** The explicit "use normal browsing" control (the way out of a proxy). */
+  onChooseNormal?(cb: () => void): void;
 }
 
 const VALID_TYPES: ReadonlySet<string> = new Set(["socks", "socks4", "http", "https"]);
@@ -100,11 +129,11 @@ export function renderState(view: OptionsView, res: StateResponse): void {
   const state = res.state;
   if (!res.ok || !state) {
     view.setError(res.error ? String(res.error) : "Could not load proxy settings.");
-    view.setText("mode", res.mode ? String(res.mode) : "unknown");
+    view.setText("mode", describeConnection(res));
     return;
   }
   view.clearError();
-  view.setText("mode", res.mode ? String(res.mode) : "unknown");
+  view.setText("mode", describeConnection(res));
   if (res.corrupt) {
     // A corrupt saved state fails closed; make it explicit and DO NOT present it
     // as normal/direct browsing.
@@ -133,10 +162,24 @@ export function renderState(view: OptionsView, res: StateResponse): void {
 
 /** Wire the options page: load state, save on submit, toggle kill switch. */
 export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): Promise<void> } {
+  // Reply ordering: each command takes a number when SENT, and a reply paints
+  // the view only if no reply to a LATER command has painted it already, so an
+  // older reply can never overwrite a newer state.
+  let sentSeq = 0;
+  let renderedSeq = 0;
+  const send = (msg: OptionsMessage): { seq: number; reply: Promise<StateResponse> } => {
+    const seq = ++sentSeq;
+    return { seq, reply: port.send(msg) };
+  };
+  const paint = (seq: number, res: StateResponse): void => {
+    if (seq <= renderedSeq) return;
+    renderedSeq = seq;
+    renderState(view, res);
+  };
   const refresh = async (): Promise<void> => {
     try {
-      const res = await port.send({ cmd: "getState" });
-      renderState(view, res);
+      const { seq, reply } = send({ cmd: "getState" });
+      paint(seq, await reply);
     } catch (e) {
       view.setError(e instanceof Error ? e.message : "Could not load proxy settings.");
     }
@@ -149,13 +192,13 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
       return;
     }
     view.clearError();
-    void port
-      .send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled })
+    const sent = send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled });
+    void sent.reply
       .then((res) => {
         if (!res.ok) {
           view.setError(res.error ? String(res.error) : "Could not save proxy settings.");
         } else {
-          renderState(view, res);
+          paint(sent.seq, res);
         }
       })
       .catch((e: unknown) => {
@@ -165,17 +208,32 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
 
   view.onKillSwitchToggle(() => {
     const killSwitch = view.getChecked("killswitch");
-    void port
-      .send({ cmd: "setKillSwitch", killSwitch })
+    const sent = send({ cmd: "setKillSwitch", killSwitch });
+    void sent.reply
       .then((res) => {
         if (!res.ok) {
           view.setError(res.error ? String(res.error) : "Could not update the kill switch.");
         } else {
-          renderState(view, res);
+          paint(sent.seq, res);
         }
       })
       .catch((e: unknown) => {
         view.setError(e instanceof Error ? e.message : "Could not update the kill switch.");
+      });
+  });
+
+  view.onChooseNormal?.(() => {
+    const sent = send({ cmd: "chooseNormal" });
+    void sent.reply
+      .then((res) => {
+        if (!res.ok) {
+          view.setError(res.error ? String(res.error) : "Could not switch to normal browsing.");
+        } else {
+          paint(sent.seq, res);
+        }
+      })
+      .catch((e: unknown) => {
+        view.setError(e instanceof Error ? e.message : "Could not switch to normal browsing.");
       });
   });
 
@@ -224,6 +282,9 @@ export function domView(doc: Document): OptionsView {
     },
     onKillSwitchToggle: (cb) => {
       doc.getElementById("killswitch")?.addEventListener("change", () => cb());
+    },
+    onChooseNormal: (cb) => {
+      doc.getElementById("normal")?.addEventListener("click", () => cb());
     }
   };
 }

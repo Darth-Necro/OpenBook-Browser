@@ -35,6 +35,7 @@
 import argparse
 import hashlib
 import os
+import stat
 import sys
 
 CHUNK = 1024 * 1024
@@ -61,15 +62,18 @@ def _entry_for(root, path):
     rel = os.path.relpath(path, root)
     rel = rel.replace(os.sep, "/")
     if os.path.islink(path):
-        return (rel, "symlink", os.readlink(path))
-    return (rel, "file", sha256_file(path))
+        return (rel, "symlink", os.readlink(path), None)
+    # Permission bits (incl. setuid/setgid/sticky) are part of what a user
+    # installs; a mode-only difference (0755 vs 4755) is a MISMATCH.
+    return (rel, "file", sha256_file(path), stat.S_IMODE(os.lstat(path).st_mode))
 
 
 def build_manifest(target):
     """Build a normalized manifest for a file or directory.
 
-    Returns a dict mapping normalized relative path -> (kind, digest_or_target).
-    For a single file, the relative path is the basename.
+    Returns a dict mapping normalized relative path -> (kind, digest_or_target, mode).
+    mode is None for symlinks and for a lone file (compared by bytes only).
+    Empty directories are recorded as kind "dir" so their presence is compared.
     Raises FileNotFoundError if `target` does not exist.
     """
     if not os.path.exists(target):
@@ -77,11 +81,11 @@ def build_manifest(target):
 
     manifest = {}
     if os.path.isfile(target) or os.path.islink(target):
-        _rel, kind, val = _entry_for(os.path.dirname(target) or ".", target)
+        _rel, kind, val, _mode = _entry_for(os.path.dirname(target) or ".", target)
         # For a lone file, key under a FIXED sentinel (not the basename) so two
         # single artifacts compare purely by bytes/target — a rebuilt artifact and
         # the published one may have different filenames but must be byte-equal.
-        manifest["<file>"] = (kind, val)
+        manifest["<file>"] = (kind, val, None)
         return manifest
 
     # Directory: walk deterministically (sorted) and record every file/symlink.
@@ -89,16 +93,20 @@ def build_manifest(target):
         dirnames.sort()
         for name in sorted(filenames):
             full = os.path.join(dirpath, name)
-            rel, kind, val = _entry_for(target, full)
-            manifest[rel] = (kind, val)
+            rel, kind, val, mode = _entry_for(target, full)
+            manifest[rel] = (kind, val, mode)
+        # An empty directory (no files, no subdirectories) is content too.
+        if not filenames and not dirnames and dirpath != target:
+            rel = os.path.relpath(dirpath, target).replace(os.sep, "/")
+            manifest[rel] = ("dir", "", stat.S_IMODE(os.lstat(dirpath).st_mode))
         # Also capture symlinks that point at directories (os.walk lists them in
         # dirnames when followlinks=False on some platforms). Record + don't
         # descend (followlinks=False already prevents descent).
         for name in list(dirnames):
             full = os.path.join(dirpath, name)
             if os.path.islink(full):
-                rel, kind, val = _entry_for(target, full)
-                manifest[rel] = (kind, val)
+                rel, kind, val, mode = _entry_for(target, full)
+                manifest[rel] = (kind, val, mode)
     return manifest
 
 
@@ -116,6 +124,8 @@ def diff_manifests(man_a, man_b):
         elif a != b:
             if a[0] != b[0]:
                 diffs.append(f"  kind differs: {k} (A={a[0]}, B={b[0]})")
+            elif a[1] == b[1] and a[2] != b[2]:
+                diffs.append(f"  mode differs: {k} (A={a[2]:04o}, B={b[2]:04o})")
             else:
                 diffs.append(f"  hash differs: {k}\n      A: {a[1]}\n      B: {b[1]}")
     return diffs
@@ -125,6 +135,10 @@ def compare(target_a, target_b):
     """Compare two targets. Returns (matched: bool, diff_lines: list[str])."""
     man_a = build_manifest(target_a)
     man_b = build_manifest(target_b)
+    # Two EMPTY trees compare "equal" but prove nothing: refuse to call that a
+    # MATCH (a wrong path or a failed build would otherwise pass vacuously).
+    if not man_a or not man_b:
+        raise ValueError("refusing to compare an empty tree: a MATCH of nothing proves nothing")
     diffs = diff_manifests(man_a, man_b)
     return (len(diffs) == 0, diffs)
 
@@ -132,8 +146,9 @@ def compare(target_a, target_b):
 def _print_manifest(target):
     man = build_manifest(target)
     for k in sorted(man):
-        kind, val = man[k]
-        print(f"{val}  {kind}  {k}")
+        kind, val, mode = man[k]
+        m = "----" if mode is None else f"{mode:04o}"
+        print(f"{val}  {kind}  {m}  {k}")
 
 
 def main(argv=None):
@@ -159,6 +174,9 @@ def main(argv=None):
         matched, diffs = compare(args.a, args.b)
     except FileNotFoundError as e:
         print(f"error: path does not exist: {e}", file=sys.stderr)
+        return 2
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
         return 2
     except OSError as e:
         print(f"error: {e}", file=sys.stderr)

@@ -67,6 +67,19 @@ export function webrtcPolicyFor(state: ProxyManagerState): WebRtcPolicy {
   };
 }
 
+/**
+ * Pure: the STRICTER of two WebRTC policies. Peer connections stay enabled only
+ * when BOTH policies allow them. Used to enforce the stricter of the live
+ * (possibly speculative, unacknowledged) state and the last acknowledged state,
+ * so a pending gate-opening change can never relax WebRTC ahead of its durable
+ * acknowledgement (and a rollback can never leave it relaxed).
+ */
+export function stricterWebRtcPolicy(a: WebRtcPolicy, b: WebRtcPolicy): WebRtcPolicy {
+  if (!a.peerConnectionEnabled) return a;
+  if (!b.peerConnectionEnabled) return b;
+  return a;
+}
+
 export interface IPv6Warning {
   /** True => warn the user that IPv6 may bypass a v4-only tunnel. */
   warn: boolean;
@@ -88,7 +101,7 @@ export function ipv6WarningFor(
     return {
       warn: true,
       message:
-        "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Disable IPv6 (network.dns.disableIPv6, set via OpenBook policy) for a v4-only proxy."
+        "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy."
     };
   }
   return { warn: false, message: "" };
@@ -107,8 +120,48 @@ export const DISABLE_IPV6_PREF = "network.dns.disableIPv6";
  * is `webrtcPolicyFor`. Callers that gate the "protected" label should treat a
  * false return as unverified leak-control coverage.
  */
-export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> {
+/**
+ * Per-apply diagnostic record (A-G2b): exactly what each privacy call did, so a
+ * stuck "control failed" flag can be attributed to a cause instead of guessed
+ * at. Contains no user data: only policy values, level-of-control strings and
+ * error NAMES.
+ */
+export interface WebRtcApplyDiag {
+  wanted: WebRtcPolicy;
+  /** "resolved" | "threw:<ErrorName>" for each set() call. */
+  peerSet: string;
+  /** Effective readback taken right after set(); null if get() threw. */
+  peerRead: { value: boolean; levelOfControl: string } | null;
+  peerReadError: string | null;
+  handlingSet: string;
+  handlingRead: { value: string; levelOfControl: string } | null;
+  handlingReadError: string | null;
+  /** Result returned to the controller. */
+  ok: boolean;
+  /** Which check failed ("" when ok). */
+  failReason: string;
+}
+
+function errName(e: unknown): string {
+  return e instanceof Error ? e.name : typeof e;
+}
+
+export async function applyWebRtcPolicy(
+  policy: WebRtcPolicy,
+  diag?: (d: WebRtcApplyDiag) => void
+): Promise<boolean> {
   let ok = true;
+  const d: WebRtcApplyDiag = {
+    wanted: policy,
+    peerSet: "not-called",
+    peerRead: null,
+    peerReadError: null,
+    handlingSet: "not-called",
+    handlingRead: null,
+    handlingReadError: null,
+    ok: true,
+    failReason: ""
+  };
 
   // Shared readback: verify the effective value matches what we need.
   // Called both on exception AND on false-return: Mozilla documents that
@@ -119,6 +172,7 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> 
   const verifyPeerConnectionReadback = async (): Promise<void> => {
     try {
       const detail = await browser.privacy.network.peerConnectionEnabled.get({});
+      d.peerRead = { value: detail.value, levelOfControl: String(detail.levelOfControl) };
       if (
         detail.levelOfControl === "not_controllable" ||
         detail.levelOfControl === "controlled_by_other_extensions"
@@ -127,13 +181,17 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> 
         // value matches what we need.
         if (detail.value !== policy.peerConnectionEnabled) {
           ok = false;
+          d.failReason = "peer-value-differs-uncontrolled";
         }
       } else if (detail.value !== policy.peerConnectionEnabled) {
         // Applied but the effective value still disagrees — unknown reason.
         ok = false;
+        d.failReason = "peer-value-differs-controlled";
       }
-    } catch {
+    } catch (e) {
       ok = false;
+      d.peerReadError = errName(e);
+      d.failReason = "peer-read-threw";
     }
   };
 
@@ -141,13 +199,15 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> 
     await browser.privacy.network.peerConnectionEnabled.set({
       value: policy.peerConnectionEnabled
     });
+    d.peerSet = "resolved";
     // set() gives no reliable signal that the value actually took effect — the
     // WebExtension typings resolve it as void, and it can be a silent no-op when
     // the setting already holds, an enterprise policy wins, or another extension
     // controls it. Verify the EFFECTIVE state is safe either way (fail-closed):
     // a readback disagreement flips `ok` to false regardless of what set() did.
     await verifyPeerConnectionReadback();
-  } catch {
+  } catch (e) {
+    d.peerSet = `threw:${errName(e)}`;
     await verifyPeerConnectionReadback();
   }
 
@@ -163,13 +223,23 @@ export async function applyWebRtcPolicy(policy: WebRtcPolicy): Promise<boolean> 
       await net.webRTCIPHandlingPolicy.set({
         value: policy.webRTCIPHandlingPolicy
       });
+      d.handlingSet = "resolved";
+      try {
+        const h = await net.webRTCIPHandlingPolicy.get({});
+        d.handlingRead = { value: h.value, levelOfControl: String(h.levelOfControl) };
+      } catch (e) {
+        d.handlingReadError = errName(e);
+      }
     }
-  } catch {
+  } catch (e) {
+    d.handlingSet = `threw:${errName(e)}`;
     // Swallow: webRTCIPHandlingPolicy is defense-in-depth on top of
     // peerConnectionEnabled=false (the primary leak control). A missing or
     // locked handling policy is less critical than peerConnectionEnabled.
     // Not counted as ok=false since peerConnectionEnabled is the decisive gate.
   }
 
+  d.ok = ok;
+  if (diag) diag(d);
   return ok;
 }

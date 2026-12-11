@@ -14,7 +14,7 @@
 // It is not a real Firefox runtime; see the README "Verification levels".
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openSettingsPage, flush } from "./harness.js";
+import { openSettingsPage, flush, activeStore } from "./harness.js";
 import { parseSettings, getActiveProvider } from "../src/registry.js";
 
 const KEY = "assistantSettings";
@@ -22,18 +22,8 @@ const LOCAL = "http://localhost/*";
 const OPENAI = "https://api.openai.com/*";
 type Page = Awaited<ReturnType<typeof openSettingsPage>>;
 
-const recordA = {
-  v: 2,
-  enabled: true,
-  provider: { id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" },
-  acknowledgedEgress: false
-};
-const recordB = {
-  v: 2,
-  enabled: true,
-  provider: { id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key-not-real" },
-  acknowledgedEgress: true
-};
+const storeA = activeStore({ id: "ollama", model: "llama3.1", baseUrl: "http://localhost:11434" }); // every Ollama model is acknowledged (where it runs is not verified)
+const storeB = activeStore({ id: "byok", model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1", apiKey: "fixture-key-not-real" }, { rev: 2 });
 
 const status = (p: Page) => p.doc.el("status").textContent;
 const retryVisible = (p: Page) => !p.doc.el("retry-revoke").hidden;
@@ -50,6 +40,7 @@ async function switchToB(p: Page): Promise<void> {
   p.doc.el("api-key").value = "fixture-key-not-real";
   p.doc.el("enabled").checked = true;
   p.doc.el("ack-egress").checked = true;
+  p.doc.el("ack-egress").dispatch("change"); // the person ticks the box for THIS provider
   p.doc.el("save").click();
   await flush();
 }
@@ -65,7 +56,7 @@ async function retry(p: Page): Promise<void> {
 // ----------------------------------------------------------------- item 1 ---
 
 test("OB-PERM-1a: Forget, everything works -> both halves reported, verified", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   await forget(p);
   assert.equal(p.fb.data[KEY], undefined);
   assert.equal(p.fb.granted.size, 0);
@@ -75,7 +66,7 @@ test("OB-PERM-1a: Forget, everything works -> both halves reported, verified", a
 });
 
 test("OB-PERM-1b: remove() returns false -> NOT reported as revoked, retry offered, retry works with the record already gone", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   p.fb.faults.removeReturnsFalse = true;
   await forget(p);
   assert.equal(p.fb.data[KEY], undefined, "record deletion is independent and succeeded");
@@ -94,7 +85,7 @@ test("OB-PERM-1b: remove() returns false -> NOT reported as revoked, retry offer
 });
 
 test("OB-PERM-1c: remove() throws -> failure shown with the reason, retry offered", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   p.fb.faults.removeThrows = new Error("permission is managed by policy");
   await forget(p);
   assert.match(status(p), /NOT revoked/);
@@ -104,7 +95,7 @@ test("OB-PERM-1c: remove() throws -> failure shown with the reason, retry offere
 });
 
 test("OB-PERM-1d: grants cannot be enumerated -> unknown, never 'verified'", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   p.fb.faults.getAllThrows = new Error("getAll unavailable");
   await forget(p);
   assert.equal(p.fb.data[KEY], undefined);
@@ -115,7 +106,7 @@ test("OB-PERM-1d: grants cannot be enumerated -> unknown, never 'verified'", asy
 });
 
 test("OB-PERM-1e: enumeration works before removal but not after -> unknown, not revoked", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   p.fb.faults.getAllThrowsAfter = 1; // the pre-removal read succeeds, the verification read fails
   await forget(p);
   assert.equal(p.fb.granted.size, 0, "it was in fact removed ...");
@@ -125,7 +116,7 @@ test("OB-PERM-1e: enumeration works before removal but not after -> unknown, not
 });
 
 test("OB-PERM-1f: retry that fails again stays honest, then a later retry succeeds", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   p.fb.faults.stickyOrigins = new Set([OPENAI]);
   await forget(p);
   await retry(p);
@@ -138,7 +129,7 @@ test("OB-PERM-1f: retry that fails again stays honest, then a later retry succee
 });
 
 test("OB-PERM-1g: record deletion failure is reported separately from a verified revocation", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordB }, granted: [OPENAI] });
+  const p = await openSettingsPage({ stored: storeB, granted: [OPENAI] });
   const real = (globalThis as unknown as { browser: { storage: { local: { remove: unknown } } } }).browser.storage.local;
   real.remove = async () => {
     throw new Error("disk I/O error");
@@ -168,7 +159,7 @@ test("OB-PERM-1i: reopening with unreadable grants says 'unknown', not 'none'", 
 // ----------------------------------------------------------------- item 2 ---
 
 test("OB-PERM-2a: A works, B's permission is granted, saving B fails -> A persisted, A's grant intact, B's grant released, message truthful", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL] });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL] });
   assert.equal(activeLabel(p) !== null, true, "precondition: A is a working configuration");
   const before = JSON.stringify(p.fb.data[KEY]);
   p.fb.setFailSet(new Error("QuotaExceededError"));
@@ -196,7 +187,7 @@ test("OB-PERM-2a: A works, B's permission is granted, saving B fails -> A persis
 });
 
 test("OB-PERM-2b: denied permission -> nothing saved, A intact and still working", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL], requestResult: false });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL], requestResult: false });
   const before = JSON.stringify(p.fb.data[KEY]);
   await switchToB(p);
   assert.equal(JSON.stringify(p.fb.data[KEY]), before);
@@ -208,7 +199,7 @@ test("OB-PERM-2b: denied permission -> nothing saved, A intact and still working
 });
 
 test("OB-PERM-2c: successful switch -> B committed first, then A's obsolete grant removed", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL] });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL] });
   await switchToB(p);
   assert.equal((p.fb.data[KEY] as { provider: { id: string } }).provider.id, "byok");
   assert.deepEqual([...p.fb.granted], [OPENAI]);
@@ -220,7 +211,7 @@ test("OB-PERM-2c: successful switch -> B committed first, then A's obsolete gran
 });
 
 test("OB-PERM-2d: B committed but A's obsolete grant cannot be removed -> commit stands, leftover reported, retry works", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL] });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL] });
   p.fb.faults.stickyOrigins = new Set([LOCAL]);
   await switchToB(p);
   assert.equal((p.fb.data[KEY] as { provider: { id: string } }).provider.id, "byok", "B is committed");
@@ -236,7 +227,7 @@ test("OB-PERM-2d: B committed but A's obsolete grant cannot be removed -> commit
 });
 
 test("OB-PERM-2e: B's save fails AND releasing B's grant fails -> both stated, retry offered, A still persisted", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL] });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL] });
   p.fb.setFailSet(new Error("disk full"));
   p.fb.faults.stickyOrigins = new Set([OPENAI]);
   await switchToB(p);
@@ -253,7 +244,7 @@ test("OB-PERM-2e: B's save fails AND releasing B's grant fails -> both stated, r
 
 test("OB-PERM-2f: prior grants unreadable -> a grant that may be A's is NOT revoked after a failed save, and the page says so", async () => {
   const p = await openSettingsPage({
-    stored: { [KEY]: recordA },
+    stored: storeA,
     granted: [LOCAL],
     faults: { getAllThrows: new Error("getAll unavailable") }
   });
@@ -267,7 +258,7 @@ test("OB-PERM-2f: prior grants unreadable -> a grant that may be A's is NOT revo
 });
 
 test("OB-PERM-2g: re-saving the SAME provider with a failed write never removes its own grant", async () => {
-  const p = await openSettingsPage({ stored: { [KEY]: recordA }, granted: [LOCAL] });
+  const p = await openSettingsPage({ stored: storeA, granted: [LOCAL] });
   p.fb.setFailSet(new Error("QuotaExceededError"));
   p.doc.el("model").value = "llama3.2";
   p.doc.el("enabled").checked = true;

@@ -85,7 +85,22 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
   confirm the effective default is DuckDuckGo. The policy is kept for ESR-rebuild
   parity. The static JSON test asserts the policy DECLARES DuckDuckGo — it cannot
   detect the ESR-only runtime gate.
-- `DNSOverHTTPS` — DoH on with a neutral provider and fallback; not locked.
+- `DNSOverHTTPS` — DoH on with a neutral provider; **`Fallback: false`** (the
+  handler maps `Enabled: true` + `Fallback: false` to `network.trr.mode` 3, DoH
+  only, in `Policies.sys.mjs`), so a failed DoH lookup is never retried in
+  plaintext through the OS resolver. The user can still change the resolver and
+  the mode in Settings (`Locked: false`). This replaced mode 2 + `Fallback: true`
+  after the real 162.0 browser was seen sending plaintext UDP/53 queries to the OS
+  resolvers when the resolver was unreachable. Trade-off: no name resolution while
+  the DoH resolver is unreachable (captive portals, DoH-blocking networks); `.local`
+  and `localhost` still use the native resolver. Product decision awaiting owner
+  confirmation: `docs/adr-pending/G2a.md`, `docs/remediation/owner-actions.md` B1.
+  To revert, set `Fallback: true` here AND `network.trr.mode` to 2 in `openbook.cfg`.
+- `ExtensionUpdate: false` — no background add-on update check (the handler locks
+  `extensions.update.enabled` false; same lock in `openbook.cfg`). Upstream default
+  is on and asks `versioncheck-bg.addons.mozilla.org` daily about every non-system
+  add-on, including OpenBook's own application-scope XPIs. Manual, user-initiated
+  "Check for updates" still works.
 - `ExtensionSettings` — the **two** first-party OpenBook extensions that this
   preview actually ships (`proxy-manager@openbook.browser`,
   `ai-sidebar@openbook.browser`) are explicitly `allowed`; the `*` default is
@@ -166,6 +181,7 @@ python3 -c "import json; json.load(open('config/policies/policies.json'))"
 The authoritative, dependency-free check is
 `tests/privacy-regression/test_policies_json.py` (`python3` to run).
 
-CI additionally validates the file against the upstream
-`policies-schema.json` of the pinned Firefox 145.0.2 on a real checkout, since
-the schema can shift between Firefox versions.
+The file should also be validated against the upstream `policies-schema.json`
+of the pinned Firefox 162.0 on a real checkout, since the schema can shift
+between Firefox versions. **No CI step performs this validation today**; it is a
+manual maintainer step until one is added.

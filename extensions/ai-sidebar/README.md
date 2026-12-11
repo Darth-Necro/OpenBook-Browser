@@ -14,12 +14,12 @@ Phase 4 opt-in AI assistant. A bundled, first-party WebExtension that is
 The default settings are the proof, encoded in `src/registry.ts`:
 
 ```ts
-DEFAULT_SETTINGS = { enabled: false, provider: null, acknowledgedEgress: false }
+DEFAULT_SETTINGS = { enabled: false, provider: null, acknowledgedEgress: false, keyStorage: "session" }
 ```
 
 `getActiveProvider(settings)` returns **`null`** unless `enabled === true` AND a
-provider is configured (and, for BYOK, the egress acknowledgement is set and the
-config is complete). With the defaults there is simply no provider object to
+provider is configured and the acknowledgement is set for the CURRENT destination and
+locality (every provider, including Ollama, needs it) and the config is complete. With the defaults there is simply no provider object to
 call — `networkAllowed(DEFAULT_SETTINGS) === false`. No provider, no network
 call, no telemetry until the user explicitly opts in. This is unit-tested.
 
@@ -44,9 +44,14 @@ further narrowings back that up:
 A minimal `Provider` interface (`src/providers/provider.ts`) so no remote SDK is
 needed — implementations use plain `fetch`:
 
-- **`LocalOllamaProvider`** (`src/providers/ollama.ts`) — POSTs to a local Ollama
-  daemon (default `http://localhost:11434`). `sendsDataOffDevice === false`:
-  nothing leaves the machine. No API key.
+- **`LocalOllamaProvider`** (`src/providers/ollama.ts`) — POSTs to an Ollama
+  daemon on this computer (default `http://localhost:11434`). The connection is
+  to this machine; where the MODEL runs is Ollama's decision and OpenBook does
+  not verify it (`/api/show` is not probed; the `-cloud` suffix rule is a name
+  heuristic that could not be checked against Ollama's documentation). A model
+  with a `cloud` name segment (e.g. `gpt-oss:120b-cloud`) is labelled cloud; any
+  other model is labelled unverified, not local. EVERY Ollama model needs the
+  egress acknowledgement, bound to the destination and locality. No API key.
 - **`BringYourOwnKeyProvider`** (`src/providers/byok.ts`) — generic
   OpenAI-compatible `/chat/completions`. The **user** supplies the base URL and
   API key; OpenBook ships neither. `sendsDataOffDevice === true`, and the
@@ -153,7 +158,9 @@ direction (fail closed), not an exemption.
 ### Settings persistence and retention
 
 Settings live in `storage.local` under one key, in a **versioned, validated**
-record (`v`, `enabled`, `provider`, `acknowledgedEgress`). That store is
+record (schema v3: `v`, `rev`, `enabled`, `provider`, endpoint settings, `acknowledgedEgress`
+with its locality, `credRev`, `identity`; the API key is a separate `assistantCred.<rev>` record,
+see "Credential identity" below). That store is
 untrusted input — it survives profile copies, downgrades and anything else with
 write access to the profile — so `parseSettings` re-validates it from `unknown`
 on every read: only a literal `true` enables the assistant or acknowledges
@@ -164,10 +171,12 @@ rather than guessed at.
 A BYOK API key is kept where the user chooses (`keyStorage`, a saved *preference*):
 
 - **Session only** (default for new setups): held in `browser.storage.session` —
-  in-memory, extension-page-only, **never written to `storage.local`**. Verified
-  in Firefox 162 (MV2): it survives reopening the settings page, and does not
-  survive an extension reload, a disable/enable, or a browser restart
-  (`tests/acceptance/ai-session-key-firefox.py`). After any of those the saved
+  in-memory, extension-page-only, **never written to `storage.local`**. This was
+  verified on stock Firefox 162 (MV2) by `tests/acceptance/ai-session-key-firefox.py`
+  BEFORE the credential-shape change (B2); it has not been re-run since and has never
+  been run in an OpenBook build. The intended behaviour: it survives reopening the
+  settings page, and does not survive an extension reload, a disable/enable, or a
+  browser restart. After any of those the saved
   record still says "session", the key is absent, and the assistant stays off
   until the key is entered again; a key is never recovered from disk. If the
   browser has no `storage.session`, session mode is refused — it never falls
@@ -185,6 +194,46 @@ it, and “Forget saved settings” deletes the record **and** the session key a
 revokes every granted host permission (each reported separately). Deleting a
 remembered key from `storage.local` is not secure erasure of the underlying
 database pages.
+
+### Credential identity, ordering and consent (B2)
+
+- **Credential binding.** A credential is a separate, immutable record
+  (`assistantCred.<rev>`: key plus the normalised endpoint identity: provider id,
+  scheme, host, effective port, path). The configuration record (schema v3) holds
+  no key, only `rev`, `credRev` and `identity`. A key is used only when
+  `cred.rev === credRev` and both identities match the configured endpoint; any
+  mismatch means "no key", never a guess. Legacy records whose destination is
+  ambiguous (a bare session key) require re-entry. A pre-v3 acknowledgement was
+  one global checkbox, not consent for a destination and locality, so it is
+  NOT carried over: a migrated record keeps its configuration and key but the
+  assistant stays off, and the settings page asks the person to review and
+  confirm.
+- **One writer.** Every mutation (Save, Disable, Forget, permission
+  reconciliation) is a message to the owner in the background page, run one at a
+  time. A Save carries the revision it was based on and is refused as stale if
+  the configuration moved. Forget and Disable act on the CURRENT committed
+  record and cancel pending Saves, including ones suspended in a permission
+  prompt. Views and the sidebar re-read after every await and never apply an
+  older revision than one already shown. A storage read that FAILS is not an
+  "older" snapshot to be ignored: the sidebar and the settings page switch to the
+  off baseline (and say the settings could not be read) until a read succeeds, and
+  Ask sends nothing. A Forget that is in progress is visible to readers as no
+  configuration (the counter is ahead of the record) and ends with the counter
+  two ahead, so a page that loaded the forgotten settings can never Save them
+  back.
+- **Failed writes.** A rejected write rolls the staged credential back. If that
+  rollback also fails, the provider is blocked (the status says so) until the
+  next successful Save or Forget.
+- **Locality.** OpenBook cannot verify where a model runs. A local address proves
+  only the local transport. Every provider needs the acknowledgement, which is
+  bound to destination and locality and does not carry over when either changes.
+  Ollama models with a cloud suffix are labelled cloud; all others are labelled
+  unverified. Ollama documents a setting to disable cloud models; OpenBook does
+  not verify that it is set.
+- **Ports.** BYOK accepts the standard HTTPS port only (the CSP and optional
+  permissions are fixed per host); other ports are refused before any permission
+  prompt. The local provider accepts any loopback HTTP port. Requests use
+  `redirect: "error"`.
 
 ## Prompt-injection stance (§7)
 
@@ -214,9 +263,19 @@ runs without confirmation.
 
 ## No telemetry, no bundled secrets
 
-Zero telemetry. No bundled API key, no bundled provider, no remote SDK. The only
-network calls possible are provider calls that happen **after** explicit opt-in
-(and for Ollama, only to localhost).
+No telemetry. No bundled API key, no bundled provider, no remote SDK. The only
+network calls this extension can make are provider calls that happen **after**
+explicit opt-in (for an Ollama model, to the Ollama service on this computer, which may
+itself forward the request to Ollama's online service; a `cloud`-named model is run
+off-device by that hosting service, as described above). This is a
+statement about the extension, not about the browser: the browser itself still makes
+the approved security-service connections in `release/egress-policy.json`.
+
+**Private windows.** The enterprise policy grants private-window access to
+`proxy-manager` only. This extension declares no `incognito` key and is not granted
+private-window access by policy, so it is expected to be unavailable there; that is
+unverified in an installed browser. This extension makes no routing or privacy gate
+claim, so private-window behavior is not part of its safety contract.
 
 ## Files
 
@@ -233,8 +292,17 @@ network calls possible are provider calls that happen **after** explicit opt-in
 - `src/actions.ts` — per-action confirmation gate.
 - `src/confirmgate.ts` — the gate's DOM lifecycle (one settle per click,
   symmetric listener cleanup).
-- `src/storage.ts` — storage.local glue: validated reads, non-throwing writes
-  (`SaveResult`), and `forgetSettings`.
+- `src/storage.ts` — the coherent reader (`loadSettingsResult`: record, revision,
+  credential and quarantine marker, re-validated after every await) and the
+  staged-credential primitives the owner uses. Pages never write configuration.
+- `src/owner.ts` — the ONE writer: commands (`begin`, `commit`, `disable`,
+  `forget`, `reconcile`) executed strictly serially.
+- `background.html` / `src/background.ts` — hosts the owner in the extension's background page.
+- `src/ownerclient.ts` — how pages call the owner (fails closed if unreachable).
+- `src/contract.ts` — `checkEndpointContract`: endpoint, allowlist, manifest
+  permission, the appended request URL and the shipped CSP as one contract.
+- `src/providers/urls.ts` — the single place the request path is appended.
+- `src/grants.ts` — optional host-permission bookkeeping (revoke / keep-set).
 - `sidebar.html` / `src/sidebar.ts` — the sidebar UI (disabled-state when off,
   stop control, aborts in flight when the provider changes, request status,
   keyboard handling of the confirmation dialog).
@@ -283,5 +351,5 @@ verbosely a screen reader announces that has not been measured.
   permission surface stays empty until the user enables the feature.
 - web-ext / Marionette / Playwright-Firefox integration: verify the sidebar
   loads, the opt-in flow requests optional host permissions, and the first-run
-  egress test (`tests/privacy-regression/`) sees zero outbound connections with
-  the assistant off.
+  egress test (`tests/privacy-regression/`) sees no connection outside the typed egress
+  policy (`release/egress-policy.json`) with the assistant off.

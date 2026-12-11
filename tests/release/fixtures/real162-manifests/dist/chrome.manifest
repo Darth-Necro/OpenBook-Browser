@@ -1,0 +1,17 @@
+manifest chrome/en-US.manifest
+manifest chrome/pdfjs.manifest
+manifest chrome/pippki.manifest
+manifest chrome/remote.manifest
+manifest chrome/toolkit.manifest
+manifest components/ProcessSingleton.manifest
+manifest components/ProfileComponents.manifest
+manifest components/Push.manifest
+manifest components/SyncComponents.manifest
+manifest components/TelemetryStartup.manifest
+manifest components/antitracking.manifest
+manifest components/extensions-toolkit.manifest
+manifest components/extensions.manifest
+manifest components/l10n-registry.manifest
+manifest components/servicesComponents.manifest
+manifest components/servicesSettings.manifest
+manifest components/terminator.manifest

@@ -162,8 +162,12 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
 
   // Cross-field consistency.
   if (proxyEnabled && proxy === null) issues.push("enabled-without-proxy");
-  if (choice === "proxy" && !(proxyEnabled && proxy !== null)) issues.push("choice-proxy-inconsistent");
-  if (choice === "normal" && (proxyEnabled || proxy !== null)) issues.push("choice-normal-inconsistent");
+  // "proxy" needs a configured endpoint. It may be DISABLED (an explicit
+  // "paused" state: config kept, traffic blocked until the user either
+  // re-enables it or explicitly chooses normal browsing).
+  if (choice === "proxy" && proxy === null) issues.push("choice-proxy-inconsistent");
+  // "normal" may keep a saved-but-DISABLED proxy config, never an enabled one.
+  if (choice === "normal" && proxyEnabled) issues.push("choice-normal-inconsistent");
 
   if (issues.length > 0) {
     // Preserve a VALID choice for the error UI; else unset. Always fail closed —
@@ -179,13 +183,21 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
   let killSwitch: boolean;
   let finalProxyEnabled: boolean;
   let finalProxy: ProxyConfig | null;
+  let finalChoice: ConnectionChoice = choice;
   if (choice === "normal") {
-    // An explicit, durable kill switch is the user's protective choice and must
-    // survive a reload (review finding #1). Only a legacy record that never
-    // stored the flag means plain direct browsing.
+    // Direct browsing stays reachable only from "normal", but a kill switch the
+    // user saved under "normal" is an explicit BLOCKED state and must survive a
+    // reload: the loader never weakens protection the user saved. (A record
+    // with no killSwitch key is the legacy "normal" shape and means direct.)
     killSwitch = has("killSwitch") ? killSwitchStored : false;
     finalProxyEnabled = false;
-    finalProxy = null;
+    finalProxy = proxy; // saved-but-unused config is retained
+  } else if (choice === "proxy" && proxy !== null && !proxyEnabled) {
+    // Explicit paused proxy: config retained, traffic blocked. Direct is never
+    // reachable from here, whatever killSwitch was stored.
+    killSwitch = true;
+    finalProxyEnabled = false;
+    finalProxy = proxy;
   } else if (proxy !== null && proxyEnabled) {
     // Explicit "proxy", or legacy "unset" carrying a valid enabled proxy
     // (documented migration path): keep the proxy; health is forced unknown so
@@ -193,6 +205,16 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
     killSwitch = killSwitchStored;
     finalProxyEnabled = true;
     finalProxy = proxy;
+  } else if (choice === "unset" && proxy !== null) {
+    // Legacy v1 record (no connectionChoice) with a saved but DISABLED proxy.
+    // Dropping the config would silently destroy it (and the next derived write
+    // would persist the loss). Migrate to the explicit PAUSED state: config
+    // retained, traffic blocked, direct never reachable (whatever killSwitch
+    // was stored); the user re-enables it or explicitly chooses normal.
+    killSwitch = true;
+    finalProxyEnabled = false;
+    finalProxy = proxy;
+    finalChoice = "proxy";
   } else {
     // "unset" with no usable proxy: onboarding, fail-closed (NOT direct).
     killSwitch = true;
@@ -202,7 +224,7 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
 
   const state: ProxyManagerState = {
     schemaVersion: STATE_SCHEMA_VERSION,
-    connectionChoice: choice,
+    connectionChoice: finalChoice,
     proxyEnabled: finalProxyEnabled,
     proxy: finalProxy,
     killSwitch,
@@ -219,13 +241,30 @@ export function parseStoredState(raw: unknown, present: boolean): ParsedState {
  * Derive the explicit connection mode (proposal §8) from state + flags. PURE.
  * `corrupt` (from parseStoredState) forces "config-error".
  */
-export function connectionMode(state: ProxyManagerState, corrupt = false): ConnectionMode {
+export function connectionMode(
+  state: ProxyManagerState,
+  corrupt = false,
+  routingBlocked = false
+): ConnectionMode {
+  const mode = rawMode(state, corrupt);
+  if (!routingBlocked) return mode;
+  // The mode must describe what routing REALLY does. When the effective routing
+  // decision (live state AND acknowledged state AND the safety latch) blocks,
+  // never report a mode that implies traffic flows.
+  if (mode === "normal") return "blocked";
+  if (mode === "proxy-active") return "proxy-blocked";
+  return mode;
+}
+
+function rawMode(state: ProxyManagerState, corrupt: boolean): ConnectionMode {
   if (corrupt) return "config-error";
   const hasProxy = state.proxyEnabled && state.proxy !== null;
   if (state.connectionChoice === "unset" && !hasProxy && state.killSwitch) {
     return "unconfigured";
   }
   if (!hasProxy) {
+    if (state.connectionChoice === "proxy" && state.proxy !== null) return "proxy-paused";
+    if (state.connectionChoice === "normal" && state.killSwitch) return "blocked";
     // No proxy: either explicit normal browsing, or kill-switch-with-no-proxy.
     return state.killSwitch ? "config-error" : "normal";
   }
@@ -233,6 +272,32 @@ export function connectionMode(state: ProxyManagerState, corrupt = false): Conne
   if (state.health === "healthy" && !state.webRtcControlFailed) return "proxy-active";
   if (state.health === "unknown" || state.health === "degraded") return "proxy-connecting";
   return "proxy-blocked";
+}
+
+/**
+ * The reason a state must NOT be written, or null when it is safe to persist.
+ * PURE. Every write path runs the next state through the loader's own
+ * validation (parseStoredState) and refuses anything the loader would reject or
+ * silently alter in a protection-relevant field, so the runtime can never
+ * persist a state that a restart would reinterpret.
+ */
+export function unloadableReason(next: ProxyManagerState): string | null {
+  const parsed = parseStoredState(next, true);
+  if (parsed.corrupt) return "rejected-by-loader";
+  const a = parsed.state;
+  if (a.connectionChoice !== next.connectionChoice) return "choice-changed-by-loader";
+  if (a.proxyEnabled !== next.proxyEnabled) return "enabled-changed-by-loader";
+  if (a.killSwitch !== next.killSwitch) return "killswitch-changed-by-loader";
+  const p = a.proxy;
+  const q = next.proxy;
+  if ((p === null) !== (q === null)) return "proxy-changed-by-loader";
+  if (p !== null && q !== null) {
+    if (p.type !== q.type || p.host !== q.host || p.port !== q.port || p.proxyDNS !== q.proxyDNS ||
+        p.username !== q.username || p.checkUrl !== q.checkUrl) {
+      return "proxy-changed-by-loader";
+    }
+  }
+  return null;
 }
 
 /** True when a request would be cancelled (blocked) in this state — convenience. */

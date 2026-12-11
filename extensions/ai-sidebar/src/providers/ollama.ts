@@ -1,24 +1,47 @@
 // SPDX-License-Identifier: MPL-2.0
 // OpenBook Assistant — local Ollama provider (build plan §7, Option 1).
 //
-// Talks to a local Ollama daemon (default http://localhost:11434). NOTHING
-// leaves the machine: sendsDataOffDevice is false. No API key. The host
-// permission `http://localhost/*` is granted only when the user opts in.
+// Talks to an Ollama daemon on THIS machine (default http://localhost:11434).
+// This extension itself only ever connects to that loopback address. Where the
+// MODEL runs is the daemon's business: Ollama can forward a request for a
+// cloud-hosted model (names such as "gpt-oss:120b-cloud") to its hosting
+// service, and a locally created model can be a thin wrapper around one. So
+// "local" describes the connection, not the computation, and a model that may
+// run off the device is treated like a remote provider (sendsDataOffDevice, and
+// the egress acknowledgement). No API key. The host permission
+// `http://localhost/*` is granted only when the user opts in.
 
 import {
   type Provider,
   type CompletionRequest,
   type ChatMessage
 } from "./provider.js";
+import { appendRequestPath, OLLAMA_REQUEST_PATH } from "./urls.js";
 import {
   OutputAccountant,
   StreamError,
+  sanitizeServerText,
   streamCompletion,
   type FrameResult
 } from "./streaming.js";
 
 export const DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434";
 export const DEFAULT_OLLAMA_MODEL = "llama3.1";
+
+/**
+ * True when the model NAME says it may be executed off this device: any
+ * name/tag segment equal to "cloud" (`gpt-oss:120b-cloud`, `glm-4.6:cloud`,
+ * `qwen3-coder:480b-cloud`). Deliberately conservative and NOT a proof of the
+ * opposite: a name without it is merely not known to be remote, because a local
+ * alias of a cloud model is indistinguishable by name.
+ */
+export function ollamaModelMayRunOffDevice(model: string | undefined): boolean {
+  if (typeof model !== "string") return false;
+  return model
+    .toLowerCase()
+    .split(/[:\-_/.@\s]+/)
+    .includes("cloud");
+}
 
 /** One NDJSON line / the unfinished remainder, UTF-16 code units (memory bound). */
 const MAX_FRAME_CHARS = 4_194_304;
@@ -38,21 +61,28 @@ const DEFAULT_TIMEOUT_MS = 300_000;
  * `"done": true` (every earlier object carries `"done": false`). A body that
  * ends without it was cut short.
  */
-function handleOllamaFrame(text: string, acct: OutputAccountant): FrameResult {
+function handleOllamaFrame(text: string, acct: OutputAccountant, isTail = false): FrameResult {
   const line = text.trim();
   if (!line) return {};
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
   } catch {
-    return {}; // malformed frame — skip without crashing the generator
+    // Every non-empty NDJSON line is a JSON object. One that is not is a
+    // protocol error, never silently skipped: a dropped frame is a missing piece
+    // of the answer that could still end in "Done.".
+    throw isTail
+      ? new StreamError("interrupted", "Ollama connection ended in the middle of a streaming line")
+      : new StreamError("protocol", "Ollama sent a malformed streaming line (not valid JSON)");
   }
-  // JSON.parse can yield null/number/etc.; accessing .message would throw.
-  if (parsed === null || typeof parsed !== "object") return {};
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new StreamError("protocol", "Ollama sent a streaming line that is not a JSON object");
+  }
   const chunk = parsed as Record<string, unknown>;
   // Surface Ollama {"error":"..."} frames via the same path for normal + tail.
-  if (typeof chunk["error"] === "string") {
-    throw new StreamError("provider-error", `Ollama error: ${chunk["error"]}`);
+  // An empty / null error field is no error.
+  if (typeof chunk["error"] === "string" && chunk["error"] !== "") {
+    throw new StreamError("provider-error", `Ollama error: ${sanitizeServerText(chunk["error"])}`);
   }
   let piece: string | undefined;
   const msg = chunk["message"];
@@ -67,9 +97,18 @@ function handleOllamaFrame(text: string, acct: OutputAccountant): FrameResult {
 
 export class LocalOllamaProvider implements Provider {
   readonly id = "ollama";
-  readonly label = "Local model (Ollama)";
-  /** Local-only: never sends data off the device. */
-  readonly sendsDataOffDevice = false;
+  readonly label = "Ollama (service on this computer)";
+  /**
+   * The connection is to this machine, but a cloud-named model is executed by
+   * Ollama's hosting service: then the data does leave the device.
+   */
+  readonly sendsDataOffDevice: boolean;
+  /**
+   * "cloud" for a name known to be hosted; otherwise "unknown": the connection
+   * is to this computer, but the browser cannot verify where the daemon runs
+   * the model, so it is never described as local inference.
+   */
+  readonly inferenceLocality: "cloud" | "unknown";
 
   constructor(
     private readonly model: string = DEFAULT_OLLAMA_MODEL,
@@ -78,7 +117,10 @@ export class LocalOllamaProvider implements Provider {
     private readonly fetchImpl: typeof fetch = fetch,
     /** Wall-clock limit for one request (injected for tests). */
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS
-  ) {}
+  ) {
+    this.sendsDataOffDevice = ollamaModelMayRunOffDevice(model);
+    this.inferenceLocality = this.sendsDataOffDevice ? "cloud" : "unknown";
+  }
 
   /**
    * Streams the reply. Returns normally ONLY after a `"done": true` frame; any
@@ -86,7 +128,7 @@ export class LocalOllamaProvider implements Provider {
    * already yielded as partial output.
    */
   complete(req: CompletionRequest): AsyncIterable<string> {
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/api/chat`;
+    const url = appendRequestPath(this.baseUrl, OLLAMA_REQUEST_PATH);
     const body = JSON.stringify({
       model: this.model,
       messages: req.messages.map((m: ChatMessage) => ({
@@ -108,6 +150,7 @@ export class LocalOllamaProvider implements Provider {
       timeoutMs: this.timeoutMs,
       maxFrameChars: MAX_FRAME_CHARS,
       maxTotalOutputBytes: MAX_TOTAL_OUTPUT_BYTES,
+      framing: "ndjson",
       handleFrame: handleOllamaFrame,
       send: (signal) =>
         fetchImpl(url, {

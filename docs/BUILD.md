@@ -73,8 +73,9 @@ ci/mfsa-track.sh --check-pin   # HARD gate: the pin must BE the current Firefox 
 ci/mfsa-track.sh               # report: advisories fixed in a Firefox newer than the pin
 ```
 
-`--check-pin` also runs in `ci.yml` on every change and on a weekly schedule, so a new upstream
-stable cannot sit unnoticed (§9, ~1–2 day rebase SLA).
+`--check-pin` also runs in `ci.yml` on every change and on a DAILY schedule (`17 6 * * *`; the copy of the
+workflow on `main` was older and ran weekly). It makes a stale pin a failed check, not a notification:
+A failed pin-currency job shows as a red check on the repository's Actions page. No person or channel is notified automatically and no alert owner exists (owner action pending, `docs/remediation/owner-actions.md` A2). On `main` the scheduled job failed every week from 2026-10-19 to 2026-12-07 (8 consecutive runs) without anyone acting.
 
 ## Native hosts (Rust)
 
@@ -147,7 +148,13 @@ OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release-signing.gpg \
 ```
 
 It downloads the source tarball, the Mozilla `SHA256SUMS` manifest, and its detached signature, then
-**fails hard** if the manifest signature or the source checksum does not verify.
+**fails hard** if the manifest signature or the source checksum does not verify. On success it also
+writes `<dest>/.openbook-verified.json`: the verified archive digest, the signer fingerprint
+(parsed from gpg `--status-fd` VALIDSIG records, never from UID text) and the SHA-256 of the extracted
+tree. A refused run leaves no record (a stale one is deleted at the start). The tarball, `SHA256SUMS` and
+its signature are copied once into a private 0700 directory and the signature check, checksum check,
+extraction and record all read THAT copy: the same bytes are verified and extracted, whatever happens to
+the downloaded files afterwards.
 
 ## Apply patches
 
@@ -156,7 +163,20 @@ build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0
 ```
 
 Ordered series under `patches/{branding,privacy,features}` applied sorted by path; **fails on the
-first conflict**. The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+first conflict**. It reads the upstream record (autodetected beside the source, or
+`--upstream-record FILE`), refuses a tree that does not hash to it (exit 6; release mode,
+`OPENBOOK_BUILD_MODE=release`, also refuses a missing record) and writes `<source>.patch-record.json`
+(`--record-out`): the patches **actually applied**, in order, each hashed from the private copy that was
+applied, plus the resulting tree hash. A patch file that is empty or has no hunks is refused (it would
+exit 0 and be recorded as applied). The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+
+**What the tree hash covers** (`source_chain.tree_hash`): every path, its type, the owner/group/other
+execute bit, and the content digest or link target. **What it does not:** a TOP-LEVEL entry named `.git`
+(so `.git/hooks/*` are invisible to it), a TOP-LEVEL entry whose name starts with `obj-openbook-` (the
+objdir; a release build refuses a pre-existing one, but what a build writes there is not hashed), other
+mode bits, mtimes and ownership. `build.sh` re-hashes the tree after `mach build` (ignoring only
+`__pycache__` and `*.pyc`) and a release build refuses if it changed. The records are host claims,
+authenticated only by the attestation signature.
 
 ## Build Firefox (on a suitable build host)
 
@@ -171,7 +191,11 @@ build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target li
 `build.sh` stages `branding/openbook/` into `browser/branding/openbook/` before the build and, after
 it, installs the OpenBook settings layer into the dist via `install-config.sh` (AutoConfig +
 `policies.json`). It **fails closed** if branding, the dist, or the config cannot be installed — a build
-never reports success without the hardening layer. `--skip-config-install` is for local development only
+never reports success without the hardening layer. Before building it verifies the tree against the
+patch record and the records against each other (`source_chain.py verify-chain`); an
+`OPENBOOK_UPSTREAM_SHA256` that disagrees with the record is refused, and release mode requires both
+records and a clean objdir. The build attestation embeds the chain: upstream digest and signer,
+extraction tree, OpenBook revision, applied patches, mozconfig, toolchain and outputs. `--skip-config-install` is for local development only
 and its output must not be released. To install the config into a dist manually:
 
 ```bash
@@ -190,9 +214,41 @@ ci/repro-diff.sh DIR_A DIR_B                                                 # r
 ci/mfsa-track.sh                                                             # CVE coverage vs the pin
 ```
 
+The `.deb` is staged from the archive `mach package` produced (links dereferenced, ELF stripped, chrome in
+`omni.ja`), after that archive passes the same identity, attestation and signed-inventory checks as the
+`.tar.xz`; it is not a copy of `dist/bin`. A manifest's `source_revision` is the revision the build
+attestation records, never the packaging checkout's HEAD. The seal records what each build-output symlink
+resolves to, so a link `mach package` dereferences is bound by content; `browser/.purgecaches` (deleted by
+Firefox on first launch) is the one path the seal does not cover. See `docs/adr-pending/G1.md`.
+
 `package.sh` and `sign.sh` **fail closed** when a required packager or signing-key handle is missing —
 they never emit a half-signed or partial artifact. Signing keys live only in HSM/hardware tokens or
 platform signing services, never in the repo or CI plaintext (see `docs/SECURITY.md`).
+
+## Independent rebuild (`build/scripts/repro-build.sh`)
+
+One runnable entry point; the pinned image's `ENTRYPOINT` runs it
+(`build/docker/repro.Dockerfile`, `build/docker/README.md`):
+
+```bash
+build/scripts/repro-build.sh --workdir /abs/empty/work --out /abs/out --source-date-epoch <published> \
+    [--jobs N] [--compare-with <other archive or dir>] [--plan] [--skip-resource-check]
+```
+
+It sets `LC_ALL=C.UTF-8`, `TZ=UTC`, `umask 022`, `PYTHONHASHSEED=0` and the epoch (no default: an
+unset epoch is refused), requires x86_64 Linux, the toolchain and 30 GB / 8 GB (otherwise exit 77,
+BLOCKED), refuses a non-empty workdir, then runs fetch-verify, apply-patches, `build.sh` in release mode
+and `mach package`, copies the one archive to `--out`, and writes `repro-environment.json`: arch,
+kernel, locale/TZ, epoch, jobs, resources, OpenBook revision, toolchain versions, base-image digest
+(`OPENBOOK_BASE_IMAGE_DIGEST`) and the installed versions of the apt build packages. **Those apt versions
+are recorded, not pinned** (no snapshot mirror is configured); two rebuilds are comparable only when the
+two records agree. `--plan` validates and records the environment and builds nothing.
+`--compare-with` runs `tests/repro/repro_diff.py`; "MATCH" is printed only after a comparison of two
+archives actually succeeded. Three different claims, never to be conflated: component-assembly
+determinism (`package-components.sh`, tested), one-host repeatability (two runs here, not yet done) and
+independent full-browser reproducibility (two builders, not demonstrated). The archive compared is the
+raw `mach package` output, before OpenBook packaging/signing. **NOT RUN:** the build itself; only the
+argument handling and failure modes are tested (`tests/repro/test_repro_build.py`).
 
 ## Component release artifacts (no Firefox build host required)
 
@@ -206,6 +262,14 @@ workflow attaches to a draft release:
 build/scripts/package-components.sh --out dist/release              # XPIs, settings overlay, SHA256SUMS
 build/scripts/package-components.sh --out dist/release --with-sbom  # + strict CycloneDX SBOM (release mode)
 ```
+
+With `--release` (the release workflow and `build.sh` in release mode pass it) every shipping
+extension is rebuilt first: `npm ci --ignore-scripts && npm run build`, then `npm run verify-dist` when
+the extension has that script, otherwise `build/scripts/verify_ext_dist.py` (recompiles `src/` with the
+extension's own `tsc` into a scratch directory and compares it byte for byte with `dist/`). A stale
+`dist/` is refused (exit 4) and a `dist/` that cannot be verified is BLOCKED (exit 77), never a pass.
+The `.deb` is staged from the mach-packaged archive and bound by a signed deb inventory
+(`deb_binding.py`; `package.sh` builds it with `dpkg-deb --root-owner-group -Zxz`).
 
 It **fails closed** on an unbuilt extension, a missing toolchain, a `VERSION` ↔ upstream-pin
 mismatch, or (under `--with-sbom`) an incomplete SBOM. Cutting a release is tag-driven — see

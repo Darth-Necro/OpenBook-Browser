@@ -24,6 +24,12 @@
 # the chosen model in docs/DECISIONS.md before release; the disclosure channel
 # above should be owned by that funded entity.
 
+# OWNER-ACCEPTANCE-PENDING: GitHub private vulnerability reporting was DISABLED for
+# this repository when this note was written (read-only settings check), and no
+# maintainer is named for security intake. The proposed intake process is in
+# docs/SECURITY.md and the exact owner decisions are in
+# docs/remediation/owner-actions.md. Until the owner acts, no one can promise
+# a report is received.
 Contact: mailto:security@openbook.browser
 Expires: 2027-06-08T00:00:00Z
 Preferred-Languages: en
