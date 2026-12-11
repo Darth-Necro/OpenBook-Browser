@@ -125,13 +125,16 @@
     "message": "WebRTC: valor predeterminado"
   },
   "ctl_webrtc_off": {
-    "message": "WebRTC: conexiones entre pares desactivadas (sin fuga de IP)"
+    "message": "WebRTC: conexiones entre pares desactivadas (comprobado tras aplicar)"
+  },
+  "ctl_webrtc_unverified": {
+    "message": "WebRTC: las conexiones entre pares deberían estar desactivadas, pero NO está verificado (tráfico bloqueado)"
   },
   "ctl_dns_proxy": {
-    "message": "DNS: se resuelve en el proxy (proxyDNS)"
+    "message": "DNS: se solicita resolución en el proxy (proxyDNS); sin verificación independiente"
   },
   "ctl_dns_local": {
-    "message": "DNS: local (controlado por preferencia para SOCKS)"
+    "message": "DNS: esta extensión no solicita resolución en el proxy en esta configuración"
   },
   "ctl_ipv6_warn": {
     "message": "IPv6: puede eludir el proxy; desactívalo mediante la política"
