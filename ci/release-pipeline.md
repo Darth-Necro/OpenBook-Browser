@@ -7,7 +7,7 @@ pinned, verified upstream Firefox release into signed, reproducible OpenBook
 artifacts. It is intentionally **fail-hard** at the trust-critical steps: a hash
 mismatch, a patch conflict, or a missing signing key **stops the release**.
 
-Pinned upstream: **Firefox 156.0** (`FIREFOX_VERSION` in
+Pinned upstream: **Firefox 162.0** (`FIREFOX_VERSION` in
 `build/scripts/fetch-verify-upstream.sh` is the only definition; `ci/mfsa-track.sh`
 reads it from there rather than keeping its own copy).
 
@@ -17,7 +17,7 @@ Shipping scope is the **Linux x64 developer preview** defined in
 ## Versioning and triggering (ADR-0017)
 
 Releases are versioned `<upstream-firefox-version>-<openbook-build>`
-(e.g. `156.0-1`; a rebuild over the same upstream increments the suffix, a
+(e.g. `162.0-1`; a rebuild over the same upstream increments the suffix, a
 re-pin resets it to `-1`). The single source of truth is the **`VERSION`** file
 at the repo root; `tests/release/test_release_layer.py` fails CI if it drifts
 from the upstream pin or the changelog, and the release workflow
@@ -39,7 +39,7 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
 ```
 
 1. **Fetch.** `build/scripts/fetch-verify-upstream.sh` downloads the exact pinned
-   `firefox-156.0.source.tar.xz` plus Mozilla's SHA-256 manifest and detached
+   `firefox-162.0.source.tar.xz` plus Mozilla's SHA-256 manifest and detached
    signature.
 2. **Verify — FAIL HARD.** Verify the SHA-256 against Mozilla's manifest **and**
    the detached GPG signature against Mozilla's signing key. Any mismatch aborts
@@ -75,9 +75,11 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
      this is a **candidate-acceptance** stage, not a CI stage. CI runs the
      static pref/policy gates only; the live capture observes a *built* browser
      from outside it and runs via `build/scripts/candidate-acceptance.sh`
-     against a packaged candidate. It has been executed against the Firefox
-     156.0 build (zero routable flows on first launch, with a deliberately
-     leaking negative control proving the collector was not blind).
+     against a packaged candidate. It has been executed against the last built
+     candidate, which was built from the previous upstream pin (zero routable
+     flows on first launch, with a deliberately leaking negative control
+     proving the collector was not blind). It has NOT been executed against a
+     build of the current pin; that run is BLOCKED on a 162.0 candidate.
    - Leak suite: `tests/leak/failclosed_sim.py` and `tests/leak/leak_assertions.py`
      offline gates now; the live WebRTC/DNS/IPv6/tunnel-failure harness on a real
      build (see `tests/leak/README.md`).

@@ -3,7 +3,7 @@
 # OpenBook patch series
 
 Ordered patches applied on top of the pinned, verified upstream **Firefox
-156.0** source tarball, in the LibreWolf/Mullvad model. They are the part of
+162.0** source tarball, in the LibreWolf/Mullvad model. They are the part of
 OpenBook that cannot be expressed as preferences (`config/autoconfig/`),
 policies (`config/policies/`) or bundled extensions.
 
@@ -67,7 +67,7 @@ auditable, reviewable, and rebaseable.
 
 The upstream Firefox tree is **not** checked out here (it is ~20M+ lines; see
 `docs/OpenBook-Browser-Build-Plan.md` §0). These patches target real upstream
-paths for Firefox 156.0. They are structurally valid unified diffs
+paths for Firefox 162.0. They are structurally valid unified diffs
 (`git apply --stat` clean) and their hunk numbers are reconciled against a
 verified checkout of the pinned tarball — `apply-patches.sh` runs there and
 fails hard on any conflict (per §9, CI tests patch application on every

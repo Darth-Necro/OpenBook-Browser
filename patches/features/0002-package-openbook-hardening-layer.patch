@@ -40,8 +40,10 @@ install_root.native_hosts is empty) are NOT listed: listing an absent file
 breaks `mach package`, and shipping one would advertise a protection that does
 not exist.
 
-Hunk line numbers are those of the pinned firefox-156.0 tree; the context
-anchor is the long-standing `[Browser Chrome Files]` section marker.
+Hunk line numbers are those of the pinned firefox-162.0 tree (re-verified
+2026-12-10: the anchor is at line 224 in 162.0 as it was in 156.0, so the hunk
+is unchanged); the context anchor is the long-standing `[Browser Chrome Files]`
+section marker.
 apply-patches.sh runs patch with --forward --fuzz=0 --batch (exact context,
 offsets allowed, never an interactive prompt).
 ---

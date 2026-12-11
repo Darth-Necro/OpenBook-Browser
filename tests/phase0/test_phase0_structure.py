@@ -75,7 +75,7 @@ def main() -> None:
         if script.startswith("build/scripts/"):
             assert_executable(script)
 
-    assert_contains("build/scripts/fetch-verify-upstream.sh", 'FIREFOX_VERSION="156.0"')
+    assert_contains("build/scripts/fetch-verify-upstream.sh", 'FIREFOX_VERSION="162.0"')
     # gpgv with an explicit keyring (not gpg --verify against the ambient keyring).
     assert_contains("build/scripts/fetch-verify-upstream.sh", "gpgv")
     assert_contains("build/scripts/fetch-verify-upstream.sh", "--keyring")

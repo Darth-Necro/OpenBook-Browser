@@ -9,7 +9,7 @@ set -euo pipefail
 
 # Resolve our own directory BEFORE any `cd` (BASH_SOURCE may be relative).
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
-FIREFOX_VERSION="156.0"
+FIREFOX_VERSION="162.0"
 # Mozilla "Software Releases" signing key — PINNED primary fingerprint.
 # gpgv proves the manifest signature matches SOME key in the supplied keyring,
 # but the keyring itself is operator/CI-supplied (an env-provided secret), so on
