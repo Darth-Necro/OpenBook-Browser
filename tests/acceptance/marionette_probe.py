@@ -31,9 +31,14 @@ Usage
     marionette_probe.py --binary <install>/openbook [--profile DIR]
                         [--expect FILE] [--json OUT] [--timeout SECONDS]
 
-Exit codes: 0 all expectations met; 1 an expectation FAILED; 2 usage;
-3 the browser could not be started or Marionette never answered (BLOCKED —
-never reported as a pass).
+Exit codes: 0 all expectations met AND at least one was evaluated against the
+browser this run launched; 1 an expectation FAILED; 2 usage, including an
+expectations file with no assertions, an unknown key or a wrongly-typed value
+(an empty expectation set used to exit 0: "0 ok, 0 failed"); 3 the browser could
+not be started, something else already owned the Marionette port, the launched
+browser was not the one that answered, or Marionette never answered (BLOCKED -
+never reported as a pass). `--diagnostic` dumps what the browser reports without
+expectations and exits 3: a dump is not a verification.
 
 `--expect FILE` is a JSON document:
 
@@ -42,7 +47,8 @@ never reported as a pass).
      "locked_strings": {"app.normandy.api_url": ""},
      "default_bools": {"privacy.resistFingerprinting": true},
      "addons_enabled": ["proxy-manager@openbook.browser"],
-     "policies_active": ["DisableTelemetry"]}
+     "policies_active": ["DisableTelemetry"],
+     "appinfo": {"version": "162.0"}}
 
 `locked_*` requires BOTH the effective value AND prefIsLocked()==true.
 `default_*` requires the effective value but explicitly tolerates an unlocked
@@ -103,9 +109,13 @@ class Marionette:
         payload, self._buf = rest[:length], rest[length:]
         return json.loads(payload.decode("utf-8"))
 
-    def connect(self, deadline: float) -> dict:
+    def connect(self, deadline: float, alive=None) -> dict:
+        """`alive` (optional) reports whether the browser WE launched is still
+        running: a connection accepted after it died came from something else."""
         last: Exception | None = None
         while time.time() < deadline:
+            if alive is not None and not alive():
+                raise MarionetteError("the browser this run launched exited before Marionette answered")
             try:
                 self.sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
                 self.sock.settimeout(self.timeout)
@@ -256,6 +266,65 @@ AddonManager.getAllAddons().then(addons => {
 """
 
 
+PREF_SECTIONS = {"locked_bools": bool, "locked_ints": int, "locked_strings": str,
+                 "default_bools": bool, "default_ints": int}
+LIST_SECTIONS = ("addons_enabled", "policies_active")
+APPINFO_KEYS = ("name", "vendor", "version", "appBuildID", "ID", "remotingName")
+
+
+def validate_expectations(expect) -> tuple[int, list[str]]:
+    """(number of assertions, problems). An expectation file that asserts nothing,
+    names a section this probe does not know (a typo silently drops a whole check),
+    or gives a value of the wrong type is refused BEFORE a browser is launched."""
+    if not isinstance(expect, dict):
+        return 0, ["the expectations file is not a JSON object"]
+    problems: list[str] = []
+    n = 0
+    known = set(PREF_SECTIONS) | set(LIST_SECTIONS) | {"appinfo", "probe_prefs"}
+    for key in expect:
+        if not key.startswith("_") and key not in known:
+            problems.append(f"unknown expectation section {key!r} (known: {sorted(known)})")
+    for sec, typ in PREF_SECTIONS.items():
+        v = expect.get(sec)
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            problems.append(f"{sec} must be an object of pref name -> value")
+            continue
+        for name, want in v.items():
+            if type(want) is not typ:
+                problems.append(f"{sec}.{name}: expected a {typ.__name__}, got {type(want).__name__} {want!r}")
+            n += 1
+    for sec in LIST_SECTIONS:
+        v = expect.get(sec)
+        if v is None:
+            continue
+        if not isinstance(v, list) or not all(isinstance(x, str) and x for x in v):
+            problems.append(f"{sec} must be a list of non-empty strings")
+            continue
+        n += len(v)
+    ai = expect.get("appinfo")
+    if ai is not None:
+        if not isinstance(ai, dict) or not ai or set(ai) - set(APPINFO_KEYS) or not all(isinstance(x, str) and x for x in ai.values()):
+            problems.append(f"appinfo must be a non-empty object over {APPINFO_KEYS} with non-empty string values")
+        else:
+            n += len(ai)
+    if n == 0 and not problems:
+        problems.append("the expectations assert nothing (no pref, add-on, policy or appinfo entry): "
+                        "an empty set would 'pass' without checking the browser")
+    return n, problems
+
+
+def port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    """Is something ALREADY listening on the Marionette port? If so, whatever answers
+    is not the browser this run is about to launch."""
+    try:
+        with socket.create_connection((host, port), timeout=1.0):
+            return True
+    except OSError:
+        return False
+
+
 def launch(binary: Path, profile: Path, port: int, log: Path) -> subprocess.Popen:
     env = dict(os.environ)
     env["MOZ_MARIONETTE"] = "1"
@@ -263,6 +332,9 @@ def launch(binary: Path, profile: Path, port: int, log: Path) -> subprocess.Pope
     # Firefox 156 gates chrome-context automation behind an explicit opt-in
     # (assert.hasSystemAccess); without it Marionette:SetContext refuses with
     # "System access is required". This flag only affects THIS probe launch.
+    if port != 2828:      # Marionette's default; any other port must be set in the profile
+        with (profile / "user.js").open("a", encoding="utf-8") as fh:
+            fh.write(f'user_pref("marionette.port", {port});\n')
     cmd = [str(binary), "-marionette", "-remote-allow-system-access",
            "-headless", "-no-remote", "-profile", str(profile), "about:blank"]
     return subprocess.Popen(cmd, env=env, stdout=log.open("wb"),
@@ -279,6 +351,12 @@ def evaluate(expect: dict, data: dict) -> tuple[list[str], list[str]]:
             bad.append(f"{kind} {name}: pref does not exist in the running browser")
             return
         got = e.get("value")
+        # Python says 1 == True: an int pref holding 1 must NOT satisfy a bool
+        # expectation. Compare the reported pref TYPE and the Python type as well.
+        want_type = {bool: "bool", int: "int", str: "string"}[type(want)]
+        if e.get("type") != want_type or type(got) is not type(want):
+            bad.append(f"{kind} {name}: the pref is a {e.get('type')} holding {got!r}, expected a {want_type} {want!r}")
+            return
         if got != want:
             bad.append(f"{kind} {name}: effective value {got!r}, expected {want!r}")
             return
@@ -314,6 +392,19 @@ def evaluate(expect: dict, data: dict) -> tuple[list[str], list[str]]:
             ok.append(f"addon {addon_id} active (scope={a.get('scope')} "
                       f"signedState={a.get('signedState')})")
 
+    ai = expect.get("appinfo") or {}
+    got_ai = data.get("appinfo") or {}
+    if ai and (not got_ai or "error" in got_ai or not got_ai.get("version")):
+        bad.append(f"appinfo: the browser reported no usable application info ({got_ai!r}): "
+                   f"the answer may not come from a real browser")
+    else:
+        for k, want in ai.items():
+            if got_ai.get(k) != want:
+                bad.append(f"appinfo {k}: the running browser reports {got_ai.get(k)!r}, expected {want!r} "
+                           f"(is this the candidate under test?)")
+            else:
+                ok.append(f"appinfo {k} = {want!r}")
+
     active = (data.get("policies") or {}).get("active")
     for pol in expect.get("policies_active") or []:
         if active is None:
@@ -336,6 +427,8 @@ def main(argv=None) -> int:
                     help="diagnose a non-activating XPI: ask the add-on manager to "
                          "install this file and report its exact error")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--diagnostic", action="store_true",
+                    help="dump what the browser reports without expectations; exits 3, never 0")
     args = ap.parse_args(argv)
 
     binary = Path(args.binary)
@@ -343,12 +436,30 @@ def main(argv=None) -> int:
         print(f"BLOCKED: not an executable browser binary: {binary}", file=sys.stderr)
         return EXIT_BLOCKED
 
-    expect = json.loads(Path(args.expect).read_text()) if args.expect else {}
+    if not args.expect and not args.diagnostic:
+        print("USAGE: --expect FILE is required (or --diagnostic for a dump that is not a verification)",
+              file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        expect = json.loads(Path(args.expect).read_text()) if args.expect else {}
+    except (OSError, ValueError) as exc:
+        print(f"USAGE: cannot read the expectations {args.expect}: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if not args.diagnostic:
+        n_checks, problems = validate_expectations(expect)
+        if problems:
+            for pr in problems:
+                print(f"USAGE: {pr}", file=sys.stderr)
+            return EXIT_USAGE
     pref_names = sorted({
         *(expect.get("locked_bools") or {}), *(expect.get("locked_ints") or {}),
         *(expect.get("locked_strings") or {}), *(expect.get("default_bools") or {}),
         *(expect.get("default_ints") or {}), *(expect.get("probe_prefs") or []),
     })
+    if port_in_use(args.port):
+        print(f"BLOCKED: something is already listening on 127.0.0.1:{args.port}. Whatever answered "
+              f"would not be the browser this run launches, so nothing would be verified.", file=sys.stderr)
+        return EXIT_BLOCKED
 
     tmp = None
     profile = Path(args.profile) if args.profile else None
@@ -362,7 +473,7 @@ def main(argv=None) -> int:
     data: dict = {}
     try:
         deadline = time.time() + args.timeout
-        client.connect(deadline)
+        client.connect(deadline, alive=lambda: proc.poll() is None)
         client.command("WebDriver:NewSession", {"capabilities": {}})
         client.command("Marionette:SetContext", {"value": "chrome"})
         client.command("WebDriver:SetTimeouts",
@@ -373,6 +484,11 @@ def main(argv=None) -> int:
         })
         if isinstance(data, dict) and "value" in data and isinstance(data["value"], dict):
             data = data["value"]
+        if not isinstance(data, dict) or not isinstance(data.get("prefs"), dict):
+            raise MarionetteError(f"the probe script returned no pref report: {str(data)[:200]!r}")
+        if proc.poll() is not None:
+            raise MarionetteError(f"the browser this run launched exited ({proc.returncode}) while it was "
+                                  f"being probed: the answer cannot be attributed to it")
     except (MarionetteError, OSError) as exc:
         print(f"BLOCKED: Marionette probe failed: {exc}", file=sys.stderr)
         print(f"browser log: {log}", file=sys.stderr)
@@ -390,6 +506,10 @@ def main(argv=None) -> int:
         Path(args.json).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
 
     ok, bad = evaluate(expect, data)
+    if args.diagnostic:
+        print("DIAGNOSTIC dump only: no expectation was evaluated; this is NOT a verification (exit 3)")
+    elif not ok and not bad:
+        bad.append("no expectation was evaluated")      # unreachable past validate_expectations; belt and braces
     app = data.get("appinfo", {})
     print(f"browser: name={app.get('name')} vendor={app.get('vendor')} "
           f"version={app.get('version')} buildID={app.get('appBuildID')} "
@@ -404,6 +524,8 @@ def main(argv=None) -> int:
     print(f"{len(ok)} ok, {len(bad)} failed")
     if tmp:
         shutil.rmtree(tmp, ignore_errors=True)
+    if args.diagnostic:
+        return EXIT_BLOCKED
     return EXIT_FAIL if bad else EXIT_OK
 
 
