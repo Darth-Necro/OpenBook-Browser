@@ -191,7 +191,7 @@ jobs:
           python3 tests/install-upgrade/test_deb_build.py
           python3 tests/install-upgrade/test_component_assembly.py
           python3 tests/install-upgrade/test_apt_repo.py
-          python3 tests/install-upgrade/test_rehearse_update.py
+          sudo -E env "PATH=$PATH" python3 tests/install-upgrade/test_rehearse_update.py
           python3 tests/install-upgrade/test_ext_dist_fresh.py
           python3 tests/leak/test_egress_classifier.py
           python3 tests/leak/test_capture_parser.py
