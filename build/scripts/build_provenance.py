@@ -1056,10 +1056,10 @@ def seal_consistency(members: dict, prov: dict) -> tuple[list[str], list[str]]:
     return errors, diags
 
 
-def verify_package_inventory(inv: dict, archive: str, prov: dict, *, provenance_path: str) -> tuple[list[str], list[str]]:
-    """Verify `archive` against a package inventory (signature checked separately
-    by the caller via verify_signature): archive hash, attestation hash, an EXACT
-    two-way member diff (reusing compare_inventories), and consistency with the seal."""
+def inventory_document_errors(inv: object, prov: dict, provenance_path: str) -> tuple[list[str], list[str]]:
+    """The checks on an inventory DOCUMENT that need no archive: kind, members present,
+    bound to this attestation, and consistent with the build seal. (A .deb is checked
+    against the same document by deb_binding.py.)"""
     errors: list[str] = []
     if not isinstance(inv, dict) or inv.get("manifest_kind") != INVENTORY_KIND:
         return ["not an openbook-package-inventory document"], []
@@ -1068,16 +1068,26 @@ def verify_package_inventory(inv: dict, archive: str, prov: dict, *, provenance_
         return ["package inventory has no members"], []
     if inv.get("attestation_sha256") != sha256_file(provenance_path):
         errors.append("package inventory is bound to a different build attestation")
+    # The inventory is the binding, but it must not contradict the build seal.
+    cerr, diags = seal_consistency(members, prov)
+    errors.extend(cerr)
+    return errors, diags
+
+
+def verify_package_inventory(inv: dict, archive: str, prov: dict, *, provenance_path: str) -> tuple[list[str], list[str]]:
+    """Verify `archive` against a package inventory (signature checked separately
+    by the caller via verify_signature): archive hash, attestation hash, an EXACT
+    two-way member diff (reusing compare_inventories), and consistency with the seal."""
+    errors, diags = inventory_document_errors(inv, prov, provenance_path)
+    if not isinstance(inv, dict) or not isinstance(inv.get("members"), dict) or not inv.get("members"):
+        return errors, diags
     if inv.get("archive_sha256") != sha256_file(archive):
         errors.append("package inventory describes a different archive (archive_sha256 mismatch)")
     found, problems = archive_inventory(archive)
     errors.extend(problems)
-    errors.extend(compare_inventories(members, found, label="inventoried member",
+    errors.extend(compare_inventories(inv["members"], found, label="inventoried member",
                                       extra_label="archive member NOT in the signed package inventory",
                                       exact_modes=True))
-    # The inventory is the binding, but it must not contradict the build seal.
-    cerr, diags = seal_consistency(members, prov)
-    errors.extend(cerr)
     return errors, diags
 
 

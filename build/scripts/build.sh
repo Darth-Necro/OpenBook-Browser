@@ -230,7 +230,9 @@ if [[ "$SKIP_XPI_STAGING" -eq 0 ]]; then
   _scope="$REPO_ROOT/release/scope-manifest.json"
   _extdir="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["preview"]["install_root"].get("extension_dir","browser/extensions"))' "$_scope")"
   _xpidir="$(mktemp -d)"
-  if ! "$REPO_ROOT/build/scripts/package-components.sh" --out "$_xpidir" --skip-native >/dev/null; then
+  _pc_rel=(); [[ "${OPENBOOK_BUILD_MODE:-}" == "release" ]] && _pc_rel=(--release)
+  # Release mode rebuilds each extension from a clean install and refuses a stale dist/ (exit 4/77).
+  if ! "$REPO_ROOT/build/scripts/package-components.sh" --out "$_xpidir" --skip-native "${_pc_rel[@]}" >/dev/null; then
     rm -rf "$_xpidir"
     echo "Error: could not build the first-party extension XPIs (run 'npm ci && npm run build' in each extension)." >&2
     echo "Refusing to produce a build whose packaging manifest lists add-ons that are missing." >&2

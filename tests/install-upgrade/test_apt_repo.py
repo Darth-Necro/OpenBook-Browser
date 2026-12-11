@@ -296,7 +296,10 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                    classification: str = "release", gate_status: str = "PASS",
                    gate_sha: str | None = None, tag: str = "",
                    only_gates: list | None = None, drop_gate: str | None = None,
-                   gate_kind: dict | None = None, policy_sha: str | None = None) -> Approval:
+                   gate_kind: dict | None = None, policy_sha: str | None = None,
+                   age_s: int = 0, pin_age_s: int = 60, promotable=True, dev_override=None,
+                   evidence_signers=None, drop_field: str | None = None, pins_sha: str | None = None,
+                   repo_root: Path | None = None) -> Approval:
     """<candidate>.approval.json + detached ASCII-armored .asc, exactly the
     contract the release workstream emits. Knobs produce the NEGATIVE fixtures."""
     sha = sha256 or sha256_file(deb)
@@ -304,8 +307,9 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
                                     capture_output=True, text=True).stdout.strip()
     # The FULL repository-pinned gate set: release/mandatory-gates.json UNION the
     # acceptance gates of every shipped component (promote_candidate.required_gate_ids).
-    policy_bytes = (ROOT / "release" / "mandatory-gates.json").read_bytes()
-    scope_bytes = (ROOT / "release" / "scope-manifest.json").read_bytes()
+    rr = repo_root or ROOT
+    policy_bytes = (rr / "release" / "mandatory-gates.json").read_bytes()
+    scope_bytes = (rr / "release" / "scope-manifest.json").read_bytes()
     policy = json.loads(policy_bytes)
     required = pc.required_gate_ids(policy, json.loads(scope_bytes))
     gates = []
@@ -324,7 +328,7 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
         "candidate": {"archive": deb.name, "sha256": sha, "version": ver,
                       "source_revision": "80a3710", "build_id": "20260916000000"},
         "signing_identity": signing_identity,
-        "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "approved_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - age_s)),
         "mandatory_gates": gates,
         # What the real promote step records: the exact required-gate set and the
         # hashes of the policy/scope it was decided against.
@@ -332,7 +336,17 @@ def write_approval(dest_dir: str, deb: Path, *, sign_home: str, sign_keyid: str,
         "policy_sha256": policy_sha or hashlib.sha256(policy_bytes).hexdigest(),
         "scope_manifest_sha256": hashlib.sha256(scope_bytes).hexdigest(),
         "classification": classification,
+        # R3-02/R3-05: what promote_candidate.py also records, re-checked at publication
+        "promotable": promotable, "dev_override": dev_override,
+        "pin_currency_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - pin_age_s)),
+        "pin_currency_sha256": "ab" * 32, "attestation_sha256": "cd" * 32,
+        "policy_pins_sha256": pins_sha or hashlib.sha256((rr / "release" / "policy-pins.json").read_bytes()).hexdigest(),
+        "evidence_sha256": {"e.json": "ef" * 32},
+        "evidence_signers": evidence_signers if evidence_signers is not None else [signing_identity],
+        "package_inventory_sha256": "12" * 32, "deb_inventory_sha256": "34" * 32,
     }
+    if drop_field:
+        doc.pop(drop_field, None)
     os.makedirs(dest_dir, exist_ok=True)
     path = Path(dest_dir, f"{deb.name}{tag}.approval.json")
     path.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
@@ -905,12 +919,47 @@ def _ob6_13_approval_gate(priv: str, pub: str, signenv: dict, kit: ApprovalKit) 
         ("a gate satisfied by a unit test instead of an installed candidate",
          kit.approve(deb, gate_kind={"installed-candidate-launch": "unit"}, tag=".wrongkind")),
         ("an approval decided against a different policy hash", kit.approve(deb, policy_sha="0" * 64, tag=".otherpolicy")),
+        # R3-02: a dev-override approval (decided against inputs other than the checkout's) never publishes
+        ("a NON-PROMOTABLE approval (promotable=false)", kit.approve(deb, promotable=False, tag=".nonpromotable")),
+        ("an approval that records a dev_override", kit.approve(deb, dev_override={"overridden": ["mandatory"]}, tag=".devoverride")),
+        ("an approval with no promotable field at all", kit.approve(deb, drop_field="promotable", tag=".nopromotable")),
+        # R3-05: freshness and endorsement are re-checked AT PUBLICATION
+        ("an approval older than the policy's evidence window (8 days)", kit.approve(deb, age_s=8 * 86400, tag=".stale")),
+        ("an approval stamped in the future", kit.approve(deb, age_s=-86400, tag=".future")),
+        ("an approval resting on an upstream-currency check older than the policy window (3 days)",
+         kit.approve(deb, pin_age_s=3 * 86400, tag=".stalepin")),
+        ("an approval with no evidence signers recorded", kit.approve(deb, evidence_signers=[], tag=".nosigners")),
+        ("an approval with no evidence hashes recorded", kit.approve(deb, drop_field="evidence_sha256", tag=".noevidence")),
+        ("an approval whose policy_pins_sha256 is not this checkout's pins", kit.approve(deb, pins_sha="0" * 64, tag=".otherpins")),
     ]
     for i, (label, ap) in enumerate(cases):
         repo = os.path.join(pub, f"ob613_neg{i}")
         cp = run(pool, repo, cwd=priv, env_extra=fresh, channel=ap)
         check(cp.returncode == 8, f"OB6-13: {label} must be REFUSED (exit 8); got {cp.returncode}\n{cp.stderr}")
         _nothing_published(repo, f"OB6-13 {label}")
+
+    # M34: the publisher enforces release/policy-pins.json ITSELF. A checkout whose policy was edited
+    # WITHOUT a reviewed re-pin must not publish, even when the approval was decided against that very
+    # edited policy (so every other digest comparison agrees). Run against a scratch copy of the scripts.
+    global SCRIPT
+    mini = Path(priv) / "mini-checkout"
+    shutil.copytree(ROOT / "build" / "scripts", mini / "build" / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(ROOT / "release", mini / "release")
+    real_script = SCRIPT
+    SCRIPT = mini / "build" / "scripts" / "make-apt-repo.sh"
+    try:
+        ap_ok = kit.approve(deb, tag=".minipos", repo_root=mini)
+        cp = run(pool, os.path.join(pub, "ob613_minipos"), cwd=priv, env_extra=fresh, channel=ap_ok)
+        check(cp.returncode == 0, f"OB6-13/M34: positive control: the unmodified scratch checkout publishes; got {cp.returncode}\n{cp.stderr}")
+        pol = json.loads((mini / "release" / "mandatory-gates.json").read_text())
+        pol["description"] = pol["description"] + " (edited without a reviewed re-pin)"
+        (mini / "release" / "mandatory-gates.json").write_text(json.dumps(pol, indent=1))
+        ap_edit = kit.approve(deb, tag=".miniedit", repo_root=mini)
+        cp = run(pool, os.path.join(pub, "ob613_miniedit"), cwd=priv, env_extra=fresh, channel=ap_edit)
+        check(cp.returncode == 8 and "reviewed digest" in cp.stderr,
+              f"OB6-13/M34: a policy edited without updating release/policy-pins.json is refused by the PUBLISHER (rc={cp.returncode}: {cp.stderr.strip()[-140:]!r})")
+    finally:
+        SCRIPT = real_script
 
     # --approval cannot target suite 'dev'
     good = kit.approve(deb)
@@ -1103,7 +1152,9 @@ def _ob6_05_newest_only_semantics(priv: str, pub: str, signenv: dict, kit: Appro
     # negative: previous snapshot's Valid-Until has passed -> refused, current unchanged
     repo_x = os.path.join(pub, "ob605_expired")
     stale = {**signenv, "OPENBOOK_APT_PUBLISH_EPOCH": str(int(FRESH_PUBLISH_EPOCH) - 10 * 365 * 24 * 3600)}
-    run(pool_v1, repo_x, cwd=priv, env_extra=stale, channel=ap1)
+    # the simulated clock is 10 years back, so the approval (and its currency check) are stamped then
+    ap1_old = kit.approve(d1, tag=".v1old", age_s=10 * 365 * 24 * 3600, pin_age_s=10 * 365 * 24 * 3600 + 60)
+    run(pool_v1, repo_x, cwd=priv, env_extra=stale, channel=ap1_old)
     cp = run(pool_v12, repo_x, cwd=priv, env_extra=later, channel=ap2)
     check(cp.returncode == 0, f"OB6-05: v2 over an expired v1 publishes; got {cp.returncode}\n{cp.stderr}")
     cur_x = os.path.realpath(os.path.join(repo_x, "current"))

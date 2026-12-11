@@ -265,7 +265,7 @@ jobs:
           # No Rust toolchain and no cargo-cyclonedx: the preview scope contains
           # ZERO native hosts, so package-components.sh builds no crate and
           # ci/sbom.sh inventories no crate. Installing them was pure latency.
-          build/scripts/package-components.sh --out dist/release --with-sbom
+          build/scripts/package-components.sh --out dist/release --with-sbom --release
       - name: Determinism self-check (re-assemble, byte-identical artifacts)
         run: |
           # Re-assemble into a second directory and require an EXACT match of the
@@ -274,7 +274,7 @@ jobs:
           # `grep -F -f`, so a checksum that changed could still "match" a line
           # containing it. SBOM tools embed timestamps, so the second run is
           # SBOM-free and the SBOM entries are excluded from both sides.
-          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2"
+          build/scripts/package-components.sh --out "$RUNNER_TEMP/release-2" --release
           grep -v '\.cdx\.json$' dist/release/SHA256SUMS         | LC_ALL=C sort > "$RUNNER_TEMP/a"
           grep -v '\.cdx\.json$' "$RUNNER_TEMP/release-2/SHA256SUMS" | LC_ALL=C sort > "$RUNNER_TEMP/b"
           diff -u "$RUNNER_TEMP/a" "$RUNNER_TEMP/b"

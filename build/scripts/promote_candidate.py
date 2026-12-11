@@ -42,7 +42,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -184,7 +186,8 @@ def required_gate_ids(mandatory: dict, scope: dict | None) -> list[str]:
 
 
 def verify_attestation(descriptor: dict, candidate: Path, digest: str, *, provenance: Path | None,
-                       inventory: Path | None, keyring: str, key: str, version: str) -> list[str]:
+                       inventory: Path | None, keyring: str, key: str, version: str,
+                       deb_inventory: Path | None = None) -> list[str]:
     """Re-verify the build attestation instead of trusting the descriptor.
 
     The descriptor used to be accepted when it SAID verified/authenticated_signature
@@ -219,29 +222,52 @@ def verify_attestation(descriptor: dict, candidate: Path, digest: str, *, proven
     if descriptor.get("source_revision") and prov.get("source_revision") != descriptor.get("source_revision"):
         why.append("attestation source_revision != descriptor source_revision")
     is_archive = candidate.name.endswith((".tar.xz", ".tar.gz", ".tar.bz2")) or descriptor.get("format") == "tar.xz"
+    is_deb = candidate.name.endswith(".deb") or descriptor.get("format") == "deb"
+
+    def signed_doc(path: Path | None, what: str, named_by: str) -> dict | None:
+        """A signed inventory: present, signed by the approved key, named by the descriptor, parseable."""
+        if path is None or not path.is_file():
+            why.append(f"a {'deb' if is_deb else 'archive'} candidate needs its SIGNED {what} "
+                       f"({'--deb-inventory' if what.startswith('deb') else '--package-inventory'})")
+            return None
+        iok, ireason = bp.verify_signature(str(path), approved_key=key, keyring=keyring)
+        if not iok:
+            why.append(f"{what} signature not authenticated: {ireason}")
+        if (dprov.get(named_by) or "").lower() != bp.sha256_file(str(path)):
+            why.append(f"descriptor does not name this {what}")
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            why.append(f"{what} unreadable: {e}")
+            return None
+
     if is_archive:
-        if inventory is None or not inventory.is_file():
-            why.append("an archive candidate needs its SIGNED post-packaging inventory (--package-inventory)")
-        else:
-            iok, ireason = bp.verify_signature(str(inventory), approved_key=key, keyring=keyring)
-            if not iok:
-                why.append(f"package inventory signature not authenticated: {ireason}")
-            if (dprov.get("package_inventory_sha256") or "").lower() != bp.sha256_file(str(inventory)):
-                why.append("descriptor does not name this package inventory")
-            try:
-                inv = json.loads(inventory.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as e:
-                inv = None
-                why.append(f"package inventory unreadable: {e}")
-            if inv is not None:
-                ierrs, _ = bp.verify_package_inventory(inv, str(candidate), prov, provenance_path=str(provenance))
-                why.extend(f"package inventory: {e}" for e in ierrs)
+        inv = signed_doc(inventory, "package inventory", "package_inventory_sha256")
+        if inv is not None:
+            ierrs, _ = bp.verify_package_inventory(inv, str(candidate), prov, provenance_path=str(provenance))
+            why.extend(f"package inventory: {e}" for e in ierrs)
+    elif is_deb:
+        # R3-01: a .deb is bound member for member. The signed archive inventory ties the
+        # payload to the attestation's seal; the signed deb inventory ties every data and
+        # control member (maintainer scripts, conffiles, paths outside usr/lib/openbook) to
+        # the deb the packager built.
+        import deb_binding
+        ainv = signed_doc(inventory, "package inventory", "package_inventory_sha256")
+        dinv = signed_doc(deb_inventory, "deb inventory", "deb_inventory_sha256")
+        if ainv is not None and dinv is not None:
+            derrs, _ = deb_binding.verify_deb(str(candidate), dinv, ainv, prov, provenance_path=str(provenance),
+                                              archive_inventory_path=str(inventory))
+            why.extend(f"deb inventory: {e}" for e in derrs)
+    else:
+        why.append(f"candidate type {candidate.name!r} has no signed-inventory binding: only .tar.xz and .deb "
+                   f"candidates can be promoted")
     return why
 
 
 def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
              *, version: str, signing_identity: str, scope: dict | None = None,
              provenance: Path | None = None, inventory: Path | None = None,
+             deb_inventory: Path | None = None, dev_override: dict | None = None,
              keyring: str = "", provenance_key: str = "",
              policy_sha256: str = "", scope_sha256: str = "",
              evidence_sha256: dict | None = None, pins: dict | None = None,
@@ -319,8 +345,8 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
             "signature that verifies against the approved key in an isolated keyring (OB6-01)")
     # The booleans above are only what the descriptor says about itself. Re-verify.
     refusals.extend(verify_attestation(descriptor, candidate, digest, provenance=provenance,
-                                       inventory=inventory, keyring=keyring, key=provenance_key,
-                                       version=version))
+                                       inventory=inventory, deb_inventory=deb_inventory,
+                                       keyring=keyring, key=provenance_key, version=version))
 
     # ---- every mandatory gate, bound to THIS hash ----------------------------
     gates = {}
@@ -346,11 +372,12 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
                 f"installed-candidate observation)")
             continue
         # Every document that supplies a required gate must be fresh.
-        meta = evidence_meta.get(gate_id) or {}
-        ap = age_problem(meta.get("generated_utc"), int(fresh.get("evidence_max_age_seconds") or 1),
-                         f"evidence document {meta.get('doc', '?')!r} (supplies {gate_id!r})", now)
-        if ap:
-            refusals.append(ap)
+        # ... and when several documents supply the same gate (they must agree), ALL of them.
+        for meta in (evidence_meta.get(gate_id) or [{}]):
+            ap = age_problem(meta.get("generated_utc"), int(fresh.get("evidence_max_age_seconds") or 1),
+                             f"evidence document {meta.get('doc', '?')!r} (supplies {gate_id!r})", now)
+            if ap:
+                refusals.append(ap)
         if rule.get("requires_source_identity"):
             # A component result is about SOURCE inputs. A candidate hash on it is a label anyone can
             # re-stamp; the source revision and a clean tree are what tie it to this candidate.
@@ -402,12 +429,102 @@ def evaluate(candidate: Path, descriptor: dict, evidence: dict, mandatory: dict,
         "pin_currency_checked_at": (pin_currency or {}).get("checked_at"),
         "attestation_sha256": (descriptor.get("build_provenance") or {}).get("attestation_sha256"),
         "package_inventory_sha256": (descriptor.get("build_provenance") or {}).get("package_inventory_sha256"),
+        "deb_inventory_sha256": (descriptor.get("build_provenance") or {}).get("deb_inventory_sha256"),
         "classification": "release",
+        # R3-02: only an approval decided against the repository's own, pinned policy, scope and
+        # pins is promotable. A development override (--dev-override-inputs) records what it
+        # replaced and is NEVER promotable; make-apt-repo.sh refuses it.
+        "promotable": dev_override is None,
+        "dev_override": dev_override,
     }
     return refusals, approval
 
 
+IGNORED_ROW_FIELDS = frozenset({"log", "command", "exit_code"})   # how it ran, not what it concluded
+
+
+def merge_evidence(docs: list[tuple[str, dict]]) -> tuple[dict, dict, list[str]]:
+    """Merge the gate rows of several evidence documents ORDER-INDEPENDENTLY (R3-07).
+
+    The first version compared (status, candidate_sha256, kind) and let the last
+    document's row win, so two signed documents that disagreed about source_revision or
+    source_tree_dirty were refused in one order and approved in the other. Now every row
+    for a gate id must be identical in every field except how the run was logged; any
+    disagreement is a refusal whichever document is named first. Returns (rows by gate
+    id, the documents supplying each gate, problems)."""
+    rows: dict[str, list[tuple[str, dict]]] = {}
+    problems: list[str] = []
+    for name, doc in sorted(docs, key=lambda t: t[0]):
+        if not isinstance(doc, dict) or not isinstance(doc.get("gates"), list):
+            continue
+        seen_here: set[str] = set()
+        for g in doc["gates"]:
+            if not isinstance(g, dict) or not g.get("id") or g["id"] in seen_here:
+                continue   # a duplicate inside ONE document is reported by evidence_doc_problems
+            seen_here.add(g["id"])
+            rows.setdefault(g["id"], []).append((name, g))
+    merged: dict[str, dict] = {}
+    meta: dict[str, list[dict]] = {}
+    gen = {name: (doc.get("generated_utc") if isinstance(doc, dict) else None) for name, doc in docs}
+    for gid, entries in sorted(rows.items()):
+        canon = [json.dumps({k: v for k, v in g.items() if k not in IGNORED_ROW_FIELDS}, sort_keys=True)
+                 for _, g in entries]
+        if len(set(canon)) > 1:
+            first = next(e for e, c in zip(entries, canon) if c != canon[0])
+            fields = sorted(k for k in set(entries[0][1]) | set(first[1])
+                            if entries[0][1].get(k) != first[1].get(k) and k not in IGNORED_ROW_FIELDS)
+            problems.append(f"evidence documents disagree about gate {gid!r} ({entries[0][0]} vs {first[0]}: "
+                            f"fields {fields}); no document is allowed to win by being named last")
+            continue
+        merged[gid] = entries[0][1]
+        meta[gid] = [{"doc": n, "generated_utc": gen.get(n)} for n, _ in entries]
+    return merged, meta, problems
+
+
+class Frozen:
+    """A private (0700) copy of every promotion input (R3-06).
+
+    The decision used to open each input several times - parse, then hash, then verify
+    the signature - and the inputs were the caller's paths, so a writer between two of
+    those opens could make the signature, the digest and the parsed content describe
+    different bytes. Every input is now copied once, together with its detached
+    signature, and everything afterwards reads the copy; JSON is read as bytes, hashed,
+    and parsed from those same bytes."""
+
+    def __init__(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="openbook-promote-inputs."))
+        os.chmod(self.dir, 0o700)
+        self._n = 0
+
+    def freeze(self, src: str | Path, role: str) -> Path:
+        src = Path(src)
+        if not src.is_file():
+            raise SystemExit(f"promote: {role} not found: {src}")
+        self._n += 1
+        d = self.dir / f"{self._n:02d}-{role}"
+        d.mkdir(mode=0o700)
+        dst = d / src.name
+        shutil.copyfile(src, dst)
+        for sfx in (".asc", ".sig"):
+            if Path(str(src) + sfx).is_file():
+                shutil.copyfile(str(src) + sfx, str(dst) + sfx)
+        return dst
+
+    def close(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def load_frozen(path: Path, what: str) -> tuple[object, str]:
+    """(parsed document, sha256) from ONE read of the frozen copy."""
+    data = path.read_bytes()
+    try:
+        return json.loads(data.decode("utf-8")), sha256_bytes(data)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"promote: {what} is not valid JSON: {exc}")
+
+
 def main(argv=None) -> int:
+    repo_release = Path(__file__).resolve().parents[2] / "release"
     ap = argparse.ArgumentParser(description="Approve ONE exact candidate for the consumer channel")
     ap.add_argument("--candidate", required=True)
     ap.add_argument("--descriptor", required=True, help="the *.manifest.json package.sh emitted")
@@ -415,17 +532,14 @@ def main(argv=None) -> int:
                     help="per-gate evidence. Repeatable: the component gates and the "
                          "candidate-acceptance results live in different documents, and a "
                          "release needs both. A gate appearing in more than one must agree.")
-    ap.add_argument("--mandatory", required=True, help="release/mandatory-gates.json")
-    ap.add_argument("--scope-manifest", default=str(Path(__file__).resolve().parents[2] / "release" / "scope-manifest.json"),
-                    help="release/scope-manifest.json: components it ships contribute their acceptance_gates")
     ap.add_argument("--provenance", default="", help="the SIGNED build attestation, re-verified here")
-    ap.add_argument("--package-inventory", default="", help="the SIGNED post-packaging inventory (archives)")
+    ap.add_argument("--package-inventory", default="", help="the SIGNED post-packaging inventory (archives; for a "
+                                                              ".deb the signed inventory of the archive it was staged from)")
+    ap.add_argument("--deb-inventory", default="", help="the SIGNED deb inventory (deb_binding.py --emit; .deb candidates)")
     ap.add_argument("--approved-keyring", default=os.environ.get("OPENBOOK_PROVENANCE_KEYRING", ""),
                     help="ISOLATED keyring holding only approved keys")
     ap.add_argument("--provenance-key", default=os.environ.get("OPENBOOK_PROVENANCE_PUBKEY", ""),
                     help="40-hex fingerprint the attestation must be signed by")
-    ap.add_argument("--policy-pins", default=str(Path(__file__).resolve().parents[2] / "release" / "policy-pins.json"),
-                    help="release/policy-pins.json: the reviewed digests the policy and scope files must match")
     ap.add_argument("--evidence-signer", action="append", default=[],
                     help="40-hex fingerprint of a key that endorses evidence documents (repeatable). Every "
                          "evidence document and the pin-currency result needs a detached <file>.asc from one of "
@@ -436,11 +550,37 @@ def main(argv=None) -> int:
     ap.add_argument("--version", default="")
     ap.add_argument("--approved-utc", default="", help="RFC3339 stamp supplied by the caller")
     ap.add_argument("--out", default="", help="where to write the approval (default: <candidate>.approval.json)")
+    # R3-02: the policy, the scope manifest and their pins are the CHECKOUT's. They are not
+    # command-line or environment inputs on the production path; a test/dev run must say so,
+    # loudly, and what it produces is recorded as NON-PROMOTABLE.
+    ap.add_argument("--dev-override-inputs", action="store_true",
+                    help="DEV/TEST ONLY: allow --mandatory/--scope-manifest/--policy-pins. The approval is marked "
+                         "promotable=false with dev_override recorded, and make-apt-repo.sh refuses it.")
+    ap.add_argument("--mandatory", default="", help="(needs --dev-override-inputs)")
+    ap.add_argument("--scope-manifest", default="", help="(needs --dev-override-inputs)")
+    ap.add_argument("--policy-pins", default="", help="(needs --dev-override-inputs)")
     args = ap.parse_args(argv)
 
-    candidate = Path(args.candidate)
-    if not candidate.is_file():
-        print(f"promote: candidate not found: {candidate}", file=sys.stderr)
+    overrides = {k: v for k, v in (("mandatory", args.mandatory), ("scope_manifest", args.scope_manifest),
+                                   ("policy_pins", args.policy_pins)) if v}
+    if overrides and not args.dev_override_inputs:
+        print("promote: REFUSED — --mandatory/--scope-manifest/--policy-pins are not production inputs: the "
+              "policy, the scope and their pins are the reviewed files of THIS checkout (release/). Pass "
+              "--dev-override-inputs for a test run; its approval is NON-PROMOTABLE.", file=sys.stderr)
+        return EXIT_USAGE
+    dev_override = None
+    if args.dev_override_inputs:
+        dev_override = {"flag": "--dev-override-inputs", "overridden": sorted(overrides) or ["(none given)"]}
+        print("promote: !!! DEV OVERRIDE of the production policy inputs ("
+              + ", ".join(dev_override["overridden"]) + "): the approval will be marked NON-PROMOTABLE and "
+              "make-apt-repo.sh will refuse it !!!", file=sys.stderr)
+    mandatory_src = args.mandatory or str(repo_release / "mandatory-gates.json")
+    scope_src = args.scope_manifest or str(repo_release / "scope-manifest.json")
+    pins_src = args.policy_pins or str(repo_release / "policy-pins.json")
+
+    candidate_in = Path(args.candidate)
+    if not candidate_in.is_file():
+        print(f"promote: candidate not found: {candidate_in}", file=sys.stderr)
         return EXIT_MISSING
     key = args.signing_key.strip().upper()
     if len(key) != 40 or any(c not in "0123456789ABCDEF" for c in key):
@@ -448,14 +588,31 @@ def main(argv=None) -> int:
               file=sys.stderr)
         return EXIT_USAGE
 
-    descriptor = load_json(Path(args.descriptor), "descriptor")
-    evidence = {"gates": []}
-    seen: dict[str, dict] = {}
+    fz = Frozen()
+    try:
+        return _decide(args, fz, key, candidate_in, mandatory_src, scope_src, pins_src, dev_override)
+    finally:
+        fz.close()
+
+
+def _decide(args, fz: Frozen, key: str, candidate_in: Path, mandatory_src: str, scope_src: str,
+            pins_src: str, dev_override: dict | None) -> int:
+    # Freeze EVERYTHING first; nothing below touches a caller path again.
+    candidate = fz.freeze(candidate_in, "candidate")
+    descriptor, _ = load_frozen(fz.freeze(args.descriptor, "descriptor"), "descriptor")
+    keyring = str(fz.freeze(args.approved_keyring, "approved-keyring")) if args.approved_keyring and Path(args.approved_keyring).is_file() else args.approved_keyring
+    ering = (str(fz.freeze(args.evidence_keyring, "evidence-keyring")) if args.evidence_keyring
+             and Path(args.evidence_keyring).is_file() else (args.evidence_keyring or keyring))
+    provenance = fz.freeze(args.provenance, "provenance") if args.provenance and Path(args.provenance).is_file() else None
+    inventory = fz.freeze(args.package_inventory, "package-inventory") if args.package_inventory and Path(args.package_inventory).is_file() else None
+    deb_inventory = fz.freeze(args.deb_inventory, "deb-inventory") if args.deb_inventory and Path(args.deb_inventory).is_file() else None
+    mandatory_path = fz.freeze(mandatory_src, "policy")
+    scope_path = fz.freeze(scope_src, "scope")
+    pins_path = fz.freeze(pins_src, "pins") if Path(pins_src).is_file() else None
+
     evidence_hashes: dict[str, str] = {}
-    evidence_meta: dict[str, dict] = {}
     evidence_problems: list[str] = []
     signers = [x.strip().upper() for x in args.evidence_signer]
-    ering = args.evidence_keyring or args.approved_keyring
 
     def endorsed(path: Path, what: str) -> None:
         if not signers:
@@ -470,6 +627,7 @@ def main(argv=None) -> int:
             reasons.append(reason)
         evidence_problems.append(f"{what}: not endorsed by any evidence signer ({reasons[-1] if reasons else 'no signer'})")
 
+    docs: list[tuple[str, dict]] = []
     seen_names: set[str] = set()
     for src in args.evidence:
         name = Path(src).name
@@ -477,54 +635,40 @@ def main(argv=None) -> int:
             print(f"promote: REFUSED — evidence document name {name!r} given twice", file=sys.stderr)
             return EXIT_REFUSED
         seen_names.add(name)
-        evidence_hashes[name] = sha256_file(Path(src))
-        doc = load_json(Path(src), "evidence manifest")
+        fpath = fz.freeze(src, "evidence")
+        doc, evidence_hashes[name] = load_frozen(fpath, "evidence manifest")
         evidence_problems.extend(evidence_doc_problems(doc, name))
-        endorsed(Path(src), f"evidence document {name}")
-        if not isinstance(doc, dict) or not isinstance(doc.get("gates"), list):
-            continue
-        for g in doc.get("gates", []):
-            if not isinstance(g, dict) or not g.get("id"):
-                continue
-            gid = g["id"]
-            prev_doc = (evidence_meta.get(gid) or {}).get("doc")
-            evidence_meta[gid] = {"doc": name, "generated_utc": doc.get("generated_utc")}
-            prev = seen.get(gid)
-            if prev is not None and prev_doc == name:
-                continue   # duplicate inside ONE document: already reported by evidence_doc_problems
-            if prev is not None and (prev.get("status"), prev.get("candidate_sha256"), prev.get("kind")) != \
-                    (g.get("status"), g.get("candidate_sha256"), g.get("kind")):
-                # Two documents disagree about the same gate. Refusing is the only
-                # safe reading: taking either one would be choosing the answer.
-                print(f"promote: REFUSED — evidence documents disagree about gate {gid!r}: "
-                      f"{prev.get('status')}@{(prev.get('candidate_sha256') or '')[:12]} vs "
-                      f"{g.get('status')}@{(g.get('candidate_sha256') or '')[:12]}", file=sys.stderr)
-                return EXIT_REFUSED
-            seen[gid] = g
-    evidence["gates"] = list(seen.values())
-    mandatory = load_json(Path(args.mandatory), "mandatory-gate policy")
-    scope = load_json(Path(args.scope_manifest), "scope manifest")
+        endorsed(fpath, f"evidence document {name}")
+        docs.append((name, doc))
+    merged, evidence_meta, merge_problems = merge_evidence(docs)
+    evidence_problems.extend(merge_problems)
+    evidence = {"gates": list(merged.values())}
+
+    mandatory, policy_sha = load_frozen(mandatory_path, "mandatory-gate policy")
+    scope, scope_sha = load_frozen(scope_path, "scope manifest")
     pins = None
-    if Path(args.policy_pins).is_file():
-        pins = load_json(Path(args.policy_pins), "policy pins")
+    if pins_path is not None:
+        pins, pins_sha = load_frozen(pins_path, "policy pins")
         if isinstance(pins, dict):
-            pins["_sha256"] = sha256_file(Path(args.policy_pins))
+            pins["_sha256"] = pins_sha
     pin_currency, pc_sha = None, ""
     if args.pin_currency:
-        pc_path = Path(args.pin_currency)
-        pin_currency = load_json(pc_path, "pin-currency result")
-        pc_sha = sha256_file(pc_path)
+        pc_path = fz.freeze(args.pin_currency, "pin-currency")
+        pin_currency, pc_sha = load_frozen(pc_path, "pin-currency result")
         endorsed(pc_path, "pin-currency result")
 
     refusals, approval = evaluate(
         candidate, descriptor, evidence, mandatory, version=args.version, signing_identity=key,
-        scope=scope, provenance=Path(args.provenance) if args.provenance else None,
-        inventory=Path(args.package_inventory) if args.package_inventory else None,
-        keyring=args.approved_keyring, provenance_key=(args.provenance_key or "").strip().upper(),
-        policy_sha256=sha256_file(Path(args.mandatory)), scope_sha256=sha256_file(Path(args.scope_manifest)),
+        scope=scope, provenance=provenance, inventory=inventory, deb_inventory=deb_inventory,
+        dev_override=dev_override,
+        keyring=keyring, provenance_key=(args.provenance_key or "").strip().upper(),
+        policy_sha256=policy_sha, scope_sha256=scope_sha,
         evidence_sha256=evidence_hashes, pins=pins, evidence_meta=evidence_meta,
         evidence_problems=evidence_problems, pin_currency=pin_currency, pin_currency_sha256=pc_sha,
         evidence_signers=signers)
+    # The candidate itself must still be the bytes that were frozen and judged.
+    if sha256_file(candidate_in) != approval["candidate"]["sha256"]:
+        refusals.append("the candidate file changed while it was being judged (sha256 differs from the frozen copy)")
     if refusals:
         print("promote: REFUSED — this candidate may not be promoted to the consumer channel:",
               file=sys.stderr)
@@ -533,8 +677,12 @@ def main(argv=None) -> int:
         return EXIT_REFUSED
 
     approval["approved_utc"] = args.approved_utc or None
-    out = Path(args.out) if args.out else candidate.with_suffix(candidate.suffix + ".approval.json")
+    out = Path(args.out) if args.out else candidate_in.with_suffix(candidate_in.suffix + ".approval.json")
     out.write_text(json.dumps(approval, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if dev_override is not None:
+        print(f"promote: APPROVED (NON-PROMOTABLE, dev override) {candidate.name} -> {out}")
+        print("promote: this approval records dev_override and promotable=false; make-apt-repo.sh refuses it.")
+        return EXIT_OK
     print(f"promote: APPROVED {candidate.name} ({approval['candidate']['sha256'][:12]}…) -> {out}")
     print("promote: this approval is inert until it is signed by the approved release key.")
     return EXIT_OK

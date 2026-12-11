@@ -76,6 +76,9 @@ POOL="" OUT="" SUITE="stable" SUITE_SET=0 COMPONENT="main" ARCH="amd64"
 APPROVAL="" DEV_CHANNEL=0 ROLLBACK=0
 APPROVAL_KEYRING="${OPENBOOK_APPROVAL_KEYRING:-}"
 APPROVAL_SIGNERS="${OPENBOOK_APPROVAL_SIGNERS:-}"
+# Optional pin of the keys allowed to have endorsed the evidence the approval rests on
+# (full 40-hex fingerprints, comma separated); when set, approval.evidence_signers must be a subset.
+EVIDENCE_SIGNERS="${OPENBOOK_EVIDENCE_SIGNERS:-}"
 # The REPOSITORY-pinned requirement set the approval must cover: release/mandatory-
 # gates.json UNION the acceptance_gates of every component release/scope-manifest.json
 # ships. Read from the checkout this script lives in (override only for tests), never
@@ -98,6 +101,7 @@ while [[ $# -gt 0 ]]; do case "$1" in
   --approval) APPROVAL="${2:?}"; shift 2;;
   --approval-keyring) APPROVAL_KEYRING="${2:?}"; shift 2;;
   --approval-signer) APPROVAL_SIGNERS="${2:?}"; shift 2;;
+  --evidence-signer) EVIDENCE_SIGNERS="${2:?}"; shift 2;;
   --dev-channel) DEV_CHANNEL=1; shift;;
   --rollback) ROLLBACK=1; shift;;
   -h|--help) sed -n '2,70p' "$0"; exit 0;;
@@ -285,9 +289,9 @@ if [[ -n "$APPROVAL" ]]; then
     rm -rf "$_atmp"; refuse "approval signature is not a valid signature by a pinned approval signer"
   fi
   # Schema + policy: exactly the shared candidate-approval contract (schema 1).
-  if ! python3 - "$APPROVAL" "$HERE" "$GATES_POLICY" "$SCOPE_MANIFEST" "$POLICY_PINS" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
+  if ! python3 - "$APPROVAL" "$HERE" "$GATES_POLICY" "$SCOPE_MANIFEST" "$POLICY_PINS" "$PUBLISH_EPOCH" "${EVIDENCE_SIGNERS:-}" >"$_atmp/fields" 2>"$_atmp/why" <<'PY'
 import hashlib, json, re, sys
-path, here, policy_path, scope_path, pins_path = sys.argv[1:6]
+path, here, policy_path, scope_path, pins_path, now_epoch, allowed_evidence_signers = sys.argv[1:8]
 sys.path.insert(0, here)
 def fail(m):
     print(f"approval: {m}", file=sys.stderr); sys.exit(1)
@@ -312,6 +316,11 @@ ident = doc.get("signing_identity")
 if not isinstance(ident, str) or not re.fullmatch(r"[0-9A-F]{40}", ident): fail("signing_identity must be a 40-hex uppercase fingerprint")
 ts = doc.get("approved_utc")
 if not isinstance(ts, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", ts): fail("approved_utc must be YYYY-MM-DDTHH:MM:SSZ")
+# R3-02: an approval decided against inputs other than this checkout's reviewed policy, scope and pins
+# (promote_candidate.py --dev-override-inputs) says so, and is never published.
+if doc.get("promotable") is not True or doc.get("dev_override"):
+    fail("approval is NON-PROMOTABLE (promotable != true, or it records a dev_override of the policy inputs); "
+         "only an approval decided against the repository's own reviewed policy may enter the consumer channel")
 if doc.get("classification") != "release":
     fail(f"classification is {doc.get('classification')!r}, not 'release'; only a release-classified candidate may enter the consumer channel")
 gates = doc.get("mandatory_gates")
@@ -355,6 +364,45 @@ if doc.get("policy_sha256") != hashlib.sha256(policy_bytes).hexdigest():
     fail("approval.policy_sha256 does not match the repository's release/mandatory-gates.json")
 if doc.get("scope_manifest_sha256") != hashlib.sha256(scope_bytes).hexdigest():
     fail("approval.scope_manifest_sha256 does not match the repository's release/scope-manifest.json")
+# R3-05: freshness and endorsement are re-checked AT PUBLICATION, not only at the decision. The
+# window is the policy's own (freshness.evidence_max_age_seconds for the approval; the
+# pin-currency window for the upstream-currency PASS the approval recorded).
+import calendar, time
+def utc_epoch(v, what):
+    if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", v):
+        fail(f"{what} is not a UTC timestamp, so it cannot be shown to be fresh")
+    return calendar.timegm(time.strptime(v, "%Y-%m-%dT%H:%M:%SZ"))
+fr = policy.get("freshness") or {}
+now = int(now_epoch)
+age = now - utc_epoch(ts, "approved_utc")
+if age < -300: fail(f"approval is stamped {-age}s in the future")
+if age > int(fr["evidence_max_age_seconds"]):
+    fail(f"approval is {age}s old; the policy limit is {fr['evidence_max_age_seconds']}s (stale approval: promote again against fresh evidence)")
+pc_age = now - utc_epoch(doc.get("pin_currency_checked_at"), "approval.pin_currency_checked_at")
+if pc_age < -300: fail("approval's upstream pin-currency check is stamped in the future")
+if pc_age > int(fr["pin_currency_max_age_seconds"]):
+    fail(f"the upstream pin-currency PASS behind this approval is {pc_age}s old; the policy limit is "
+         f"{fr['pin_currency_max_age_seconds']}s: a newer upstream stable may exist, re-run the currency check and promote again")
+for k in ("pin_currency_sha256", "attestation_sha256", "policy_pins_sha256"):
+    if not (isinstance(doc.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", doc[k])):
+        fail(f"approval.{k} is missing or not a sha256")
+if doc["policy_pins_sha256"] != hashlib.sha256(open(pins_path, "rb").read()).hexdigest():
+    fail("approval.policy_pins_sha256 is not the digest of this checkout's release/policy-pins.json")
+ev = doc.get("evidence_sha256")
+if not isinstance(ev, dict) or not ev or not all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in ev.values()):
+    fail("approval.evidence_sha256 does not record the hash of the evidence documents it was decided from")
+signers = doc.get("evidence_signers")
+if not isinstance(signers, list) or not signers or not all(isinstance(x, str) and re.fullmatch(r"[0-9A-F]{40}", x) for x in signers):
+    fail("approval.evidence_signers is empty or not full 40-hex fingerprints: the evidence it rests on was not endorsed")
+if allowed_evidence_signers.strip():
+    allow = {x.strip().upper() for x in allowed_evidence_signers.split(",") if x.strip()}
+    stray = [x for x in signers if x not in allow]
+    if stray:
+        fail("approval rests on evidence endorsed by " + ", ".join(stray) + ", not in the pinned evidence-signer allowlist")
+if archive.endswith(".deb"):
+    for k in ("package_inventory_sha256", "deb_inventory_sha256"):
+        if not (isinstance(doc.get(k), str) and re.fullmatch(r"[0-9a-f]{64}", doc[k])):
+            fail(f"a .deb approval must record the signed {k} that bound its members (R3-01)")
 print(sha); print(ver); print(ident); print(archive); print(len(gates))
 PY
   then

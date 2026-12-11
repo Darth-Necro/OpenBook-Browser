@@ -385,6 +385,18 @@ def inventory_from_deb(path: str) -> tuple[Inventory, list[str]]:
     if not seen_root and not inv.structural_errors:
         inv.structural_errors.append(
             f"not an OpenBook .deb: no payload under {'/'.join(DEB_PAYLOAD_ROOT)} (nothing to verify)")
+    if not inv.structural_errors:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        # R3-01: members outside the payload (etc/cron.d, usr/sbin, ...) and the control
+        # tarball (maintainer scripts, conffiles, triggers) used to be judged only for
+        # ownership and mode. Only the names on a short allowlist may exist; the CONTENT
+        # of the permitted ones is bound by the signed deb inventory (deb_binding.py).
+        try:
+            import deb_binding
+            control, data, _ = deb_binding.read_deb(path, check_dpkg=False)
+            extra.extend(f"deb: {w}" for w in deb_binding.policy_problems(control, data, ownership=False))
+        except deb_binding.DebError as e:
+            inv.structural_errors.append(f"cannot read archive: {e}")
     return inv, extra
 
 

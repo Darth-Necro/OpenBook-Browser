@@ -43,6 +43,13 @@
 #                   skipped component) fails the run — a release SBOM must be
 #                   complete (Build Plan §11).
 #
+#   --release       Release mode: for EVERY shipping extension run `npm ci
+#                   --ignore-scripts && npm run build && npm run verify-dist`
+#                   (or, for an extension without that script, build/scripts/
+#                   verify_ext_dist.py: recompile src/ and compare with dist/)
+#                   and refuse to stage an XPI whose dist/ is stale (exit 4) or
+#                   cannot be verified (exit 77 = BLOCKED, never a pass).
+#
 # Exit codes: 0 success; 2 usage error; 3 missing prerequisite tool;
 # 4 missing/unbuilt component (fail closed); 5 version metadata inconsistent;
 # 6 incomplete SBOM under --with-sbom.
@@ -56,6 +63,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/../.." >/dev/null 2>&1 && pwd)"
 OUT_DIR="$REPO_ROOT/dist/release"
 SKIP_NATIVE=0
 WITH_SBOM=0
+RELEASE=0
 
 usage() {
   cat <<USAGE
@@ -93,6 +101,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --with-sbom)
       WITH_SBOM=1
+      shift
+      ;;
+    --release)
+      RELEASE=1
       shift
       ;;
     -h|--help)
@@ -198,6 +210,28 @@ find "$OUT_DIR" -maxdepth 1 \( -type f -o -type l \) \
 # files. Built with python3 zipfile: sorted entries, fixed timestamps, fixed
 # permissions, no "extra" fields — byte-identical across runs.
 
+# dist/ is gitignored: whatever was lying there used to be packaged, and a stale dist/ shipped
+# compiled code that no longer matched src/ (the real candidate's proxy-manager XPI). In release
+# mode the extension is rebuilt from a clean install and the result is compared with a fresh
+# compile before anything is staged.
+verify_ext_dist() {
+  local name="$1" ext_dir="$REPO_ROOT/extensions/$1" rc=0
+  [[ "$RELEASE" -eq 1 ]] || return 0
+  command -v npm >/dev/null 2>&1 || { echo "$PROG: BLOCKED: npm is required to rebuild extension '$name' in release mode" >&2; exit 77; }
+  (cd "$ext_dir" && npm ci --ignore-scripts && npm run build) \
+    || die 4 "extension '$name': npm ci / npm run build failed; refusing to stage a stale or unbuilt XPI"
+  if python3 -I -c 'import json,sys; sys.exit(0 if "verify-dist" in (json.load(open(sys.argv[1])).get("scripts") or {}) else 1)' "$ext_dir/package.json"; then
+    (cd "$ext_dir" && npm run verify-dist) || rc=$?
+  else
+    python3 -I "$SCRIPT_DIR/verify_ext_dist.py" "$ext_dir" || rc=$?
+  fi
+  case "$rc" in
+    0) info "extension '$name': dist/ equals a fresh compile of src/" ;;
+    77) echo "$PROG: BLOCKED: extension '$name' dist/ could not be verified (exit 77); not staging it" >&2; exit 77 ;;
+    *) die 4 "extension '$name': dist/ is STALE relative to src/ (verify-dist exit $rc); refusing to stage the XPI" ;;
+  esac
+}
+
 build_xpi() {
   # build_xpi NAME
   local name="$1"
@@ -205,6 +239,7 @@ build_xpi() {
   local out_xpi="$OUT_DIR/openbook-$name-$VERSION.xpi"
 
   [[ -f "$ext_dir/manifest.json" ]] || die 4 "extension '$name' has no manifest.json"
+  verify_ext_dist "$name"
   [[ -d "$ext_dir/dist" ]] \
     || die 4 "extension '$name' is not built (no dist/): run 'npm --prefix extensions/$name ci && npm --prefix extensions/$name run build' first"
 

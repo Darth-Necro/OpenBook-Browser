@@ -528,8 +528,33 @@ PRERM
 
     # Write the .deb NEXT TO the dist (not inside dist/bin, which is the payload).
     OB_DEB="$SOURCE_DIR/$objdir/dist/openbook-$OB_VERSION-linux-x64.deb"
-    dpkg-deb --root-owner-group --build "$BUILDROOT" "$OB_DEB" \
+    # -Zxz: the compression is explicit (dpkg >= 1.21.18 defaults to zstd) so the strict
+    # reader in deb_binding.py and dpkg-deb decode the same two tarballs.
+    dpkg-deb --root-owner-group -Zxz --build "$BUILDROOT" "$OB_DEB" \
       || die 6 "dpkg-deb build failed"
+
+    # R3-01: bind the BUILT .deb to the signed build. The deb inventory lists every data
+    # and control member (maintainer scripts included) and ties the payload to the SIGNED
+    # archive inventory certified above, which seal_consistency ties to the attestation.
+    # promote and candidate-acceptance re-verify against it, so a deb with a swapped
+    # libxul.so, an extra library, a DEBIAN/postinst or an etc/cron.d file is refused there.
+    OB_DEB_INV="${OB_DEB%.deb}.deb-inventory.json"
+    rm -f "$OB_DEB_INV" "$OB_DEB_INV.asc" "$OB_DEB_INV.sha256"
+    if [[ -f "$OB_PROV" && -n "${OB_INV:-}" && -f "$OB_INV" ]]; then
+      python3 "$REPO_ROOT/build/scripts/deb_binding.py" --emit --deb "$OB_DEB" \
+          --package-inventory "$OB_INV" --provenance "$OB_PROV" --out "$OB_DEB_INV" \
+        || die 6 "the built .deb does not match the archive it was staged from (R3-01) — refusing to certify it"
+      if [[ "$RELEASE_MODE" -eq 1 ]]; then
+        "$SCRIPT_DIR/sign.sh" --target "$TARGET" --artifact "$OB_DEB_INV" --purpose release \
+          || die 6 "signing the deb inventory failed"
+        python3 "$REPO_ROOT/build/scripts/deb_binding.py" --verify --deb "$OB_DEB" \
+            --package-inventory "$OB_INV" --provenance "$OB_PROV" --deb-inventory "$OB_DEB_INV" \
+            --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING" \
+          || die 6 "the signed deb inventory does not verify against the .deb (R3-01)"
+      fi
+    elif [[ "$RELEASE_MODE" -eq 1 ]]; then
+      die 6 "a release .deb needs the signed archive inventory it was staged from (R3-01)"
+    fi
 
     # Classification is passed EXPLICITLY (T2-08) — never inferred from an
     # unexported shell variable that defaults to release.
@@ -542,9 +567,11 @@ PRERM
     fi
     OB_DEB_SHA="$(sha256sum "$OB_DEB" | awk '{print $1}')"
     _DEB_PROV="none"; [[ -f "$OB_PROV" ]] && _DEB_PROV="$OB_PROV"
-    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" "$_DEB_PROV" "$PROV_VERIFIED" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
+    _DEB_INV_SHA="none"; [[ -f "$OB_DEB_INV" ]] && _DEB_INV_SHA="$(sha256sum "$OB_DEB_INV" | awk '{print $1}')"
+    _ARC_INV_SHA="none"; [[ -n "${OB_INV:-}" && -f "$OB_INV" ]] && _ARC_INV_SHA="$(sha256sum "$OB_INV" | awk '{print $1}')"
+    python3 - "$OB_DEB" "$OB_DEB_SHA" "$OB_VERSION" "$UPSTREAM_VERSION" "$SRC_REV" "$_DEB_CLASS" "$_DEB_PROV" "$PROV_VERIFIED" "$_DEB_INV_SHA" "$_ARC_INV_SHA" <<'PYDEB' > "${OB_DEB%.deb}.manifest.json"
 import json, os, sys
-deb, sha, ver, up, rev, classification, prov, verified = sys.argv[1:9]
+deb, sha, ver, up, rev, classification, prov, verified, deb_inv, arc_inv = sys.argv[1:11]
 if classification == "release" and not rev:
     sys.exit("release .deb manifest refuses null source_revision (OBT4-03)")
 if classification == "release" and verified != "1":
@@ -563,7 +590,10 @@ print(json.dumps({
                           "path": os.path.basename(prov) if prov != "none" else None,
                           # promotion re-verifies THIS file's signature; the booleans are only claims
                           "attestation_sha256": (__import__("hashlib").sha256(open(prov, "rb").read()).hexdigest()
-                                                 if prov != "none" else None)},
+                                                 if prov != "none" else None),
+                          # the SIGNED inventories that bind the deb's members (R3-01)
+                          "package_inventory_sha256": arc_inv if arc_inv != "none" else None,
+                          "deb_inventory_sha256": deb_inv if deb_inv != "none" else None},
     "classification": classification,
     "dev_only": classification != "release",
 }, indent=2, sort_keys=True))
