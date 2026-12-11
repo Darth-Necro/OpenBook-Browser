@@ -121,7 +121,7 @@ VERSION_FILE="$REPO_ROOT/VERSION"
 [[ -f "$VERSION_FILE" ]] || die 5 "VERSION file not found at repo root"
 VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
 [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)*-[0-9]+$ ]] \
-  || die 5 "VERSION '$VERSION' does not match <firefox-version>-<openbook-build> (e.g. 145.0.2-1)"
+  || die 5 "VERSION '$VERSION' does not match <firefox-version>-<openbook-build> (e.g. 162.0-1)"
 
 UPSTREAM_PIN="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' "$REPO_ROOT/build/scripts/fetch-verify-upstream.sh" | head -1)"
 [[ -n "$UPSTREAM_PIN" ]] || die 5 "could not read FIREFOX_VERSION pin from fetch-verify-upstream.sh"

@@ -15,11 +15,13 @@
 #   4. SOURCE_DATE_EPOCH exported to the published value, and packaging normalized
 #      (sorted entries, fixed uid/gid/perms/timestamps).
 #
-# Verify workflow (see tests/repro/README.md):
+# Verify workflow (see tests/repro/README.md; ONE build is not reproducibility evidence,
+# a second independent build compared with repro_diff.py is):
 #   docker build -f build/docker/repro.Dockerfile -t openbook-repro .
-#   docker run --rm -e SOURCE_DATE_EPOCH=<published> -v "$PWD/out:/out" openbook-repro
-#   python3 tests/repro/repro_diff.py ./out/<artifact> ./published/<artifact>
-#   ci/repro-diff.sh ./out/<artifact> ./published/<artifact>
+#   docker run --rm -e SOURCE_DATE_EPOCH=<published> -e OPENBOOK_UPSTREAM_GPG_KEYRING=/keys/mozilla.gpg \
+#     -v "$PWD:/src:ro" -v "$KEYS:/keys:ro" -v "$PWD/out:/out" -v "$(mktemp -d):/work" \
+#     openbook-repro --compare-with /out/../published/<archive>
+# NOT RUN in this repository's tests: a full Firefox build needs hours, >=30 GB disk, >=8 GB RAM.
 
 # --- pinned base (BY DIGEST) ------------------------------------------------
 # A reproducible build REQUIRES a digest pin; a tag like "24.04" moves and breaks
@@ -30,6 +32,7 @@
 #   docker inspect --format='{{index .RepoDigests 0}}' ubuntu:24.04
 ARG BASE_IMAGE=ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90
 FROM ${BASE_IMAGE}
+ARG BASE_IMAGE
 
 # --- pinned toolchain versions (exact) + installer checksums ----------------
 # Every toolchain is fetched by EXACT version and verified against a pinned
@@ -46,7 +49,7 @@ ARG NODE_VERSION=22.11.0
 ARG NODE_SHA256=83bf07dd343002a26211cf1fcd46a9d9534219aad42ee02847816940bf610a72
 # The Firefox source pin this image is built to reproduce. Keep in lockstep with
 # build/scripts/fetch-verify-upstream.sh and ci/mfsa-track.sh.
-# OB-01: bumped from 145.0.2 → 156.0 (2026-09-10); 156.0 → 162.0 (2026-12-10).
+# Current pin: 162.0 (history of earlier pins is in docs/DECISIONS.md).
 ARG FIREFOX_PIN=162.0
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -61,6 +64,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     # Deterministic linker/archiver behavior helps reproducibility.
     LC_COLLATE=C
 
+# NOT PINNED: the apt package set below comes from the distribution archive on the
+# day the image is built. build/scripts/repro-build.sh therefore RECORDS the installed
+# versions (and OPENBOOK_BASE_IMAGE_DIGEST) in repro-environment.json; two rebuilds are
+# only comparable when those records agree. A snapshot mirror at a fixed timestamp is the
+# way to pin them and is NOT done.
 # Pin apt to a snapshot for reproducibility where the registry supports it. In
 # the absence of a pinned apt snapshot mirror, the digest-pinned base + the
 # explicit package set below is the determinism floor; a v2 hardening step is to
@@ -109,7 +117,7 @@ RUN set -eux; \
 # run time so timestamps match the release. We default it to the deterministic
 # sentinel 0 only so an un-parametrized build is still internally reproducible;
 # a real release uses the upstream release commit time.
-ENV SOURCE_DATE_EPOCH=0
+# SOURCE_DATE_EPOCH is deliberately NOT defaulted (an unset epoch is refused by the entry point).
 
 WORKDIR /src
 
@@ -117,4 +125,11 @@ WORKDIR /src
 # place (build/scripts/build.sh, package.sh) under SOURCE_DATE_EPOCH. This image
 # ships NO secrets and NO signing keys; signing is a separate, HSM-backed step.
 
-CMD ["bash", "-lc", "echo 'OpenBook reproducible build image (Firefox '\"$FIREFOX_PIN\"'). Pass -e SOURCE_DATE_EPOCH and mount the repo at /src; build via build/scripts/build.sh then package.sh.'"]
+# The CMD really builds: it runs the one entry point. Required at run time:
+#   -e SOURCE_DATE_EPOCH=<published> -e OPENBOOK_UPSTREAM_GPG_KEYRING=/keys/mozilla.gpg
+#   -v <repo>:/src -v <keyring-dir>:/keys:ro -v <out>:/out -v <empty work dir>:/work
+# Extra arguments replace the defaults, e.g. `--plan`, `--compare-with /other/archive`,
+# `--jobs 4`. With no SOURCE_DATE_EPOCH the entry point refuses (no silent default).
+ENV OPENBOOK_BASE_IMAGE_DIGEST=${BASE_IMAGE}
+ENTRYPOINT ["/bin/bash", "-c", "exec /src/build/scripts/repro-build.sh --workdir /work --out /out --source-date-epoch \"${SOURCE_DATE_EPOCH:?SOURCE_DATE_EPOCH must be set to the published epoch}\" \"$@\"", "repro-entry"]
+CMD []
