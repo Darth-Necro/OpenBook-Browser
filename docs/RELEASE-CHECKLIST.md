@@ -74,7 +74,19 @@ other platform is built, signed, packaged or advertised.
       build-host search-configuration override before shipping.
 - [ ] Live leak harness on a built browser (`tests/leak/README.md`): WebRTC,
       DNS, IPv6, and tunnel-failure vectors all hold, including fail-closed on
-      proxy drop.
+      proxy drop. This is the mandatory promotion gate
+      `proxy-live-leak-capture`; it must be recorded by
+      `build/scripts/candidate-acceptance.sh` against the candidate's hash.
+      It is run by `tests/acceptance/proxy_leak_gate.py` (needs Docker, root
+      and, for the IPv6 check, a host with IPv6 — without one the gate is
+      BLOCKED, not passed). **Not passed today:** FAIL on the 162.0 test-key
+      candidate (ADR-0046).
+- [ ] AI assistant on a built browser: no provider contact and no host
+      permission before opt-in, the browser's own permission prompt, and no
+      action without per-action confirmation. This is the mandatory promotion
+      gate `ai-provider-integration`, run by
+      `tests/acceptance/ai_provider_gate.py` against a local mock provider.
+      **Not passed today:** FAIL on the 162.0 test-key candidate (ADR-0046).
 - [ ] Lockout acceptance in the disposable VM harness (never on a host):
       N failures → data verifiably unrecoverable; counter survives
       power-cycle; software fallback labeled.
@@ -95,8 +107,9 @@ other platform is built, signed, packaged or advertised.
       `defaults/pref/*.js`, native host binary + manifest are root-owned and
       not user-writable. A violation is a release blocker (§11).
 - [ ] Component artifacts assembled: `build/scripts/package-components.sh`
-      (extension XPIs, native-host binaries + manifests, settings overlay
-      bundle, SHA256SUMS) — this is what the tag-driven release workflow
+      (the XPIs of the two included extensions, the settings overlay bundle,
+      `ASSET-MANIFEST` and `SHA256SUMS`; **no native-host binaries or
+      manifests** — the scope manifest includes none, so none are built) — this is what the tag-driven release workflow
       produces automatically as a draft.
 
 ## 5. Reproducibility, SBOM, signing
@@ -110,7 +123,10 @@ other platform is built, signed, packaged or advertised.
       shipped-runtime (Gecko) inventory; that remains outstanding.
 - [ ] Sign on maintainer hardware — keys only in HSM / hardware tokens, never
       in CI (§11): `build/scripts/sign.sh --target linux-x64 --artifact <path>`
-      per artifact (GPG detached signature + sha256). Windows Authenticode and
+      for the build attestation and the component artifacts (GPG detached
+      signature + sha256). **Do not release-sign the browser package here:** its
+      release signature is made by `build/scripts/promote.sh` in §6, after the
+      mandatory gates pass, never by a direct `sign.sh` call. Windows Authenticode and
       macOS codesign/notarization are **out of scope** — those targets are not
       built, so there is nothing to sign.
 - [ ] `SHA256SUMS` regenerated over the final artifact set and itself
@@ -122,11 +138,25 @@ other platform is built, signed, packaged or advertised.
       candidate with `--descriptor`, `--package-seal` and `--build-provenance`
       (and the approved key and keyring); results are recorded against that
       artifact's hash. Without the seal and attestation the package-identity gate
-      is BLOCKED.
-- [ ] `build/scripts/promote.sh` approves the candidate. It refuses unless
-      every gate in `release/mandatory-gates.json` is PASS **for that exact
+      cannot pass: it is `BLOCKED` with no descriptor and `FAIL` with a
+      descriptor alone (ADR-0035). The command must exit `0` (`COMPLETE`). Exit
+      `4` means a gate is `BLOCKED` — that is an unfinished run, not an accepted
+      candidate — and `1`/`5` mean a gate failed.
+- [ ] `build/scripts/promote.sh` approves the candidate, given that
+      `<artifact>.acceptance.json` as `--evidence`. It refuses unless every gate
+      in `release/mandatory-gates.json` is exactly `PASS` **for that exact
       hash** — missing, `SKIPPED`, `NOT_RUN`, `BLOCKED` and `PARTIAL` all refuse
-      exactly like `FAIL`. Absence is never consent (`docs/PROMOTION.md`).
+      exactly like `FAIL` — and unless every evidence document names the
+      descriptor's `source_revision`. Absence is never consent
+      (`docs/PROMOTION.md`). The list
+      includes the two extension pre-ship gates from the scope manifest
+      (`proxy-live-leak-capture`, `ai-provider-integration`) and
+      `signed-update-n-to-n1` (produced by `signed_update_evidence.py run`,
+      consumed by `candidate-acceptance.sh --signed-update-evidence`; the first
+      release has no predecessor — see the owner decision in
+      `docs/UPDATE-CHANNEL.md`); installed-candidate evidence must come from
+      `candidate-acceptance.sh` and be no more than 30 days old. All three of
+      those gates are BLOCKED today, so no candidate is promotable yet.
 
 ## 7. Publish
 

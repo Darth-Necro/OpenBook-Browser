@@ -32,6 +32,15 @@ build.
 | `independent-egress-capture` | installed-candidate | What the browser actually sends, observed from outside it. |
 | `signed-update-n-to-n1` | installed-candidate | An older installed version really upgrades over the signed channel. |
 
+`signed-update-n-to-n1` is the one gate this command cannot run itself: it needs
+a second, already published build. Its result is produced by
+`build/scripts/signed_update_evidence.py run` and handed over with
+`--signed-update-evidence <file>`. The command validates that document — gate,
+evidence kind, producer, this candidate's SHA-256, age, every required case, and
+that the predecessor is a promoted release — and writes the gate's single
+record: `PASS`; `BLOCKED` when no evidence is given or it is only a fixture
+rehearsal; `FAIL` when the evidence is rejected or reports a failed case.
+
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package
@@ -86,6 +95,56 @@ Each gate is `PASS`, `FAIL` or `BLOCKED`, with its command, exit code and log
 path. **`BLOCKED` is never a pass.** It means the gate could not run and names
 the prerequisite; `promote.sh` refuses a blocked mandatory gate exactly as it
 refuses a failed one, so an unrunnable gate cannot slip through by staying quiet.
+
+The command's exit status says the same thing, so a script cannot mistake an
+unfinished run for an accepted candidate. The report is written **first**, for
+every one of these outcomes, and records the outcome in `outcome` / `exit_code`:
+
+| Exit | Outcome | Meaning |
+|---|---|---|
+| `0` | `COMPLETE` | Every gate is `PASS` for this exact artifact. |
+| `1` | `FAILED` | At least one gate `FAIL`ed; none is `BLOCKED`. |
+| `4` | `INCOMPLETE` | Nothing failed, but at least one gate is `BLOCKED`. Not a pass. |
+| `5` | `FAILED+INCOMPLETE` | At least one `FAIL` and at least one `BLOCKED`. |
+| `6` | — | The report could not be written (reason on stderr). |
+| `2`, `3` | — | Usage error; an input that could not be used. No gate ran, so there is no report. |
+
+The codes are a bit set (`1` = failed, `4` = incomplete), so `rc & 1` always
+means "a gate failed" and any non-zero status means "do not promote". Before
+this contract the command returned `0` whenever nothing had failed, which made a
+run in which every runtime gate was `BLOCKED` indistinguishable from a pass to a
+caller that looked only at the status. Nothing in this repository's scripts or
+CI workflows calls the command and branches on its status — CI has no browser —
+so the only callers to update were the documents and
+`tests/release/test_candidate_acceptance.py`, which pins all four outcomes.
+
+### Where the evidence is kept
+
+The work directory is removed when the command ends. Before that, the gate logs
+and everything the egress observer wrote — packet captures, structured verdicts
+and the deliberate-leak control that proves the collector can see traffic — are
+copied next to the report:
+
+```
+<artifact>.acceptance.json                               # the report (latest run)
+<artifact>.acceptance-evidence/<candidate sha256>/<run id>/
+    acceptance.json      # this run's own copy of the report
+    MANIFEST.json        # every file with its SHA-256, bound to the candidate hash
+    logs/                # one log per gate
+    egress/              # verdicts.json, <scenario>/capture.pcap, negative-control/…
+```
+
+Every run gets its own `<run id>` directory, built under a temporary name and
+renamed into place. Nothing an earlier run kept is deleted or overwritten, so a
+failed rerun leaves the previous evidence readable. The report's `log` fields,
+the egress gate's `evidence` list and the top-level `evidence.files` are paths
+**relative to the directory containing the report**, each with a SHA-256, so the
+report and its evidence directory can be moved together. If the copy fails, or
+the observer reports a clean run but leaves no verdict, capture or control file
+to keep, `evidence.status` is `NOT-RETAINED` or `INCOMPLETE` with the reason, the
+exit status has the failed bit set, and `promote.sh` refuses the report. (The
+old location, `<artifact>.acceptance-logs/`, held only the logs and was deleted
+and rewritten by every run; it is no longer written.)
 
 Scenarios that need the browser *driven* rather than merely launched — proxy
 failure, reconfiguration, WebRTC, resolver fallback, extension restart, a

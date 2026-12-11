@@ -535,6 +535,262 @@ def test_full_mode_rejects_writable_extension() -> None:
     _expect(not res.ok, "world-writable extension must be REJECTED in --full")
 
 
+# --- Debian packages (recorded data.tar metadata; never extracted) -----------
+VERIFY_SH = ROOT / "build" / "scripts" / "verify-release-permissions.sh"
+DEB_ROOT = "usr/lib/openbook"
+
+
+def _ar(members: list[tuple[str, bytes]]) -> bytes:
+    """A minimal `ar` container, the outer format of a .deb."""
+    out = b"!<arch>\n"
+    for name, data in members:
+        out += (f"{name:<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}".encode() + b"`\n")
+        out += data + (b"\n" if len(data) & 1 else b"")
+    return out
+
+
+def _deb_tree(mutate=None) -> TarBuilder:
+    """The layout build/scripts/package.sh emits: install tree under
+    /usr/lib/openbook, launcher in /usr/bin, desktop entry under /usr/share."""
+    b = TarBuilder()
+    for d in ("usr", "usr/lib", "usr/bin", "usr/share", "usr/share/applications"):
+        b.add(d, kind="dir", mode=0o755)
+    b.valid_tree(root=DEB_ROOT)
+    b.add("usr/bin/openbook", mode=0o755, content=b"#!/bin/sh\n")
+    b.add("usr/share/applications/openbook.desktop", content=b"[Desktop Entry]\n")
+    if mutate:
+        mutate(b)
+    return b
+
+
+def _tar_bytes(builder: TarBuilder, compression: str) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=f"w:{compression}", format=tarfile.GNU_FORMAT) as tf:
+        for ti, data in builder._members:
+            tf.addfile(ti, io.BytesIO(data) if data is not None else None)
+    return buf.getvalue()
+
+
+def _deb_bytes(builder: TarBuilder, compression: str = "xz") -> bytes:
+    suffix = f".{compression}" if compression else ""
+    return _ar([("debian-binary", b"2.0\n"),
+                ("control.tar" + suffix, _tar_bytes(TarBuilder().add("control", content=b"Package: openbook\n"), compression)),
+                ("data.tar" + suffix, _tar_bytes(builder, compression))])
+
+
+def run_deb(raw: bytes, *, full: bool = True, name: str = "openbook_1.0_amd64.deb"):
+    """Through the NORMAL entry point (the shell wrapper candidate-acceptance.sh
+    calls), returning (exit code, combined output)."""
+    import subprocess
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, name)
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        cmd = ["bash", str(VERIFY_SH), "--archive", path] + (["--full"] if full else [])
+        cp = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        return cp.returncode, cp.stdout + cp.stderr
+
+
+def test_deb_valid_positive_control_all_stdlib_compressions() -> None:
+    for comp in ("xz", "gz", "bz2", ""):
+        rc, out = run_deb(_deb_bytes(_deb_tree(), comp))
+        _expect(rc == 0, f"valid .deb (data.tar{'.' + comp if comp else ''}) must PASS, rc={rc}: {out}")
+        _expect("Debian package" in out and DEB_ROOT in out,
+                f"verdict names the package and its install root: {out}")
+    rc, out = run_deb(_deb_bytes(_deb_tree()), full=False)
+    _expect(rc == 0, f"valid .deb must PASS without --full too, rc={rc}: {out}")
+
+
+def test_deb_built_by_dpkg_deb_default_compression() -> None:
+    """A package produced by the real tool, as package.sh does (`dpkg-deb
+    --root-owner-group --build`), in whatever compression it defaults to here
+    (zstd on Ubuntu). Ownership comes from the RECORDED metadata, so this works
+    for an unprivileged builder too."""
+    import shutil
+    import subprocess
+    if not shutil.which("dpkg-deb"):
+        print("  SKIP: dpkg-deb not installed — real-tool .deb case not run")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        stage = Path(td) / "stage"
+        for d in ("DEBIAN", "usr/bin", DEB_ROOT + "/defaults/pref", DEB_ROOT + "/distribution"):
+            (stage / d).mkdir(parents=True)
+        (stage / "DEBIAN/control").write_text(
+            "Package: openbook-fixture\nVersion: 0.0.1\nArchitecture: all\n"
+            "Maintainer: fixture <fixture@invalid>\nDescription: synthetic fixture\n")
+        (stage / DEB_ROOT / "openbook.cfg").write_text("// cfg\n")
+        (stage / DEB_ROOT / "defaults/pref/autoconfig.js").write_text("// pref\n")
+        (stage / DEB_ROOT / "distribution/policies.json").write_text("{}\n")
+        (stage / "usr/bin/openbook").write_text("#!/bin/sh\n")
+        os.chmod(stage / "usr/bin/openbook", 0o755)
+        for p in [stage, *stage.rglob("*")]:
+            if p.is_dir():
+                os.chmod(p, 0o755)
+            elif p.name != "openbook":
+                os.chmod(p, 0o644)
+        deb = Path(td) / "fixture.deb"
+        cp = subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(stage), str(deb)],
+                            capture_output=True, text=True)
+        _expect(cp.returncode == 0, f"dpkg-deb built the fixture: {cp.stderr}")
+        if cp.returncode != 0:
+            return
+        member, _ = vrp._deb_data_member(str(deb))
+        cp = subprocess.run(["bash", str(VERIFY_SH), "--archive", str(deb), "--full"],
+                            capture_output=True, text=True, timeout=120)
+        _expect(cp.returncode == 0,
+                f"dpkg-deb package ({member}) must PASS, rc={cp.returncode}: {cp.stdout}{cp.stderr}")
+        # The same package with a group-writable privileged file must fail:
+        os.chmod(stage / DEB_ROOT / "openbook.cfg", 0o664)
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(stage), str(deb)],
+                       capture_output=True, text=True, check=True)
+        cp = subprocess.run(["bash", str(VERIFY_SH), "--archive", str(deb), "--full"],
+                            capture_output=True, text=True, timeout=120)
+        _expect(cp.returncode == 5 and "openbook.cfg" in cp.stderr and "writable" in cp.stderr,
+                f"dpkg-deb package with writable cfg must be REJECTED (5), rc={cp.returncode}: {cp.stderr}")
+
+
+def _deb_rejected(label: str, mutate, needles: tuple[str, ...], *, rc_want: int = 5, full: bool = True) -> None:
+    rc, out = run_deb(_deb_bytes(_deb_tree(mutate)), full=full)
+    _expect(rc == rc_want, f"{label}: expected exit {rc_want}, got {rc}: {out}")
+    _expect(all(n in out for n in needles), f"{label}: expected reason {needles}, got: {out}")
+
+
+def _replace(b: TarBuilder, name: str, **kw) -> None:
+    b._members = [(ti, d) for ti, d in b._members if ti.name != name]
+    b.add(name, **kw)
+
+
+def test_deb_privileged_file_writable_rejected() -> None:
+    _deb_rejected("world-writable openbook.cfg",
+                  lambda b: _replace(b, DEB_ROOT + "/openbook.cfg", mode=0o666, content=b"x"),
+                  ("group/other-writable", "openbook.cfg"), full=False)
+
+
+def test_deb_privileged_file_wrong_owner_rejected() -> None:
+    _deb_rejected("user-owned policies.json",
+                  lambda b: _replace(b, DEB_ROOT + "/distribution/policies.json", uid=1000, gid=1000, content=b"{}"),
+                  ("not root-owned", "policies.json", "uid=1000"), full=False)
+
+
+def test_deb_privileged_dir_wrong_owner_rejected() -> None:
+    _deb_rejected("user-owned defaults/pref",
+                  lambda b: _replace(b, DEB_ROOT + "/defaults/pref", kind="dir", uid=1000, gid=1000),
+                  ("not root-owned", "defaults/pref"), full=False)
+
+
+def test_deb_install_root_ancestor_writable_rejected() -> None:
+    _deb_rejected("world-writable usr/lib",
+                  lambda b: _replace(b, "usr/lib", kind="dir", mode=0o777),
+                  ("group/other-writable", "usr/lib"), full=False)
+
+
+def test_deb_launcher_outside_install_root_checked() -> None:
+    _deb_rejected("user-owned /usr/bin launcher",
+                  lambda b: _replace(b, "usr/bin/openbook", mode=0o755, uid=1000, gid=1000),
+                  ("not root-owned", "usr/bin/openbook"), full=False)
+    _deb_rejected("setuid /usr/bin launcher",
+                  lambda b: _replace(b, "usr/bin/openbook", mode=0o4755),
+                  ("setuid/setgid", "usr/bin/openbook"), full=False)
+
+
+def test_deb_missing_required_file_rejected() -> None:
+    def drop(b):
+        b._members = [(ti, d) for ti, d in b._members if ti.name != DEB_ROOT + "/openbook.cfg"]
+    _deb_rejected("no openbook.cfg", drop, ("missing", "openbook.cfg"), rc_want=3)
+
+
+def test_deb_without_install_tree_rejected() -> None:
+    b = TarBuilder().add("usr", kind="dir").add("usr/bin", kind="dir").add("usr/bin/openbook", mode=0o755)
+    rc, out = run_deb(_deb_bytes(b))
+    _expect(rc == 5 and "no install tree at usr/lib/openbook" in out
+            and "missing directory entry (cannot verify): usr/lib/openbook" in out,
+            f"a package with no install tree must fail closed, rc={rc}: {out}")
+
+
+def test_deb_symlinked_cfg_rejected() -> None:
+    _deb_rejected("symlinked openbook.cfg",
+                  lambda b: _replace(b, DEB_ROOT + "/openbook.cfg", kind="symlink", linkname="/tmp/evil.cfg"),
+                  ("openbook.cfg",))
+
+
+def _deb_lib(b: TarBuilder) -> None:
+    b.add(DEB_ROOT + "/lib", kind="dir", mode=0o755)
+    b.add(DEB_ROOT + "/lib/real.so", mode=0o644, content=b"x")
+
+
+def test_deb_hardlinks_resolve_from_the_package_root() -> None:
+    # A tar hardlink target is archive-root-relative. In a .deb the install tree is
+    # re-rooted for the shared policy, so the same rule has to follow it there.
+    def inside(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/alias.so", kind="hardlink", linkname="./" + DEB_ROOT + "/lib/real.so")
+    rc, out = run_deb(_deb_bytes(_deb_tree(inside)))
+    _expect(rc == 0, f"a .deb hardlink to a regular file inside the install tree must PASS, rc={rc}: {out}")
+
+    def to_system_file(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/helper", kind="hardlink", linkname="etc/shadow")
+    _deb_rejected("install-tree hardlink to etc/shadow", to_system_file,
+                  ("hardlink target escapes install root", "etc/shadow"))
+
+    def missing(b):
+        _deb_lib(b)
+        b.add(DEB_ROOT + "/lib/helper", kind="hardlink", linkname=DEB_ROOT + "/lib/nope")
+    _deb_rejected("install-tree hardlink to a member that is not shipped", missing,
+                  ("hardlink target is not a regular file in the archive",))
+
+    _deb_rejected("/usr/bin hardlink to etc/shadow",
+                  lambda b: b.add("usr/bin/helper", kind="hardlink", linkname="etc/shadow"),
+                  ("hardlink target is not a regular file in the package", "etc/shadow"))
+    _deb_rejected("/usr/bin hardlink climbing out with ..",
+                  lambda b: b.add("usr/bin/helper", kind="hardlink", linkname="../etc/shadow"),
+                  ("hardlink target escapes the package",))
+    rc, out = run_deb(_deb_bytes(_deb_tree(
+        lambda b: b.add("usr/bin/openbook-alias", kind="hardlink", linkname="usr/bin/openbook"))))
+    _expect(rc == 0, f"a /usr/bin hardlink to a regular file the package ships must PASS, rc={rc}: {out}")
+
+
+def test_deb_malformed_fails_clearly() -> None:
+    good = _deb_bytes(_deb_tree())
+    cases = {
+        "truncated package": (good[: len(good) // 2], "truncated"),
+        "ar magic only": (b"!<arch>\n", "debian-binary"),
+        "not a package at all": (b"this is not a debian package\n" * 8, "no ar magic"),
+        "no data.tar member": (_ar([("debian-binary", b"2.0\n"), ("control.tar.xz", b"x")]), "data.tar"),
+        "two data.tar members": (_ar([("debian-binary", b"2.0\n"), ("data.tar", b""), ("data.tar.xz", b"")]),
+                                 "exactly one data.tar"),
+        "corrupt data.tar.xz": (_ar([("debian-binary", b"2.0\n"), ("data.tar.xz", b"\xfd7zXZ\x00garbage")]),
+                                "corrupt"),
+        "unknown compression": (_ar([("debian-binary", b"2.0\n"), ("data.tar.lz4", b"zz")]),
+                                "unsupported filesystem-archive compression"),
+        "not a tar inside": (_ar([("debian-binary", b"2.0\n"), ("data.tar", b"A" * 1024)]), "cannot read archive"),
+        "wrong first member": (_ar([("data.tar", b"")]), "debian-binary"),
+        "bad header": (b"!<arch>\n" + b"x" * 60, "corrupt ar member header"),
+    }
+    for label, (raw, needle) in cases.items():
+        rc, out = run_deb(raw)
+        _expect(rc == 3, f"malformed .deb ({label}) must exit 3 (unverifiable), got {rc}: {out}")
+        _expect("cannot read archive" in out and needle in out and "Traceback" not in out,
+                f"malformed .deb ({label}) must say why ({needle!r}), got: {out}")
+
+
+def test_deb_xz_trailing_stream_rejected() -> None:
+    import lzma
+    good = _tar_bytes(_deb_tree(), "xz")
+    evil = good + lzma.compress(_tar_bytes(TarBuilder().add("usr/lib/openbook/openbook.cfg", mode=0o666), ""))
+    rc, out = run_deb(_ar([("debian-binary", b"2.0\n"), ("data.tar.xz", evil)]))
+    _expect(rc == 3 and "after its first xz stream" in out,
+            f"data.tar.xz with a hidden second stream must be refused, rc={rc}: {out}")
+
+
+def test_deb_zstd_tool_failure_is_explicit() -> None:
+    """A zstd data.tar that the tools cannot decompress is an explicit,
+    non-zero outcome — never an empty inventory that looks like a pass."""
+    rc, out = run_deb(_ar([("debian-binary", b"2.0\n"), ("data.tar.zst", b"not zstd at all")]))
+    _expect(rc == 3 and "data.tar.zst" in out and "Traceback" not in out,
+            f"undecompressable data.tar.zst must fail clearly, rc={rc}: {out}")
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

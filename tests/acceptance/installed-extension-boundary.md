@@ -262,6 +262,9 @@ the pcap rather than asserting it from reasoning.**
 - It does not prove packet-level privacy. It proves the extension's gate is
   active and that specific requests did not egress on the observed interface.
   The live DNS/WebRTC/IPv6/direct-bypass leak capture is the separate
-  `proxy-live-leak-capture` gate in `release/scope-manifest.json`.
+  `proxy-live-leak-capture` gate in `release/scope-manifest.json`, run by
+  `tests/acceptance/proxy_leak_gate.py`; the AI assistant's is
+  `ai-provider-integration`, run by `tests/acceptance/ai_provider_gate.py`
+  (ADR-0046).
 - It does not test a browser-level boundary, because there isn't one. See
   `docs/PROTECTED-MODE.md`.

@@ -1222,3 +1222,490 @@ checkout paths must not leak into tracked content.
     silent edit. The grant is already limited to the one endpoint host.
   - *Security contact and release-key publication.* Owner-only: no address or
     fingerprint was invented.
+
+> Numbering note: ADR-0031 to ADR-0033 were each assigned by more than one branch
+> merged on 2026-12-10, and ADR-0034 to ADR-0038 above were assigned on `main`
+> while the release-enforcement branch was open. That branch's decisions
+> therefore start at ADR-0039, and its 162.0 build record, first numbered 0038,
+> is ADR-0049. ADR-0047 and ADR-0048 are not defined in this file.
+
+## ADR-0039 — Promotion enforces the scope manifest's pre-ship gates; the two manifests are cross-checked (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `release/scope-manifest.json` assigns each shipping extension a
+  pre-ship acceptance gate — `proxy-live-leak-capture` (proxy-manager) and
+  `ai-provider-integration` (ai-sidebar) — both `BLOCKED`. The list
+  `build/scripts/promote.sh` actually enforces, `release/mandatory-gates.json`,
+  omitted both, and so did the evidence manifest and
+  `candidate-acceptance.sh`. Reproduced against the pre-change scripts: a
+  candidate whose evidence had no record of either gate, or recorded either as
+  `BLOCKED` or `FAIL`, was **approved** (`promote.sh --dry-run`, exit 0). The
+  README sentence "retained features ship only after their live acceptance
+  gates pass" described no control. Tracing the whole path turned up four more
+  ways a non-pass could become an approval: two records for one gate that
+  differed only in `kind` (a `unit` PASS filed beside an installed-candidate
+  PASS) were accepted, last one winning; a non-record row in `gates` was
+  skipped silently; a document of any `manifest_kind` was read as evidence; and
+  `make-apt-repo.sh --approval`, the publisher's independent re-check, accepted
+  any signed approval listing at least one gate, so an approval issued under an
+  older, shorter list still published.
+- **Decision:**
+  1. Both gates are mandatory, `installed-candidate` only, and each names its
+     `scope_component`. All eight existing gates and their `allowed_kinds` are
+     unchanged, `signed-update-n-to-n1` included.
+  2. **The two manifests are cross-checked, not merged.** A new
+     `build/scripts/promotion_policy.py` requires every `acceptance_gates`
+     entry of an included scope component to be a mandatory,
+     installed-candidate-only gate naming that component, and every mandatory
+     gate with a `scope_component` to still be claimed by it. A mismatch
+     refuses. Deriving the mandatory list purely from the scope was rejected:
+     six of the ten gates (launch, egress, permissions, seal, …) belong to no
+     single component, and a derived list has no place to record `why` or
+     `allowed_kinds`. The same function is called by the promotion decision, by
+     the publisher, by `candidate-acceptance.sh` and by
+     `tests/release/test_scope_manifest.py`, so none can hold an older idea of
+     what is required.
+  3. **Installed-candidate evidence must name its producer and its time.**
+     `evidence_rules.installed-candidate` requires `producer ==
+     build/scripts/candidate-acceptance.sh` and an `observed_utc`. Like `kind`,
+     `producer` is a declared field, not a signature: it stops a unit or
+     fixture result being mis-filed as an observation, it does not stop
+     forgery. The release key signing the approval is still the trust anchor.
+  4. **Freshness.** The repository had no time-based rule: "stale" meant only
+     "bound to a different hash". That rule is kept, and the minimal addition
+     the schema already supports is made: installed-candidate evidence that is
+     undated, dated in the future (beyond 10 minutes of skew), or older than
+     `max_age_days` refuses. **30 days** was chosen as one upstream Firefox
+     release cycle — a candidate observed longer ago is behind on upstream
+     security fixes regardless of what its evidence says. This is a policy
+     number in one JSON field; the owner can change it without touching code.
+     The clock used is the promoting machine's, never the caller-supplied
+     `--approved-utc`, which could otherwise be backdated.
+  5. **Every record must pass on its own.** Evidence is no longer merged
+     last-writer-wins. Each record offered for a mandatory gate is judged
+     separately, across all `--evidence` documents, and records that differ in
+     status, kind or hash refuse in either order. Malformed documents and rows
+     refuse instead of being skipped. An acceptance document recorded for a
+     different candidate refuses as a whole.
+  6. **Evidence generation never omits a scope gate.**
+     `candidate-acceptance.sh` derives the scope gates from the manifest and
+     records each one it has no harness for as `BLOCKED`, by name. It has no
+     harness for either today, so it cannot emit a `PASS` for them.
+  7. **The publisher derives the required set itself.** `make-apt-repo.sh`
+     runs the same cross-check on its own checkout and refuses (exit 8) an
+     approval that does not cover every currently mandatory gate with an
+     allowed kind. The policy paths are deliberately not arguments there.
+  8. `promote.sh` now passes this checkout's `VERSION` to the decision, so the
+     descriptor's version is actually compared (the check existed but the
+     wrapper never supplied a value).
+- **What was not changed, and why:** no gate's real status. Both new gates and
+  `signed-update-n-to-n1` remain `BLOCKED` in the scope and evidence manifests;
+  the two rows added to `release/evidence-manifest.json` say `NOT RUN` and why.
+  `build/scripts/sign.sh --purpose release` can still be run by hand on any
+  file — the same command signs build attestations, so it cannot require an
+  approval — and publishing the GitHub draft release is a human click. Both are
+  now stated as procedural in `docs/PROMOTION.md`, and the checklist no longer
+  tells the maintainer to release-sign the browser package before acceptance.
+- **Consequence for maintainers:** the installed-candidate rows already in
+  `release/evidence-manifest.json` predate the producer/time requirement and
+  are historical record, not promotion evidence. Promotion takes the
+  candidate's own `<artifact>.acceptance.json`. No tool yet generates the
+  `component-gates` record for a candidate hash; it is still written by hand.
+- **Evidence:** `tests/release/test_promotion.py` — 191 checks through
+  `promote.sh --dry-run`, each refusal matched on its stated reason: each new
+  gate absent alone, `BLOCKED`, `FAIL`, `SKIPPED`, `NOT_RUN`, `PARTIAL`; wrong
+  artifact; no hash; stale, undated, future-dated, unparsable date; `unit` and
+  `fixture-integration` evidence for an installed gate; wrong or missing
+  producer; contradictory records in one document and across two; malformed
+  documents and rows; drift in each direction; `signed-update-n-to-n1` absent,
+  `BLOCKED`, `FAIL`; plus the evidence document a real
+  `candidate-acceptance.sh` run writes for an archive with no browser in it.
+  Run against the pre-change scripts and policy the same file reports 123
+  failures of 191, 53 of them a required refusal that was instead approved
+  (exit 0) — each new gate absent, `BLOCKED` and `FAIL` among them. Against the
+  pre-change scripts with the corrected policy file it still reports 75
+  (freshness, producer, contradictory kinds, malformed rows, drift). `tests/install-upgrade/test_apt_repo.py` adds four publisher
+  refusals (an approval omitting either new gate or the signed-update gate, and
+  an installed gate filed under `fixture-integration`).
+  `tests/release/test_scope_manifest.py` runs the cross-check offline and
+  requires each scope gate's evidence row to agree with the component's
+  `acceptance_status`.
+
+## ADR-0040 — The pre-fix provenance module is a hash-pinned fixture, so the clean export verifies it without git (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `build/scripts/release-gate.sh --clean` runs the component
+  gates in a `git archive` export. `tests/release/test_build_provenance.py`
+  reproduces OB6-01/OB6-02 against the implementation that had them, which it
+  read from git at test time (`git show 4dd1e17…:build/scripts/build_provenance.py`).
+  The export has no `.git`, so the gate failed: `FAIL: pre-fix implementation
+  loadable from git`. Three separate facts were involved. (1) **No git
+  metadata** in the export — the direct cause. (2) The clone was **not**
+  shallow; that was not the cause. (3) Commit `4dd1e17` is **not an ancestor of
+  `main`** (GitHub compare: diverged, 94 behind) and is on no branch, so no
+  clone of any depth contains it: every checkout, CI's `fetch-depth: 0`
+  included, was satisfying this gate by fetching one unreferenced commit from
+  the remote at test time. That fetch was `--depth=1`, which silently converted
+  a developer's complete clone into a shallow one as a side effect of running a
+  test (observed here). The gate also depended on GitHub continuing to serve an
+  unreferenced object.
+  A second, unrelated `--clean` failure appeared when run as root: `mktemp -d`
+  creates the export `0700`, and the launcher gate drops to an unprivileged
+  user who then cannot traverse into it (`Permission denied`, 2 of 33 checks).
+- **Decision:** commit the pre-fix module as a byte-exact fixture,
+  `tests/release/fixtures/build_provenance_pre_fix.py.txt`, and pin it in the
+  test to its source commit (`4dd1e17ef80d32e7eb28786476c4d92610556e31`), its
+  git blob id (`ca75aa7fa6c189ba7df88c6f8cfb7cbf6d5060b0`) and its SHA-256
+  (`3fbba1851dd9…`). A git blob id is a hash of the content, so the test
+  recomputes it from the fixture's bytes on every run, with or without a
+  repository; the fixture cannot change without failing the gate. Where the
+  source commit is in the local object store the test additionally requires
+  `git rev-parse 4dd1e17…:build/scripts/build_provenance.py` to equal the
+  pinned blob id (`GIT-VERIFIED`); a mismatch fails. Where it is not, the test
+  says the cross-check was **NOT RUN** (`HASH-PINNED`) rather than failing or
+  staying silent. Under GitHub Actions (detected by the test) and wherever
+  `OPENBOOK_PROVENANCE_REQUIRE_GIT=1` is set, the commit is fetched and a
+  cross-check that cannot run is a failure, so CI's assertions are a superset
+  of what they were without any workflow change. No
+  assertion was removed: all defect reproductions run in every mode, and the
+  ones that were silently skipped when the module could not be loaded
+  (`if old is not None`) now always run. The export directory is made `0755`.
+  The `.py.txt` suffix keeps a known-vulnerable historical module from being
+  imported, linted or mistaken for live code.
+- **Rejected:** shipping `.git` in the export (defeats the purpose of an
+  export); having `--clean` fetch history (network in an offline gate, and
+  still dependent on an unreferenced remote object); skipping the reproduction
+  when history is absent (a silent skip of the assertions that prove the fix).
+- **Evidence:** `release-gate.sh --clean` before: `COMPONENT GATES: FAIL`
+  (provenance 32 checks / 1 failure; launcher 2 of 33). After: see the pull
+  request's verification section for the exact run on the final head.
+
+## ADR-0041 — No private vulnerability-reporting route exists; the files no longer present one (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `security.txt` published `Contact:
+  mailto:security@openbook.browser` and a `Canonical:` URL on the same domain.
+  The comments beside it said the mailbox was a placeholder nobody reads, but
+  RFC 9116 consumers read the field, not the comment, and `docs/SECURITY.md`
+  told reporters to "see security.txt for the contact". GitHub private
+  vulnerability reporting was checked through the API on 2026-12-10 and is
+  disabled. There is therefore no verified private route at all.
+- **Decision:** do not invent one. Until the owner establishes a channel, the
+  only `Contact` is the policy section that says the route is pending and that
+  reports must not be sent to the old mailbox or filed publicly with details.
+  `Canonical` is removed because no serving location is verified. `Expires` is
+  kept as it was. `tests/release/test_doc_consistency.py` previously required
+  the string `openbook.browser` to remain in the file — in effect, required the
+  placeholder mailbox to stay — and now requires the opposite: while the
+  `TODO-maintainer` marker is present, no mailbox and no `Canonical` may be
+  published. `docs/SECURITY.md` also now says which of its release-blocking
+  requirements concern capabilities that are UNAVAILABLE in the preview, and
+  that the installed-browser proofs of fail-closed routing and the AI boundary
+  are BLOCKED promotion gates rather than passed.
+- **Owner action required:** enable GitHub private vulnerability reporting
+  (repository Settings → Advanced Security → Private vulnerability reporting)
+  and/or name a monitored mailbox, then replace the `Contact` and
+  re-set `Expires`. Not addressed here: `build/scripts/package.sh` still writes
+  the same placeholder address into the `.deb` `Maintainer:` field.
+
+## ADR-0042 — A `.deb` is judged from its recorded `data.tar` metadata, under the same policy as a tarball (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `candidate-acceptance.sh` hands the candidate to
+  `verify-release-permissions.sh --archive`, and accepts a `.deb` candidate. The
+  verifier opened every archive with `tarfile`, and a `.deb` is an `ar`
+  container, so a valid package failed with "cannot read archive … invalid
+  header" (exit 3) before a single permission was looked at. The
+  `release-permissions-invariant` gate could therefore never pass for the
+  package format the apt channel publishes.
+- **Decision:** the verifier recognises a Debian package by its `ar` magic and
+  reads the `data.tar[.xz|.gz|.bz2|.zst]` member with a standard-library `ar`
+  reader. Each tar member's RECORDED owner, mode, type and link target feeds the
+  existing inventory model; nothing is extracted, because an unprivileged
+  extraction owns every file as the extracting user and proves nothing about
+  what dpkg installs as root. The install tree at `usr/lib/openbook` (where
+  `package.sh` puts it) is re-rooted and validated by the unchanged tarball
+  policy. Because dpkg also installs everything else in the package as root, the
+  rest of it (the directories leading to the install tree, the `/usr/bin`
+  launcher, the desktop entry, icons) must be root-owned, not
+  group/other-writable, without setuid/setgid, and free of special files.
+  xz/gzip/bzip2 are decompressed in-process; zstd (the dpkg default on current
+  Ubuntu, absent from the standard library before Python 3.14) goes through
+  `zstd -dc` or `dpkg-deb --fsys-tarfile`, and a missing tool, a non-zero exit or
+  a timeout is reported as "cannot read archive" — never as an empty, passing
+  inventory. A malformed container (truncated, wrong first member, zero or two
+  `data.tar` members, corrupt stream, data after the first xz stream) exits 3
+  with the reason.
+- **Not covered:** maintainer scripts and `control.tar` contents are not
+  inspected by this gate; `conffiles` handling and `postinst` behaviour belong
+  to the install/upgrade tests. Only the `usr/lib/openbook` layout is accepted.
+
+## ADR-0043 — `candidate-acceptance.sh` exits 0 only for a complete pass; BLOCKED has its own status (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** the command returned 0 whenever no gate had FAILED. A run in which
+  every runtime gate was BLOCKED (no browser binary, no harness, no predecessor)
+  therefore exited 0, the same as an accepted candidate. Promotion was not
+  fooled — `promote.sh` reads the per-gate records — but any caller looking only
+  at the status was. Callers were inspected: no script and no CI workflow invokes
+  the command and branches on its status (CI has no browser); the documents and
+  one end-to-end test are the only consumers.
+- **Decision:** the outcome is decided in one place, `build/scripts/acceptance_report.py`,
+  which writes the report first and then returns `0` COMPLETE (every gate PASS),
+  `1` FAILED, `4` INCOMPLETE (blocked only), `5` FAILED+INCOMPLETE, `6` report
+  not written. The codes are a bit set (1 = failed, 4 = incomplete), so failure
+  dominates in the sense that matters to a caller: bit 0 is set whenever a gate
+  failed, whatever else is true, and the mixed case stays distinguishable. A
+  record with an unknown status counts as failed; an empty record set is
+  incomplete. `2` (usage) and `3` (unusable input) are unchanged and produce no
+  report, because no gate was evaluated. The report gains `outcome` and
+  `exit_code` and is now written by atomic rename (`schema_version` 2).
+- **Consequence:** with today's gate list every real run exits 4 or 5 until the
+  signed-update and the two extension gates have evidence. That is the intended
+  reading.
+
+## ADR-0044 — Acceptance keeps each run's captures and verdicts next to the report, and never deletes an earlier run's (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** the egress observer writes its packet captures, verdicts and the
+  deliberate-leak collector control under the acceptance work directory.
+  `candidate-acceptance.sh` copied only its `logs/` directory and then removed
+  the work directory, so an `independent-egress-capture` PASS survived as a log
+  line with nothing behind it. The copy began with `rmtree` of the previous
+  run's logs, so a failed rerun destroyed the evidence of the run before it, and
+  a copy failure was swallowed (`except OSError: pass`), leaving the report
+  pointing into a directory that had been deleted, with exit status 0.
+- **Decision:** `acceptance_report.py` copies logs and the whole observer output
+  to `<archive>.acceptance-evidence/<sha256>/<run id>/`, staged under a
+  temporary name and renamed. A run never writes into, or removes, another
+  run's directory. The report carries report-relative paths with a SHA-256 per
+  file; the run directory carries a `MANIFEST.json` bound to the candidate hash
+  and a copy of the report. A failed copy is `evidence.status: NOT-RETAINED`; an
+  egress PASS with no verdict, capture or control file kept is `INCOMPLETE`.
+  Both set the failed bit of the exit status and are refused by
+  `promote_candidate.py` by name. After a FAIL whatever the observer left is
+  kept as it is.
+- **Not done:** no pruning of old run directories (a captured pcap can be
+  large); that is an operator decision. `promote.sh` checks the report's
+  statement that evidence was retained; it does not re-hash the files.
+
+## ADR-0045 — `signed-update-n-to-n1` has one producer and one record; a rehearsal can never pass it (2026-12-10)
+
+- **Date:** 2026-12-10
+- **Context:** `candidate-acceptance.sh` wrote `signed-update-n-to-n1 = BLOCKED`
+  unconditionally. Promotion refuses contradictory records for a gate
+  (ADR-0039), so a genuine PASS filed in a second evidence document could never
+  be accepted next to the acceptance report: the gate was unpassable by
+  construction, and the documented way to record it was to edit
+  `release/evidence-manifest.json` by hand. There was also no tool that
+  performed the upgrade test, and the documented order (publish N+1 to the
+  consumer suite, then test) was circular, because the publisher requires the
+  approval the test is a precondition for.
+- **Decision:** `build/scripts/signed_update_evidence.py run` performs the test
+  with the real apt and dpkg in an isolated root and writes the evidence;
+  `validate` (called by `candidate-acceptance.sh --signed-update-evidence`)
+  turns it into the gate's single record. Validation checks the manifest kind,
+  gate id, evidence kind, producer, candidate SHA-256, age against the existing
+  30-day rule, each required case exactly once and PASS, and that the
+  predecessor carries a verified signed approval naming its SHA-256. The record
+  takes the evidence's observation time, so promotion's freshness rule applies
+  to the upgrade test itself. Absent evidence is BLOCKED; a rehearsal or an
+  unpublished predecessor is BLOCKED whatever its status field says; rejected
+  evidence or a failed case is FAIL. The contradiction rule is unchanged. N+1 is
+  tested from a `--dev-channel` staging repository before it is approved.
+- **Trust boundary, stated plainly:** the evidence document is not signed. Like
+  the acceptance report it is trusted because it is produced on the build host
+  by a named tool; the validator makes accidents and stale or misfiled evidence
+  fail, it does not make forgery by the operator impossible. The tool verifies
+  the predecessor's approval signature; acceptance does not re-verify it.
+- **Open, owner decision:** there is no published predecessor (no tags, no
+  releases), so the first release cannot pass this gate. The options and their
+  consequences are in `docs/UPDATE-CHANNEL.md`; none is chosen here.
+
+## ADR-0046 — The two installed-extension gates have harnesses; a sub-check that could not run blocks its gate (2026-12-11)
+
+- **Context:** ADR-0039 made `proxy-live-leak-capture` and
+  `ai-provider-integration` mandatory and had `candidate-acceptance.sh` record
+  both `BLOCKED` on every run, because nothing drove the installed extensions.
+- **Decision:** two harnesses under `tests/acceptance/`, run by
+  `candidate-acceptance.sh` for the gate of the same name:
+  `proxy_leak_gate.py` and `ai_provider_gate.py` (shared: `observed_browser.py`,
+  `local_fixtures.py`, `gate_common.py`). Each launches the INSTALLED candidate
+  (install root mounted read-only, throwaway profile, unprivileged uid, no
+  capabilities) in a container whose network namespace is captured by the
+  existing `tests/leak/capture` tcpdump sidecar, and drives the extension's own
+  pages (`popup.html`, `welcome.html`, `settings.html`, `sidebar.html`) over
+  Marionette. The verdict is taken from the packet capture and from the
+  fixtures' own logs, not from what the browser reports about itself; where a
+  sub-check does rest on a pref or an API read, its text says so.
+- **Fixtures only:** a SOCKS5 proxy that dials nothing but the other fixtures and
+  can be killed (listener closed, tunnels reset) and restarted; HTTPS origins
+  under the reserved `.test` suffix; a UDP STUN sink; an Ollama-shaped mock
+  provider on loopback. No real provider, credential or external host. The
+  proxy gate's network is a Docker `--internal` bridge; a default route is added
+  inside the subject namespace so that off-link packets are emitted and
+  captured while the host still drops them. The AI gate's namespace has
+  loopback only.
+- **HTTPS fixtures:** OpenBook locks HTTPS-Only mode and the extension accepts
+  only an `https:` health-check URL, so the origins are HTTPS under a per-run
+  throwaway CA that the harness imports into the THROWAWAY profile. The private
+  keys stay in a temporary directory and are deleted; only the CA certificate is
+  kept as evidence. No shipped pref, policy or extension file is changed.
+- **Only the local provider can be mocked:** the assistant's CSP and
+  `optional_permissions` admit loopback plus ten real HTTPS hosts. A BYOK
+  (OpenAI-compatible) mock would need one of those names, so the BYOK transport
+  is NOT covered by this gate; that an unlisted host is refused without a prompt
+  is.
+- **Positive controls:** every run first proves the observer on raw traffic
+  (on-link TCP, off-link TCP, UDP, a resolver query), then launches the same
+  browser with protection absent ("Normal browsing") and requires its direct
+  connection, its resolver query and a page's STUN binding request to be
+  CAPTURED. A control that captured nothing fails; it cannot pass a gate. The AI
+  gate's control is a deliberate connection to the mock provider's port.
+- **Verdict rule:** FAIL beats BLOCKED beats PASS; no sub-check is BLOCKED.
+  A sub-check that could not be exercised is BLOCKED with its prerequisite and
+  blocks the gate. Exit 0/1/77. `candidate-acceptance.sh` records PASS only when
+  the harness exits 0 AND its `verdict.json` says PASS for this gate and this
+  candidate SHA-256; `acceptance_report.py` retains `logs/<gate id>/` and treats
+  a PASS with no verdict or no capture retained as incomplete evidence.
+  Promotion policy, evidence kinds and the egress gate are unchanged.
+- **Prerequisites (otherwise BLOCKED, by name):** Docker with the two
+  `openbook-egress-*` images, root, `nsenter`, `ip`, `openssl`. The IPv6 wire
+  check additionally needs a host kernel with IPv6 and an IPv6-capable Docker
+  network.
+- **Not verified:** the IPv6 path of the proxy harness has never executed (the
+  only host available has no kernel IPv6), so `ipv6-no-bypass-on-the-wire` is
+  BLOCKED there and the code behind it is untested. The assistant panel is
+  driven as a tab at its `moz-extension://` URL, not docked in the sidebar. The
+  browser's permission doorhanger buttons are clicked from chrome context. A dev
+  variant of the candidate with two extension lines patched was used ONLY to
+  exercise the harness's passing paths (proxy healthy/loss/recovery; provider
+  round trip and confirmation); those runs are not evidence for any candidate.
+- **Result on the 162.0 test-key candidate** (SHA-256
+  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, built from
+  981225d): both gates **FAIL**. Product code was not changed. Observed:
+  1. *First-launch start-up window.* A fresh profile started with URLs on the
+     command line opened a direct TCP connection to the origin about 2 s after
+     launch and sent an OS-resolver query for the page's name; the extension's
+     block was in place about 1 s later. Not seen on a restart of the same
+     profile.
+  2. *DoH bootstrap.* Direct TCP SYNs to `9.9.9.9:443` for several seconds after
+     every launch, including a restart whose state was fail-closed.
+  3. *The proxy never becomes healthy.* On 162.0
+     `privacy.network.peerConnectionEnabled.onChange` fires continuously, the
+     extension re-asserts the setting on every event, and
+     "WebRTC peer connection control could not be confirmed" never clears: health
+     probes reached the SOCKS fixture but the popup stayed Blocked. It fails
+     closed, but proxying is unusable, so the loss/recovery sub-checks are
+     BLOCKED on this candidate. The enforcement source is unchanged on this
+     branch.
+  4. *Assistant request fails.* The installed `ai-sidebar` calls `fetch`
+     un-bound ("'fetch' called on an object that does not implement interface
+     Window"); the mock provider received nothing, so the untrusted-content and
+     confirmation-boundary sub-checks are BLOCKED on this candidate. The current
+     source calls it detached; a rebuilt candidate is needed to observe it.
+  Held on the candidate: off by default with no host permission; no provider
+  contact while off or before Allow; an unlisted host refused with no prompt;
+  the browser's own prompt on enable, Deny leaving nothing granted, Allow
+  granting exactly one loopback origin; revocation on turning off; no WebRTC
+  (`RTCPeerConnection` undefined, no UDP) in every protected state.
+- **Tests:** `tests/release/test_extension_gate_verdicts.py` (verdict logic and
+  fixtures, no browser) and the stub-harness cases in
+  `tests/release/test_candidate_acceptance.py`; both run under
+  `build/scripts/release-gate.sh`.
+
+## ADR-0049 — First 162.0 build: two harness defects fixed, candidate recorded, not promotable (2026-12-11)
+
+- **Context:** ADR-0031a re-pinned to 162.0 without a build. The tree was then
+  built and packaged on a 4-core container host (no KVM, no IPv6 in the kernel)
+  with `build/scripts/build.sh --target linux-x64` and
+  `build/scripts/package.sh --format tar.xz`, the attestation signed with a
+  DISPOSABLE test key. This record was first numbered 0038 on the
+  release-enforcement branch; `main` assigned ADR-0038 to another decision before
+  the branch merged, so it is ADR-0049 here. Its content is unchanged.
+- **Decision 1:** `tests/acceptance/marionette_probe.py` passes the chrome-context
+  opt-in as `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1`. On the built 162.0 the
+  `-remote-allow-system-access` flag is not honoured and the probe failed with
+  "System access is required". Probe-launch only; no shipped file changes.
+- **Decision 2:** `build/scripts/sign.sh` writes no `.sha256` sidecar when the
+  artifact is `openbook-build-provenance.json`. The sidecar landed inside the
+  sealed tree and `build_provenance.py --verify` (correctly) refused it as an
+  uncovered member, so the documented build → sign → package sequence could not
+  complete. The seal and its exclusion list are unchanged.
+- **Evidence (this candidate only):** `openbook-162.0.en-US.linux-x86_64.tar.xz`,
+  86,824,024 bytes, SHA-256
+  `4723e9f2785c2b13949744e73635419cf4c5c5127ecaeb4a784ae861c5ceb4c3`, BuildID
+  20261210211330. With this branch's release-enforcement changes merged locally,
+  `candidate-acceptance.sh` exited 5: permissions, identity/seal, launch, runtime
+  hardening (37/37) and extension activation PASS; independent-egress-capture
+  FAIL (the observer's control could not demonstrate IPv6 capture on a kernel
+  without IPv6, so no browser verdict was issued); signed-update,
+  ai-provider-integration and proxy-live-leak-capture BLOCKED.
+- **Status:** test-key candidate, NOT promotable. A release build needs the
+  maintainer key and a host with IPv6 and a disposable VM.
+
+## ADR-0050 — Reconciling release enforcement (ADR-0039 to 0046) with the package seal and strict promotion (ADR-0035) (2026-12-11)
+
+- **Context:** ADR-0035 on `main` and ADR-0039/0042/0043 on the
+  release-enforcement branch changed the same files for overlapping reasons.
+  Both sets of refusals are kept; where both fixed one defect there is now one
+  mechanism, not two.
+- **Promotion evaluator.** `promote_candidate.py` keeps the per-record design of
+  ADR-0039 (every record judged on its own, contradictory records refuse) and
+  gains ADR-0035's source-revision rule as a per-document refusal: an evidence
+  document whose `source_revision` is absent, not a string, or not the
+  descriptor's refuses, for every `--evidence` document. ADR-0035's `NON_PASS`
+  removal is kept (the test is `status != "PASS"`). ADR-0035's two in-evaluator
+  checks for an empty policy and an empty `allowed_kinds` are not repeated:
+  `promotion_policy.required_gates()` already refuses both for every consumer,
+  and the ADR-0035 test cases for them were ported and pass against it.
+  `promote.sh` passes `--version` once.
+- **Acceptance report.** `acceptance_report.py` (ADR-0043) replaced the inline
+  report writer that ADR-0035 edited, so it now takes `--descriptor` and writes
+  `source_revision`. A run with no descriptor records an empty revision and is
+  therefore not promotable.
+- **Package identity gate.** ADR-0035's seal and signature re-verification is
+  unchanged. As implemented it records `FAIL`, not `BLOCKED`, when a descriptor
+  is given without `--package-seal`/`--build-provenance`; `BLOCKED` is the
+  no-descriptor case. `docs/RELEASE-CHECKLIST.md` now says so.
+  `tests/release/test_candidate_acceptance.py` seals its synthetic archive and
+  signs with a disposable key, and asserts each way of lacking a valid seal.
+- **Correction after the first real candidate (supersedes one sentence of
+  ADR-0035).** ADR-0035 had the acceptance gate pass the attestation to
+  `verify_payload.py`. With `--build-provenance` that script runs
+  `build_provenance.verify_tree()` on the unpacked candidate, i.e. compares the
+  PACKAGED tree with the attestation's seal of the build-output tree. `mach
+  package` strips the launcher and `libxul.so` and does not ship the build
+  by-products, so on the real 162.0 archive (SHA-256 `a425de6a…4697`) the gate
+  recorded FAIL with about 9,000 "sealed member MISSING" and "sha256 … !=
+  attested" lines although the archive matched its signed package seal exactly.
+  The fixtures passed only because their packaged tree equalled their sealed
+  tree. The gate no longer passes the attestation to `verify_payload.py`. No
+  working binding is lost: the archive is bound to the attestation by the
+  signed package seal (pinned to the attestation's sha256), which the gate
+  still verifies member for member, with both signatures and the revision. The
+  one check that comparison also made and that can hold for a package, that the
+  attestation is of this OpenBook version and upstream, moved into the seal
+  check. **Not added:** the GNU build-id cross-check of the two stripped
+  binaries, which `package_manifest.py --release` performs at packaging time,
+  is still not repeated by the acceptance gate (it was not before ADR-0035
+  either). `tests/release/test_candidate_acceptance.py` now builds attestations
+  with the real `seal_tree()` over a build-output tree that differs from the
+  package as a real one does, and its `verify_payload.py` stand-in runs the real
+  `verify_tree()` when handed an attestation, so this regression fails the test.
+- **Debs.** ADR-0035 and ADR-0042 both touch `.deb` permissions and both are
+  kept, because neither covers the other. `verify_deb_listing.py` (ADR-0035) is
+  run by `package.sh` on the package it just built and is the only check that a
+  normal user can read and traverse it (the 0700 `/usr/bin` defect).
+  `verify-release-permissions.sh --archive` on `data.tar` metadata (ADR-0042) is
+  what lets the acceptance gate judge a `.deb` candidate at all, under the full
+  install-tree policy. ADR-0035's hardlink rule (targets resolve from the
+  archive root and must name a regular file that is shipped) lives in the shared
+  inventory validator. ADR-0042 re-roots a `.deb`'s install tree before applying
+  that validator, so hardlink targets inside the tree are now re-rooted with it,
+  and a hardlink elsewhere in the package must name a regular file the package
+  ships. Without this the merged rule rejected every hardlink in a `.deb`
+  install tree, and one outside it was still resolved from its own directory.
+- **Evidence manifest.** `release/evidence-manifest.json` keeps `main`'s
+  `currency: STALE` marker and this branch's two BLOCKED extension rows. No
+  status was changed to PASS.

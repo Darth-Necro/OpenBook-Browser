@@ -420,6 +420,25 @@ def main() -> int:
           "release-gate.sh and ci.yml must glob tests/release/test_*.py so a NEW release "
           "gate (e.g. tests/release/test_patch_scope.py) is picked up automatically")
 
+    # ---------------- PROV-FIXTURE: the historical-fixture gate ---------------
+    # tests/release/test_build_provenance.py replays a pre-fix implementation
+    # from a committed fixture, so it runs in a source export with no git. The
+    # git cross-check of that fixture is optional locally and MANDATORY in CI.
+    # The test detects GitHub Actions itself, so CI cannot be quietly downgraded
+    # to the content-hash pin by a workflow edit.
+    prov = read("tests/release/test_build_provenance.py")
+    check("PROV-FIXTURE", (ROOT / "tests/release/fixtures/build_provenance_pre_fix.py.txt").is_file(),
+          "the pre-fix provenance fixture must be committed (the clean export has no git history)")
+    check("PROV-FIXTURE", "PRE_FIX_BLOB" in prov and "PRE_FIX_SHA256" in prov and "PRE_FIX_REV" in prov,
+          "test_build_provenance.py must pin the fixture to its source commit, blob id and SHA-256")
+    check("PROV-FIXTURE", re.search(r'os\.environ\.get\("GITHUB_ACTIONS", ""\) == "true"', prov) is not None,
+          "test_build_provenance.py must require the git cross-check under GitHub Actions")
+    for name, wf in (("ci.yml", CI), ("release.yml", REL)):
+        check("PROV-FIXTURE", re.search(r'OPENBOOK_PROVENANCE_REQUIRE_GIT:\s*"?0', code(wf)) is None,
+              f"{name} must not switch the fixture's git cross-check off")
+    check("PROV-FIXTURE", "OPENBOOK_PROVENANCE_REQUIRE_GIT" not in code(GATE),
+          "release-gate.sh must not force the git cross-check: --clean runs in an export with no git")
+
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
         return 1

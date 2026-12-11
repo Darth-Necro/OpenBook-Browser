@@ -5,21 +5,38 @@ invariants in `CLAUDE.md`, the threat model in `docs/THREAT-MODEL.md`, and Build
 
 ## Reporting vulnerabilities
 
-Report privately — **do not** open public issues for security vulnerabilities. See
-`.well-known/security.txt` (RFC 9116) for the contact.
+**There is currently no working private route for reporting a vulnerability in OpenBook.** That is
+a known gap, tracked as a release blocker, and stated here plainly so that nobody sends a report
+somewhere it will not be read.
 
-> **TODO-maintainer: there is no monitored security contact yet.** The `Contact:` value in
-> `security.txt` is a placeholder marked `TODO-maintainer`; nobody is currently reading it. A real,
-> monitored, ideally PGP-encrypted channel owned by the funding entity must replace it before any
-> public release. This repository deliberately does not invent an address.
+> **TODO-maintainer: the reporting route is pending.** No monitored security mailbox exists, and
+> GitHub private vulnerability reporting is not enabled on this repository (checked 2026-12-10). A
+> real, monitored channel owned by the funding entity must be set up before any public release.
+> This repository deliberately does not invent an address.
 
-Please allow coordinated-disclosure time before publishing details.
+Until a route is published here:
 
-A vulnerability-disclosure policy and bug-bounty program are planned (Build-Plan §11, Phase 6).
+- **Do not** email `security@openbook.browser`. Earlier revisions of `security.txt` listed it as a
+  placeholder; it is not a monitored mailbox and a report sent there reaches no one.
+- **Do not** put vulnerability details in a public issue, pull request or discussion.
+- If you have found something, please hold the details and watch this file: the route will be
+  published here and in `.well-known/security.txt` (RFC 9116) the moment it exists. A public issue
+  that says only "I have a security report, how do I send it?" — with **no technical detail** — is
+  welcome and tells the maintainer someone is waiting.
+
+OpenBook is a fork of Firefox. A vulnerability in upstream Firefox itself should go to Mozilla
+through its own security process, not here.
+
+Once a route exists, please allow coordinated-disclosure time before publishing details. A
+vulnerability-disclosure policy and bug-bounty program are planned (Build-Plan §11, Phase 6).
 
 ## Release-blocking security requirements
 
-A release is blocked if any of these is not satisfied:
+A release is blocked if any of these is not satisfied. Requirements 4 and 5, and the native-host
+half of 6, govern profile encryption, hardware-backed lockout and cryptographic erasure. Those
+capabilities are **UNAVAILABLE** in the Linux x64 developer preview — the vault UI and both native
+hosts are excluded from it (`release/scope-manifest.json`) — so the preview makes no such claim;
+they block any release that ships those components.
 
 1. **Source integrity.** Upstream Firefox source is hash- and signature-verified before patching or
    building; patch application fails hard on conflict.
@@ -32,7 +49,16 @@ A release is blocked if any of these is not satisfied:
    (`tests/acceptance/marionette_probe.py` checks each value **and** `prefIsLocked()`), never by
    reading a profile's `prefs.js`.
 3. **Fail-closed networking.** Proxy/VPN behavior blocks traffic on tunnel loss; never silent direct
-   fallback. The leak suite passes on WebRTC/DNS/IPv6/fail-open.
+   fallback. The offline leak suite (logic simulation, configuration assertions, the extension's
+   unit tests against a mocked browser) passes in CI. The proof on an **installed** browser — a
+   packet capture showing no DNS/WebRTC/IPv6/direct bypass — is the mandatory promotion gate
+   `proxy-live-leak-capture` (`release/mandatory-gates.json`), run by
+   `tests/acceptance/proxy_leak_gate.py` from `candidate-acceptance.sh`. It has **not passed** on
+   any candidate: on the 162.0 test-key build it recorded **FAIL** (direct connections during
+   first-launch start-up and to the DoH bootstrap resolver; the extension never certified a working
+   proxy) and its IPv6-on-the-wire check was BLOCKED for want of a host with IPv6 — see ADR-0046.
+   `build/scripts/promote.sh` refuses to promote without a PASS. In the preview this
+   is browser-local proxy routing, not a VPN and not a system-wide kill switch.
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
    overwrite is never relied upon (NIST SP 800-88).
 5. **Hardware-enforced lockout where available.** TPM 2.0 / Secure Enclave enforces the attempt
@@ -44,7 +70,13 @@ A release is blocked if any of these is not satisfied:
    `verify-release-permissions.sh` (root-owned, not group/other-writable; `--require-root` on
    `install-config.sh` does the same post-install check).
 7. **AI off by default.** No provider, network calls, or telemetry until explicit opt-in; read-only by
-   default; per-action confirmation for any action; model output never auto-executed.
+   default; per-action confirmation for any action; model output never auto-executed. Proven by
+   unit tests against a fake browser and fake provider; the installed-browser proof is the
+   mandatory promotion gate `ai-provider-integration`, run by `tests/acceptance/ai_provider_gate.py`
+   from `candidate-acceptance.sh` against a local mock provider. It has **not passed** on any
+   candidate: on the 162.0 test-key build the off-by-default, permission-prompt and revocation
+   checks held, but a request to the local provider failed inside the extension, so the gate is
+   **FAIL** and the confirmation boundary could not be observed (ADR-0046).
 8. **Destructive tests are sandboxed.** Lockout/erasure/mount tests run only in disposable
    VMs/containers against throwaway profiles.
 

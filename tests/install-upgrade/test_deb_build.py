@@ -194,6 +194,14 @@ def test_deb_build_under_fakeroot() -> None:
             if line.endswith("./usr/lib/openbook/openbook.cfg"):
                 check("root/root" in line or "0/0" in line,
                       f"openbook.cfg must be root-owned in the .deb: {line}")
+        # The package the recipe really emits passes the release-permissions
+        # gate through the entry point candidate-acceptance.sh uses (recorded
+        # data.tar metadata; the package is never extracted).
+        vp = subprocess.run(["bash", str(ROOT / "build/scripts/verify-release-permissions.sh"),
+                             "--archive", str(deb), "--full"], capture_output=True, text=True)
+        check(vp.returncode == 0 and "Debian package" in vp.stdout,
+              f"the produced .deb must pass verify-release-permissions --archive --full; "
+              f"rc={vp.returncode}\n{vp.stdout}{vp.stderr}")
         # control metadata
         info = subprocess.run(["dpkg-deb", "--field", str(deb), "Package", "Version", "Architecture"],
                               capture_output=True, text=True).stdout

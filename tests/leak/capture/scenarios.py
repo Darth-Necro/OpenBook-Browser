@@ -90,6 +90,12 @@ BROWSER_SCENARIOS = [
 # control (tests/acceptance/marionette_probe.py already speaks it), so these are
 # implementable — they are simply not implemented yet, and must not be reported
 # as passing.
+#
+# This list is about the EGRESS OBSERVER (tests/leak/netns_egress_observer.py),
+# which still only launches the browser. Proxy failure, WebRTC and the consented
+# provider request are driven separately, as their own acceptance gates, by
+# tests/acceptance/proxy_leak_gate.py and ai_provider_gate.py (ADR-0046); those
+# results are never reported through this observer.
 AUTOMATION_GATED = [
     {"id": "proxy-failure-failclosed",
      "why": "traffic must stop when the configured proxy dies mid-session",

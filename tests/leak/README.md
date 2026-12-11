@@ -116,7 +116,15 @@ host / CI runner that has produced an OpenBook binary) does the following:
    interface must show **zero** unexpected outbound packets across the whole run
    (ties into the §10 first-run egress test).
 
-The harness fails the build on any escaped packet on any vector. Until that
+**Implemented as** `tests/acceptance/proxy_leak_gate.py` (ADR-0046), which
+`build/scripts/candidate-acceptance.sh` runs as the `proxy-live-leak-capture`
+gate. It uses the capture sidecar in `tests/leak/capture/` as the outside
+observer, a SOCKS5 fixture it can kill, HTTPS origin fixtures, a STUN sink, and
+unprotected-browser positive controls. It needs Docker and root; without them, or
+without host IPv6 for the IPv6 vector, it reports BLOCKED. It is not part of the
+offline suite and does not run in CI.
+
+The harness fails the gate on any escaped packet on any vector. Until that
 infrastructure runs in CI, `failclosed_sim.py` (logic) and `leak_assertions.py`
 (configuration) are the enforced gates.
 

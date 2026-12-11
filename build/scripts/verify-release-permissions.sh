@@ -12,6 +12,8 @@
 # --root walker ignoring extra defaults/pref/*.js).
 #
 # Usage: verify-release-permissions.sh --archive FILE.tar.{xz,bz2,gz}
+#        verify-release-permissions.sh --archive FILE.deb   (recorded metadata of
+#                                       the package's data.tar; never an extraction)
 #        verify-release-permissions.sh --root DIR
 # Exit:  0 ok; 2 usage; 3 missing required file / unreadable archive;
 #        5 ownership / mode / type / layout violation.

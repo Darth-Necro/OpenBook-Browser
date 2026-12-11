@@ -104,7 +104,7 @@
       "zero_telemetry": {
         "status": "enforced-by-config",
         "runtime_proof": "BLOCKED",
-        "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required and not yet run."
+        "note": "AutoConfig + policy controls; a live first-run egress capture from a built browser is required for EVERY candidate. One was run against the archived 156.0 candidate b8f7f128c3cb… (release/evidence-manifest.json, independent-egress-capture — a row with no recorded observation time); that record is ARCHIVED evidence for that digest only and proves nothing about any other artifact. No capture exists for a current candidate, so runtime_proof stays BLOCKED until build/scripts/candidate-acceptance.sh records one against the artifact being promoted."
       },
       "browser_local_proxy_failclosed": {
         "status": "retained",
