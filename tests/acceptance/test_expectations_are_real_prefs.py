@@ -22,6 +22,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tests" / "privacy-regression"))
+from cfgparse import strip_js_comments  # noqa: E402
+
 ALLOWLIST = ROOT / "tests" / "privacy-regression" / "known_prefs_162.txt"
 EXPECT = ROOT / "tests" / "acceptance" / "expect-preview.json"
 CFG = ROOT / "config" / "autoconfig" / "openbook.cfg"
@@ -39,6 +42,13 @@ DIAGNOSTIC_ONLY = {
 }
 
 
+def cfg_pref_names(cfg_text: str) -> set:
+    """Names openbook.cfg REALLY sets. A commented-out `// lockPref("x", false)` or a
+    name inside a block comment is not a setting: counting it let an expectation
+    pass the join for a pref the cfg no longer set."""
+    return set(re.findall(r'(?:lockPref|defaultPref)\(\s*"([^"]+)"', strip_js_comments(cfg_text)))
+
+
 def main() -> int:
     if not ALLOWLIST.is_file():
         print(f"FAIL: the pref allowlist is missing: {ALLOWLIST}", file=sys.stderr)
@@ -50,7 +60,7 @@ def main() -> int:
             allow.add(line)
     exp = json.loads(EXPECT.read_text(encoding="utf-8"))
     cfg = CFG.read_text(encoding="utf-8")
-    cfg_names = set(re.findall(r'(?:lockPref|defaultPref)\(\s*"([^"]+)"', cfg))
+    cfg_names = cfg_pref_names(cfg)
 
     problems: list[str] = []
     asserted: set[str] = set()
@@ -73,9 +83,13 @@ def main() -> int:
                 f"{name}: probed but neither in the allowlist nor declared diagnostic-only — "
                 f"add it to DIAGNOSTIC_ONLY if it is deliberately expected to be absent")
 
+    if not asserted:
+        problems.append("expect-preview.json asserts no pref at all: the join would pass over nothing")
+    if not cfg_names:
+        problems.append("openbook.cfg sets no pref the parser can see: the join would pass over nothing")
     for p in problems:
         print(f"  FAIL: {p}")
-    print(f"\n{len(asserted)} asserted prefs checked against {len(allow)} real Firefox 156 names, "
+    print(f"\n{len(asserted)} asserted prefs checked against {len(allow)} real Firefox 162 names, "
           f"{len(problems)} problems")
     return 1 if problems else 0
 

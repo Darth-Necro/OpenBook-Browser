@@ -142,7 +142,13 @@ jobs:
           python3 tests/leak/test_egress_classifier.py
           python3 tests/leak/test_capture_parser.py
           python3 tests/leak/test_egress_observer_logic.py
+          python3 tests/leak/test_capture_validity.py
+          python3 tests/leak/test_detector_mutations.py
+          python3 tests/leak/test_first_run_scaffold.py
           python3 tests/leak/test_leak_assertions_values.py
+          python3 tests/acceptance/test_expectations_are_real_prefs.py
+          python3 tests/acceptance/test_marionette_probe.py
+          python3 tests/acceptance/test_private_window_plan.py
       - name: Reproducible-build diff self-test
         run: python3 tests/repro/test_repro_diff.py
       - name: Docker base images are digest-pinned

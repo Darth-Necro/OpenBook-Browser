@@ -57,6 +57,7 @@
     "network.trr.uri",
     "xpinstall.signatures.required"
   ],
+  "appinfo": {"version": "162.0"},
   "addons_enabled": [
     "proxy-manager@openbook.browser",
     "ai-sidebar@openbook.browser"

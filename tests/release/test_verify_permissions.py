@@ -31,6 +31,7 @@ import verify_release_permissions as vrp  # noqa: E402
 
 FAILURES: list[str] = []
 CHECKS = 0
+SKIPPED: list = []     # controls that did NOT run: the run is then BLOCKED (77), never OK
 
 
 def _expect(cond: bool, msg: str) -> None:
@@ -598,6 +599,7 @@ def test_unreadable_deb_fails_but_only_for_being_unreadable() -> None:
 def test_real_dpkg_deb_is_readable() -> None:
     if not shutil.which("dpkg-deb"):
         print("  SKIP: dpkg-deb unavailable (the python-built .deb cases above still ran)")
+        SKIPPED.append("test_real_dpkg_deb_is_readable (dpkg-deb unavailable)")
         return
     with tempfile.TemporaryDirectory() as d:
         root = Path(d, "root"); P = root / "usr" / "lib" / "openbook"
@@ -612,6 +614,7 @@ def test_real_dpkg_deb_is_readable() -> None:
         r = subprocess.run(["dpkg-deb", "--root-owner-group", "--build", str(root), out], capture_output=True)
         if r.returncode != 0:
             print(f"  SKIP: dpkg-deb could not build the fixture: {r.stderr[:100]!r}")
+            SKIPPED.append("test_real_dpkg_deb_is_readable (dpkg-deb could not build the fixture)")
             return
         rc = vrp.main(["--archive", out, "--full"])
         _expect(rc == vrp.EXIT_OK, f"a real dpkg-deb package is readable and passes (rc={rc})")
@@ -637,6 +640,11 @@ def main() -> int:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks across {len(tests)} tests",
               file=sys.stderr)
         return 1
+    if SKIPPED:
+        # A control that did not run is not a pass (project convention: 77 = BLOCKED).
+        print(f"BLOCKED: verify_release_permissions — {CHECKS} checks passed, but {len(SKIPPED)} did NOT run: "
+              + "; ".join(SKIPPED) + " (not a pass)", file=sys.stderr)
+        return 77
     print(f"OK: verify_release_permissions — {CHECKS} checks across {len(tests)} tests passed.")
     return 0
 

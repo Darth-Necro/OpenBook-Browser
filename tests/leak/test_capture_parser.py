@@ -174,9 +174,15 @@ def extra_checks() -> None:
     one = [eth(ipv4(tcp(tls_client_hello("allowed.example"), sport=40001), 6, dst="34.1.2.3"), 0x0800),
            eth(ipv4(tcp(b"\x17\x03\x03", sport=40009), 6, dst="34.1.2.3"), 0x0800)]
     obs, flows = judged(one)
-    check(sorted(f["host"] for f in flows) == ["allowed.example"],
-          f"a connection with no ClientHello of its own is named from the endpoint, never promoted silently ({flows})")
-    two_dns = [eth(ipv4(udp(dns_response("a.example", "5.5.5.5"), sport=53, dport=40000), 17, src="8.8.8.8", dst="10.0.0.2"), 0x0800),
+    # CORRECTED CONTRACT (ADR D2): this used to expect ["allowed.example"], i.e. the
+    # second connection (no ClientHello of its own) silently inherited the FIRST
+    # connection's allowed name. That is the failure the test's own message names.
+    # A connection with no name of its own is UNNAMED, and the policy denies it.
+    check(sorted(f["host"] for f in flows) == ["", "allowed.example"],
+          f"a connection with no ClientHello of its own is NOT named from another connection ({flows})")
+    two_dns = [eth(ipv4(udp(dns_query("a.example"), sport=40000, dport=53), 17, dst="8.8.8.8"), 0x0800),
+               eth(ipv4(udp(dns_response("a.example", "5.5.5.5"), sport=53, dport=40000), 17, src="8.8.8.8", dst="10.0.0.2"), 0x0800),
+               eth(ipv4(udp(dns_query("b.example"), sport=40000, dport=53), 17, dst="8.8.8.8"), 0x0800),
                eth(ipv4(udp(dns_response("b.example", "5.5.5.5"), sport=53, dport=40000), 17, src="8.8.8.8", dst="10.0.0.2"), 0x0800),
                eth(ipv4(tcp(b"\x17\x03", dport=443), 6, dst="5.5.5.5"), 0x0800)]
     obs, flows = judged(two_dns)
@@ -206,9 +212,14 @@ def extra_checks() -> None:
         check(flows == [], f"{dst} (link-scope) is set aside")
     obs = pcap.parse(pcap_file([eth(ipv4(udp(b"x", dport=53), 17, dst="172.20.0.5"), 0x0800),
                                 eth(ipv4(udp(b"x", dport=53), 17, dst="172.17.0.1"), 0x0800)]))
-    flows, local = pcap.to_flows(obs, harness_networks=["172.17.0.1/32"], return_local=True)
+    # CORRECTED CONTRACT (ADR D2): `harness_networks` (an address-only exemption: every
+    # port and protocol to the bridge gateway) is replaced by `exemptions`, each pinning
+    # address + direction + protocol + port. An address-only rule would hide a browser
+    # talking to a host proxy or resolver at the gateway.
+    rule = {"addr": "172.17.0.1", "direction": "outbound", "proto": "udp", "port": 53, "reason": "test"}
+    flows, local = pcap.to_flows(obs, exemptions=[rule], return_local=True)
     check([f["addr"] for f in flows] == ["172.20.0.5"] and [l["addr"] for l in local] == ["172.17.0.1"],
-          "only the exact harness address is set aside; other 172.x traffic is judged")
+          "only the exact harness flow is set aside; other 172.x traffic is judged")
     flows, local = pcap.to_flows(pcap.parse(pcap_file([
         eth(ipv4(udp(b"x", sport=53, dport=40000), 17, src="8.8.8.8", dst="172.17.0.2"), 0x0800)])),
         own_addresses=["172.17.0.2"], return_local=True)
