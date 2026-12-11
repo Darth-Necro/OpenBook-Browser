@@ -206,7 +206,7 @@
     "test_apt_repo",
     "test_package_identity"
    ],
-   "remaining": "unified result contract pending D2",
+   "remaining": "result_contract.py (tests/lib) is emitted ONLY by tests/leak/netns_egress_observer.py (result-contract.json); every other runner, release-gate.sh and candidate-acceptance.sh still speak the exit-code convention 0 pass / 1 fail / 77 blocked and are not claimed to emit it",
    "reviewer_disposition": "pending final review passes"
   },
   {
