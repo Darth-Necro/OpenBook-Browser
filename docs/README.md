@@ -4,9 +4,10 @@ This index lists the documents in `docs/`, the status each one declares for itse
 source that is authoritative for each subject. Component documentation lives beside the code it
 describes and is linked from the tables below where it applies.
 
-Status labels are taken from each document's own text. A document marked **Design** or
-**Partly blocked** does not claim that the behavior it describes has been executed on a candidate
-build.
+The Status column is this index's classification of each document by kind. Where a document states
+its own status, the summary repeats that status, and the document's own text governs. Read it before
+relying on what the document describes: for example, `CLICK-TO-LAUNCH.md` records runtime acceptance
+as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 
 ## Where to start
 
@@ -15,7 +16,7 @@ build.
 | Installing the Linux x64 developer preview | [INSTALL.md](INSTALL.md), then the "Preview scope" section of [../README.md](../README.md) |
 | Deciding what protection the preview does and does not give | [PROTECTED-MODE.md](PROTECTED-MODE.md), [THREAT-MODEL.md](THREAT-MODEL.md) |
 | Contributing code or documentation | [../CONTRIBUTING.md](../CONTRIBUTING.md), [BUILD.md](BUILD.md), [../tests/README.md](../tests/README.md), [../tools/README.md](../tools/README.md) |
-| Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
+| Reporting a vulnerability | [SECURITY.md](SECURITY.md). It states that no monitored security contact exists yet |
 | Cutting or accepting a release | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md), [ACCEPTANCE.md](ACCEPTANCE.md), [PROMOTION.md](PROMOTION.md), [../ci/release-pipeline.md](../ci/release-pipeline.md) |
 | Reviewing design decisions and their history | [DECISIONS.md](DECISIONS.md), [OpenBook-Browser-Build-Plan.md](OpenBook-Browser-Build-Plan.md), [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) |
 
@@ -52,12 +53,12 @@ build.
 | [INSTALL.md](INSTALL.md) | Guide | Installation of the Linux x64 developer preview. |
 | [CLICK-TO-LAUNCH.md](CLICK-TO-LAUNCH.md) | Partly blocked | Click-to-install and click-to-launch. Implemented; graphical acceptance on a desktop session is blocked, and its observations predate the 162.0 pin. |
 | [ACCEPTANCE.md](ACCEPTANCE.md) | Procedure | The two-command acceptance model: source gates and installed-browser acceptance are separate checks. |
-| [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | Procedure | Ordered release checklist for a release manager. Every item is a blocker. |
+| [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | Procedure | Ordered release checklist for a release manager. Every box is a blocker. |
 | [PROMOTION.md](PROMOTION.md) | Procedure | Promotion of a candidate to the consumer channel. |
-| [UPDATE-CHANNEL.md](UPDATE-CHANNEL.md) | Design | Authenticated update channel design and maintainer checklist. The N to N+1 upgrade gate is blocked and has not been executed. |
+| [UPDATE-CHANNEL.md](UPDATE-CHANNEL.md) | Design | Authenticated update channel design and maintainer checklist. Records the N→N+1 upgrade gate as BLOCKED. |
 | [PROTECTED-MODE.md](PROTECTED-MODE.md) | Scope statement | What protected mode enforces, where that enforcement runs, and where it stops. |
-| [THREAT-MODEL.md](THREAT-MODEL.md) | Threat model | Assets, invariants, and threats by phase from source integrity through release and supply chain, with out-of-scope items. |
-| [SECURITY.md](SECURITY.md) | Policy | Private vulnerability reporting and handling. |
+| [THREAT-MODEL.md](THREAT-MODEL.md) | Threat model | Assets, invariants, and threats from source integrity through release and supply chain, with an out-of-scope section. States that it is a design target, not implemented in the Linux x64 preview. |
+| [SECURITY.md](SECURITY.md) | Policy | Private vulnerability reporting and handling. States that no monitored security contact exists yet. |
 | [SECURITY-AUDIT-PROCESS.md](SECURITY-AUDIT-PROCESS.md) | Procedure | Checklist for the recurring security audit of the repository. |
 | [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) | Historical | Register of hostile-audit remediation rounds before tester6. Dispositions are preserved under their original identifiers. |
 
