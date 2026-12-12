@@ -56,6 +56,7 @@ scaffold, and it checks out full history (`fetch-depth: 0`). The node:test suite
 These files under `tests/` are not listed in `tests/gate-manifest.json`:
 
 - `acceptance/private_window_acceptance.py` is a plan and harness. Its header reads `STATUS: NOT RUN`: no build existed where it was written. Do not cite it as evidence that private windows are protected. Its judgement logic is tested by `test_private_window_plan.py`, which is gated.
+- `acceptance/proxy_leak_gate.py` and `acceptance/ai_provider_gate.py` are the installed-candidate harnesses for the `proxy-live-leak-capture` and `ai-provider-integration` gates; `candidate-acceptance.sh` runs them. They need Docker, root, `nsenter` and a built candidate, and exit 77 with the missing prerequisite otherwise. They have not been run against a candidate built from this tree. Their judgement logic, capture-validity rule and result documents are tested offline by `release/test_extension_gate_verdicts.py`, and the wiring by `release/test_acceptance_extension_gates.py`; both are gated.
 - `acceptance/ai-session-key-firefox.py` and `acceptance/l10n-render-firefox.py` are runtime probes. Run them by hand against an installed Firefox with `FIREFOX_BIN` and `GECKODRIVER` set. `candidate-acceptance.sh` does not invoke them.
 - `leak/test_first_run_egress.py` is a specification scaffold. It exits 77 unless `OPENBOOK_BIN` names a built browser. CI runs it with `OPENBOOK_BIN` empty and asserts the 77. `release-gate.sh` does not run it.
 

@@ -28,6 +28,20 @@
 # anyone can write is not evidence), produced with a verified restart probe. The egress capture is KEPT next
 # to the evidence and its hash and the scenarios that were NOT run are recorded.
 #
+# The pre-ship gates of the extensions the scope manifest ships
+# (proxy-live-leak-capture, ai-provider-integration) are run by the harnesses under
+# tests/acceptance/ (proxy_leak_gate.py, ai_provider_gate.py). They need Docker, root
+# (nsenter into the watched namespace) and the unpacked browser; without those the
+# harness exits 77 and the row is BLOCKED with the exact prerequisite. A row is PASS
+# only when the harness exited 0 AND its verdict and result-contract documents say
+# PASS for THIS candidate hash with no sub-check left blocked or unreported.
+#
+# EVIDENCE RETENTION: every run keeps its logs, captures and verdicts in its OWN
+# directory, <out dir>/<archive>.acceptance-logs/<UTC>-<sha12>/, and never deletes or
+# overwrites an earlier run's. Rows reference their log relative to the report. If
+# the copy fails the report says so and no row stays PASS (an unauditable result is
+# not a pass), so the exit status is never 0.
+#
 # Results are recorded with their KIND, and a gate that could not run is recorded
 # BLOCKED with the missing prerequisite — never omitted and never PASS. Promotion
 # treats BLOCKED exactly like FAIL, so an unrunnable gate cannot be skipped by
@@ -61,7 +75,7 @@ while [[ $# -gt 0 ]]; do
     --approved-keyring) APPROVED_KEYRING="${2:?}"; shift 2 ;;
     --approved-key) APPROVED_KEY="${2:?}"; shift 2 ;;
     --update-rehearsal) UPDATE_REHEARSAL="${2:?}"; shift 2 ;;
-    -h|--help) sed -n '4,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die 2 "unknown argument: $1 (try -h)" ;;
   esac
 done
@@ -141,13 +155,23 @@ fi
 #    archive's content_sha256 in the descriptor, and promote.sh binds every gate
 #    to that hash. So what this gate checks is the descriptor's link to THIS
 #    artifact, plus the payload identity of the unpacked tree.
+#
+#    verify_payload.py is therefore NOT given the attestation here. With
+#    --build-provenance it compares the tree it is shown against the BUILD-OUTPUT
+#    seal, which is right for <objdir>/dist/bin and always wrong for a packaged
+#    tree: on a real `mach package` archive it reports the stripped launcher and
+#    libxul, the packed defaults/pref/autoconfig.js and every sealed build-only
+#    member as violations (ADR-0057; package.sh validates its staged tree the same
+#    way, without the attestation). What the attestation contributes for a package
+#    is checked below instead: its signature, that it is OF this version and
+#    upstream, that it is release-grade, and the archive against the signed
+#    package seal that is pinned to it.
 # ---------------------------------------------------------------------------
 UPSTREAM="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"; UPSTREAM="${UPSTREAM%-*}"
 OB_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION" 2>/dev/null)"
 if python3 "$SCRIPT_DIR/verify_payload.py" --root "$INSTALL_ROOT" \
      --upstream-version "$UPSTREAM" --version "$OB_VERSION" \
      --scope-manifest "$REPO_ROOT/release/scope-manifest.json" \
-     ${PROVENANCE:+--build-provenance "$PROVENANCE"} \
      >"$LOGS/payload.log" 2>&1; then
   payload_rc=0
 else
@@ -212,6 +236,33 @@ PYD
     echo "attestation not re-verified: pass --provenance, --approved-key and --approved-keyring" >> "$LOGS/payload.log"
     record package-identity-and-seal BLOCKED fixture-integration 77 "$LOGS/payload.log" \
       "descriptor consistent, but the attestation signature was NOT re-verified (supply --provenance/--approved-key/--approved-keyring)"
+  elif ! python3 - "$SCRIPT_DIR" "$PROVENANCE" "$OB_VERSION" "$UPSTREAM" >>"$LOGS/payload.log" 2>&1 <<'PYA'
+# The attestation's own identity. verify_payload.py used to assert this as a side
+# effect of comparing the tree with the build seal; that comparison is gone for
+# packaged trees (see above), the identity check is not.
+import sys
+sys.path.insert(0, sys.argv[1])
+import build_provenance as bp
+errors = []
+try:
+    prov = bp.load(sys.argv[2])
+    try:
+        bp.assert_identity(prov, ob_version=sys.argv[3], upstream_version=sys.argv[4])
+    except bp.ProvenanceError as exc:
+        errors.append(str(exc))
+    errors += [f"attestation is not release-grade: {g}" for g in bp.release_grade_errors(prov)]
+except Exception as exc:  # noqa: BLE001 - an unreadable attestation is a refusal, not a crash
+    errors.append(f"the attestation cannot be read: {exc}")
+if errors:
+    print("the build attestation does not certify this candidate:")
+    for e in errors:
+        print("  -", e)
+    sys.exit(1)
+print("the build attestation is of this version and upstream, and is release-grade")
+PYA
+  then
+    record package-identity-and-seal FAIL fixture-integration 1 "$LOGS/payload.log" \
+      "the build attestation is not of this version/upstream, or is not release-grade"
   else
     case "$CANDIDATE" in
       *.tar.xz|*.tar.gz|*.tar.bz2)
@@ -466,7 +517,132 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 8. Emit the evidence, keyed by the candidate hash.
+# 8. The pre-ship gates of the extensions this candidate ships.
+#
+#    The gate ids come from release/scope-manifest.json (acceptance_gates of every
+#    INCLUDED component): the same derivation promote_candidate.py uses, so a gate
+#    the scope names cannot be missing from the report. Each is run by a harness
+#    that drives the INSTALLED extension through its own pages inside a network
+#    namespace watched by a capture sidecar. A gate with no harness, no browser,
+#    or a missing prerequisite (Docker, root, nsenter) is BLOCKED and says which.
+# ---------------------------------------------------------------------------
+ext_harness() {
+  case "$1" in
+    proxy-live-leak-capture) echo "$REPO_ROOT/tests/acceptance/proxy_leak_gate.py" ;;
+    ai-provider-integration) echo "$REPO_ROOT/tests/acceptance/ai_provider_gate.py" ;;
+    *) echo "" ;;
+  esac
+}
+EXT_GATES="$(python3 -I - "$REPO_ROOT/release/scope-manifest.json" 2>"$LOGS/scope-gates.log" <<'PYS'
+import json, sys
+scope = json.load(open(sys.argv[1], encoding="utf-8"))
+seen = []
+for comp in scope["preview"]["components"]["included"]:
+    for gid in comp.get("acceptance_gates") or []:
+        if not isinstance(gid, str) or not gid.replace("-", "").isalnum():
+            sys.exit(f"scope manifest names an unusable gate id: {gid!r}")
+        if gid not in seen:
+            seen.append(gid)
+print("\n".join(seen))
+PYS
+)" || die 3 "could not derive the shipped components' acceptance gates from release/scope-manifest.json (see $LOGS/scope-gates.log)"
+
+for gid in $EXT_GATES; do
+  harness="$(ext_harness "$gid")"
+  glog="$LOGS/$gid.log"
+  if [[ -z "$harness" || ! -f "$harness" ]]; then
+    echo "no installed-candidate harness for $gid in this checkout" > "$glog"
+    record "$gid" BLOCKED installed-candidate 77 "$glog" \
+      "no installed-candidate harness exists for the $gid pre-ship gate: it needs one that drives the INSTALLED extension in this candidate and observes it from outside the browser (tests/acceptance/installed-extension-boundary.md)"
+    continue
+  fi
+  if [[ ! -x "$BIN" ]]; then
+    echo "no executable <install>/openbook in the candidate" > "$glog"
+    record "$gid" BLOCKED installed-candidate 3 "$glog" "no browser binary to drive ($(basename "$harness") not started)"
+    continue
+  fi
+  gout="$WORK/ext/$gid"; mkdir -p "$gout"
+  python3 "$harness" --binary "$BIN" --out "$gout" --candidate-sha256 "$CAND_SHA" >"$glog" 2>&1
+  rc=$?
+  # KEEP what the harness produced (captures, fixture logs, verdict). A result whose
+  # evidence cannot be retained is not auditable, so a failed copy can never be PASS.
+  ext_kept=1
+  if ! { mkdir -p "$LOGS/$gid-evidence" && cp -a "$gout/." "$LOGS/$gid-evidence/" 2>>"$glog"; }; then
+    ext_kept=0
+    echo "$PROG: could not retain the $gid evidence under $LOGS/$gid-evidence" | tee -a "$glog" >&2
+  fi
+  # What do the harness's own documents say? The exit status alone is not trusted:
+  # the verdict must be for THIS gate and THIS candidate, agree with the exit status,
+  # and the result contract must validate with no control left blocked or unreported.
+  summary="$(python3 - "$gout" "$gid" "$CAND_SHA" "$rc" "$REPO_ROOT/tests/lib" 2>>"$glog" <<'PYV'
+import hashlib, json, os, sys
+root, gid, sha, rc, lib = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+problems, subs, reason = [], {}, ""
+h = hashlib.sha256(); n = 0
+for dp, dn, fn in os.walk(root):
+    dn.sort()
+    for f in sorted(fn):
+        p = os.path.join(dp, f)
+        h.update(os.path.relpath(p, root).encode() + b"\0" + hashlib.sha256(open(p, "rb").read()).digest()); n += 1
+want = {0: "PASS", 1: "FAIL", 77: "BLOCKED"}.get(rc)
+try:
+    v = json.load(open(os.path.join(root, "verdict.json"), encoding="utf-8"))
+except (OSError, ValueError) as exc:
+    v = {}
+    problems.append(f"no readable verdict.json ({exc})")
+if v:
+    if v.get("gate") != gid:
+        problems.append(f"verdict.json is for gate {v.get('gate')!r}")
+    if (v.get("candidate_sha256") or "").lower() != sha:
+        problems.append("verdict.json is for a different candidate hash")
+    if want is None or v.get("status") != want:
+        problems.append(f"verdict status {v.get('status')!r} does not match the harness exit status {rc}")
+    reason = str(v.get("blocked_reason") or "")
+    for s in v.get("subchecks") or []:
+        subs.setdefault(str(s.get("status")), []).append(str(s.get("id")))
+    if v.get("not_reported"):
+        subs.setdefault("BLOCKED", []).extend(f"{i} (never reported)" for i in v["not_reported"])
+try:
+    sys.path.insert(0, lib)
+    import result_contract as rcon
+    c = json.load(open(os.path.join(root, "result-contract.json"), encoding="utf-8"))
+    rcon.validate(c)
+    if c.get("exit_code") != rc:
+        problems.append(f"result-contract exit_code {c.get('exit_code')} does not match the harness exit status {rc}")
+    if (c.get("identity") or {}).get("candidate_sha256") != sha:
+        problems.append("result-contract.json is for a different candidate hash")
+    if rc == 0 and any(x.get("status") != "PASS" for x in c.get("controls") or []):
+        problems.append("result-contract.json holds a control that is not PASS")
+except Exception as exc:  # noqa: BLE001 - any defect here means the PASS is not established
+    problems.append(f"result-contract.json is missing or invalid ({type(exc).__name__}: {exc})")
+print(json.dumps({"evidence_files": n, "evidence_tree_sha256": h.hexdigest(), "subchecks": subs,
+                  "blocked_reason": reason[:600], "verdict_problems": problems}))
+PYV
+)"
+  [[ -n "$summary" ]] || summary='{"verdict_problems": ["the harness evidence could not be summarised"]}'
+  extra "$gid" "$summary"
+  consistent="$(python3 -c 'import json,sys; print(0 if json.loads(sys.argv[1]).get("verdict_problems") else 1)' "$summary" 2>/dev/null || echo 0)"
+  why="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print("; ".join(d.get("verdict_problems") or []) or d.get("blocked_reason") or ", ".join((d.get("subchecks") or {}).get("BLOCKED") or []) or "see log")' "$summary" 2>/dev/null || echo "see log")"
+  hname="$(basename "$harness")"
+  case "$rc" in
+    0)  if [[ "$ext_kept" -ne 1 ]]; then
+          record "$gid" BLOCKED installed-candidate 77 "$glog" \
+            "$hname exited 0 but its evidence could not be retained (copy failed): an unauditable result is not a PASS"
+        elif [[ "$consistent" != "1" ]]; then
+          record "$gid" BLOCKED installed-candidate 77 "$glog" \
+            "$hname exited 0 but its own documents do not establish a PASS for this candidate: $why"
+        else
+          record "$gid" PASS installed-candidate 0 "$glog" \
+            "$hname --binary <install>/openbook (every sub-check PASS; captures and verdict kept under $gid-evidence/)"
+        fi ;;
+    77) record "$gid" BLOCKED installed-candidate 77 "$glog" "$hname could not run or complete: $why" ;;
+    *)  record "$gid" FAIL installed-candidate "$rc" "$glog" \
+          "$hname --binary <install>/openbook (failed sub-checks: $(python3 -c 'import json,sys; print(", ".join((json.loads(sys.argv[1]).get("subchecks") or {}).get("FAIL") or []) or "none recorded: the harness itself failed, see log")' "$summary" 2>/dev/null || echo "see log"))" ;;
+  esac
+done
+
+# ---------------------------------------------------------------------------
+# 9. Emit the evidence, keyed by the candidate hash.
 # ---------------------------------------------------------------------------
 python3 - "$GATES_JSON" "$OUT" "$CAND_SHA" "$(basename "$CANDIDATE")" "$LOGS" "${EXTRAS:-}" "${DESCRIPTOR:-}" <<'PY'
 import json, sys, datetime, os, shutil
@@ -486,22 +662,50 @@ gates = [json.loads(l) for l in open(gates_path, encoding="utf-8") if l.strip()]
 extras = json.load(open(extras_path)) if extras_path and os.path.isfile(extras_path) else {}
 for g in gates:
     g.update(extras.get(g["id"], {}))
-# Logs outlive the work dir so a reviewer can read what actually happened.
-keep = os.path.join(os.path.dirname(os.path.abspath(out)), f"{archive}.acceptance-logs")
+# EVIDENCE RETENTION. Logs, captures and verdicts outlive the work dir, in a directory
+# of THIS run: <archive>.acceptance-logs/<UTC>-<sha12>[-n]/. An earlier run's directory
+# is never deleted or written into (the previous code removed the whole directory
+# first, so a second run destroyed the first run's captures). Rows name their log
+# relative to the report, so the report and its evidence can be moved together.
+generated = datetime.datetime.now(datetime.timezone.utc)
+report_dir = os.path.dirname(os.path.abspath(out))
+base = os.path.join(report_dir, f"{archive}.acceptance-logs")
+stem = f"{generated.strftime('%Y%m%dT%H%M%SZ')}-{sha[:12]}"
+keep, n = os.path.join(base, stem), 1
+while os.path.lexists(keep):
+    n += 1
+    keep = os.path.join(base, f"{stem}-{n}")
+retention = {"retained": True, "run_dir": os.path.relpath(keep, report_dir), "reason": ""}
 try:
-    shutil.rmtree(keep, ignore_errors=True)
-    shutil.copytree(logs, keep)
+    os.makedirs(base, exist_ok=True)
+    shutil.copytree(logs, keep, symlinks=True)   # refuses an existing destination
+except OSError as exc:
+    retention = {"retained": False, "run_dir": None, "reason": f"{type(exc).__name__}: {exc}"}
+for g in gates:
+    if not g.get("log"):
+        continue
+    rel = os.path.relpath(g["log"], logs)
+    inside = not rel.startswith(os.pardir) and not os.path.isabs(rel)
+    if retention["retained"] and inside:
+        g["log"] = os.path.join(retention["run_dir"], rel)
+    else:
+        g["log"] = None
+if not retention["retained"]:
+    # A copy failure is not ignorable: the work dir is removed on exit, so nothing
+    # behind a PASS row would survive. No row stays PASS and the exit is never 0.
+    why = ("this run's evidence could not be retained next to the report (" + retention["reason"]
+           + "): an unauditable result is not a PASS")
     for g in gates:
-        if g.get("log"):
-            g["log"] = os.path.join(keep, os.path.basename(g["log"]))
-except OSError:
-    pass
+        if g["status"] == "PASS":
+            g.update(status="BLOCKED", exit_code=77, command=f"{g.get('command', '')} [{why}]")
+    print("acceptance: EVIDENCE NOT RETAINED - " + retention["reason"], file=sys.stderr)
 doc = {
     "manifest_kind": "openbook-candidate-acceptance",
     "schema_version": 1,
     "candidate": {"archive": archive, "sha256": sha},
     "source_revision": source_revision,
-    "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "generated_utc": generated.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "evidence_retention": retention,
     "note": ("Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its "
              "prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED "
              "exactly like FAIL, so an unrunnable gate cannot pass by staying silent."),
@@ -518,7 +722,7 @@ if fails:
 if blocked:
     print("  BLOCKED: " + ", ".join(blocked))
 print(f"acceptance evidence: {out}")
-print(f"acceptance logs:     {keep}")
+print(f"acceptance logs:     {keep}" if retention["retained"] else "acceptance logs:     NOT RETAINED")
 sys.exit(1 if fails else (77 if blocked else 0))
 PY
 rc=$?

@@ -247,7 +247,7 @@
       "command": "python3 tests/release/test_promotion.py",
       "exit_code": 0,
       "why_it_matters": "promotion refuses missing, non-PASS, wrong-kind and stale-hash evidence",
-      "result": "122 checks, 0 failures",
+      "result": "140 checks, 0 failures",
       "seconds": 0.7
     },
     {

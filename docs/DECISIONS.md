@@ -1683,3 +1683,64 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+
+## ADR-0057 — Installed-candidate harnesses for the two extension gates, per-run acceptance evidence, packaged-tree payload check (2026-12-12)
+
+- **Why this exists.** `proxy-live-leak-capture` and `ai-provider-integration` have been required by promotion
+  since ADR-0041, and nothing in the tree could produce them: `candidate-acceptance.sh` did not emit the two
+  rows at all. The harnesses were written against an older `main`; this ports them onto the current capture
+  stack and result contract instead of bringing their own.
+- **Harnesses.** `tests/acceptance/proxy_leak_gate.py` and `ai_provider_gate.py` drive the INSTALLED extensions
+  through their own pages inside a watched network namespace (`observed_browser.py`), against local synthetic
+  fixtures (`local_fixtures.py`: SOCKS proxy, HTTPS origin with a per-run throwaway CA, STUN sink, mock
+  Ollama endpoint; no credential, no real provider). The proxy gate runs a control namespace (raw traffic, then
+  the browser with protection absent: direct connection, `direct-mode-strict-doh`, DoH turned off in the
+  control profile only for `positive-control-dns`, WebRTC) and a protected namespace (start-up, proxied use,
+  proxy loss, re-check, recovery, restart with the proxy down) in which every packet not addressed to the
+  proxy is a leak. The AI gate runs in a loopback-only namespace. The pinned DoH addresses are read from
+  `release/egress-policy.json`.
+- **One capture stack (ADR-0045, ADR-0047, ADR-0054).** The harnesses use `tests/leak/capture/harness.py` for the
+  collector (readiness proven by the pcap header, a per-run canary at both ends of the window, exit status and
+  kernel counters) and `judge_capture()` plus `tests/leak/capture/pcap.py` for decoding. Sub-check
+  `capture-validity`: an unsound capture is FAIL, a possibly incomplete or missing one is BLOCKED; a leak still
+  dominates. In a loopback-only namespace the canary is sent to loopback, because a TEST-NET-1 datagram is not
+  emitted without a route. Gap kept visible: the parser attributes DNS only on port 53, and a container
+  runtime's embedded resolver is reached on loopback on another port, so the gates additionally count
+  datagrams the parser's own decoder reads as exactly one question with a printable name.
+- **One result contract.** Each harness writes `result-contract.json` (`tests/lib/result_contract.py`) beside
+  `verdict.json`: one control per sub-check, kind `installed-candidate`, bound to the candidate hash and hashed
+  logs. Each gate declares its required sub-checks; one that never reports is BLOCKED. `--candidate-sha256` is
+  required. Exit 0 PASS, 1 FAIL, 77 BLOCKED.
+- **Shipped configuration (ADR-0049).** The observed browser is launched with `remote.prefs.recommended=false`,
+  as `marionette_probe.py` does. Sub-check `shipped-configuration` is BLOCKED when Marionette's recommended
+  preferences were applied or could not be read.
+- **AI flow follows ADR-0043.** Every provider needs the acknowledgement, so the harness ticks it by a real
+  click after typing the destination, and a new sub-check `acknowledgement-required-before-prompt` asserts that
+  enabling without it raises no permission prompt. Completion is read from `data-state`, not localized text.
+- **Wiring.** `candidate-acceptance.sh` section 8 derives the gate ids from `release/scope-manifest.json`
+  (the derivation promotion uses) and always records a row for each: BLOCKED when there is no harness, no
+  browser binary, or the harness exits 77 (the prerequisite is on the row); FAIL on exit 1 or a crash; PASS only
+  when the harness exits 0 AND its verdict and result contract are for this gate and candidate, agree with the
+  exit status and hold nothing blocked or unreported, AND its evidence was retained.
+- **Evidence retention.** Each acceptance run keeps logs, captures and verdicts in
+  `<archive>.acceptance-logs/<UTC>-<sha12>/` beside the report and never deletes an earlier run's (the previous
+  code removed the directory before copying). Rows name their log relative to the report;
+  `evidence_retention` is in the report. If the copy fails, no row stays PASS (BLOCKED, as ADR-0047 treats an
+  unretained capture) and the exit status is not 0. Main's exit contract (0/1/77) is unchanged.
+- **Packaged tree.** Acceptance no longer passes the build attestation to `verify_payload.py`. With it,
+  `verify_payload.py` compares the tree against the BUILD-OUTPUT seal, which a `mach package` archive never
+  matches (stripped launcher and libxul, `defaults/pref/autoconfig.js` packed into `omni.ja`, build-only
+  members): observed on a real 162.0 archive, exit 6 with the attestation and exit 0 without. `package.sh`
+  already validates its staged tree without it. The attestation's identity (`assert_identity`) and
+  `release_grade_errors` are now checked explicitly before the seal verification, so nothing was dropped.
+- **Dropped from the old branch because main has it.** Promotion enforcement of the two gates (ADR-0041 item 3;
+  regression cases per gate id added to `test_promotion.py`); `.deb` permissions from `data.tar`; the
+  acceptance exit contract (ADR-0054); a second signed-update evidence producer (main's
+  `rehearse-update.py` record plus evidence signature is the one path, ADR-0044/0053).
+- **Not done / not verified.** Neither harness has been run against a candidate built from this `main`: the
+  ported flows were adapted by reading the current extension sources, and the first real run may show
+  harness defects as well as product defects. `release/evidence-manifest.json` rows for both gates stay
+  NOT_RUN. IPv6 on the wire is BLOCKED on a host whose Docker cannot create an IPv6 internal network, which
+  blocks the proxy gate there. The harnesses need Docker, root and `nsenter`. `release-gate.sh --clean` still
+  fails on `main` for reasons `tests/README.md` records as owner decisions; that is unchanged here.
