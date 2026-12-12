@@ -1,0 +1,24 @@
+{
+  "archive": "openbook-162.0-1-linux-x64.deb",
+  "build_provenance": {
+    "attestation_sha256": "3e6474d0ba72bb07e6306f33338c088ca0953afe1c33911e17c506d0d6278a1e",
+    "authenticated_signature": true,
+    "deb_inventory_sha256": "d726622537c83f552537687e900f90b67845b63d6d6bda41cdeb5cc39e051e49",
+    "package_inventory_sha256": "d71430663cfdd8e33d132921c8b7d6653e8f136ecb4ea28e6e35cf18c2314bb9",
+    "path": "openbook-build-provenance.json",
+    "verified": true
+  },
+  "classification": "release",
+  "content_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+  "dev_only": false,
+  "format": "deb",
+  "manifest_kind": "openbook-package-manifest",
+  "schema_version": 1,
+  "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d",
+  "target": "linux-x64",
+  "upstream": {
+    "product": "firefox",
+    "version": "162.0"
+  },
+  "version": "162.0-1"
+}

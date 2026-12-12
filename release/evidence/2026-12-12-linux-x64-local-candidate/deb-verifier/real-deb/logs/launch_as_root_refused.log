@@ -1,0 +1,10 @@
+# launch_as_root_refused: The installed launcher refuses to run as root
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e DISPLAY=:99 obverify-053306-12776-session bash -c 'OPENBOOK_ALLOW_ROOT= /usr/bin/openbook --version 2>&1 | head -3'
+openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).
+openbook: ordinary browsing does not require administrator privileges.
+[rc=0]
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin obverify-053306-12776-session bash -c 'env -u OPENBOOK_ALLOW_ROOT /usr/bin/openbook about:blank >/dev/null 2>/shared/root-launch.err; echo rc=$?; head -3 /shared/root-launch.err'
+rc=1
+openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).
+openbook: ordinary browsing does not require administrator privileges.
+[rc=0]

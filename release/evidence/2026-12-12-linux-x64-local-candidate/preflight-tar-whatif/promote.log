@@ -1,0 +1,4 @@
+promote: REFUSED — this candidate may not be promoted to the consumer channel:
+  - mandatory gate 'independent-egress-capture' status is 'FAIL', not PASS
+  - mandatory gate 'proxy-live-leak-capture' status is 'BLOCKED', not PASS
+  - mandatory gate 'signed-update-n-to-n1' status is 'BLOCKED', not PASS

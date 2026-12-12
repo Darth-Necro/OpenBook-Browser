@@ -463,6 +463,16 @@ test("the manifest registers home.html as BOTH the new tab and the browser homep
   assert.equal(manifest.browser_specific_settings?.gecko?.id, "proxy-manager@openbook.browser");
 });
 
+test("the proxy button is placed on the toolbar, not left in the Extensions panel", () => {
+  // The popup behind this button is where a person reads whether browsing is blocked
+  // or ready ("Blocked until you choose", "Direct (no proxy)", "Protected (SOCKS ...)").
+  // Without default_area Firefox 162 puts a new browser_action in the Extensions panel
+  // (browser.uiCustomization.state: "unified-extensions-area"), where a first-time user
+  // does not see it. Observed on the installed candidate with a fresh profile.
+  assert.equal(manifest.browser_action?.default_area, "navbar", "browser_action.default_area must be navbar");
+  assert.equal(manifest.browser_action?.default_popup, "popup.html", "the button still opens the status popup");
+});
+
 test("the manifest description states the proxy/new-tab coupling honestly", () => {
   const d = String(manifest.description ?? "");
   assert.match(d, /home and new-tab/i, "about:addons must say this add-on provides the home/new-tab page");

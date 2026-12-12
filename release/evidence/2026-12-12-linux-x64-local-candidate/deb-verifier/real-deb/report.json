@@ -1,0 +1,2689 @@
+{
+  "report_version": 1,
+  "tool": "tests/desktop-integration/verify_installed_deb.py",
+  "started_utc": "2026-12-12T05:33:06+00:00",
+  "deb": {
+    "path": "/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb",
+    "file_name": "openbook-162.0-1-linux-x64.deb",
+    "sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+    "size_bytes": 87243416
+  },
+  "image": "ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90",
+  "container_limits": {
+    "cpus": "1",
+    "cpu_shares": "64",
+    "memory": "3g",
+    "shm_size": "1g"
+  },
+  "docker_run_extra_args": [],
+  "browser_env_overrides": [],
+  "display_server_and_wm": "Xvfb (no GPU, no GNOME/KDE session) + openbox --sm-disable (bare WM; NOT GNOME Shell or KDE)",
+  "os_release": "Ubuntu 24.04.4 LTS",
+  "payload_kind": "real-browser",
+  "warnings": [
+    "7 IMPLICIT default-browser answer(s) moved to openbook.desktop for a user who never chose a browser (XDG falls back to the first registered handler; explicit choices are untouched). On a stock Ubuntu GNOME list: emulated stock Ubuntu GNOME list: default stays org.gnome.Epiphany.desktop; without the list the same install would make openbook.desktop the fallback (so the list is what protects the user)"
+  ],
+  "this_is_not": "a graphical package installer run, a GNOME/KDE app-menu search, dock pinning or a desktop browser chooser: those steps are NOT_RUN",
+  "host": {
+    "kernel": "Linux 6.18.44-fc-v1607 x86_64",
+    "docker_server": "29.9.3",
+    "python": "3.13.18",
+    "note": "the host is itself a disposable VM; the container, not the host, is what proves dependency resolution"
+  },
+  "dependencies": {
+    "depends_field": "libasound2t64 | libasound2, libatk1.0-0t64 | libatk1.0-0, libc6 (>= 2.18), libcairo-gobject2, libcairo2, libdbus-1-3, libfontconfig1, libfreetype6, libgcc-s1, libgdk-pixbuf-2.0-0 | libgdk-pixbuf2.0-0, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libpango-1.0-0, libpangocairo-1.0-0, libstdc++6 (>= 11), libx11-6, libx11-xcb1, libxcb-shm0, libxcb1, libxcomposite1, libxcursor1, libxdamage1, libxext6, libxfixes3, libxi6, libxrandr2, libxrender1",
+    "base_packages": 92,
+    "packages_pulled_in_by_apt": [
+      {
+        "name": "adduser",
+        "version": "3.137ubuntu1",
+        "component": "main"
+      },
+      {
+        "name": "adwaita-icon-theme",
+        "version": "46.0-1",
+        "component": "main"
+      },
+      {
+        "name": "alsa-topology-conf",
+        "version": "1.2.5.1-2",
+        "component": "main"
+      },
+      {
+        "name": "alsa-ucm-conf",
+        "version": "1.2.10-1ubuntu5.16",
+        "component": "main"
+      },
+      {
+        "name": "at-spi2-common",
+        "version": "2.52.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "at-spi2-core",
+        "version": "2.52.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "ca-certificates",
+        "version": "20261130ubuntu0.24.04.1",
+        "component": "main"
+      },
+      {
+        "name": "dbus",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dbus-bin",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dbus-daemon",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dbus-session-bus-common",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dbus-system-bus-common",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dbus-user-session",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "dconf-gsettings-backend",
+        "version": "0.40.0-4ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "dconf-service",
+        "version": "0.40.0-4ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "dmsetup",
+        "version": "2:1.02.185-3ubuntu3.2",
+        "component": "main"
+      },
+      {
+        "name": "fontconfig",
+        "version": "2.15.0-1.1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "fontconfig-config",
+        "version": "2.15.0-1.1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "fonts-dejavu-core",
+        "version": "2.37-8",
+        "component": "main"
+      },
+      {
+        "name": "fonts-dejavu-mono",
+        "version": "2.37-8",
+        "component": "main"
+      },
+      {
+        "name": "gir1.2-girepository-2.0",
+        "version": "1.80.1-1",
+        "component": "main"
+      },
+      {
+        "name": "gir1.2-glib-2.0",
+        "version": "2.80.0-6ubuntu3.10",
+        "component": "main"
+      },
+      {
+        "name": "gsettings-desktop-schemas",
+        "version": "46.1-0ubuntu1",
+        "component": "main"
+      },
+      {
+        "name": "gtk-update-icon-cache",
+        "version": "3.24.41-4ubuntu1.3",
+        "component": "main"
+      },
+      {
+        "name": "hicolor-icon-theme",
+        "version": "0.17-2",
+        "component": "main"
+      },
+      {
+        "name": "humanity-icon-theme",
+        "version": "0.6.16",
+        "component": "main"
+      },
+      {
+        "name": "krb5-locales",
+        "version": "1.20.1-6ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "libapparmor1",
+        "version": "4.0.1really4.0.1-0ubuntu0.24.04.9",
+        "component": "main"
+      },
+      {
+        "name": "libargon2-1",
+        "version": "0~20190702+dfsg-4build1",
+        "component": "main"
+      },
+      {
+        "name": "libasound2-data",
+        "version": "1.2.11-1ubuntu0.6",
+        "component": "main"
+      },
+      {
+        "name": "libasound2t64",
+        "version": "1.2.11-1ubuntu0.6",
+        "component": "main"
+      },
+      {
+        "name": "libatk-bridge2.0-0t64",
+        "version": "2.52.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libatk1.0-0t64",
+        "version": "2.52.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libatspi2.0-0t64",
+        "version": "2.52.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libavahi-client3",
+        "version": "0.8-13ubuntu6.2",
+        "component": "main"
+      },
+      {
+        "name": "libavahi-common-data",
+        "version": "0.8-13ubuntu6.2",
+        "component": "main"
+      },
+      {
+        "name": "libavahi-common3",
+        "version": "0.8-13ubuntu6.2",
+        "component": "main"
+      },
+      {
+        "name": "libbrotli1",
+        "version": "1.1.0-2ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libbsd0",
+        "version": "0.12.1-1build1.1",
+        "component": "main"
+      },
+      {
+        "name": "libcairo-gobject2",
+        "version": "1.18.0-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libcairo2",
+        "version": "1.18.0-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libcolord2",
+        "version": "1.4.7-1build2",
+        "component": "main"
+      },
+      {
+        "name": "libcryptsetup12",
+        "version": "2:2.7.0-1ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "libcups2t64",
+        "version": "2.4.7-1.2ubuntu7.17",
+        "component": "main"
+      },
+      {
+        "name": "libdatrie1",
+        "version": "0.2.13-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libdbus-1-3",
+        "version": "1.14.10-4ubuntu4.2",
+        "component": "main"
+      },
+      {
+        "name": "libdconf1",
+        "version": "0.40.0-4ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libdeflate0",
+        "version": "1.19-1build1.1",
+        "component": "main"
+      },
+      {
+        "name": "libdevmapper1.02.1",
+        "version": "2:1.02.185-3ubuntu3.2",
+        "component": "main"
+      },
+      {
+        "name": "libepoxy0",
+        "version": "1.5.10-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libexpat1",
+        "version": "2.6.1-2ubuntu0.9",
+        "component": "main"
+      },
+      {
+        "name": "libfdisk1",
+        "version": "2.39.3-9ubuntu6.7",
+        "component": "main"
+      },
+      {
+        "name": "libfontconfig1",
+        "version": "2.15.0-1.1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libfreetype6",
+        "version": "2.13.2+dfsg-1ubuntu0.2",
+        "component": "main"
+      },
+      {
+        "name": "libfribidi0",
+        "version": "1.0.13-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libgdk-pixbuf-2.0-0",
+        "version": "2.42.10+dfsg-3ubuntu3.3",
+        "component": "main"
+      },
+      {
+        "name": "libgdk-pixbuf2.0-bin",
+        "version": "2.42.10+dfsg-3ubuntu3.3",
+        "component": "main"
+      },
+      {
+        "name": "libgdk-pixbuf2.0-common",
+        "version": "2.42.10+dfsg-3ubuntu3.3",
+        "component": "main"
+      },
+      {
+        "name": "libgirepository-1.0-1",
+        "version": "1.80.1-1",
+        "component": "main"
+      },
+      {
+        "name": "libglib2.0-0t64",
+        "version": "2.80.0-6ubuntu3.10",
+        "component": "main"
+      },
+      {
+        "name": "libglib2.0-data",
+        "version": "2.80.0-6ubuntu3.10",
+        "component": "main"
+      },
+      {
+        "name": "libgraphite2-3",
+        "version": "1.3.14-2ubuntu0.24.04.1",
+        "component": "main"
+      },
+      {
+        "name": "libgssapi-krb5-2",
+        "version": "1.20.1-6ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "libgtk-3-0t64",
+        "version": "3.24.41-4ubuntu1.3",
+        "component": "main"
+      },
+      {
+        "name": "libgtk-3-bin",
+        "version": "3.24.41-4ubuntu1.3",
+        "component": "main"
+      },
+      {
+        "name": "libgtk-3-common",
+        "version": "3.24.41-4ubuntu1.3",
+        "component": "main"
+      },
+      {
+        "name": "libharfbuzz0b",
+        "version": "8.3.0-2ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libicu74",
+        "version": "74.2-1ubuntu3.3",
+        "component": "main"
+      },
+      {
+        "name": "libjbig0",
+        "version": "2.1-6.1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libjpeg-turbo8",
+        "version": "2.1.5-2ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libjpeg8",
+        "version": "8c-2ubuntu11",
+        "component": "main"
+      },
+      {
+        "name": "libjson-c5",
+        "version": "0.17-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libk5crypto3",
+        "version": "1.20.1-6ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "libkeyutils1",
+        "version": "1.6.3-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libkmod2",
+        "version": "31+20240202-2ubuntu7.2",
+        "component": "main"
+      },
+      {
+        "name": "libkrb5-3",
+        "version": "1.20.1-6ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "libkrb5support0",
+        "version": "1.20.1-6ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "liblcms2-2",
+        "version": "2.14-2ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "liblerc4",
+        "version": "4.0.0+ds-4ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libnss-systemd",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "libpam-systemd",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "libpango-1.0-0",
+        "version": "1.52.1+ds-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libpangocairo-1.0-0",
+        "version": "1.52.1+ds-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libpangoft2-1.0-0",
+        "version": "1.52.1+ds-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libpixman-1-0",
+        "version": "0.42.2-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libpng16-16t64",
+        "version": "1.6.43-5ubuntu0.7",
+        "component": "main"
+      },
+      {
+        "name": "libpython3-stdlib",
+        "version": "3.12.3-0ubuntu2.1",
+        "component": "main"
+      },
+      {
+        "name": "libpython3.12-minimal",
+        "version": "3.12.3-1ubuntu0.18",
+        "component": "main"
+      },
+      {
+        "name": "libpython3.12-stdlib",
+        "version": "3.12.3-1ubuntu0.18",
+        "component": "main"
+      },
+      {
+        "name": "libreadline8t64",
+        "version": "8.2-4build1",
+        "component": "main"
+      },
+      {
+        "name": "librsvg2-2",
+        "version": "2.58.0+dfsg-1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "librsvg2-common",
+        "version": "2.58.0+dfsg-1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libsharpyuv0",
+        "version": "1.3.2-0.4build3",
+        "component": "main"
+      },
+      {
+        "name": "libsqlite3-0",
+        "version": "3.45.1-1ubuntu2.12",
+        "component": "main"
+      },
+      {
+        "name": "libsystemd-shared",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "libthai-data",
+        "version": "0.1.29-2build1",
+        "component": "main"
+      },
+      {
+        "name": "libthai0",
+        "version": "0.1.29-2build1",
+        "component": "main"
+      },
+      {
+        "name": "libtiff6",
+        "version": "4.5.1+git230720-4ubuntu2.7",
+        "component": "main"
+      },
+      {
+        "name": "libwayland-client0",
+        "version": "1.22.0-2.1build1",
+        "component": "main"
+      },
+      {
+        "name": "libwayland-cursor0",
+        "version": "1.22.0-2.1build1",
+        "component": "main"
+      },
+      {
+        "name": "libwayland-egl1",
+        "version": "1.22.0-2.1build1",
+        "component": "main"
+      },
+      {
+        "name": "libwebp7",
+        "version": "1.3.2-0.4build3",
+        "component": "main"
+      },
+      {
+        "name": "libx11-6",
+        "version": "2:1.8.7-1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libx11-data",
+        "version": "2:1.8.7-1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libx11-xcb1",
+        "version": "2:1.8.7-1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libxau6",
+        "version": "1:1.0.9-1build6",
+        "component": "main"
+      },
+      {
+        "name": "libxcb-render0",
+        "version": "1.15-1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libxcb-shm0",
+        "version": "1.15-1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libxcb1",
+        "version": "1.15-1ubuntu2",
+        "component": "main"
+      },
+      {
+        "name": "libxcomposite1",
+        "version": "1:0.4.5-1build3",
+        "component": "main"
+      },
+      {
+        "name": "libxcursor1",
+        "version": "1:1.2.1-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libxdamage1",
+        "version": "1:1.1.6-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libxdmcp6",
+        "version": "1:1.1.3-0ubuntu6",
+        "component": "main"
+      },
+      {
+        "name": "libxext6",
+        "version": "2:1.3.4-1build2",
+        "component": "main"
+      },
+      {
+        "name": "libxfixes3",
+        "version": "1:6.0.0-2build1",
+        "component": "main"
+      },
+      {
+        "name": "libxi6",
+        "version": "2:1.8.1-1ubuntu0.2",
+        "component": "main"
+      },
+      {
+        "name": "libxinerama1",
+        "version": "2:1.1.4-3build1",
+        "component": "main"
+      },
+      {
+        "name": "libxkbcommon0",
+        "version": "1.6.0-1build1",
+        "component": "main"
+      },
+      {
+        "name": "libxml2",
+        "version": "2.9.14+dfsg-1.3ubuntu3.10",
+        "component": "main"
+      },
+      {
+        "name": "libxrandr2",
+        "version": "2:1.5.2-2build1",
+        "component": "main"
+      },
+      {
+        "name": "libxrender1",
+        "version": "1:0.9.10-1.1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "libxtst6",
+        "version": "2:1.2.3-1.1ubuntu0.1",
+        "component": "main"
+      },
+      {
+        "name": "media-types",
+        "version": "10.1.0",
+        "component": "main"
+      },
+      {
+        "name": "netbase",
+        "version": "6.4",
+        "component": "main"
+      },
+      {
+        "name": "networkd-dispatcher",
+        "version": "2.2.4-1",
+        "component": "main"
+      },
+      {
+        "name": "openbook",
+        "version": "162.0-1",
+        "component": "(local .deb)"
+      },
+      {
+        "name": "openssl",
+        "version": "3.0.13-0ubuntu3.18",
+        "component": "main"
+      },
+      {
+        "name": "python3",
+        "version": "3.12.3-0ubuntu2.1",
+        "component": "main"
+      },
+      {
+        "name": "python3-dbus",
+        "version": "1.3.2-5build3",
+        "component": "main"
+      },
+      {
+        "name": "python3-gi",
+        "version": "3.48.2-1",
+        "component": "main"
+      },
+      {
+        "name": "python3-minimal",
+        "version": "3.12.3-0ubuntu2.1",
+        "component": "main"
+      },
+      {
+        "name": "python3.12",
+        "version": "3.12.3-1ubuntu0.18",
+        "component": "main"
+      },
+      {
+        "name": "python3.12-minimal",
+        "version": "3.12.3-1ubuntu0.18",
+        "component": "main"
+      },
+      {
+        "name": "readline-common",
+        "version": "8.2-4build1",
+        "component": "main"
+      },
+      {
+        "name": "session-migration",
+        "version": "0.3.9build1",
+        "component": "main"
+      },
+      {
+        "name": "shared-mime-info",
+        "version": "2.4-4",
+        "component": "main"
+      },
+      {
+        "name": "systemd",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "systemd-dev",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "systemd-resolved",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "systemd-sysv",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "systemd-timesyncd",
+        "version": "255.4-1ubuntu8.19",
+        "component": "main"
+      },
+      {
+        "name": "tzdata",
+        "version": "2026f-0ubuntu0.24.04.1",
+        "component": "main"
+      },
+      {
+        "name": "ubuntu-mono",
+        "version": "24.04-0ubuntu1",
+        "component": "main"
+      },
+      {
+        "name": "x11-common",
+        "version": "1:7.7+23ubuntu3",
+        "component": "main"
+      },
+      {
+        "name": "xdg-user-dirs",
+        "version": "0.18-1build1",
+        "component": "main"
+      },
+      {
+        "name": "xkb-data",
+        "version": "2.41-2ubuntu1.1",
+        "component": "main"
+      }
+    ],
+    "count": 146,
+    "by_component": {
+      "main": 145,
+      "(local .deb)": 1
+    },
+    "archives_total_mb": 141.0,
+    "installed_size_mb": 200.0,
+    "depends_only_count": 116,
+    "extra_with_recommends": [
+      "alsa-topology-conf",
+      "alsa-ucm-conf",
+      "at-spi2-core",
+      "ca-certificates",
+      "dmsetup",
+      "gir1.2-girepository-2.0",
+      "gir1.2-glib-2.0",
+      "gsettings-desktop-schemas",
+      "krb5-locales",
+      "libgdk-pixbuf2.0-bin",
+      "libgirepository-1.0-1",
+      "libglib2.0-data",
+      "libgtk-3-bin",
+      "libnss-systemd",
+      "libpython3-stdlib",
+      "libpython3.12-minimal",
+      "libpython3.12-stdlib",
+      "libreadline8t64",
+      "librsvg2-2",
+      "librsvg2-common",
+      "libsqlite3-0",
+      "libssl3t64",
+      "libxtst6",
+      "media-types",
+      "netbase",
+      "networkd-dispatcher",
+      "openssl",
+      "python3",
+      "python3-dbus",
+      "python3-gi",
+      "python3-minimal",
+      "python3.12",
+      "python3.12-minimal",
+      "readline-common",
+      "session-migration",
+      "systemd-resolved",
+      "systemd-timesyncd",
+      "tzdata",
+      "x11-common",
+      "xdg-user-dirs"
+    ],
+    "install_exit": 0,
+    "dpkg_audit": "Reading package lists...\nBuilding dependency tree...\nReading state information...",
+    "openbook_status": "ii  162.0-1",
+    "payload_kind": "real-browser",
+    "image_os_release": "Ubuntu 24.04.4 LTS"
+  },
+  "finished_utc": "2026-12-12T05:35:26+00:00",
+  "overall": "HEADLESS_CHECKS_PASS_GUI_STEPS_NOT_RUN",
+  "headless_evidence_complete_on_real_browser": true,
+  "release_walkthrough_complete": false,
+  "release_walkthrough_incomplete_because": "the graphical installer, app-menu search, dock pinning, browser chooser and mouse-driven first run cannot run here (see gui_steps_not_run)",
+  "gui_steps_not_run": [
+    "graphical_installer",
+    "app_menu_search",
+    "dock_pinning",
+    "browser_chooser_gui",
+    "first_run_choice_by_mouse"
+  ],
+  "steps": [
+    {
+      "id": "deb_identity",
+      "title": "Package identity, control members, single menu entry, allowed paths, maintainer scripts",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "openbook 162.0-1 amd64, 1 menu entry, control members ['control', 'postinst', 'postrm', 'prerm']",
+      "log": "logs/deb_identity.log",
+      "observations": {
+        "sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+        "size_bytes": 87243416,
+        "control": {
+          "Package": "openbook",
+          "Version": "162.0-1",
+          "Architecture": "amd64",
+          "Depends": "libasound2t64 | libasound2, libatk1.0-0t64 | libatk1.0-0, libc6 (>= 2.18), libcairo-gobject2, libcairo2, libdbus-1-3, libfontconfig1, libfreetype6, libgcc-s1, libgdk-pixbuf-2.0-0 | libgdk-pixbuf2.0-0, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libpango-1.0-0, libpangocairo-1.0-0, libstdc++6 (>= 11), libx11-6, libx11-xcb1, libxcb-shm0, libxcb1, libxcomposite1, libxcursor1, libxdamage1, libxext6, libxfixes3, libxi6, libxrandr2, libxrender1",
+          "Maintainer": "OpenBook <security@openbook.browser>"
+        },
+        "control_members": [
+          "control",
+          "postinst",
+          "postrm",
+          "prerm"
+        ],
+        "menu_entries_in_package": [
+          "./usr/share/applications/openbook.desktop"
+        ],
+        "paths_outside_the_allowed_set": [],
+        "deb_binding_policy_problems": [],
+        "maintainer_scripts_touching_defaults_or_launching": [],
+        "maintainer_script_checked_words": [
+          "update-alternatives",
+          "x-www-browser",
+          "gnome-www-browser",
+          "xdg-settings",
+          "xdg-mime",
+          "mimeapps",
+          "gsettings",
+          "dconf",
+          "gtk-launch",
+          "xdg-open",
+          "/usr/bin/openbook",
+          "/usr/lib/openbook/"
+        ]
+      }
+    },
+    {
+      "id": "apt_dependency_resolution",
+      "title": "apt-get install ./openbook.deb in a clean Ubuntu 24.04 container; every package apt pulled in",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "installed with 146 packages pulled in by apt (116 Depends-only), archives ~141.0 MB, ~200.0 MB on disk, components {'main': 145, '(local .deb)': 1}",
+      "log": "logs/apt_dependency_resolution.log",
+      "observations": {
+        "depends_field": "libasound2t64 | libasound2, libatk1.0-0t64 | libatk1.0-0, libc6 (>= 2.18), libcairo-gobject2, libcairo2, libdbus-1-3, libfontconfig1, libfreetype6, libgcc-s1, libgdk-pixbuf-2.0-0 | libgdk-pixbuf2.0-0, libglib2.0-0t64 | libglib2.0-0, libgtk-3-0t64 | libgtk-3-0, libpango-1.0-0, libpangocairo-1.0-0, libstdc++6 (>= 11), libx11-6, libx11-xcb1, libxcb-shm0, libxcb1, libxcomposite1, libxcursor1, libxdamage1, libxext6, libxfixes3, libxi6, libxrandr2, libxrender1",
+        "base_packages": 92,
+        "packages_pulled_in_by_apt": [
+          {
+            "name": "adduser",
+            "version": "3.137ubuntu1",
+            "component": "main"
+          },
+          {
+            "name": "adwaita-icon-theme",
+            "version": "46.0-1",
+            "component": "main"
+          },
+          {
+            "name": "alsa-topology-conf",
+            "version": "1.2.5.1-2",
+            "component": "main"
+          },
+          {
+            "name": "alsa-ucm-conf",
+            "version": "1.2.10-1ubuntu5.16",
+            "component": "main"
+          },
+          {
+            "name": "at-spi2-common",
+            "version": "2.52.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "at-spi2-core",
+            "version": "2.52.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "ca-certificates",
+            "version": "20261130ubuntu0.24.04.1",
+            "component": "main"
+          },
+          {
+            "name": "dbus",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dbus-bin",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dbus-daemon",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dbus-session-bus-common",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dbus-system-bus-common",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dbus-user-session",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "dconf-gsettings-backend",
+            "version": "0.40.0-4ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "dconf-service",
+            "version": "0.40.0-4ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "dmsetup",
+            "version": "2:1.02.185-3ubuntu3.2",
+            "component": "main"
+          },
+          {
+            "name": "fontconfig",
+            "version": "2.15.0-1.1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "fontconfig-config",
+            "version": "2.15.0-1.1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "fonts-dejavu-core",
+            "version": "2.37-8",
+            "component": "main"
+          },
+          {
+            "name": "fonts-dejavu-mono",
+            "version": "2.37-8",
+            "component": "main"
+          },
+          {
+            "name": "gir1.2-girepository-2.0",
+            "version": "1.80.1-1",
+            "component": "main"
+          },
+          {
+            "name": "gir1.2-glib-2.0",
+            "version": "2.80.0-6ubuntu3.10",
+            "component": "main"
+          },
+          {
+            "name": "gsettings-desktop-schemas",
+            "version": "46.1-0ubuntu1",
+            "component": "main"
+          },
+          {
+            "name": "gtk-update-icon-cache",
+            "version": "3.24.41-4ubuntu1.3",
+            "component": "main"
+          },
+          {
+            "name": "hicolor-icon-theme",
+            "version": "0.17-2",
+            "component": "main"
+          },
+          {
+            "name": "humanity-icon-theme",
+            "version": "0.6.16",
+            "component": "main"
+          },
+          {
+            "name": "krb5-locales",
+            "version": "1.20.1-6ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "libapparmor1",
+            "version": "4.0.1really4.0.1-0ubuntu0.24.04.9",
+            "component": "main"
+          },
+          {
+            "name": "libargon2-1",
+            "version": "0~20190702+dfsg-4build1",
+            "component": "main"
+          },
+          {
+            "name": "libasound2-data",
+            "version": "1.2.11-1ubuntu0.6",
+            "component": "main"
+          },
+          {
+            "name": "libasound2t64",
+            "version": "1.2.11-1ubuntu0.6",
+            "component": "main"
+          },
+          {
+            "name": "libatk-bridge2.0-0t64",
+            "version": "2.52.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libatk1.0-0t64",
+            "version": "2.52.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libatspi2.0-0t64",
+            "version": "2.52.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libavahi-client3",
+            "version": "0.8-13ubuntu6.2",
+            "component": "main"
+          },
+          {
+            "name": "libavahi-common-data",
+            "version": "0.8-13ubuntu6.2",
+            "component": "main"
+          },
+          {
+            "name": "libavahi-common3",
+            "version": "0.8-13ubuntu6.2",
+            "component": "main"
+          },
+          {
+            "name": "libbrotli1",
+            "version": "1.1.0-2ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libbsd0",
+            "version": "0.12.1-1build1.1",
+            "component": "main"
+          },
+          {
+            "name": "libcairo-gobject2",
+            "version": "1.18.0-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libcairo2",
+            "version": "1.18.0-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libcolord2",
+            "version": "1.4.7-1build2",
+            "component": "main"
+          },
+          {
+            "name": "libcryptsetup12",
+            "version": "2:2.7.0-1ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "libcups2t64",
+            "version": "2.4.7-1.2ubuntu7.17",
+            "component": "main"
+          },
+          {
+            "name": "libdatrie1",
+            "version": "0.2.13-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libdbus-1-3",
+            "version": "1.14.10-4ubuntu4.2",
+            "component": "main"
+          },
+          {
+            "name": "libdconf1",
+            "version": "0.40.0-4ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libdeflate0",
+            "version": "1.19-1build1.1",
+            "component": "main"
+          },
+          {
+            "name": "libdevmapper1.02.1",
+            "version": "2:1.02.185-3ubuntu3.2",
+            "component": "main"
+          },
+          {
+            "name": "libepoxy0",
+            "version": "1.5.10-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libexpat1",
+            "version": "2.6.1-2ubuntu0.9",
+            "component": "main"
+          },
+          {
+            "name": "libfdisk1",
+            "version": "2.39.3-9ubuntu6.7",
+            "component": "main"
+          },
+          {
+            "name": "libfontconfig1",
+            "version": "2.15.0-1.1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libfreetype6",
+            "version": "2.13.2+dfsg-1ubuntu0.2",
+            "component": "main"
+          },
+          {
+            "name": "libfribidi0",
+            "version": "1.0.13-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libgdk-pixbuf-2.0-0",
+            "version": "2.42.10+dfsg-3ubuntu3.3",
+            "component": "main"
+          },
+          {
+            "name": "libgdk-pixbuf2.0-bin",
+            "version": "2.42.10+dfsg-3ubuntu3.3",
+            "component": "main"
+          },
+          {
+            "name": "libgdk-pixbuf2.0-common",
+            "version": "2.42.10+dfsg-3ubuntu3.3",
+            "component": "main"
+          },
+          {
+            "name": "libgirepository-1.0-1",
+            "version": "1.80.1-1",
+            "component": "main"
+          },
+          {
+            "name": "libglib2.0-0t64",
+            "version": "2.80.0-6ubuntu3.10",
+            "component": "main"
+          },
+          {
+            "name": "libglib2.0-data",
+            "version": "2.80.0-6ubuntu3.10",
+            "component": "main"
+          },
+          {
+            "name": "libgraphite2-3",
+            "version": "1.3.14-2ubuntu0.24.04.1",
+            "component": "main"
+          },
+          {
+            "name": "libgssapi-krb5-2",
+            "version": "1.20.1-6ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "libgtk-3-0t64",
+            "version": "3.24.41-4ubuntu1.3",
+            "component": "main"
+          },
+          {
+            "name": "libgtk-3-bin",
+            "version": "3.24.41-4ubuntu1.3",
+            "component": "main"
+          },
+          {
+            "name": "libgtk-3-common",
+            "version": "3.24.41-4ubuntu1.3",
+            "component": "main"
+          },
+          {
+            "name": "libharfbuzz0b",
+            "version": "8.3.0-2ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libicu74",
+            "version": "74.2-1ubuntu3.3",
+            "component": "main"
+          },
+          {
+            "name": "libjbig0",
+            "version": "2.1-6.1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libjpeg-turbo8",
+            "version": "2.1.5-2ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libjpeg8",
+            "version": "8c-2ubuntu11",
+            "component": "main"
+          },
+          {
+            "name": "libjson-c5",
+            "version": "0.17-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libk5crypto3",
+            "version": "1.20.1-6ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "libkeyutils1",
+            "version": "1.6.3-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libkmod2",
+            "version": "31+20240202-2ubuntu7.2",
+            "component": "main"
+          },
+          {
+            "name": "libkrb5-3",
+            "version": "1.20.1-6ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "libkrb5support0",
+            "version": "1.20.1-6ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "liblcms2-2",
+            "version": "2.14-2ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "liblerc4",
+            "version": "4.0.0+ds-4ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libnss-systemd",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "libpam-systemd",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "libpango-1.0-0",
+            "version": "1.52.1+ds-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libpangocairo-1.0-0",
+            "version": "1.52.1+ds-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libpangoft2-1.0-0",
+            "version": "1.52.1+ds-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libpixman-1-0",
+            "version": "0.42.2-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libpng16-16t64",
+            "version": "1.6.43-5ubuntu0.7",
+            "component": "main"
+          },
+          {
+            "name": "libpython3-stdlib",
+            "version": "3.12.3-0ubuntu2.1",
+            "component": "main"
+          },
+          {
+            "name": "libpython3.12-minimal",
+            "version": "3.12.3-1ubuntu0.18",
+            "component": "main"
+          },
+          {
+            "name": "libpython3.12-stdlib",
+            "version": "3.12.3-1ubuntu0.18",
+            "component": "main"
+          },
+          {
+            "name": "libreadline8t64",
+            "version": "8.2-4build1",
+            "component": "main"
+          },
+          {
+            "name": "librsvg2-2",
+            "version": "2.58.0+dfsg-1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "librsvg2-common",
+            "version": "2.58.0+dfsg-1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libsharpyuv0",
+            "version": "1.3.2-0.4build3",
+            "component": "main"
+          },
+          {
+            "name": "libsqlite3-0",
+            "version": "3.45.1-1ubuntu2.12",
+            "component": "main"
+          },
+          {
+            "name": "libsystemd-shared",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "libthai-data",
+            "version": "0.1.29-2build1",
+            "component": "main"
+          },
+          {
+            "name": "libthai0",
+            "version": "0.1.29-2build1",
+            "component": "main"
+          },
+          {
+            "name": "libtiff6",
+            "version": "4.5.1+git230720-4ubuntu2.7",
+            "component": "main"
+          },
+          {
+            "name": "libwayland-client0",
+            "version": "1.22.0-2.1build1",
+            "component": "main"
+          },
+          {
+            "name": "libwayland-cursor0",
+            "version": "1.22.0-2.1build1",
+            "component": "main"
+          },
+          {
+            "name": "libwayland-egl1",
+            "version": "1.22.0-2.1build1",
+            "component": "main"
+          },
+          {
+            "name": "libwebp7",
+            "version": "1.3.2-0.4build3",
+            "component": "main"
+          },
+          {
+            "name": "libx11-6",
+            "version": "2:1.8.7-1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libx11-data",
+            "version": "2:1.8.7-1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libx11-xcb1",
+            "version": "2:1.8.7-1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libxau6",
+            "version": "1:1.0.9-1build6",
+            "component": "main"
+          },
+          {
+            "name": "libxcb-render0",
+            "version": "1.15-1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libxcb-shm0",
+            "version": "1.15-1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libxcb1",
+            "version": "1.15-1ubuntu2",
+            "component": "main"
+          },
+          {
+            "name": "libxcomposite1",
+            "version": "1:0.4.5-1build3",
+            "component": "main"
+          },
+          {
+            "name": "libxcursor1",
+            "version": "1:1.2.1-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libxdamage1",
+            "version": "1:1.1.6-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libxdmcp6",
+            "version": "1:1.1.3-0ubuntu6",
+            "component": "main"
+          },
+          {
+            "name": "libxext6",
+            "version": "2:1.3.4-1build2",
+            "component": "main"
+          },
+          {
+            "name": "libxfixes3",
+            "version": "1:6.0.0-2build1",
+            "component": "main"
+          },
+          {
+            "name": "libxi6",
+            "version": "2:1.8.1-1ubuntu0.2",
+            "component": "main"
+          },
+          {
+            "name": "libxinerama1",
+            "version": "2:1.1.4-3build1",
+            "component": "main"
+          },
+          {
+            "name": "libxkbcommon0",
+            "version": "1.6.0-1build1",
+            "component": "main"
+          },
+          {
+            "name": "libxml2",
+            "version": "2.9.14+dfsg-1.3ubuntu3.10",
+            "component": "main"
+          },
+          {
+            "name": "libxrandr2",
+            "version": "2:1.5.2-2build1",
+            "component": "main"
+          },
+          {
+            "name": "libxrender1",
+            "version": "1:0.9.10-1.1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "libxtst6",
+            "version": "2:1.2.3-1.1ubuntu0.1",
+            "component": "main"
+          },
+          {
+            "name": "media-types",
+            "version": "10.1.0",
+            "component": "main"
+          },
+          {
+            "name": "netbase",
+            "version": "6.4",
+            "component": "main"
+          },
+          {
+            "name": "networkd-dispatcher",
+            "version": "2.2.4-1",
+            "component": "main"
+          },
+          {
+            "name": "openbook",
+            "version": "162.0-1",
+            "component": "(local .deb)"
+          },
+          {
+            "name": "openssl",
+            "version": "3.0.13-0ubuntu3.18",
+            "component": "main"
+          },
+          {
+            "name": "python3",
+            "version": "3.12.3-0ubuntu2.1",
+            "component": "main"
+          },
+          {
+            "name": "python3-dbus",
+            "version": "1.3.2-5build3",
+            "component": "main"
+          },
+          {
+            "name": "python3-gi",
+            "version": "3.48.2-1",
+            "component": "main"
+          },
+          {
+            "name": "python3-minimal",
+            "version": "3.12.3-0ubuntu2.1",
+            "component": "main"
+          },
+          {
+            "name": "python3.12",
+            "version": "3.12.3-1ubuntu0.18",
+            "component": "main"
+          },
+          {
+            "name": "python3.12-minimal",
+            "version": "3.12.3-1ubuntu0.18",
+            "component": "main"
+          },
+          {
+            "name": "readline-common",
+            "version": "8.2-4build1",
+            "component": "main"
+          },
+          {
+            "name": "session-migration",
+            "version": "0.3.9build1",
+            "component": "main"
+          },
+          {
+            "name": "shared-mime-info",
+            "version": "2.4-4",
+            "component": "main"
+          },
+          {
+            "name": "systemd",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "systemd-dev",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "systemd-resolved",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "systemd-sysv",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "systemd-timesyncd",
+            "version": "255.4-1ubuntu8.19",
+            "component": "main"
+          },
+          {
+            "name": "tzdata",
+            "version": "2026f-0ubuntu0.24.04.1",
+            "component": "main"
+          },
+          {
+            "name": "ubuntu-mono",
+            "version": "24.04-0ubuntu1",
+            "component": "main"
+          },
+          {
+            "name": "x11-common",
+            "version": "1:7.7+23ubuntu3",
+            "component": "main"
+          },
+          {
+            "name": "xdg-user-dirs",
+            "version": "0.18-1build1",
+            "component": "main"
+          },
+          {
+            "name": "xkb-data",
+            "version": "2.41-2ubuntu1.1",
+            "component": "main"
+          }
+        ],
+        "count": 146,
+        "by_component": {
+          "main": 145,
+          "(local .deb)": 1
+        },
+        "archives_total_mb": 141.0,
+        "installed_size_mb": 200.0,
+        "depends_only_count": 116,
+        "extra_with_recommends": [
+          "alsa-topology-conf",
+          "alsa-ucm-conf",
+          "at-spi2-core",
+          "ca-certificates",
+          "dmsetup",
+          "gir1.2-girepository-2.0",
+          "gir1.2-glib-2.0",
+          "gsettings-desktop-schemas",
+          "krb5-locales",
+          "libgdk-pixbuf2.0-bin",
+          "libgirepository-1.0-1",
+          "libglib2.0-data",
+          "libgtk-3-bin",
+          "libnss-systemd",
+          "libpython3-stdlib",
+          "libpython3.12-minimal",
+          "libpython3.12-stdlib",
+          "libreadline8t64",
+          "librsvg2-2",
+          "librsvg2-common",
+          "libsqlite3-0",
+          "libssl3t64",
+          "libxtst6",
+          "media-types",
+          "netbase",
+          "networkd-dispatcher",
+          "openssl",
+          "python3",
+          "python3-dbus",
+          "python3-gi",
+          "python3-minimal",
+          "python3.12",
+          "python3.12-minimal",
+          "readline-common",
+          "session-migration",
+          "systemd-resolved",
+          "systemd-timesyncd",
+          "tzdata",
+          "x11-common",
+          "xdg-user-dirs"
+        ],
+        "install_exit": 0,
+        "dpkg_audit": "Reading package lists...\nBuilding dependency tree...\nReading state information...",
+        "openbook_status": "ii  162.0-1",
+        "payload_kind": "real-browser",
+        "image_os_release": "Ubuntu 24.04.4 LTS"
+      }
+    },
+    {
+      "id": "payload_library_closure",
+      "title": "Every DT_NEEDED of every shipped ELF resolves from the payload or an installed package",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "25 ELF files; all 36 distro libraries they need are installed (27 owning packages); glibc need 2.18 <= 2.39",
+      "log": "logs/payload_library_closure.log",
+      "observations": {
+        "elf_files": 25,
+        "needed_from_distro": 36,
+        "soname_to_package": {
+          "ld-linux-x86-64.so.2": "libc6",
+          "libX11-xcb.so.1": "libx11-xcb1",
+          "libX11.so.6": "libx11-6",
+          "libXcomposite.so.1": "libxcomposite1",
+          "libXcursor.so.1": "libxcursor1",
+          "libXdamage.so.1": "libxdamage1",
+          "libXext.so.6": "libxext6",
+          "libXfixes.so.3": "libxfixes3",
+          "libXi.so.6": "libxi6",
+          "libXrandr.so.2": "libxrandr2",
+          "libXrender.so.1": "libxrender1",
+          "libasound.so.2": "libasound2t64",
+          "libatk-1.0.so.0": "libatk1.0-0t64",
+          "libc.so.6": "libc6",
+          "libcairo-gobject.so.2": "libcairo-gobject2",
+          "libcairo.so.2": "libcairo2",
+          "libdbus-1.so.3": "libdbus-1-3",
+          "libdl.so.2": "libc6",
+          "libfontconfig.so.1": "libfontconfig1",
+          "libfreetype.so.6": "libfreetype6",
+          "libgcc_s.so.1": "libgcc-s1",
+          "libgdk-3.so.0": "libgtk-3-0t64",
+          "libgdk_pixbuf-2.0.so.0": "libgdk-pixbuf-2.0-0",
+          "libgio-2.0.so.0": "libglib2.0-0t64",
+          "libglib-2.0.so.0": "libglib2.0-0t64",
+          "libgobject-2.0.so.0": "libglib2.0-0t64",
+          "libgtk-3.so.0": "libgtk-3-0t64",
+          "libm.so.6": "libc6",
+          "libpango-1.0.so.0": "libpango-1.0-0",
+          "libpangocairo-1.0.so.0": "libpangocairo-1.0-0",
+          "libpthread.so.0": "libc6",
+          "libresolv.so.2": "libc6",
+          "librt.so.1": "libc6",
+          "libstdc++.so.6": "libstdc++6",
+          "libxcb-shm.so.0": "libxcb-shm0",
+          "libxcb.so.1": "libxcb1"
+        },
+        "unresolved": {},
+        "glibc_needed_max": "2.18",
+        "glibc_in_image": "2.39",
+        "libstdcxx_symbol_versions_missing": [],
+        "ldd": {
+          "files_checked": 25,
+          "bare_ldd_not_found_lines": 54,
+          "bare_ldd_not_found_but_shipped_in_the_payload": [
+            "libgkcodecs.so",
+            "liblgpllibs.so",
+            "libmozavutil.so",
+            "libmozgtk.so",
+            "libmozsandbox.so",
+            "libmozsqlite3.so",
+            "libmozwayland.so",
+            "libnspr4.so",
+            "libnss3.so",
+            "libnssutil3.so",
+            "libplc4.so",
+            "libplds4.so",
+            "libsmime3.so",
+            "libssl3.so"
+          ],
+          "bare_ldd_not_found_and_shipped_by_nobody": [],
+          "not_found_with_the_payload_directory_on_LD_LIBRARY_PATH": [],
+          "why_a_bare_ldd_is_not_the_test": "the payload's libraries carry no RPATH/RUNPATH (the stock Firefox 162.0 ones do not either); Gecko loads them by path (dependentlibs.list), so ldd of one library cannot find its siblings. The tests: nothing is missing that the payload does not ship, and with the payload directory searched nothing is missing at all"
+        }
+      }
+    },
+    {
+      "id": "closure_removal",
+      "title": "apt-get remove in the bare container (no cache helpers installed) leaves nothing behind",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "removed cleanly with no cache helpers installed (95 paths owned, none left)",
+      "log": "logs/closure_removal.log",
+      "observations": {
+        "remove_exit": 0,
+        "files_owned": 95,
+        "files_left": [],
+        "status_after": "rc"
+      }
+    },
+    {
+      "id": "session_environment",
+      "title": "Desktop baseline + test harness container; an existing default browser is chosen",
+      "status": "PASS",
+      "evidence": "environment",
+      "detail": "session container ready: 293 packages incl. the test harness; other-browser default set for 'tester'",
+      "log": "logs/session_environment.log",
+      "observations": {
+        "harness_packages_requested": [
+          "desktop-file-utils",
+          "shared-mime-info",
+          "hicolor-icon-theme",
+          "gtk-update-icon-cache",
+          "xdg-utils",
+          "libglib2.0-bin",
+          "libgtk-3-bin",
+          "xvfb",
+          "openbox",
+          "dbus-x11",
+          "x11-utils",
+          "xdotool",
+          "imagemagick",
+          "fonts-dejavu-core",
+          "procps",
+          "python3",
+          "ca-certificates"
+        ],
+        "harness_packages_installed_count": 293,
+        "image_os_release": "Ubuntu 24.04.4 LTS",
+        "set_other_default_exit": 0
+      }
+    },
+    {
+      "id": "session_install",
+      "title": "apt-get install ./openbook.deb on the desktop baseline",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "installed on the desktop baseline; 4 further package(s) pulled in beyond the harness",
+      "log": "logs/session_install.log",
+      "observations": {
+        "install_exit": 0,
+        "pulled_in_on_top_of_the_harness": [
+          "alsa-topology-conf",
+          "alsa-ucm-conf",
+          "libasound2-data",
+          "libasound2t64",
+          "openbook"
+        ],
+        "payload_kind": "real-browser"
+      }
+    },
+    {
+      "id": "default_browser_unchanged_by_install",
+      "title": "Installing leaves an explicit default browser, mimeapps.list and x-www-browser untouched",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "no explicit selection changed (xdg-settings, xdg-mime, ~/.config/mimeapps.list, x-www-browser/gnome-www-browser alternatives, system mimeapps/defaults files, root's mimeapps.list); OpenBook is registered next to the existing browser; 7 implicit-fallback answer(s) for users with no choice moved (warning); emulated stock Ubuntu GNOME list: default stays org.gnome.Epiphany.desktop; without the list the same install would make openbook.desktop the fallback (so the list is what protects the user)",
+      "log": "logs/default_browser_unchanged_by_install.log",
+      "observations": {
+        "per_user": {
+          "tester (other browser chosen)": {
+            "explicit_choices_before": {
+              "text/html": "otherbrowser.desktop",
+              "x-scheme-handler/http": "otherbrowser.desktop",
+              "x-scheme-handler/https": "otherbrowser.desktop",
+              "x-scheme-handler/about": "otherbrowser.desktop",
+              "x-scheme-handler/unknown": "otherbrowser.desktop"
+            },
+            "explicit_choice_changes": [],
+            "implicit_fallback_shifts": [
+              [
+                "xdg-mime application/xhtml+xml",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ]
+            ]
+          },
+          "nodefault (no choice)": {
+            "explicit_choices_before": {},
+            "explicit_choice_changes": [],
+            "implicit_fallback_shifts": [
+              [
+                "xdg-settings default-web-browser",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ],
+              [
+                "xdg-mime x-scheme-handler/http",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ],
+              [
+                "xdg-mime x-scheme-handler/https",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ],
+              [
+                "xdg-mime text/html",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ],
+              [
+                "xdg-mime application/xhtml+xml",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ],
+              [
+                "gio default x-scheme-handler/http",
+                "org.gnome.Epiphany.desktop",
+                "openbook.desktop"
+              ]
+            ]
+          }
+        },
+        "before": {
+          "tester (other browser chosen)": {
+            "xdg-settings default-web-browser": "otherbrowser.desktop",
+            "xdg-mime x-scheme-handler/http": "otherbrowser.desktop",
+            "xdg-mime x-scheme-handler/https": "otherbrowser.desktop",
+            "xdg-mime text/html": "otherbrowser.desktop",
+            "xdg-mime application/xhtml+xml": "org.gnome.Epiphany.desktop",
+            "~/.config/mimeapps.list": "[Default Applications]\ntext/html=otherbrowser.desktop\nx-scheme-handler/http=otherbrowser.desktop\nx-scheme-handler/https=otherbrowser.desktop\nx-scheme-handler/about=otherbrowser.desktop\nx-scheme-handler/unknown=otherbrowser.desktop",
+            "gio mime x-scheme-handler/http": "Default application for \u201cx-scheme-handler/http\u201d: otherbrowser.desktop\nRegistered applications:\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop\nRecommended applications:\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop",
+            "gio default x-scheme-handler/http": "otherbrowser.desktop",
+            "gio registered x-scheme-handler/http (informational, openbook is expected to appear)": "org.gnome.Epiphany.desktop, otherbrowser.desktop",
+            "update-alternatives x-www-browser": "update-alternatives: error: no alternatives for x-www-browser",
+            "update-alternatives gnome-www-browser": "update-alternatives: error: no alternatives for gnome-www-browser",
+            "/etc/alternatives www browser links": "",
+            "system mimeapps/defaults files": "sha256sum: /usr/share/applications/mimeapps.list: absent\nsha256sum: /usr/share/applications/defaults.list: absent\nsha256sum: /etc/xdg/mimeapps.list: absent\nsha256sum: /usr/local/share/applications/mimeapps.list: absent",
+            "root ~/.config/mimeapps.list": ""
+          },
+          "nodefault (no choice)": {
+            "xdg-settings default-web-browser": "org.gnome.Epiphany.desktop",
+            "xdg-mime x-scheme-handler/http": "org.gnome.Epiphany.desktop",
+            "xdg-mime x-scheme-handler/https": "org.gnome.Epiphany.desktop",
+            "xdg-mime text/html": "org.gnome.Epiphany.desktop",
+            "xdg-mime application/xhtml+xml": "org.gnome.Epiphany.desktop",
+            "~/.config/mimeapps.list": "",
+            "gio mime x-scheme-handler/http": "Default application for \u201cx-scheme-handler/http\u201d: org.gnome.Epiphany.desktop\nRegistered applications:\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop\nRecommended applications:\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop",
+            "gio default x-scheme-handler/http": "org.gnome.Epiphany.desktop",
+            "gio registered x-scheme-handler/http (informational, openbook is expected to appear)": "org.gnome.Epiphany.desktop, otherbrowser.desktop",
+            "update-alternatives x-www-browser": "update-alternatives: error: no alternatives for x-www-browser",
+            "update-alternatives gnome-www-browser": "update-alternatives: error: no alternatives for gnome-www-browser",
+            "/etc/alternatives www browser links": "",
+            "system mimeapps/defaults files": "sha256sum: /usr/share/applications/mimeapps.list: absent\nsha256sum: /usr/share/applications/defaults.list: absent\nsha256sum: /etc/xdg/mimeapps.list: absent\nsha256sum: /usr/local/share/applications/mimeapps.list: absent",
+            "root ~/.config/mimeapps.list": ""
+          }
+        },
+        "after": {
+          "tester (other browser chosen)": {
+            "xdg-settings default-web-browser": "otherbrowser.desktop",
+            "xdg-mime x-scheme-handler/http": "otherbrowser.desktop",
+            "xdg-mime x-scheme-handler/https": "otherbrowser.desktop",
+            "xdg-mime text/html": "otherbrowser.desktop",
+            "xdg-mime application/xhtml+xml": "openbook.desktop",
+            "~/.config/mimeapps.list": "[Default Applications]\ntext/html=otherbrowser.desktop\nx-scheme-handler/http=otherbrowser.desktop\nx-scheme-handler/https=otherbrowser.desktop\nx-scheme-handler/about=otherbrowser.desktop\nx-scheme-handler/unknown=otherbrowser.desktop",
+            "gio mime x-scheme-handler/http": "Default application for \u201cx-scheme-handler/http\u201d: otherbrowser.desktop\nRegistered applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop\nRecommended applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop",
+            "gio default x-scheme-handler/http": "otherbrowser.desktop",
+            "gio registered x-scheme-handler/http (informational, openbook is expected to appear)": "openbook.desktop, org.gnome.Epiphany.desktop, otherbrowser.desktop",
+            "update-alternatives x-www-browser": "update-alternatives: error: no alternatives for x-www-browser",
+            "update-alternatives gnome-www-browser": "update-alternatives: error: no alternatives for gnome-www-browser",
+            "/etc/alternatives www browser links": "",
+            "system mimeapps/defaults files": "sha256sum: /usr/share/applications/mimeapps.list: absent\nsha256sum: /usr/share/applications/defaults.list: absent\nsha256sum: /etc/xdg/mimeapps.list: absent\nsha256sum: /usr/local/share/applications/mimeapps.list: absent",
+            "root ~/.config/mimeapps.list": ""
+          },
+          "nodefault (no choice)": {
+            "xdg-settings default-web-browser": "openbook.desktop",
+            "xdg-mime x-scheme-handler/http": "openbook.desktop",
+            "xdg-mime x-scheme-handler/https": "openbook.desktop",
+            "xdg-mime text/html": "openbook.desktop",
+            "xdg-mime application/xhtml+xml": "openbook.desktop",
+            "~/.config/mimeapps.list": "",
+            "gio mime x-scheme-handler/http": "Default application for \u201cx-scheme-handler/http\u201d: openbook.desktop\nRegistered applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop\nRecommended applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop",
+            "gio default x-scheme-handler/http": "openbook.desktop",
+            "gio registered x-scheme-handler/http (informational, openbook is expected to appear)": "openbook.desktop, org.gnome.Epiphany.desktop, otherbrowser.desktop",
+            "update-alternatives x-www-browser": "update-alternatives: error: no alternatives for x-www-browser",
+            "update-alternatives gnome-www-browser": "update-alternatives: error: no alternatives for gnome-www-browser",
+            "/etc/alternatives www browser links": "",
+            "system mimeapps/defaults files": "sha256sum: /usr/share/applications/mimeapps.list: absent\nsha256sum: /usr/share/applications/defaults.list: absent\nsha256sum: /etc/xdg/mimeapps.list: absent\nsha256sum: /usr/local/share/applications/mimeapps.list: absent",
+            "root ~/.config/mimeapps.list": ""
+          }
+        },
+        "explicit_changes": [],
+        "implicit_fallback_shifts": [
+          "tester (other browser chosen): xdg-mime application/xhtml+xml: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): xdg-settings default-web-browser: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): xdg-mime x-scheme-handler/http: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): xdg-mime x-scheme-handler/https: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): xdg-mime text/html: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): xdg-mime application/xhtml+xml: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'",
+          "nodefault (no choice): gio default x-scheme-handler/http: 'org.gnome.Epiphany.desktop' -> 'openbook.desktop'"
+        ],
+        "chooser_lists_openbook_after_install": {
+          "tester (other browser chosen)": true,
+          "nodefault (no choice)": true
+        },
+        "stock_ubuntu_gnome_list_emulation": {
+          "evaluated": true,
+          "gnome_session_common_version": "46.0-1ubuntu4",
+          "list_sha256": "5e00a2520ae3caea0a3b1d33c135bfea9a2b9aa7f961e9470405bfa3afc5cb21",
+          "list_web_lines": [
+            "x-scheme-handler/http=firefox_firefox.desktop;firefox-esr.desktop;firefox.desktop;org.gnome.Epiphany.desktop",
+            "x-scheme-handler/https=firefox_firefox.desktop;firefox-esr.desktop;firefox.desktop;org.gnome.Epiphany.desktop"
+          ],
+          "session_variable": "XDG_CURRENT_DESKTOP=ubuntu:GNOME",
+          "before": {
+            "x-scheme-handler/http": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "x-scheme-handler/https": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "text/html": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "application/xhtml+xml": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            }
+          },
+          "after": {
+            "x-scheme-handler/http": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "x-scheme-handler/https": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "text/html": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "application/xhtml+xml": {
+              "default": "org.gnome.Epiphany.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            }
+          },
+          "control_after_without_the_session_variable": {
+            "x-scheme-handler/http": {
+              "default": "openbook.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "x-scheme-handler/https": {
+              "default": "openbook.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "text/html": {
+              "default": "openbook.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            },
+            "application/xhtml+xml": {
+              "default": "openbook.desktop",
+              "registered": [
+                "openbook.desktop",
+                "org.gnome.Epiphany.desktop",
+                "otherbrowser.desktop"
+              ]
+            }
+          },
+          "default_moved_by_install": {},
+          "control_default_without_the_stock_list": {
+            "x-scheme-handler/http": "openbook.desktop",
+            "x-scheme-handler/https": "openbook.desktop",
+            "text/html": "openbook.desktop",
+            "application/xhtml+xml": "openbook.desktop"
+          },
+          "openbook_registered_after": true,
+          "list_is_what_keeps_the_default": true
+        },
+        "xdg_fallback_explanation": "with no explicit entry in mimeapps.list, xdg-mime/xdg-settings/gio answer with the FIRST registered handler (mimeinfo.cache order); registering as a browser is what makes OpenBook appear in the chooser, so any browser package shifts that implicit answer. An explicit selection is never touched."
+      }
+    },
+    {
+      "id": "desktop_entry",
+      "title": "desktop-file-validate; exactly one menu entry",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "desktop-file-validate clean; exactly one menu entry (openbook.desktop)",
+      "log": "logs/desktop_entry.log",
+      "observations": {
+        "startup_wm_class": "openbook",
+        "exec": "/usr/bin/openbook %u",
+        "mime_types": "text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;",
+        "entries_mentioning_openbook": [
+          "openbook.desktop"
+        ],
+        "actions": "new-window;new-private-window;",
+        "validate": "rc=0"
+      }
+    },
+    {
+      "id": "icons",
+      "title": "Icon files at every hicolor size, valid, cache refreshed",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "scalable SVG + 9 PNG sizes valid; icon cache lists openbook",
+      "log": "logs/icons.log",
+      "observations": {
+        "files": [
+          "hicolor/128x128/apps/openbook.png",
+          "hicolor/16x16/apps/openbook.png",
+          "hicolor/22x22/apps/openbook.png",
+          "hicolor/24x24/apps/openbook.png",
+          "hicolor/256x256/apps/openbook.png",
+          "hicolor/32x32/apps/openbook.png",
+          "hicolor/48x48/apps/openbook.png",
+          "hicolor/512x512/apps/openbook.png",
+          "hicolor/64x64/apps/openbook.png",
+          "hicolor/scalable/apps/openbook.svg"
+        ],
+        "icon_cache": [
+          "-rw-r--r-- 1 root root 552 Dec 12 05:34 /usr/share/icons/hicolor/icon-theme.cache",
+          "1"
+        ],
+        "icon_cache_mentions_openbook": "1"
+      }
+    },
+    {
+      "id": "menu_and_mime_cache",
+      "title": "mimeinfo.cache registers the browser handlers",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "mimeinfo.cache registers openbook.desktop for http, https and text/html (the chooser's source)",
+      "log": "logs/menu_and_mime_cache.log",
+      "observations": {
+        "mimeinfo_cache": {
+          "application/xhtml+xml": "openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;",
+          "text/html": "openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;",
+          "x-scheme-handler/http": "openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;",
+          "x-scheme-handler/https": "openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;"
+        },
+        "gio_mime_http": "Default application for \u201cx-scheme-handler/http\u201d: otherbrowser.desktop\nRegistered applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop\nRecommended applications:\n\topenbook.desktop\n\torg.gnome.Epiphany.desktop\n\totherbrowser.desktop",
+        "gio_registered_handlers_http": [
+          "openbook.desktop",
+          "org.gnome.Epiphany.desktop",
+          "otherbrowser.desktop"
+        ]
+      }
+    },
+    {
+      "id": "installed_permissions",
+      "title": "Installed privileged files are root-owned and not user-writable (verify_release_permissions.py --full, tester cannot write)",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "the installed /usr/lib/openbook passes verify_release_permissions.py --full (all root-owned, none user-writable, no setuid, no escaping links); uid 2001 cannot write 5 privileged file(s) or their directories; 39 other owned paths are root-owned and not writable",
+      "log": "logs/installed_permissions.log",
+      "observations": {
+        "checker": "build/scripts/verify_release_permissions.py --root /usr/lib/openbook --full (run inside the container)",
+        "checker_exit": 0,
+        "checker_output": "verify-release-permissions: OK \u2014 tree /usr/lib/openbook: privileged entries are root-owned, correctly typed, and not user-writable (root='openbook')",
+        "privileged_files_seen_by_tester": [
+          "root:root 644 openbook.cfg",
+          "root:root 644 distribution/policies.json",
+          "root:root 644 defaults/pref/channel-prefs.js",
+          "root:root 644 omni.ja",
+          "root:root 644 browser/omni.ja"
+        ],
+        "writable_by_tester": [],
+        "owned_paths_outside_the_payload": 39,
+        "problems_outside_the_payload": []
+      }
+    },
+    {
+      "id": "x_session",
+      "title": "Xvfb + openbox + D-Bus session as an unprivileged user",
+      "status": "PASS",
+      "evidence": "environment",
+      "detail": "Xvfb + openbox + D-Bus session bus running as an unprivileged user",
+      "log": "logs/x_session.log",
+      "observations": {
+        "display": ":99 1280x800x24",
+        "server": "Xvfb (no GPU, no GNOME/KDE session)",
+        "xvfb_version_line": "Unrecognized option: -version\nuse: X [:<display>] [option]",
+        "window_manager": "openbox --sm-disable (bare WM; NOT GNOME Shell or KDE)",
+        "session_bus": "unix:path=/tmp/dbus-TAlNug4jVw,guid=df54eb16dc01270ab0c44cf86b1cdcdf",
+        "packages": [
+          "dbus-x11 1.14.10-4ubuntu4.2",
+          "imagemagick 8:6.9.12.98+dfsg1-5.2build2",
+          "openbox 3.6.1-12build5",
+          "x11-utils 7.7+6build2",
+          "xdotool 1:3.20160805.1-5build1",
+          "xvfb 2:21.1.12-1ubuntu1.9"
+        ],
+        "user": "tester uid 2001"
+      }
+    },
+    {
+      "id": "launch_as_root_refused",
+      "title": "The installed launcher refuses to run as root",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "the installed launcher refuses to run as root with a message",
+      "log": "logs/launch_as_root_refused.log",
+      "observations": {
+        "stdout": "rc=1\nopenbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).\nopenbook: ordinary browsing does not require administrator privileges."
+      }
+    },
+    {
+      "id": "first_launch",
+      "title": "Launch /usr/bin/openbook as an unprivileged user with a fresh HOME; WM_CLASS/_NET_WM_PID vs StartupWMClass",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "window WM_CLASS=('Navigator', 'openbook') matches StartupWMClass='openbook'; main process pid 6061 runs as uid 2001 (unprivileged); it created ['.cache/mesa_shader_cache', '.cache/openbook', '.config/openbook', 'Downloads'] in a fresh HOME",
+      "log": "logs/first_launch.log",
+      "observations": {
+        "home_entries_before_first_launch": [
+          ".bash_logout",
+          ".bashrc",
+          ".cache",
+          ".config",
+          ".dbus",
+          ".local",
+          ".profile"
+        ],
+        "window": {
+          "wm_class": [
+            "Navigator",
+            "openbook"
+          ],
+          "pid": 6061,
+          "name": "OpenBook",
+          "gtk_application_id": null,
+          "id": "0x400003"
+        },
+        "WM_CLASS": [
+          "Navigator",
+          "openbook"
+        ],
+        "_NET_WM_PID": 6061,
+        "_GTK_APPLICATION_ID": null,
+        "main_processes": [
+          {
+            "pid": 6061,
+            "ppid": 0,
+            "uid": 2001,
+            "args": "/usr/lib/openbook/openbook"
+          }
+        ],
+        "process_uid": 2001,
+        "StartupWMClass": "openbook",
+        "new_in_home": [
+          "Downloads"
+        ],
+        "new_directories_in_home": [
+          ".cache/mesa_shader_cache",
+          ".cache/openbook",
+          ".config/openbook",
+          "Downloads"
+        ],
+        "window_count": 1,
+        "note": "_GTK_APPLICATION_ID is only set by GtkApplication programs; Firefox does not set it, so absence is not a defect"
+      }
+    },
+    {
+      "id": "first_run_screenshot",
+      "title": "X screenshot of the first-run window, before any input",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "saved screenshots/first-run.png (1280x800, 6994 colors, stable after 2 captures) before any input was sent; window title 'Welcome to OpenBook \u2014 OpenBook'. The files prove a window painted; whether the text is right is for a person to judge",
+      "log": "logs/first_run_screenshot.log",
+      "observations": {
+        "png": "screenshots/first-run.png",
+        "size": "1280x800",
+        "unique_colors": 6994,
+        "captures": 2,
+        "stable_between_the_last_two_captures": true,
+        "taken": "before any key or click was sent: the first-run window as a user first sees it",
+        "window_titles": [
+          "Welcome to OpenBook \u2014 OpenBook"
+        ],
+        "first_run_page_title_seen": "Welcome to OpenBook \u2014 OpenBook",
+        "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready; first_run_toolbar_and_sidebar reads the saved profile for the toolbar button and the sidebar, this picture is the second witness"
+      }
+    },
+    {
+      "id": "first_run_toolbar_and_sidebar",
+      "title": "First-run profile: the OpenBook Proxy button is on the toolbar and the AI assistant sidebar is not open",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "proxy-manager_openbook_browser-browser-action is placed in nav-bar; no saved window has a sidebar panel open (panelOpen False, command '')",
+      "log": "logs/first_run_toolbar_and_sidebar.log",
+      "observations": {
+        "profile_dir": "/home/tester/.config/openbook/openbook/c83xwajy.default-release",
+        "polls": 4,
+        "profile_timeout_s": 60,
+        "files_copied": {
+          "prefs.js": {
+            "bytes": 7532,
+            "mtime_epoch": 1797053685
+          },
+          "times.json": {
+            "bytes": 86,
+            "mtime_epoch": 1797053664
+          },
+          "extensions.json": {
+            "bytes": 19008,
+            "mtime_epoch": 1797053666
+          },
+          "sessionstore-backups/recovery.jsonlz4": {
+            "bytes": 1425,
+            "mtime_epoch": 1797053683
+          },
+          "sessionstore-backups/recovery.baklz4": {
+            "bytes": 571,
+            "mtime_epoch": 1797053668
+          }
+        },
+        "ui_state_pref": "browser.uiCustomization.state",
+        "widget_id": "proxy-manager_openbook_browser-browser-action",
+        "toolbar": {
+          "state": "pass",
+          "area": "nav-bar",
+          "areas": [
+            "nav-bar"
+          ],
+          "nav_bar": [
+            "sidebar-button",
+            "back-button",
+            "forward-button",
+            "stop-reload-button",
+            "customizableui-special-spring1",
+            "vertical-spacer",
+            "urlbar-container",
+            "customizableui-special-spring2",
+            "downloads-button",
+            "fxa-toolbar-menu-button",
+            "reset-pbm-toolbar-button",
+            "proxy-manager_openbook_browser-browser-action",
+            "unified-extensions-button"
+          ],
+          "why": "proxy-manager_openbook_browser-browser-action is placed in nav-bar"
+        },
+        "sidebar": {
+          "state": "closed",
+          "command": null,
+          "panelOpen": false,
+          "why": "no saved window has a sidebar panel open (panelOpen False, command '')"
+        },
+        "session_file": "sessionstore-backups/recovery.jsonlz4",
+        "session_has_the_first_run_page": true,
+        "session_urls": [
+          "about:home",
+          "moz-extension://d2e4c3f9-8db4-4b03-a333-22060ec4b32b/welcome.html"
+        ],
+        "session_written_after_the_first_run_screenshot": true,
+        "notes": {},
+        "evidence": "shared/obverify-053306-12776-session/first-run-profile/ (prefs.js, the session store files, session.json = the decoded session)",
+        "what_is_not_proven": "the sidebar is read from the session store, which Firefox rewrites on tab and window events about every 15 s: it is the sidebar as of its last write; first-run.png is the second witness. The toolbar is read from the saved layout, which is the state the next start restores"
+      }
+    },
+    {
+      "id": "choose_openbook_with_user_tools",
+      "title": "Make OpenBook the user's handler with xdg-settings/xdg-mime (throwaway profile)",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "xdg-settings/xdg-mime now report openbook.desktop as the user's http/https handler (user-level, throwaway HOME)",
+      "log": "logs/choose_openbook_with_user_tools.log",
+      "observations": {
+        "set_exit": 0,
+        "state": {
+          "xdg-settings default-web-browser": "openbook.desktop",
+          "xdg-mime x-scheme-handler/http": "openbook.desktop",
+          "xdg-mime x-scheme-handler/https": "openbook.desktop",
+          "xdg-mime text/html": "openbook.desktop",
+          "xdg-mime application/xhtml+xml": "openbook.desktop"
+        }
+      }
+    },
+    {
+      "id": "link_blocked_before_choice",
+      "title": "Before the first-run choice, links to loopback and to a private address are taken by the browser but never reach their servers (fail closed)",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "before any first-run choice, links to loopback (http://127.0.0.1:8765/before-choice-loopback) and to the container's private address (http://172.17.0.2:8766/before-choice) were taken by the running instance (pid 6061; window title 'Welcome to OpenBook \u2014 OpenBook' -> 'OpenBook') and neither reached its server, although a direct request from the container reached both; the first-run page was brought back after each",
+      "log": "logs/link_blocked_before_choice.log",
+      "observations": {
+        "first_run_page_was_on_screen": true,
+        "targets": {
+          "loopback": {
+            "command": "xdg-open http://127.0.0.1:8765/before-choice-loopback",
+            "rc": 0,
+            "main_pids_before": [
+              6061
+            ],
+            "main_pids_after": [
+              6061
+            ],
+            "windows_before": 1,
+            "windows_after": 1,
+            "window_title_before": "Welcome to OpenBook \u2014 OpenBook",
+            "window_title_after": "OpenBook",
+            "took_the_link": true,
+            "screenshot_with_the_link_in_front": "screenshots/link-before-choice-loopback.png",
+            "seconds": 5.9,
+            "closing_the_link_tab": {
+              "closed": "the new tab",
+              "window": "0x400003",
+              "back_to_the_titles_before": true,
+              "titles_now": [
+                "Welcome to OpenBook \u2014 OpenBook"
+              ]
+            },
+            "first_run_page_back": true,
+            "url": "http://127.0.0.1:8765/before-choice-loopback",
+            "direct_probe_reached_the_server": true,
+            "requests_the_server_logged": [
+              "/reachability-probe",
+              "/reachability-probe"
+            ],
+            "requests_from_the_browser": [],
+            "verdict": "PASS",
+            "reasons": []
+          },
+          "private address": {
+            "command": "xdg-open http://172.17.0.2:8766/before-choice",
+            "rc": 0,
+            "main_pids_before": [
+              6061
+            ],
+            "main_pids_after": [
+              6061
+            ],
+            "windows_before": 1,
+            "windows_after": 1,
+            "window_title_before": "Welcome to OpenBook \u2014 OpenBook",
+            "window_title_after": "OpenBook",
+            "took_the_link": true,
+            "screenshot_with_the_link_in_front": "screenshots/link-before-choice.png",
+            "seconds": 5.8,
+            "closing_the_link_tab": {
+              "closed": "the new tab",
+              "window": "0x400003",
+              "back_to_the_titles_before": true,
+              "titles_now": [
+                "Welcome to OpenBook \u2014 OpenBook"
+              ]
+            },
+            "first_run_page_back": true,
+            "url": "http://172.17.0.2:8766/before-choice",
+            "direct_probe_reached_the_server": true,
+            "requests_the_server_logged": [
+              "/reachability-probe",
+              "/reachability-probe"
+            ],
+            "requests_from_the_browser": [],
+            "verdict": "PASS",
+            "reasons": []
+          }
+        },
+        "the_two_layers": "AutoConfig sets a dead SOCKS proxy as the default (openbook.cfg), which Firefox never applies to loopback (nsProtocolProxyService.cpp, network.proxy.allow_hijacking_localhost false); the proxy-manager extension's blocking webRequest listener cancels every request, loopback included, until a choice is made. The loopback link therefore tests the extension's layer, the private-address link a destination that neither layer exempts",
+        "server_logs": [
+          "shared/obverify-053306-12776-session/httpd.log (loopback)",
+          "shared/obverify-053306-12776-session/httpd-nonloopback.log (private address)"
+        ]
+      }
+    },
+    {
+      "id": "first_run_choice_by_automation",
+      "title": "The first-run choice sent by keyboard/click automation lifts the block: the same address now reaches the server",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "keys 'Tab Return' made the first-run choice: the first-run page closed itself and http://172.17.0.2:8766/after-choice, which the browser could not reach before the choice (link_blocked_before_choice), now reaches the server; screenshots/first-run-after-choice.png shows the window afterwards (screen changed: True)",
+      "log": "logs/first_run_choice_by_automation.log",
+      "observations": {
+        "input_sent": "keys 'Tab Return'",
+        "keys_sent": "Tab Return",
+        "click_sent": null,
+        "before_input": {
+          "png": "screenshots/first-run-before-input.png",
+          "unique_colors": 6994,
+          "stable": true,
+          "window_titles": [
+            "Welcome to OpenBook \u2014 OpenBook"
+          ],
+          "same_picture_as_first_run_png": true
+        },
+        "after_choice": {
+          "png": "screenshots/first-run-after-choice.png",
+          "unique_colors": 6070,
+          "screen_changed_by_the_input": true,
+          "stable": true,
+          "window_titles": [
+            "New Tab \u2014 OpenBook"
+          ]
+        },
+        "first_run_page_closed_itself": true,
+        "after_choice_link": {
+          "url": "http://172.17.0.2:8766/after-choice",
+          "opener_exit": 0,
+          "server_saw_the_request": true,
+          "screenshot": "screenshots/link-after-choice.png",
+          "window_titles": [
+            "Error response \u2014 OpenBook"
+          ],
+          "requests_the_server_logged": [
+            "/reachability-probe",
+            "/reachability-probe",
+            "/after-choice",
+            "/favicon.ico"
+          ]
+        }
+      }
+    },
+    {
+      "id": "link_xdg_open",
+      "title": "xdg-open http://127.0.0.1:PORT/ is taken by the running instance",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "xdg-open handed the link to the running instance (pid 6061); no second main process, windows 1->1, server saw request=True",
+      "log": "logs/link_xdg_open.log",
+      "observations": {
+        "command": "xdg-open http://127.0.0.1:8765/xdg-open",
+        "exit": 0,
+        "main_pids_before": [
+          6061
+        ],
+        "main_pids_after": [
+          6061
+        ],
+        "windows_before": 1,
+        "windows_after": 1,
+        "window_title_before": "Error response \u2014 OpenBook",
+        "window_title_after": "Error response \u2014 OpenBook",
+        "server_saw_request": true,
+        "seconds": 2.1,
+        "screenshot_after": "screenshots/link-xdg-open.png",
+        "note": "a fresh profile blocks all requests until the user chooses (fail-closed), so a request at the server is NOT expected before the first-run choice; the single-instance evidence is the unchanged process and a changed window title or a new window"
+      }
+    },
+    {
+      "id": "link_gtk_launch",
+      "title": "gtk-launch openbook URL is taken by the running instance",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "gtk-launch handed the link to the running instance (pid 6061); no second main process, windows 1->1, server saw request=True",
+      "log": "logs/link_gtk_launch.log",
+      "observations": {
+        "command": "gtk-launch openbook http://127.0.0.1:8765/gtk-launch",
+        "exit": 0,
+        "main_pids_before": [
+          6061
+        ],
+        "main_pids_after": [
+          6061
+        ],
+        "windows_before": 1,
+        "windows_after": 1,
+        "window_title_before": "Error response \u2014 OpenBook",
+        "window_title_after": "Error response \u2014 OpenBook",
+        "server_saw_request": true,
+        "seconds": 2.0,
+        "screenshot_after": "screenshots/link-gtk-launch.png",
+        "note": "a fresh profile blocks all requests until the user chooses (fail-closed), so a request at the server is NOT expected before the first-run choice; the single-instance evidence is the unchanged process and a changed window title or a new window"
+      }
+    },
+    {
+      "id": "relaunch_from_desktop_entry",
+      "title": "Close, then relaunch with gtk-launch openbook (what a dock icon runs)",
+      "status": "PASS",
+      "evidence": "real-browser",
+      "detail": "gtk-launch openbook started a new instance (pid 7922) in the same profile; window class 'openbook'",
+      "log": "logs/relaunch_from_desktop_entry.log",
+      "observations": {
+        "old_pid": 6061,
+        "gtk_launch_exit": 0,
+        "new_pid": 7922,
+        "window": {
+          "wm_class": [
+            "Navigator",
+            "openbook"
+          ],
+          "pid": 7922,
+          "name": "OpenBook",
+          "gtk_application_id": null,
+          "id": "0x400003"
+        },
+        "main_processes": 1,
+        "home_entries_added_by_relaunch": []
+      }
+    },
+    {
+      "id": "uninstall",
+      "title": "apt-get remove: entry, icons, mimeinfo.cache lines gone; profile kept; purge clean",
+      "status": "PASS",
+      "evidence": "package",
+      "detail": "apt-get remove deleted all 96 owned paths, the .desktop entry, the icons, the mimeinfo.cache lines and the icon-cache entry; the profile ['.cache/mesa_shader_cache', '.cache/openbook', '.config/openbook', 'Downloads'] was kept; purge also clean",
+      "log": "logs/uninstall.log",
+      "observations": {
+        "remove_exit": 0,
+        "purge_exit": 0,
+        "files_owned_before": 96,
+        "files_left": [],
+        "mimeinfo_cache_openbook_lines": "0",
+        "icon_cache_mentions_openbook": "0",
+        "menu_entries_left": "",
+        "profile_entries_expected": [
+          ".cache/mesa_shader_cache",
+          ".cache/openbook",
+          ".config/openbook",
+          "Downloads"
+        ],
+        "profile_entries_kept": [
+          ".cache/mesa_shader_cache",
+          ".cache/openbook",
+          ".config/openbook",
+          "Downloads"
+        ],
+        "dpkg_audit": "",
+        "profile_snapshot_before_removal": {
+          "listing": "shared/obverify-053306-12776-session/profile-listing.txt",
+          "files": 111,
+          "copied": [
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_c83xwajy.default-release_compatibility.ini",
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_c83xwajy.default-release_extensions.json",
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_c83xwajy.default-release_handlers.json",
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_c83xwajy.default-release_prefs.js",
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_c83xwajy.default-release_times.json",
+            "shared/obverify-053306-12776-session/profile/config_openbook_openbook_q2h0ewjz.default_times.json"
+          ]
+        }
+      }
+    },
+    {
+      "id": "graphical_installer",
+      "title": "Open the .deb in the graphical package installer (App Center / GNOME Software / GDebi / Discover)",
+      "status": "NOT_RUN",
+      "evidence": "needs-real-desktop",
+      "detail": "needs a real graphical session with that installer; PackageKit/polkit are not driven here (walkthrough step 2)",
+      "log": null,
+      "observations": {}
+    },
+    {
+      "id": "app_menu_search",
+      "title": "Search the application menu for 'OpenBook': one entry, with the icon",
+      "status": "NOT_RUN",
+      "evidence": "needs-real-desktop",
+      "detail": "needs GNOME Shell or KDE application search; this run only proves the .desktop file and icon files (walkthrough step 3)",
+      "log": null,
+      "observations": {}
+    },
+    {
+      "id": "dock_pinning",
+      "title": "Window groups under the OpenBook icon; pin to the dock/taskbar and relaunch from it",
+      "status": "NOT_RUN",
+      "evidence": "needs-real-desktop",
+      "detail": "needs a dock or taskbar; this run only proves WM_CLASS equals StartupWMClass and that gtk-launch relaunches (walkthrough step 6)",
+      "log": null,
+      "observations": {}
+    },
+    {
+      "id": "browser_chooser_gui",
+      "title": "OpenBook is offered in the desktop's browser chooser",
+      "status": "NOT_RUN",
+      "evidence": "needs-real-desktop",
+      "detail": "needs GNOME Settings (Default Applications) or KDE System Settings; this run only proves the handler registration in mimeinfo.cache (walkthrough step 7)",
+      "log": null,
+      "observations": {}
+    },
+    {
+      "id": "first_run_choice_by_mouse",
+      "title": "First-run network choice made with the mouse; blocked vs ready visible in the UI",
+      "status": "NOT_RUN",
+      "evidence": "needs-real-desktop",
+      "detail": "needs a person or an AT-SPI driver on a real session (walkthrough step 5)",
+      "log": null,
+      "observations": {}
+    }
+  ],
+  "summary": {
+    "PASS": 23,
+    "FAIL": 0,
+    "NOT_RUN": 5
+  }
+}

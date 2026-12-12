@@ -1683,3 +1683,764 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+## ADR-0057 — Installed-candidate harnesses for the two extension gates, per-run acceptance evidence, packaged-tree payload check (2026-12-12)
+
+- **Why this exists.** `proxy-live-leak-capture` and `ai-provider-integration` have been required by promotion
+  since ADR-0041, and nothing in the tree could produce them: `candidate-acceptance.sh` did not emit the two
+  rows at all. The harnesses were written against an older `main`; this ports them onto the current capture
+  stack and result contract instead of bringing their own.
+- **Harnesses.** `tests/acceptance/proxy_leak_gate.py` and `ai_provider_gate.py` drive the INSTALLED extensions
+  through their own pages inside a watched network namespace (`observed_browser.py`), against local synthetic
+  fixtures (`local_fixtures.py`: SOCKS proxy, HTTPS origin with a per-run throwaway CA, STUN sink, mock
+  Ollama endpoint; no credential, no real provider). The proxy gate runs a control namespace (raw traffic, then
+  the browser with protection absent: direct connection, `direct-mode-strict-doh`, DoH turned off in the
+  control profile only for `positive-control-dns`, WebRTC) and a protected namespace (start-up, proxied use,
+  proxy loss, re-check, recovery, restart with the proxy down) in which every packet not addressed to the
+  proxy is a leak. The AI gate runs in a loopback-only namespace. The pinned DoH addresses are read from
+  `release/egress-policy.json`.
+- **One capture stack (ADR-0045, ADR-0047, ADR-0054).** The harnesses use `tests/leak/capture/harness.py` for the
+  collector (readiness proven by the pcap header, a per-run canary at both ends of the window, exit status and
+  kernel counters) and `judge_capture()` plus `tests/leak/capture/pcap.py` for decoding. Sub-check
+  `capture-validity`: an unsound capture is FAIL, a possibly incomplete or missing one is BLOCKED; a leak still
+  dominates. In a loopback-only namespace the canary is sent to loopback, because a TEST-NET-1 datagram is not
+  emitted without a route. Gap kept visible: the parser attributes DNS only on port 53, and a container
+  runtime's embedded resolver is reached on loopback on another port, so the gates additionally count
+  datagrams the parser's own decoder reads as exactly one question with a printable name.
+- **One result contract.** Each harness writes `result-contract.json` (`tests/lib/result_contract.py`) beside
+  `verdict.json`: one control per sub-check, kind `installed-candidate`, bound to the candidate hash and hashed
+  logs. Each gate declares its required sub-checks; one that never reports is BLOCKED. `--candidate-sha256` is
+  required. Exit 0 PASS, 1 FAIL, 77 BLOCKED.
+- **Shipped configuration (ADR-0049).** The observed browser is launched with `remote.prefs.recommended=false`,
+  as `marionette_probe.py` does. Sub-check `shipped-configuration` is BLOCKED when Marionette's recommended
+  preferences were applied or could not be read.
+- **AI flow follows ADR-0043.** Every provider needs the acknowledgement, so the harness ticks it by a real
+  click after typing the destination, and a new sub-check `acknowledgement-required-before-prompt` asserts that
+  enabling without it raises no permission prompt. Completion is read from `data-state`, not localized text.
+- **Wiring.** `candidate-acceptance.sh` section 8 derives the gate ids from `release/scope-manifest.json`
+  (the derivation promotion uses) and always records a row for each: BLOCKED when there is no harness, no
+  browser binary, or the harness exits 77 (the prerequisite is on the row); FAIL on exit 1 or a crash; PASS only
+  when the harness exits 0 AND its verdict and result contract are for this gate and candidate, agree with the
+  exit status and hold nothing blocked or unreported, AND its evidence was retained.
+- **Evidence retention.** Each acceptance run keeps logs, captures and verdicts in
+  `<archive>.acceptance-logs/<UTC>-<sha12>/` beside the report and never deletes an earlier run's (the previous
+  code removed the directory before copying). Rows name their log relative to the report;
+  `evidence_retention` is in the report. If the copy fails, no row stays PASS (BLOCKED, as ADR-0047 treats an
+  unretained capture) and the exit status is not 0. Main's exit contract (0/1/77) is unchanged.
+- **Packaged tree.** Acceptance no longer passes the build attestation to `verify_payload.py`. With it,
+  `verify_payload.py` compares the tree against the BUILD-OUTPUT seal, which a `mach package` archive never
+  matches (stripped launcher and libxul, `defaults/pref/autoconfig.js` packed into `omni.ja`, build-only
+  members): observed on a real 162.0 archive, exit 6 with the attestation and exit 0 without. `package.sh`
+  already validates its staged tree without it. The attestation's identity (`assert_identity`) and
+  `release_grade_errors` are now checked explicitly before the seal verification, so nothing was dropped.
+- **Dropped from the old branch because main has it.** Promotion enforcement of the two gates (ADR-0041 item 3;
+  regression cases per gate id added to `test_promotion.py`); `.deb` permissions from `data.tar`; the
+  acceptance exit contract (ADR-0054); a second signed-update evidence producer (main's
+  `rehearse-update.py` record plus evidence signature is the one path, ADR-0044/0053).
+- **Not done / not verified.** Neither harness has been run against a candidate built from this `main`: the
+  ported flows were adapted by reading the current extension sources, and the first real run may show
+  harness defects as well as product defects. `release/evidence-manifest.json` rows for both gates stay
+  NOT_RUN. IPv6 on the wire is BLOCKED on a host whose Docker cannot create an IPv6 internal network, which
+  blocks the proxy gate there. The harnesses need Docker, root and `nsenter`. `release-gate.sh --clean` still
+  fails on `main` for reasons `tests/README.md` records as owner decisions; that is unchanged here.
+
+## ADR-0058 — Block until chosen: every launch starts offline at the preference level; DoH-only confirmed (2026-12-12)
+
+- **Context.** Observed on a built Firefox 162.0 candidate (gate `proxy-live-leak-capture`, before
+  this change): (1) a fresh profile launched with a URL made one direct connection to the site and
+  one operating-system resolver query before the proxy extension's blocking listener existed;
+  (2) the DNS-over-HTTPS bootstrap connected straight to `9.9.9.9:443` on every launch, also while
+  the popup showed "Blocked" and with the configured proxy down, because the extension is never
+  asked about that channel. `docs/PROTECTED-MODE.md` already recorded the first as an open gap
+  ("Pre-extension startup window: nothing"); ADR-0034, ADR-0042, ADR-0050 and ADR-0051 harden the
+  extension's own state machine and do not reach either case.
+- **Decision (owner, 2026-12-12).**
+  - **A. Block until chosen.** Ship a locked-down default so all traffic is blocked at the
+    preference level until the user picks a mode on the welcome page; the extension then lifts it;
+    it must hold if the extension fails to load.
+  - **B. Strict DoH, proxy DNS.** No plaintext DNS fallback, ever; with a proxy active, names
+    resolve through the proxy and there is no direct DoH connection. This confirms the DoH-only
+    default that ADR-0049 shipped as "owner confirmation pending" (`network.trr.mode` 3,
+    `DNSOverHTTPS.Fallback: false`); those two settings were already on main and are unchanged
+    here. The "confirmation pending" wording in README, CHANGELOG, `open-claims.md` C2 and
+    `owner-actions.md` B1 (and the doc-consistency check that requires it) is left for the owner to
+    retire.
+- **Mechanism.**
+  - `config/autoconfig/openbook.cfg`: `defaultPref` manual SOCKS5 `127.0.0.1:9` (discard port,
+    nothing listens), `network.proxy.socks5_remote_dns` true, empty `no_proxies_on`; then
+    `clearPref` of every `network.proxy.*` pref a proxy configuration is made of, on every start,
+    so a value left in `prefs.js` (the extension's own "no proxy" from the last session included)
+    cannot open the route before the extension has read its state.
+  - `extensions/proxy-manager/src/baseroute.ts`: moves `browser.proxy.settings` between that block
+    and `proxyType: "none"`, serialized, and counts only the value it reads back.
+  - `background.ts`: there is ONE authority for "direct is authorized". The existing routing
+    decision of the state contract (ADR-0042: live state AND acknowledged state AND the safety
+    latch; route taken from the acknowledged state) is now `stateRoutingDecision()`;
+    `wantedBaseRoute()` is "direct" only when that decision allows traffic with no proxy engaged
+    and the saved state was actually read and is not corrupt or unreadable. `routingDecision()`,
+    which both registered callbacks are answered from, additionally denies while the route read
+    back is not the wanted one. The block is put back before a proxy or kill-switch-on intention
+    is written and lifted only after a normal choice is acknowledged as durable; a pending or
+    failed normal write never asks the browser for the direct route. In proxy mode the block
+    stays as the base and `proxy.onRequest` routes to the user's proxy on top of it. The route is
+    re-read on the 15-second timer.
+  - A lift that cannot be made or read back returns `direct-route-unavailable` (the welcome page
+    stays open with the error); status stays "blocked" with its own popup text. A profile with no
+    choice reads "Blocked until you choose". `getState` carries `baseRoute {wanted, verified,
+    inPlace}`.
+  - `release/egress-policy.json` (schema 3) `blocked_until_chosen`: no flow is allowed in the
+    `unconfigured` and `config-error` modes; the classifier applies it before every allow rule and
+    the launch-only capture scenarios declare mode `unconfigured`.
+- **Why this mechanism** (reasons read in the 162.0 source and observed on the earlier candidate by
+  the branch this was ported from; not re-observed here):
+  - `proxy.onRequest` alone cannot lift a preference-level proxy: Firefox returns the default
+    proxy for an extension's `{type: "direct"}` answer. Hence `proxy.settings`.
+  - The block therefore cannot be `lockPref`: `proxy.settings` writes user values, which a lock
+    makes ineffective, and normal browsing could never be chosen. It is a default, re-applied each
+    start. AutoConfig runs after `prefs.js` is read, so the `clearPref` wins.
+  - `proxy.settings.set()` requires private-window access; `policies.json` already grants it
+    (`private_browsing: true`, ADR-0034). `levelOfControl` read `not_controllable` for the whole
+    setting because `socks_remote_dns` is locked, yet `set()` worked; the code ignores
+    `levelOfControl` and compares the value read back.
+  - The DoH channel honours the preference-level proxy, so with the block as base it has nowhere
+    to connect; no preference the extension cannot reach is needed.
+- **Consequences accepted with the decision.**
+  - The browser is offline until a mode is chosen: a new profile loads nothing and sends nothing,
+    Remote Settings and revocation fetches included. The welcome page is shown on every start with
+    no choice made.
+  - Pages requested at start-up (a link handed over, restored tabs) show a proxy error and are
+    loaded again once the block is lifted.
+  - Proxy settings typed into Firefox's Network Settings are reset at the next start.
+  - With proxy-manager disabled or removed the browser stays offline from the next start, with no
+    explanation shown.
+  - In proxy mode a proxy given by host name cannot be looked up and stays blocked; use an IP
+    address. The options page says so; it does not reject a host name.
+  - If the DoH resolver is unreachable in normal mode, names do not resolve (ADR-0049).
+- **Limits.**
+  - A default, not a lock: `about:config`, or another extension granted the proxy permission and
+    private-window access, can change it within a session; it is reset at the next start and
+    re-read by the extension every 15 seconds, not continuously.
+  - Loopback destinations are not sent to the block
+    (`network.proxy.allow_hijacking_localhost` keeps its default).
+  - The launch-only egress scenarios now expect an empty capture and no longer exercise
+    normal-mode background egress; that and a normal-profile launch with a URL are listed as not
+    run (`tests/leak/capture/scenarios.py`).
+- **Evidence.** Component level only: `nodetests/baseroute*.nodetest.ts` (12 of 14 fail on the
+  previous `background.ts`), `tests/privacy-regression/test_autoconfig_hardening.py` and
+  `test_policy_cfg_agreement.py` (fail on the previous `openbook.cfg`),
+  `tests/leak/test_egress_classifier.py`, `tests/leak/test_egress_observer_logic.py`.
+  **Not observed in a built browser from this tree.** A candidate must show: on a fresh profile
+  launched with a URL, no packet off the machine and no OS-resolver query before or after the
+  extension loads, the welcome page open, and the URL's tab on a proxy error; after *Start
+  Browsing*, `network.proxy.type` 0, the tab reloaded, DoH to the pinned resolver only; after a
+  restart of that profile, `network.proxy.type` 1 until the extension has read its state, then 0,
+  with nothing sent in between; in proxy mode, with the proxy up and with it down, no packet to
+  `9.9.9.9` or `149.112.112.112` and no CONNECT for the resolver at the proxy; with the XPI
+  removed, an offline browser.
+
+## ADR-0059 — A manual hosted-runner build-and-accept workflow, for evidence only; narrow amendment of ADR-0020 (2026-12-12)
+
+- **Context.** ADR-0020 treats GitHub-hosted runners as suitable for static checks only
+  and requires a self-hosted pool (16 GB RAM, 50 GB free disk) for full builds. No such
+  pool exists and the owner has no larger hosted runners. The one host that has built
+  162.0 is a 4-core, 15 GB container whose kernel has no IPv6. There the egress
+  observer's negative control cannot show an IPv6 packet, so the collector is declared
+  blind and `independent-egress-capture` FAILs on every candidate before the browser is
+  looked at.
+- **Observation (reference host, 2026-12-11).** The full 162.0 build completed with
+  `OPENBOOK_BUILD_JOBS=4` and `--disable-debug-symbols` (already in
+  `build/mozconfig/mozconfig.linux-x64`): 47 to 60 minutes of compile, about 14 GB for
+  source, objdir and bootstrapped toolchains, Rust 1.97.0 from `rustup` (outside Mozilla
+  automation `mach` does not bootstrap Rust). ADR-0020's "proven impossible" was written
+  before that configuration existed; the figures it requires are more than this build used.
+- **Decision.** Add `.github/workflows/hosted-candidate-acceptance.yml`: one
+  `workflow_dispatch`-only job on `ubuntu-24.04` that frees disk, runs
+  `ci/ipv6-preflight.sh` and the observer's own negative control
+  (`netns_egress_observer.py --negative-control-only`) BEFORE the build, then drives the
+  repository's scripts unchanged: `fetch-verify-upstream.sh`, `apply-patches.sh` and
+  `build.sh` in release mode with both source-chain records (the arguments
+  `repro-build.sh` uses), `sign.sh` on the attestation, `package.sh` (which signs the
+  package seal and writes the manifest when a key handle is exported, ADR-0035), and
+  `candidate-acceptance.sh`. ADR-0020 is amended only to this extent: a hosted runner may
+  be tried for a full build whose purpose is acceptance evidence. It stays in force for
+  everything else: hosted runners are not a release build host and `ci.yml` and
+  `release.yml` still build no browser.
+- **Why not an existing entry point.** `repro-build.sh` stops at an unsigned
+  `mach package` archive and produces no attestation signature, seal or manifest, so
+  acceptance could not bind the artifact; calling it and then `package.sh` would package
+  twice. `experimental.yml` is for the excluded components. `ci.yml`'s patch-apply smoke
+  stops after patching. Nothing on `main` builds and accepts a candidate in CI.
+- **This is an unverified attempt.** The workflow has never run and cannot be run from
+  the environment that wrote it. Not known, and what the job does about each:
+  - *Runner disk.* Measured after removing unused preinstalled toolchains; the job stops
+    before any download below 25 GB.
+  - *IPv6 in the runner's kernel and Docker.* The preflight checks the kernel, a
+    container on the default bridge (global address and default route) and a packet
+    between two containers on an `--internal --ipv6` network, configuring the daemon if
+    needed. The capture self-test then runs the real negative control. If either does
+    not pass, the job stops before the build unless `build_without_ipv6` is set (default
+    false).
+  - *Wall time.* 300-minute job limit (hosted maximum 360); build start and end recorded.
+  - *The release-mode chain on a real build.* `main`'s chain was exercised on a real
+    archive with a synthetic source chain (ADR-0048). The real fetch, the patch record,
+    the post-build tree re-hash and the attestation's completeness check have not run
+    together on a real build. The job checks the one cheap precondition it can (a clean
+    checkout) before compiling; any other refusal appears after the compile.
+  - *Everything else runner-specific:* package names, the preinstalled `rustup`,
+    Mozilla's toolchain downloads, the Docker daemon restart, running the browser and
+    the capture containers as the runner user.
+- **Not a release path.** `permissions: contents: read`, `persist-credentials: false`,
+  no token. The signing key is generated in the job by `ci/disposable-signing-key.sh`
+  (one day, user ID says DISPOSABLE). The candidate archive is not uploaded; the only
+  output is one workflow artifact kept 7 days. No release, tag, push or promotion.
+  Honest limit: the seal carries no marker that its signer is disposable. What keeps
+  the candidate out of the channel is that the private key and the archive are gone
+  when the runner is, that promotion needs the maintainer's key, and that the gates are
+  not all PASS.
+- **Mozilla keyring.** `main`'s CI mechanism is the `OPENBOOK_UPSTREAM_GPG_KEYRING_B64`
+  secret (ADR-0037), which the owner may not have set. The job uses the secret when it
+  is set and otherwise downloads Mozilla's `KEY` file for the pinned release. This does
+  not move the trust anchor: `fetch-verify-upstream.sh` accepts a signature only from
+  the fingerprint it pins and no option that relaxes the pin is passed (ADR-0036). The
+  secret is a public keyring and is the only secret the workflow may reference (tested).
+- **Job status and summary.** The job's result is `candidate-acceptance.sh`'s exit
+  status: 0, 1 or 77 (ADR-0054). `ci/acceptance-summary.py` lists every gate promotion
+  requires, taken from `promote_candidate.required_gate_ids` (ADR-0041), not from a
+  list of its own. A required gate with no row in the report is shown BLOCKED with the
+  reason, including every gate when the run stops before acceptance. On this revision
+  `candidate-acceptance.sh` records seven gates and has no row for
+  `proxy-live-leak-capture` or `ai-provider-integration`; both are therefore shown
+  BLOCKED. If the command ever exits 0 while a required gate has no PASS row, the job
+  ends 77.
+- **Expected result today: red.** `signed-update-n-to-n1` needs a previously published
+  signed build, and `independent-egress-capture` cannot reach PASS from a partial
+  observation (ADR-0047). The useful outcome is the egress gate moving from FAIL
+  (collector blind to IPv6) to BLOCKED (control passed), with the capture kept.
+- **Choices.**
+  - *Toolchain on the runner, not `build/docker/build.linux.Dockerfile`.* `build.sh`
+    runs `mach` where it is invoked. The reference build used `--enable-bootstrap` plus
+    a `rustup` Rust; the Dockerfile records that it has not been rebuilt for the 162.0
+    Rust minimum, and acceptance needs the host's Docker daemon regardless.
+  - *Acceptance as the runner user, not root.* The launch gate is "starts as an ordinary
+    user" and the observer gets its namespace from Docker.
+  - *No new action.* `actions/checkout`, `actions/setup-node`, `actions/upload-artifact`
+    at the SHAs `ci.yml` pins.
+  - *Manual trigger only.* Each run is hours of runner time and is useful only when
+    someone will read the result.
+  - *Preflight exit codes* follow the repository convention: 0, 1, 77 (BLOCKED), 2.
+- **Outbound connections made by the job** (build-time, not the browser's): the Ubuntu
+  package mirrors, `ftp.mozilla.org`, Mozilla's toolchain artifact host,
+  `static.rust-lang.org`, the npm registry and the container registry for the pinned
+  Ubuntu base image. The negative control deliberately sends probe packets to public
+  resolvers, as on any acceptance host.
+- **Tests.** `tests/release/test_hosted_acceptance.py`: each workflow rule is checked on
+  the real file and on a mutated copy that breaks it (trigger, token, secret, pins,
+  timeout, runner label, no publish, one short-retention upload, script order with the
+  preflight and self-test before the build, release-mode chain with both records, no
+  override switches, acceptance arguments, key source, job status). It runs the summary
+  on reports in `candidate-acceptance.sh`'s format, generates a disposable key and
+  verifies a signature with `build_provenance.verify_signature`, and runs the preflight
+  without Docker (never exit 0). `tests/release/test_ci_workflows.py` puts the file
+  under the workflow-wide pin rules. `ci/ipv6-preflight.sh` reports "no IPv6", exit 1,
+  on the container host; its Docker checks and `--configure` were not exercised there.
+- **Status.** Written, not run. Every runner-specific step is unverified until the
+  owner starts the workflow after merge.
+
+## ADR-0060 — Combining the port PRs for the first Linux x64 developer-preview candidate; two defects found in doing so (2026-12-12)
+
+- **Context.** Three pre-existing PRs were replaced by port PRs opened from `main` (15af35f) in
+  parallel and meant to merge in ADR order: #88 (ADR-0057, replaces #75), #87 (ADR-0058,
+  replaces #81) and #86 (ADR-0059, replaces #83, which was stacked on both). Nothing had
+  exercised them together, and a release candidate is one tree.
+- **Decision: integrate without rewriting.** This branch merges the three port branches in
+  ADR order as real merges, so every port commit is kept as its author wrote it and each PR's
+  review stays valid. The only textual conflicts were the append-only logs
+  (`docs/DECISIONS.md`, `docs/ACCEPTANCE.md`); both sides were kept in ADR order. Merging this
+  branch is the integrated, built and exercised combination of those PRs, not a competing
+  implementation of them. Nothing from #75, #81 or #83, or from an earlier hand merge of
+  them, is carried.
+- **Defect 1: `sign.sh` wrote a `.sha256` sidecar into the sealed tree.** `sign.sh --artifact
+  <objdir>/dist/bin/openbook-build-provenance.json` signed the attestation and also wrote
+  `openbook-build-provenance.json.sha256` beside it. The attestation lives in the tree the
+  package seal covers, and the seal's exclusions exempt only the attestation and its
+  `.asc`/`.sig`. `build_provenance.py --verify --root` then reported "UNEXPECTED member not
+  covered by the attestation: openbook-build-provenance.json.sha256" (exit 6) and
+  `package.sh` would refuse the tree, so no candidate could be packaged from the documented
+  chain (reproduced on a synthetic sealed tree). Nothing reads that sidecar. `sign.sh` now
+  writes only the detached signature for the attestation and keeps the relative-name sidecar
+  for archives. Rejected: widening the seal's exclusions (it would weaken what the seal
+  covers), moving the sidecar out of the tree, and having `package.sh` delete members.
+  `tests/release/test_sign_attestation_sidecar.py` fails when the guard line is removed.
+- **Defect 2: ADR-0057 and ADR-0059 compose to a hosted run that cannot pass two gates.**
+  ADR-0059 pins the hosted workflow to the ordinary runner user (the launch gate is "starts
+  as an ordinary user", and `test_hosted_acceptance.py` rejects `sudo` there). ADR-0057's
+  harnesses need root for `nsenter`, so on that workflow `proxy-live-leak-capture` and
+  `ai-provider-integration` are BLOCKED for the missing root on every run. Each ADR is right
+  alone. The workflow is unchanged; `candidate-acceptance.sh` now serves both whoever starts
+  it (see `docs/ACCEPTANCE.md`, "Who runs what"): as an ordinary user it runs each harness
+  through `sudo -n` when `OPENBOOK_ACCEPTANCE_SUDO=1` is set, passwordless sudo works, and
+  hands the evidence back; as root it runs the harnesses as root and drops the browser gates
+  to an unprivileged uid with `setpriv`, BLOCKED rather than a root launch when it cannot.
+  Each browser row records the uid it started as. `tests/release/test_acceptance_privilege.py`
+  observes the command line of every gate in each mode and kills five mutations of the wiring.
+  It is fixture evidence about the wiring; the uid a real candidate started as is in that
+  run's report.
+- **Escalation is opt-in, not automatic (found by the first CI run of the integration).** The
+  first version of this wiring escalated whenever `sudo -n true` succeeded. The CI python-gates
+  job runs as a user with passwordless sudo, so the stub-driven tests of the extension
+  harnesses (`test_acceptance_extension_gates.py`) ran their stubs through `sudo`, whose
+  environment reset dropped the test's control variable; 17 of 50 checks failed because the
+  stubs defaulted to PASS. That is also the wrong default for a release script: a host that
+  merely has a warm sudo timestamp or a passwordless rule would be taken to root unasked.
+  Rejected: making only the tests hermetic (the script would still escalate silently),
+  forwarding the whole environment through `sudo` (widens what root inherits), and testing
+  for a harness-specific flag name. Escalation now happens only when the caller sets
+  `OPENBOOK_ACCEPTANCE_SUDO=1`; the hosted workflow sets it (and `test_hosted_acceptance.py`
+  fails when it does not), and `test_acceptance_privilege.py` covers the CI case (sudo
+  available, not asked for: no `sudo` call at all) and a mutation that removes the opt-in.
+- **Not changed.** The mandatory gates, their pass rules, the privacy defaults, the promotion
+  requirements and the scope manifest. The structural blockers recorded in ADR-0047 (the
+  egress observer's unautomated scenarios) and `tests/README.md` (`component-gates` under one
+  uid, the signed-update predecessor) remain owner decisions and are not worked around.
+
+## ADR-0061 — Linux `.deb` desktop integration: derived `Depends`, a `postrm`, fail-closed icons, one named desktop (2026-12-12)
+
+Audit of the install / app-menu / default-browser path against the Linux x64 preview acceptance
+requirement. Static and headless only: no graphical session, no real OpenBook build and no
+Debian mirror were reachable, so nothing below claims a graphical result.
+
+- **`Depends` is derived, not written (`build/scripts/deb_depends.py`).** The hand-written list
+  (`libgtk-3-0, libdbus-glib-1-2, libx11-6, libxcb1, libxext6, fontconfig`) pulled in 153 packages
+  on a clean noble but not `libasound2t64` or `libx11-xcb1`, both in the `NEEDED` list of Mozilla's
+  162.0 `libxul.so`, and named two packages (`libdbus-glib-1-2`, `fontconfig`) that nothing in that
+  payload needs. The packager now reads the staged payload's ELF files (parsing
+  only, nothing is executed), maps every `DT_NEEDED` to a reviewed package, writes `libc6` and
+  `libstdc++6` floors from the symbol versions actually used, and **fails the build** on a library
+  nobody reviewed, a symbol-version node it cannot place, a corrupt ELF or a payload with no ELF
+  (exit 6). Names with a `t64` rename are written `libasound2t64 | libasound2` because on noble the
+  old name is only a virtual package with two providers, which GDebi cannot resolve. Run over the
+  payload of Mozilla's own Firefox 162.0 `.deb` it reproduces Mozilla's `Depends` (27 packages,
+  `libc6 >= 2.18`, `libstdc++6 >= 4.8`) plus the alternatives. The real OpenBook build's list is
+  unknown until it is built; the derivation will produce it.
+- **A `postrm`, and exactly one allowlist widening.** dpkg's `desktop-file-utils` trigger refreshes
+  `mimeinfo.cache` on removal, but no trigger exists for the hicolor icon cache on noble, so
+  `postinst` and a new `postrm` refresh both caches, only for `configure` and
+  `remove|purge|disappear`, never failing dpkg. `build/scripts/deb_binding.py` `ALLOWED_CONTROL`
+  gains `postrm` and nothing else (`preinst`, `conffiles`, `triggers`, `shlibs`, `md5sums`,
+  `config`, `templates` and `etc/cron.d/*` stay refused); `verify_release_permissions.py` inherits
+  it through `policy_problems`. Tests: `tests/release/test_deb_control_scripts.py`.
+- **No default browser is ever set, and no `x-www-browser` alternative is registered.** Mozilla's
+  own `.deb` registers `x-www-browser` and `gnome-www-browser` at priority 100, which in automatic
+  mode makes it the system default for `sensible-browser` and for `xdg-open` outside a full
+  desktop. OpenBook's scripts call no `update-alternatives`, `xdg-settings`, `xdg-mime` or
+  `gsettings`, touch no home directory and never start the browser. The desktop entry's
+  `x-scheme-handler/http(s)` and `text/html` declarations put OpenBook in the desktop's browser
+  chooser; choosing is the user's act.
+- **Icons fail closed.** A release `.deb` build now requires a rasterizer and the full hicolor set
+  (16, 22, 24, 32, 48, 64, 128, 256, 512 plus scalable), verified by `build/scripts/verify_icons.py`;
+  before, a missing rasterizer was a warning and the package shipped whatever had been generated
+  (the SVG alone, or a partial PNG set), so an incomplete icon set could be released unnoticed.
+  `--dev` may still ship the SVG alone and says so.
+- **The launcher exports `MOZ_APP_LAUNCHER=/usr/bin/openbook`.** Gecko's default-browser code
+  compares the executable it finds in `openbook.desktop` with its own path
+  (`/usr/lib/openbook/openbook`); without the variable they never match, Settings never reports
+  OpenBook as default and "Make default" writes a hidden per-user desktop file. The variable lets a
+  caller override it. Not observed in a built browser.
+- **The desktop entry did not change.** `desktop-file-validate` is clean; `StartupWMClass=openbook`
+  equals the X11 `WM_CLASS` class and the Wayland `app_id` Firefox 162 sets from the remoting name
+  (`nsAppRunner.cpp` `g_set_prgname`, `nsAppShell.cpp` `gdk_set_program_class`, `nsWindow.cpp`
+  WM_CLASS), and exactly one `.desktop` ships. `Exec=/usr/bin/openbook %u` is correct for a URL, a
+  path and no argument.
+- **Support statement.** One named target, unverified: Ubuntu 24.04 LTS (noble), amd64, stock GNOME.
+  Debian 12/13 are not claimed: the dependency names are written for them but the Debian mirrors
+  were not reachable, so it was never tried. Other desktops, Windows and macOS are outside the claim.
+  None of the graphical installers (App Center, GNOME Software, GDebi, KDE Discover) was run.
+- **Open risks, not decided here.** Ubuntu 24.04 restricts unprivileged user namespaces by
+  AppArmor and its stock Firefox profile attaches to `/usr/lib/firefox*`, not `/usr/lib/openbook`;
+  the content sandbox may degrade or fail until a profile for OpenBook exists (needs a real 24.04
+  session; a shipped `/etc/apparmor.d` file would need its own allowlist decision). Whether the
+  proxy manager's toolbar button is visible by default on a first run, and the exact first-run copy
+  (the block-until-chosen work changes it), are first-run questions for a built browser.
+- **An installed-package verifier, run by hand against the release `.deb`
+  (`tests/desktop-integration/verify_installed_deb.py`).** It installs the exact file with
+  `apt-get install ./openbook.deb` in two containers made from the digest-pinned Ubuntu 24.04
+  image (the pin in `tests/leak/capture/harness.py`; Docker, not a debootstrap chroot, because the
+  integration host has Docker and a container is disposable), records every package apt pulled in
+  and from which archive component, checks the payload's `DT_NEEDED` closure against what is then
+  installed, validates the desktop entry and hicolor sizes, launches `/usr/bin/openbook` as an
+  unprivileged user under Xvfb with a bare window manager, compares the real window's `WM_CLASS`
+  with `StartupWMClass`, hands `http` links to the running instance with `xdg-open` and
+  `gtk-launch`, relaunches, removes the package and checks that the entry, icons, `mimeinfo.cache`
+  lines and cache entries are gone while the profile stays. The report records the `.deb` SHA-256,
+  the OS release, the display server and window manager, and PASS, FAIL or NOT_RUN per step.
+  The graphical installer, application-menu search, dock pinning, the desktop's browser chooser
+  and a mouse-driven first-run choice are always NOT_RUN. It is not named `test_*.py` (it needs
+  Docker and the Ubuntu archive, and `test_gate_manifest.py` would require a gate row), so no CI
+  job runs it; `release/evidence-manifest.json` has no row for it either, which is for that
+  file's owner to decide. Run on a stand-in package built with the repository's own packager it
+  gave 19 PASS, 0 FAIL, 5 NOT_RUN, which proves the mechanics and nothing about a release.
+- **What "leaves the default browser alone" can and cannot mean.** The verifier found that a user
+  who has never chosen a browser sees `xdg-mime`, `xdg-settings` and `gio` answer `openbook.desktop`
+  after the install: with no explicit entry the XDG lookup returns the first handler registered in
+  `mimeinfo.cache`, alphabetically, and registering `x-scheme-handler/http(s)` is what puts OpenBook
+  in the chooser. That is true of every browser package, the package writes nothing to cause it, and
+  an explicit choice (`~/.config/mimeapps.list`, `xdg-settings`, `gio mime`) is untouched, so it is
+  not treated as a defect and the verifier reports it as a warning, not a failure. Ubuntu 24.04's
+  own list (`gnome-session-common` 46.0-1ubuntu4, `gnome-mimeapps.list`) ranks `firefox_firefox`,
+  `firefox-esr`, `firefox` and `org.gnome.Epiphany` for `http`, `https`, `text/html` and
+  `application/xhtml+xml`; with a fixture browser of that name and `XDG_CURRENT_DESKTOP=ubuntu:GNOME`
+  the default stays with it after the install, and without the list the fallback would have been
+  OpenBook. That is an emulation of the list file in a container, not a GNOME session.
+
+## ADR-0062 — The component gate runs its root-only Python gate through sudo, as CI does (2026-12-12)
+
+- **Context.** `build/scripts/release-gate.sh` is the only producer of the `component-gates`
+  evidence row, and that row is one of the ten mandatory promotion gates (it also requires the
+  row's `source_revision` to equal the candidate's and the tree to be clean). The first
+  end-to-end run of it as an ordinary user with passwordless sudo, on the PR #89 integration
+  (61183a4), wrote `component-gates=FAIL` with exactly one failing row:
+  `tests/install-upgrade/test_rehearse_update.py (exit 77 SKIP is not a pass)`, whose log is
+  `SKIP: needs root for namespaces`. CI never saw it because `ci.yml` and `release.yml` run
+  that suite through `sudo -E env "PATH=$PATH"` and `test_deb_build.py` as the runner user, in
+  separate steps. The gate loop ran every gate under the invoking uid, so an ordinary user could
+  never get a PASS row, whoever ran it, and `tests/README.md` already documents the other uid
+  as failing too (root: `test_deb_build.py` exits 77, `test_evidence_manifest_guard.py` counts
+  different checks).
+- **Decision: the script gives that one gate the privilege CI gives it.** A new `gate_prefix`
+  returns the command prefix for a gate. For `test_rehearse_update.py`, when the invoking user is
+  not root and `sudo -n true` succeeds, it is `sudo -n -E env "PATH=$PATH"
+  PYTHONDONTWRITEBYTECODE=1`: the CI step's form, non-interactive, plus no root-owned bytecode left
+  in the checkout. Every other gate, and root, run unchanged. When passwordless sudo is not
+  available the prefix is empty and the gate exits 77 exactly as before, which the unchanged
+  rule still counts as a FAIL: nothing is skipped, excused, downgraded to BLOCKED or weakened,
+  and the gates themselves are untouched. The supported context is therefore the one CI and
+  `tests/README.md` already name: an ordinary user with passwordless sudo.
+- **Alternatives rejected.** (1) Make `test_rehearse_update.py` escalate itself: it moves
+  privilege handling into a gate's assertions, changes what the gate asserts, and leaves the
+  script and CI running it in different contexts. (2) Document "run it twice, once per uid, and
+  merge the rows": the row is one document from one run, and stitching two runs by hand is the
+  failure a machine-produced row exists to prevent. (3) Treat exit 77 as BLOCKED when the
+  privilege is missing: a gate that did not run is not a pass, and BLOCKED would let a candidate
+  be reasoned about as if the gate were merely pending. (4) Also support root, by dropping
+  `test_deb_build.py` to uid 65534 with `setpriv`: it fixes one of root's two failures but not
+  `test_evidence_manifest_guard.py`, whose committed row records the ordinary-user check count
+  (a protected evidence record, which `tests/README.md` leaves to the owner), so a root run
+  would still not pass and the support claim would be false.
+- **Test.** `tests/release/test_release_gate_privilege.py` (22 checks, no root or sudo needed)
+  drives the script's internal `--privilege-plan GATE` entry point with `id` and `sudo` shadowed
+  on a private PATH: a user with passwordless sudo escalates only that gate and probes sudo
+  once; no sudo and a password-wanting sudo leave the prefix empty; root never touches sudo;
+  the loop applies the prefix; exit 77 is still a FAIL; the form matches the CI step. Five
+  mutations of the prefix logic and two of the loop are each caught (an equivalent mutant,
+  removing the `command -v sudo` guard in front of `sudo -n true`, was dropped: a missing sudo
+  fails the probe anyway). It is fixture evidence about the wiring only.
+- **Scope.** Release tooling, its test and two documentation paragraphs: no file that is packaged
+  changed, so no artifact built before this commit is affected. The evidence row of a candidate
+  must still be produced from a commit that contains this change, because the row binds to the
+  commit the script ran on.
+## ADR-0063 — The assistant panel is declared closed at install (2026-12-12)
+
+- **Context.** The first real execution of the `ai-provider-integration` gate against an installed
+  candidate (commit 61183a4, `openbook-162.0.en-US.linux-x86_64.tar.xz`, SHA-256 `9a0daca2...`)
+  failed its `starts-off` sub-check: "fresh profile: panel page shows the off notice=True ... assistant
+  sidebar open at start-up=True". The installed-package verifier saw the same thing on the real
+  `.deb`: a screenshot of the first-run window with the "OpenBook Assistant" panel open beside the
+  Welcome tab. Cause: `extensions/ai-sidebar/manifest.json` declared `sidebar_action` without
+  `open_at_install`, which Firefox defaults to true, and the add-on is installed into every new
+  profile, so the panel opens on a user's first start although the assistant is off. Security
+  invariant 5 is "AI is off by default"; an assistant panel on screen at first start is not what
+  that sentence means to the person looking at it, and the gate (correctly) fails it.
+- **Decision.** `sidebar_action.open_at_install` is `false`. Nothing else about the panel changes:
+  it stays in the sidebar launcher (`sidebar.main.tools` of a fresh profile still lists
+  `ai-sidebar@openbook.browser`) and behind the toolbar's sidebar button, and it still renders the
+  off notice until the person opts in.
+- **Evidence.** On a copy of the extracted candidate in which only that key was added to the shipped
+  XPI, the gate's own harness reported `starts-off` PASS ("assistant sidebar open at start-up=False")
+  where the unmodified candidate reported FAIL, and a fresh-profile screenshot of that copy shows no
+  panel. That copy is a diagnostic, not release evidence: the release evidence is the acceptance
+  run of the rebuilt candidate.
+- **Alternatives rejected.** (1) Relax the gate so it ignores sidebar state: it weakens a mandatory
+  gate to hide a real first-run behaviour. (2) Close the panel from the background script after
+  install: the panel would flash open on every first start and the fix would depend on timing, where
+  the manifest key is declarative. (3) Drop `sidebar_action`: it removes the feature.
+- **Test.** `extensions/ai-sidebar/nodetests/honesty.nodetest.ts` asserts the key is the boolean
+  `false` and the panel is still `sidebar.html`; removing the key, setting it true and writing it as
+  the string "false" are each caught.
+- **Scope.** A shipped file changed, so every artifact built before this commit is superseded and
+  needs its acceptance evidence collected again on the new hash.
+
+## ADR-0064 — The proxy button is placed on the toolbar, not in the Extensions panel (2026-12-12)
+
+- **Context.** The release requirement for the desktop path says a first-time user "can tell from the
+  UI whether browsing is blocked or ready". That state is shown by the popup behind the "OpenBook
+  Proxy" button (for example "Blocked until you choose", "Direct (no proxy)", "Protected (SOCKS - DNS
+  proxied)"). With no `default_area`, Firefox 162 puts a new `browser_action` in the Extensions
+  panel: in the real-`.deb` run the saved `browser.uiCustomization.state` held
+  `proxy-manager_openbook_browser-browser-action` in `unified-extensions-area`, and no first-run
+  screenshot shows the button, only the generic puzzle icon. The one control that says whether
+  browsing is blocked was therefore hidden from exactly the person who needs it.
+- **Decision.** `browser_action.default_area` is `"navbar"`. On a copy of the extracted candidate
+  with only that key added and a fresh profile, the saved state has the widget in `nav-bar` and an
+  empty `unified-extensions-area`, and the screenshot shows the button next to the Extensions icon.
+- **What this does not do.** The state is read by opening the popup; no badge or tooltip changes
+  with it, because nothing in the extension sets one (`browserAction.setBadgeText` and `setTitle` are
+  not used anywhere in `extensions/proxy-manager/src`). The extension declares no icon, so the
+  button shows Firefox's generic extension icon with the tooltip "OpenBook Proxy". Both are
+  follow-ups, not part of this change: a badge needs background-script code with its own tests, and no test or gate in the repository reads the button's placement or icon (searched `tests/` and `build/scripts/` for `default_area`, `browser_action`, `browser-action`, `unified-extensions` and `CustomizableUI`).
+- **Alternatives rejected.** (1) A badge driven by the background state: the better indicator, more
+  than a manifest key, and a behaviour change in the extension that holds the fail-closed logic;
+  left for its own change. (2) Turn the unified-extensions UI off by preference: it changes every
+  extension's placement and the browser's UI for one button. (3) Leave it in the panel and say so
+  in the install notes: the requirement is about what a first-time user can see.
+- **Test.** `extensions/proxy-manager/nodetests/home.nodetest.ts` asserts `default_area` is
+  `"navbar"` and the button still opens `popup.html`; removing the key, `"menupanel"` and a changed
+  popup are each caught.
+- **Scope.** A shipped file changed: same consequence as ADR-0063.
+
+## ADR-0065 — Capture completeness accounts for the loopback frames libpcap discards (2026-12-12)
+
+- **Context.** In the first installed-candidate run, `capture-validity` was BLOCKED for both browser
+  gates that capture traffic (`ai-provider-integration`: "the collector received 1852 packet(s) but
+  captured only 926: matched packets were lost before they were written"; `proxy-live-leak-capture`:
+  476 against 292 and 1317 against 830). That is the V4 rule (`received > captured + dropped` is loss; `docs/adr-pending/D3.md` item 4), and it fired on every capture a real browser produced, because the rule was only ever tested with synthetic counters (the remediation ledger records V4's verified boundary as "synthetic tcpdump counters"). The cause is not loss.
+  The collector is `tcpdump -i any` (tcpdump 4.99.4, libpcap 1.10.4, the digest-pinned Ubuntu 24.04
+  image). Linux delivers two copies of every loopback frame to a packet socket and counts both in
+  "packets received by filter"; libpcap then discards the outgoing copy in user space so that a
+  frame is not shown twice (`pcap-linux.c`, `linux_check_direction()`: "If this is from the loopback
+  device, reject it; we'll see the packet as an incoming packet as well, and we don't want to see it
+  twice", libpcap tag `libpcap-1.10.4`, file SHA-256 `70b602ec...`). Every browser scenario has
+  loopback traffic (Marionette, the fixture servers), and the egress negative control emits a
+  loopback probe on purpose (V3), so the rule flagged every one of them.
+- **Measurement.** received - captured - dropped, against the number of incoming loopback records
+  (device type 772) read back from the same capture file, in all five captures kept from the two runs (four from the first acceptance run, one from the diagnostic re-run of the AI gate):
+
+  | capture | captured | received | dropped | loopback frames in the file |
+  | --- | --- | --- | --- | --- |
+  | ai-provider-integration | 926 | 1852 | 0 | 926 |
+  | egress negative control | 23 | 25 | 0 | 2 |
+  | proxy-live-leak-capture, control | 292 | 476 | 0 | 184 |
+  | proxy-live-leak-capture, protected | 830 | 1317 | 0 | 487 |
+  | ai-provider-integration (a second run) | 930 | 1860 | 0 | 930 |
+
+  A controlled run reproduced it: 50 UDP datagrams to a closed loopback port (100 frames with the
+  ICMP replies) gave 100 captured and 200 received; adding 20 datagrams out of `eth0` gave 130
+  captured and 230 received, a difference of exactly the 100 loopback frames.
+- **Decision.** `collector_completeness` takes the loopback frame count of the capture file as a
+  fourth argument and judges `received > captured + dropped + loopback`. The count comes from
+  `pcap.count_loopback_records` (incoming frames of device type loopback in a Linux cooked
+  capture, SLL or SLL2) through `harness.loopback_allowance`, and both production callers, the
+  harness's `capture()` and the browser gates' `ObservedBrowser.stop_capture`, pass it. Any capture
+  that cannot be read, any other link type and any unusable value excuse nothing, so the rule is
+  exactly as strict as before there. One packet that the collector matched and did not write is still
+  a soft `received-exceeds-captured`; kernel drops, missing statistics and an unclean collector exit
+  are judged as before.
+- **Alternatives rejected.** (1) Drop the rule: it is the only check that a "complete" capture was
+  complete. (2) Compare against `captured` only for scenarios with no loopback traffic: the browser
+  scenarios all have it, so the rule would never run on them. (3) Capture each interface separately
+  or with `-Q in`: libpcap still counts the discarded copy, and per-interface collectors are a larger
+  change to the evidence format. (4) Replace the counter comparison by a canary-only check: the
+  canaries prove the window was observed at both ends, not that nothing in it was lost.
+- **Test.** `tests/leak/test_capture_hardening.py` (`test_loopback_accounting`, 56 checks) builds
+  SLL and SLL2 captures byte by byte, asserts the counter on outgoing, ethernet and truncated
+  records, and runs the rule on the five real counter sets above: each is flagged without the
+  allowance, clean with it, flagged again with one unexplained packet, with an allowance one short,
+  and with one packet unwritten. Thirteen mutations were run: twelve are caught, and the thirteenth
+  (`return n` for `return 0` in the handler of a parse error) is equivalent, because the reader
+  reports an unreadable tail as a record, not an exception, so that handler is reached only before
+  any frame has been counted.
+- **Scope.** Test tooling and its documentation only (`tests/leak/README.md`); no packaged file
+  changed. It removes a false BLOCKED from `capture-validity`; it does not make any gate pass
+  that has another reason to be blocked (the missing IPv6 route, the eight scenarios the egress
+  observer does not automate, the update predecessor).
+
+## ADR-0066 — Launch scenarios stop the browser through Marionette; the AI scenario judges the effective lock, not the persisted file (2026-12-12)
+
+- **Context.** Two assumptions in `tests/leak/capture/scenarios.py` had never met a real browser. ADR-0041
+  recorded both as unverified for want of a build ("the assumption that Gecko exits 0 on SIGTERM and
+  persists a user.js pref into prefs.js at shutdown is unverified (a wrong assumption fails the scenario
+  closed)"). The first release-mode OpenBook 162.0 build tested them, and both are wrong.
+  1. **SIGTERM does not end Gecko cleanly.** The scenarios ended the browser with `kill -TERM` and required
+     exit 0. On the real build SIGTERM ends it in 0.1 s *by the signal* (status 143, "terminated by signal
+     15"); the `lock` symlink is present before and absent after, and nothing else of a shutdown runs. The
+     cause is upstream: `toolkit/profile/nsProfileLock.cpp` (Firefox 162.0, SHA-256 `6a02cedf...`) installs
+     `FatalSignalHandler` for SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGABRT, SIGSEGV and SIGTERM; it removes the
+     profile's lock files, restores the earlier disposition (default, for SIGTERM) and `raise(signo)`s, with
+     the comment "We need it to get Mozilla to dump core". No Gecko build can satisfy "SIGTERM, then exit 0".
+     Run through the repository's own harness, judge and policy (without the negative control), all four
+     launch scenarios failed closed for that reason alone: `SCENARIO FAILED: unclean shutdown, exit 143
+     (launch 1)`, with 0 non-local flows and 2 local ones. `independent-egress-capture` could therefore not have passed on any build, whatever the runner.
+  2. **A locked preference is still written to `prefs.js`.** With shutdown fixed, `ai-disabled-default`
+     failed with exit 24 (`ai-profile-override`), because it read `prefs.js` after the run and treated the
+     hostile values a hostile `user.js` had asked for as proof the install had let a profile switch an AI
+     feature on. In the running browser, queried from chrome context over Marionette, all three preferences
+     are locked and effective as the install sets them (`browser.ml.enable` false, `browser.ai.control.default`
+     "blocked", `browser.ai.control.sidebarChatbot` "blocked", each `locked: true`, `hasUserValue: true`), and
+     the same clean shutdown writes `user_pref("browser.ml.enable", true)` and the two "available" values
+     into `prefs.js`. Gecko persists the user value of a locked preference; the lock masks it when read. The
+     check measured what was written, not what was in force, so it failed every correct install, and a
+     profile with no lock fails it in the same way: it could not tell the two apart.
+- **Decision.**
+  - The launch scenarios start the browser with `-marionette` and `remote.prefs.recommended` false (ADR-0049:
+    the browser keeps the preferences it ships with) and end it with `Marionette:Quit` (`eForceQuit`), sent
+    over loopback inside the namespace being observed, by a bash client (the pinned subject image has bash
+    with `/dev/tcp` and perl, and no python, nc, curl or socat). That is the shutdown a user's quit takes.
+    `kill -TERM` is not used. The wait that follows is unchanged: exit 0 within 30 s, otherwise a hard kill
+    and a failure (exit 22). A browser that cannot be asked to quit is also a failure (exit 22).
+  - `ai-disabled-default` reads the three preferences from the running browser (chrome context, with
+    `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` for this scenario only) before the quit, and requires
+    `false:true`, `blocked:true`, `blocked:true` (effective value, locked). A different value, an unlocked
+    preference or an answer that cannot be read is exit 24. The old `prefs.js` grep is removed. The
+    `persisted` check (the harness marker reaches `prefs.js`, proving a clean shutdown wrote the profile) is
+    unchanged.
+- **Alternatives rejected.** (1) Accept death by SIGTERM as a clean exit: a crash and a kill are then
+  indistinguishable from a shutdown, and the only shutdown work done is removing the lock. (2) Quit through a
+  headed window (Xvfb, a window manager, a key press): the pinned subject image has none of that, and it would
+  change the scenario's launch from `-headless`. (3) Patch Gecko to exit 0 on SIGTERM: a product change to a
+  crash-reporting path, made for a test. (4) Keep the `prefs.js` grep and expect the values to be absent:
+  false for every build, shown above.
+- **Fidelity.** `-marionette` adds one loopback listener; it changes nothing the browser sends off the host.
+  Real-browser runs of the four scenarios with the quit through Marionette: 4 of 4 `launch=completed`, 0
+  non-local flows, 3 local flows (2 in the SIGTERM runs; the added one is the control connection).
+  `ai-disabled-default` printed `ai-effective launch 1: browser.ml.enable=false:true;
+  browser.ai.control.default=blocked:true;browser.ai.control.sidebarChatbot=blocked:true`. The runs were taken on the files of the
+  first release-mode build (commit 61183a4, since superseded); the shutdown path they exercise is Gecko's own, which
+  the later extension changes do not touch. Those runs are diagnostics: they use the repository's harness, judge and policy without the negative
+  control, so the gate's verdict is only the one `candidate-acceptance.sh` records. Evidence:
+  `release/evidence/2026-12-12-linux-x64-local-candidate/` (`egress-diag-*`).
+- **Test.** `tests/leak/test_egress_observer_logic.py` fakes a Gecko as measured: it dies by signal on SIGTERM,
+  listens on Marionette only when started with `-marionette`, requires the `eForceQuit` flag, answers the
+  chrome-context read, and writes every `user.js` line into `prefs.js` at shutdown, and keeps its log in the run's own
+  directory. 67 checks, including a
+  browser that never listens (exit 22), one that acknowledges the quit and keeps running (exit 22, "did not
+  shut down within 30s"), a profile whose AI preference is not locked (exit 24), an unreadable answer (exit
+  24), and a pin that each scenario launches with `-marionette`, never sends SIGTERM, and sets the system-access
+  variable only for the AI scenario. Seventeen mutations of the scenario program were run, each applied alone to `scenarios.py` with the
+  test run and the file restored (the quit without `-marionette`; the wrong quit flag; Marionette's recommended
+  preferences left on; SIGTERM sent again; any exit status accepted; a hard kill accepted as a shutdown; the
+  lock state, the AI check, its mismatch branch or its read-failure branch dropped; the system-access variable
+  granted to every scenario; a quit that cannot be sent not ending the scenario; the browser left running after a
+  failure; a refused read passing). All seventeen are caught. Two survived the first version of the test (a
+  quit that cannot be sent still carrying on, and an unreadable read ignored), and one was skipped by the runner
+  for a quoting error and caught when rerun (the wrong quit flag); the checks that the browser is not left
+  running, that a failure is reported once and for its own cause, and that a refused or lost read is reported as
+  unreadable rather than as a product verdict were added for them.
+- **Scope.** Test tooling and its README only; no packaged file changed. It removes a failure that no build could
+  have avoided; it does not make `independent-egress-capture` pass. That gate's negative control needs an IPv6
+  route (the acceptance host's kernel has none), and eight scenarios (proxy failure and reconfiguration, WebRTC,
+  normal-mode background egress, start-up window with a URL, resolver fallback, extension restart or crash, a
+  consented provider request) are still listed NOT_RUN; the observer reports a partial run as BLOCKED
+  (ADR-0047, ADR-0059).
+
+## ADR-0067 — The component-gates evidence document states its source revision at its top level, where promotion reads it (2026-12-12)
+
+- **Context.** The first real document written by `release-gate.sh` to go through `promote.sh --dry-run`
+  (component gates PASS on commit b73937c, clean tree, bound to the tar.xz candidate's SHA-256) was refused
+  with "evidence document component-gates.json names source revision <none>, the descriptor names
+  b73937cb46c3: evidence must be produced from the candidate's source". `promote_candidate.py` requires every
+  evidence document to carry `source_revision` at its own top level, equal to the descriptor's (main ADR-0035,
+  review finding 4: "hand-written or stale PASS records bound only to a hash anyone can copy are not evidence").
+  `candidate-acceptance.sh` writes the field there. `release-gate.sh` wrote it only inside its `component-gates`
+  row, which promote reads for a different rule (`requires_source_identity`, per row). Both halves were tested,
+  never against each other: every promotion test builds its evidence documents by hand with the revision in both
+  places (`tests/release/test_promotion.py`), and `tests/release/test_release_gate_evidence.py` looked only at the
+  row. As written, no document that the repository's own gate script produces could be promoted, whatever its
+  gates said, and the refusal would have appeared only after every other prerequisite (release key, IPv6 host,
+  a published predecessor) had been met.
+- **Decision.** `release-gate.sh` writes the row's `source_revision` at the document's top level as well: one
+  measurement, stated twice, and null where it could not be made (which promote refuses). The refusal that read
+  it is now the function `promote_candidate.evidence_source_problem(doc, name, want_rev)`, with the same logic and
+  the same message, so that a test can apply promote's own check to the document the real emitter writes. Nothing
+  is relaxed: a document without the field, or naming another revision, is refused as before, and a row's
+  revision still does not stand in for the document's.
+- **Alternatives rejected.** (1) Let promote take the revision from the rows: it moves a check about the document
+  into the part of the file the producer fills row by row, and bends the verifier to fit one producer. (2) Add the
+  field by hand to the evidence before signing it: hand-edited evidence is what the check exists to refuse. (3)
+  Document a manual step for the maintainer: an undocumented edit on the release path, in a place where a
+  mistake looks like a pass.
+- **Test.** `tests/release/test_release_gate_evidence.py` (25 checks) applies `evidence_source_problem` to
+  documents written by the real emitter: a clean checkout's passes, any other revision and an empty one are
+  refused, the old shape (revision in the row only) is refused with "<none>", a dirty tree's document still names
+  its revision (the dirtiness stays the row's, which promote refuses), and a tree with no git gives a null that is
+  refused. Five mutations were run, each alone: no field written; a wrong field written; promote reading the row
+  instead of the document; promote never refusing; promote no longer calling the check. All five are caught, the
+  last by `tests/release/test_promotion.py`, which already covered the refusal. `test_promotion.py`,
+  `test_promote_handoff.py`, `test_hosted_acceptance.py` and `tests/install-upgrade/test_apt_repo.py`, which use
+  `promote_candidate`, pass unchanged.
+- **Scope and limits.** One script, one verifier function (behaviour unchanged) and `docs/PROMOTION.md`; no packaged
+  file changed. A document made before this change, including the component-gates evidence of the local candidate
+  in ADR-0068, lacks the field and is refused. The revision must equal the one the artifact was built from, so the
+  build that is to be promoted has to be made at a commit that includes this change; evidence from a later commit
+  cannot be attached to an earlier build.
+
+## ADR-0068 — Local Linux x64 candidate: what was built, what the gates said, and what stays open (2026-12-12)
+
+- **Context.** The task was the first Linux x64 developer-preview candidate that passes the repository's mandatory
+  gates, with evidence tied to the exact artifact, or an exact statement of what prevents it. One local candidate
+  was built from commit b73937c with the repository's own chain (fetch and verify, apply patches, `build.sh` in
+  release mode, `sign.sh`, `package.sh`), signed with a disposable key, and taken through component gates,
+  installed-browser acceptance for both artifacts, a scripted install of the `.deb` in a clean Ubuntu 24.04
+  container, and the promotion dry run. A first build (commit 61183a4) was discarded: it shipped the AI sidebar
+  open at first start (ADR-0063).
+- **Decision.** Record the run, with logs and hashes and without binaries, packet captures, profiles or keys, in
+  `release/evidence/2026-12-12-linux-x64-local-candidate/`. Its README is the index. The result is **BLOCKED**:
+  the promotion dry run REFUSED both artifacts, the build used a disposable key and can never be promoted, and no
+  mandatory gate was weakened, skipped or overridden to change that. Candidate: tar.xz SHA-256 `4969416f8d2f...`,
+  `.deb` SHA-256 `8bad2fb15115...` (full values in the README). Per artifact, nine acceptance gates: six PASS
+  (release-permissions-invariant, package-identity-and-seal, installed-candidate-launch, runtime-hardening-effective,
+  installed-extension-activation, ai-provider-integration), `independent-egress-capture` FAIL, `signed-update-n-to-n1`
+  and `proxy-live-leak-capture` BLOCKED; the tenth, `component-gates`, PASS for both hashes. The scripted `.deb`
+  walkthrough: 23 PASS, 0 FAIL, 5 NOT_RUN (graphical installer, application-menu search, dock pinning, browser
+  chooser GUI, first-run choice by mouse), so the desktop requirement stays open and the one claimed desktop stays
+  "target, not yet verified".
+- **Causes, from the logs.** (1) `independent-egress-capture`: the observer's negative control reports "collector is
+  blind to: IPv6" because the build host's kernel has no IPv6 (`ipv6.disable=1`, no `/proc/sys/net/ipv6`); no launch
+  scenario is reached. Separately, eight scenarios are NOT_RUN by design and a partial run is BLOCKED (ADR-0047,
+  ADR-0059), so the gate cannot reach PASS on any host until they are automated; the normal-mode ones depend on
+  settings whose confirmation is still pending with the owner (DoH-only mode, add-on update checks).
+  (2) `proxy-live-leak-capture`: eighteen sub-checks PASS; the one BLOCKED sub-check is
+  `ipv6-no-bypass-on-the-wire`, for the same kernel reason. (3) `signed-update-n-to-n1`: needs a previously
+  published signed build and the release key. (4) The promotion dry run's fourth refusal, a missing top-level
+  `source_revision` in the component-gates document, was a defect and is fixed (ADR-0067); it cannot be fixed in
+  these artifacts.
+- **Findings this run, each a separate ADR or fix.** Gate privilege (ADR-0060, ADR-0062); AI sidebar open at start
+  (ADR-0063); proxy button not on the toolbar (ADR-0064); capture completeness and loopback frames (ADR-0065); launch
+  scenarios that could not pass, from the SIGTERM stop and the `prefs.js` judgement (ADR-0066); the evidence document
+  that promotion could not accept (ADR-0067); and the packaging order below.
+- **Packaging order.** Every `package.sh` run re-runs `mach package`, removes the previous archive and its package
+  seal, and re-seals the new archive (`certify_archive`, `package.sh`). The `--format deb` run certifies the archive
+  it stages from, writes the tar.xz-format descriptor to a temporary path and deletes it. `mach package` does not
+  reproduce its output: on the first build the archive's SHA-256 was `cd53b629...` after the `--format tar.xz` run
+  (the descriptor recorded exactly that) and `9a0daca2...` after the following `--format deb` run, with the
+  descriptor untouched. Promotion compares the descriptor's `content_sha256` with the candidate
+  (`promote_candidate.py`), so the order in `docs/RELEASE-CHECKLIST.md` (tar.xz, then deb) produced a pair that
+  promotion would refuse. This candidate was built deb first and its tar.xz descriptor written afterwards with the
+  arguments `certify_archive` uses. `docs/RELEASE-CHECKLIST.md` now says so, with the command.
+- **Alternatives rejected.** (1) Rebuild at the tip so that the evidence carries the ADR-0067 field: it changes no
+  gate result, costs a 53-minute compile and a new evidence cycle, and the artifact would still be a disposable-key
+  build that cannot be promoted; the build that will be promoted is made by a maintainer or by the hosted workflow at a
+  commit that already contains the fix. (2) Edit the evidence by hand until the dry run is clean: hand-edited evidence
+  is what the source-revision rule exists to refuse; the labelled `preflight-*-whatif` directories show the
+  effect of the field without claiming it as evidence. (3) Fix the wordmark, the blank link tab or the loopback comment
+  now: each lives in a shipped file, would need a rebuild to be observed, and a change that is not observed is not a
+  fix. They are recorded as known issues. (4) Make `package.sh --format deb` keep the tar.xz descriptor it already
+  computes: the right repair, but the tar.xz branch also runs the archive-level permissions check before it writes
+  one, so the deb branch would have to repeat it, and that touches the release packager and its tests; recorded as a
+  follow-up instead of being slipped into this change.
+- **Known issues in the candidate (not fixed here).** The wordmark on the New Tab page is white on near-white
+  (`branding/openbook/content/about-wordmark.svg` and `firefox-wordmark.svg` hard-code `fill="#ffffff"`; upstream uses
+  `context-fill`; a one-attribute change per file, to be observed on the next build). A link opened from another
+  application before the first-run choice shows a blank tab without an explanation. The toolbar button has no state
+  badge. `pingsender`, `libonnxruntime.so` and `libmozinference.so` still ship. The comment at
+  `config/autoconfig/openbook.cfg:314-316` and ADR-0058 say loopback is not blocked before the choice; that holds for
+  the preference layer alone, while the proxy manager's blocking listener (`background.ts`, `onBeforeRequest`,
+  `<all_urls>`) cancels loopback too, which the scripted walkthrough observed. `README.md`, `CHANGELOG.md` and
+  `docs/INSTALL.md` state what was seen and what was not.
+- **Test.** No new executable check in this change. The README's claims are checked by `CHECKSUMS.sha256` over the
+  record and by the documents' own guards: `tests/release/test_doc_consistency.py` (every path a document names exists),
+  `test_install_claims.py` (the install claims stay "not yet verified" while no graphical PASS exists),
+  `test_evidence_manifest_guard.py` and `test_gate_manifest.py`. The shipped inputs between the build commit and the
+  branch tip are unchanged: the paths that differ are under `tests/`, `docs/`, `release/evidence/`, `README.md`, `CHANGELOG.md` and
+  `release/README.md`, and `build/scripts/release-gate.sh` and `promote_candidate.py`, none of which is in either package.
+- **Scope and limits.** The artifacts exist only on the build host and are not committed; they are identified by
+  hash. The dry run signed nothing and no release key was used. The five NOT_RUN walkthrough steps need a real
+  GNOME session. The record shows a failing release, which is its purpose.

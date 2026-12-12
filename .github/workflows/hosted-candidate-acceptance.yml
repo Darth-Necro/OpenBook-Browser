@@ -1,0 +1,479 @@
+# SPDX-License-Identifier: MPL-2.0
+#
+# Hosted candidate acceptance: EVIDENCE GATHERING ONLY (ADR-0059).
+#
+# Builds a Linux x64 candidate on a STANDARD GitHub-hosted runner and runs
+# build/scripts/candidate-acceptance.sh on it. The only build host used so far
+# has a kernel without IPv6, so the egress observer's negative control cannot
+# show an IPv6 packet there and independent-egress-capture FAILs on every
+# candidate. A hosted runner may have IPv6; this job finds out first.
+#
+# WHAT THIS IS NOT
+#   * Not a release and not a step towards one. The candidate is signed with a
+#     DISPOSABLE key generated inside the job; it is NOT promotable. Promotion
+#     needs the maintainer's signing key and the signed-update decision
+#     (docs/PROMOTION.md, docs/UPDATE-CHANNEL.md). Nothing here creates a
+#     release, a tag, or anything but one short-lived workflow artifact, and
+#     the candidate archive itself is not uploaded.
+#   * Not verified. This workflow has never run. ADR-0020 judged hosted runners
+#     insufficient for a full build; ADR-0059 records why the attempt is made
+#     anyway and what is still unknown (runner disk, IPv6 in the runner's
+#     kernel and Docker, wall time). The job measures and reports each of those
+#     instead of assuming it.
+#
+# Trigger: manual only (Actions -> this workflow -> Run workflow). No schedule,
+# no push, no pull_request: a run is a multi-hour job and is started on purpose.
+#
+# Credentials: the token is read-only and no signing key is used. The one
+# secret this file may read is OPENBOOK_UPSTREAM_GPG_KEYRING_B64, the same
+# PUBLIC Mozilla keyring ci.yml's patch-apply smoke uses; when it is not set the
+# job downloads Mozilla's KEY file instead. Either way the trust anchor is the
+# signer fingerprint pinned in build/scripts/fetch-verify-upstream.sh
+# (ADR-0036), not the keyring.
+#
+# The chain is the repository's own, with the arguments
+# build/scripts/repro-build.sh uses: fetch-verify-upstream.sh, apply-patches.sh
+# and build.sh in release mode with both source-chain records; then sign.sh and
+# package.sh (which signs the package seal and writes the manifest when a key
+# handle is exported, ADR-0035), then candidate-acceptance.sh.
+#
+# Toolchain: on the runner, not build/docker/build.linux.Dockerfile. build.sh
+# runs `mach` where it is invoked; the mozconfig's --enable-bootstrap fetches
+# Mozilla's clang, sysroot, node, nasm and cbindgen for the pinned source, and
+# Rust comes from rustup (mach does not bootstrap Rust outside Mozilla
+# automation). That is the arrangement the one successful 162.0 build used.
+#
+# Action pins: the same SHAs and version comments as ci.yml. No action is
+# introduced that the repository does not already use.
+#
+# Status: the job's result is candidate-acceptance.sh's exit status (0 every
+# recorded gate PASS; 1 a gate FAILED; 77 nothing failed but a gate is BLOCKED).
+# A run that stops earlier fails too, and the summary then lists every required
+# gate as BLOCKED with the stage that stopped it. EXPECT RED: signed-update-n-to-n1
+# needs a previously published signed build, the egress gate cannot reach PASS
+# from a partial observation (ADR-0047), and a required gate the acceptance
+# command does not record counts as BLOCKED. Read the summary, not the colour.
+
+name: Hosted candidate acceptance (evidence only, not promotable)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_without_ipv6:
+        description: "Build and run acceptance even if the IPv6 preflight or the capture self-test does not pass (the egress gate is then expected to FAIL or be BLOCKED)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hosted-candidate-acceptance
+  cancel-in-progress: false
+
+jobs:
+  candidate:
+    name: Build a linux-x64 candidate and run installed-candidate acceptance
+    runs-on: ubuntu-24.04
+    # Hosted limit is 360. The reference build compiled in 47 to 60 minutes on
+    # 4 cores; the rest of the job (downloads, packaging, acceptance) is well
+    # under an hour. A run that needs more than this is a finding, not a retry.
+    timeout-minutes: 300
+    env:
+      # 4 jobs and no debug symbols (build/mozconfig/mozconfig.linux-x64) is the
+      # configuration that fit in 15 GB of RAM on the reference host.
+      OPENBOOK_BUILD_JOBS: "4"
+      # The Rust the reference 162.0 build used (the source's minimum is 1.95.0).
+      OPENBOOK_CI_RUST_VERSION: "1.97.0"
+      # Free-disk floor, checked before anything is downloaded. Observed on the
+      # reference host: about 14 GB for source, objdir and bootstrapped
+      # toolchains. 25 GB leaves room for Rust, npm, the package and its
+      # unpacked copies, the capture images and build peaks.
+      OPENBOOK_CI_MIN_FREE_GB: "25"
+      # A missing tool is a failure, never a skip (ADR-0037).
+      OPENBOOK_REQUIRE_TOOLS: "1"
+      # mach's own build telemetry: off (it is off by default; stated here so a
+      # future default cannot turn it on in this job).
+      DISABLE_TELEMETRY: "1"
+      MACH_NO_TERMINAL_FOOTER: "1"
+    defaults:
+      run:
+        # Explicit, so every step runs with `-eo pipefail`: the steps below pipe
+        # the repository's scripts through `tee` and must still see them fail.
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: State what this run is (summary banner)
+        run: |
+          echo "STAGE=writing the summary banner" >> "$GITHUB_ENV"
+          # Everything the run uploads is collected here (see the upload step).
+          # It is outside the checkout: the build attestation needs a clean tree.
+          OUT_DIR="$RUNNER_TEMP/hosted-candidate-out"
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$OUT_DIR"
+          {
+            echo "# Hosted candidate acceptance: evidence only"
+            echo
+            echo "> **NOT PROMOTABLE.** The candidate built by this run is signed with a DISPOSABLE key generated inside the job. It is not a release, is not uploaded, and cannot be promoted: promotion needs the maintainer's signing key and the signed-update decision."
+            echo
+            echo "- Commit: \`$(git rev-parse HEAD)\`"
+            echo "- Runner image: \`${ImageOS:-unknown}\` ${ImageVersion:-}"
+            echo
+          } | tee "$OUT_DIR/NOT-PROMOTABLE.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Free disk, report resources, enforce the free-disk floor
+        run: |
+          echo "STAGE=freeing disk and checking runner resources" >> "$GITHUB_ENV"
+          echo "== before"; df -h / /mnt 2>/dev/null || df -h /
+          # Preinstalled toolchains this build does not use. Rust (~/.cargo,
+          # ~/.rustup), Node, Python, Docker and the C toolchain are kept.
+          for d in /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+                   /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+                   /usr/local/share/chromium /usr/lib/google-cloud-sdk /opt/az \
+                   /usr/share/miniconda /opt/microsoft /usr/lib/jvm /usr/local/julia*; do
+            if [ -e "$d" ]; then echo "removing $d"; sudo rm -rf -- "$d"; fi
+          done
+          echo "== after"; df -h / /mnt 2>/dev/null || df -h /
+          echo "== cpu";    nproc
+          echo "== memory"; free -h
+          # Work on whichever of the runner's two volumes has more room. Source,
+          # objdir and mach's state directory all live under $WORK, so one
+          # number decides.
+          free_gb() { df -BG --output=avail "$1" 2>/dev/null | tail -n 1 | tr -dc '0-9'; }
+          root_gb="$(free_gb "$RUNNER_TEMP")"; root_gb="${root_gb:-0}"
+          mnt_gb=0
+          if [ -d /mnt ] && [ "$(stat -c %d /mnt)" != "$(stat -c %d "$RUNNER_TEMP")" ]; then
+            mnt_gb="$(free_gb /mnt)"; mnt_gb="${mnt_gb:-0}"
+          fi
+          if [ "$mnt_gb" -gt "$root_gb" ]; then
+            WORK=/mnt/openbook-work; work_gb="$mnt_gb"
+            sudo mkdir -p "$WORK"; sudo chown "$(id -u):$(id -g)" "$WORK"
+          else
+            WORK="$RUNNER_TEMP/openbook-work"; work_gb="$root_gb"
+            mkdir -p "$WORK"
+          fi
+          mkdir -p "$WORK/logs" "$WORK/mozbuild"
+          {
+            echo "WORK=$WORK"
+            echo "MOZBUILD_STATE_PATH=$WORK/mozbuild"
+          } >> "$GITHUB_ENV"
+          mem_gb="$(awk '/^MemTotal:/ { printf "%.1f", $2 / 1048576 }' /proc/meminfo)"
+          {
+            echo "### Runner resources"
+            echo
+            echo "| CPUs | Memory | Free on \`$RUNNER_TEMP\` | Free on \`/mnt\` | Work directory | Free there | Floor |"
+            echo "|---|---|---|---|---|---|---|"
+            echo "| $(nproc) | ${mem_gb} GB | ${root_gb} GB | ${mnt_gb} GB | \`$WORK\` | ${work_gb} GB | ${OPENBOOK_CI_MIN_FREE_GB} GB |"
+            echo
+          } | tee "$OUT_DIR/runner-resources.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$work_gb" -lt "$OPENBOOK_CI_MIN_FREE_GB" ]; then
+            echo "::error::Only ${work_gb} GB free in $WORK after cleanup; the build needs at least ${OPENBOOK_CI_MIN_FREE_GB} GB (about 14 GB observed for source, objdir and toolchains, plus headroom). Stopping before the build."
+            exit 1
+          fi
+
+      - name: IPv6 preflight (kernel, Docker default bridge, Docker IPv6 network)
+        env:
+          BUILD_WITHOUT_IPV6: ${{ inputs.build_without_ipv6 }}
+        run: |
+          echo "STAGE=IPv6 preflight" >> "$GITHUB_ENV"
+          rc=0
+          sudo ci/ipv6-preflight.sh --configure --summary "$GITHUB_STEP_SUMMARY" 2>&1 \
+            | tee "$OUT_DIR/ipv6-preflight.log" || rc="${PIPESTATUS[0]}"
+          case "$rc" in
+            0)  result="available (kernel, default bridge and an --internal --ipv6 network all passed)" ;;
+            1)  result="no IPv6 (a check FAILED; see ipv6-preflight.log)" ;;
+            77) result="BLOCKED (a check could NOT RUN; see ipv6-preflight.log)" ;;
+            *)  result="preflight error (exit $rc)" ;;
+          esac
+          echo "IPV6_PREFLIGHT=$result" >> "$GITHUB_ENV"
+          if [ "$rc" -ne 0 ]; then
+            if [ "$BUILD_WITHOUT_IPV6" = "true" ]; then
+              echo "::warning::IPv6 preflight: $result. Continuing because build_without_ipv6 was set: expect independent-egress-capture to FAIL or be BLOCKED."
+              echo "IPv6 preflight did not pass; continuing because \`build_without_ipv6\` was set. Expect \`independent-egress-capture\` to FAIL or be BLOCKED." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::IPv6 preflight: $result. This workflow exists to exercise the IPv6-dependent capture, so it stops before the build. Re-run with build_without_ipv6 to build anyway."
+              exit 1
+            fi
+          fi
+
+      - name: Host packages (build helpers, signing, browser runtime libraries)
+        run: |
+          echo "STAGE=installing host packages" >> "$GITHUB_ENV"
+          sudo apt-get update
+          # The runtime libraries are the list tests/leak/capture/harness.py
+          # gives its subject image: acceptance also launches the candidate on
+          # the host itself.
+          sudo apt-get install -y --no-install-recommends \
+            make python3 python3-venv python3-pip curl gnupg gpgv xz-utils zstd zip unzip \
+            librsvg2-bin openssl iproute2 util-linux ca-certificates \
+            libgtk-3-0t64 libdbus-glib-1-2 libx11-xcb1 libxcb1 libxext6 libxt6 \
+            libasound2t64 libpango-1.0-0 libcairo2 libfreetype6 libfontconfig1 \
+            libglib2.0-0t64 libnspr4 libnss3 libxcomposite1 libxdamage1 libxfixes3 \
+            libxrandr2 libgbm1 libdrm2
+
+      - name: Capture self-test (the egress observer's own negative control, no browser)
+        env:
+          BUILD_WITHOUT_IPV6: ${{ inputs.build_without_ipv6 }}
+        run: |
+          echo "STAGE=capture self-test (negative control)" >> "$GITHUB_ENV"
+          # The same control candidate acceptance runs first, an hour earlier:
+          # a collector that is blind here will be blind after the build too.
+          # Without a browser the observer exits 77 once the control passed
+          # ("pipeline works; supply OPENBOOK_BIN"), so the control's own
+          # verdict is read from its evidence, not from the exit status.
+          ctl_dir="$OUT_DIR/preflight-negative-control"
+          rc=0
+          python3 tests/leak/netns_egress_observer.py --negative-control-only --out "$ctl_dir" 2>&1 \
+            | tee "$OUT_DIR/preflight-negative-control.log" || rc="${PIPESTATUS[0]}"
+          ctl="$(python3 -I -c 'import json, sys
+          n = json.load(open(sys.argv[1]))["scenarios"]["negative-control"]
+          print(n.get("verdict"), "| blind to:", ", ".join(n.get("blind_to") or []) or "nothing",
+                "| warnings:", "; ".join(n.get("warnings") or []) or "none")' "$ctl_dir/verdicts.json" 2>/dev/null)" || ctl=""
+          ctl="${ctl:-no verdict (observer exit $rc; see preflight-negative-control.log)}"
+          echo "- Capture self-test (negative control, before the build): $ctl" >> "$GITHUB_STEP_SUMMARY"
+          echo "IPV6_PREFLIGHT=${IPV6_PREFLIGHT}; capture self-test: $ctl" >> "$GITHUB_ENV"
+          case "$ctl" in
+            "PASS |"*) : ;;
+            *)
+              if [ "$BUILD_WITHOUT_IPV6" = "true" ]; then
+                echo "::warning::The capture self-test did not pass ($ctl). Continuing because build_without_ipv6 was set."
+              else
+                echo "::error::The capture self-test did not pass ($ctl). The egress gate would FAIL or be BLOCKED after the build, so the job stops here. Re-run with build_without_ipv6 to build anyway."
+                exit 1
+              fi ;;
+          esac
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+
+      - name: Rust compiler (rustup, pinned version)
+        run: |
+          echo "STAGE=installing the Rust compiler" >> "$GITHUB_ENV"
+          if ! command -v rustup >/dev/null 2>&1; then
+            echo "::error::rustup is not on this runner image; mach takes Rust from rustup and this workflow does not install rustup itself."
+            exit 1
+          fi
+          rustup toolchain install "$OPENBOOK_CI_RUST_VERSION" --profile minimal --no-self-update
+          rustup default "$OPENBOOK_CI_RUST_VERSION"
+          rustc --version
+          cargo --version
+
+      - name: Mozilla release keyring (public; trust is the fingerprint pinned in fetch-verify-upstream.sh)
+        env:
+          MOZILLA_RELEASE_KEYRING_B64: ${{ secrets.OPENBOOK_UPSTREAM_GPG_KEYRING_B64 }}
+        run: |
+          echo "STAGE=materializing the Mozilla release keyring" >> "$GITHUB_ENV"
+          pin="$(sed -n 's/^FIREFOX_VERSION="\([^"]*\)".*/\1/p' build/scripts/fetch-verify-upstream.sh | head -1)"
+          [ -n "$pin" ] || { echo "::error::could not read the upstream pin"; exit 1; }
+          keyring="$WORK/mozilla-release-signing.gpg"
+          if [ -n "${MOZILLA_RELEASE_KEYRING_B64:-}" ]; then
+            # The repository's CI mechanism (ci.yml, patch-apply smoke).
+            printf '%s' "$MOZILLA_RELEASE_KEYRING_B64" | base64 -d > "$keyring"
+            source_note="the OPENBOOK_UPSTREAM_GPG_KEYRING_B64 secret"
+          else
+            # Secret not set: take Mozilla's published KEY file. A substituted
+            # file cannot pass: fetch-verify-upstream.sh accepts a signature only
+            # from the fingerprint it pins (ADR-0036).
+            mkdir -p "$WORK/mozilla-key/home"; chmod 700 "$WORK/mozilla-key/home"
+            curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 \
+              --output "$WORK/mozilla-key/KEY" "https://ftp.mozilla.org/pub/firefox/releases/${pin}/KEY"
+            gpg --homedir "$WORK/mozilla-key/home" --batch --quiet --import "$WORK/mozilla-key/KEY"
+            gpg --homedir "$WORK/mozilla-key/home" --batch --export > "$keyring"
+            source_note="Mozilla's KEY file for ${pin} (the keyring secret is not set)"
+          fi
+          test -s "$keyring"
+          echo "- Mozilla keyring: $source_note; the signer is pinned by fingerprint in \`fetch-verify-upstream.sh\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "FIREFOX_PIN=$pin"
+            echo "OPENBOOK_UPSTREAM_GPG_KEYRING=$keyring"
+          } >> "$GITHUB_ENV"
+
+      - name: Fetch and verify the pinned upstream source (signature, pinned signer, checksum)
+        run: |
+          echo "STAGE=fetching and verifying the upstream source" >> "$GITHUB_ENV"
+          build/scripts/fetch-verify-upstream.sh --dest "$WORK/upstream" 2>&1 | tee "$WORK/logs/fetch-verify.log"
+          test -x "$WORK/upstream/firefox-${FIREFOX_PIN}/mach"
+          test -f "$WORK/upstream/.openbook-verified.json"
+          {
+            echo "SRC=$WORK/upstream/firefox-${FIREFOX_PIN}"
+            echo "UPSTREAM_RECORD=$WORK/upstream/.openbook-verified.json"
+            echo "PATCH_RECORD=$WORK/upstream/firefox-${FIREFOX_PIN}.patch-record.json"
+          } >> "$GITHUB_ENV"
+          # The tarball is not needed again; the verified record keeps its digest.
+          rm -f -- "$WORK/upstream/firefox-${FIREFOX_PIN}.source.tar.xz"
+          cp -- "$WORK/upstream/.openbook-verified.json" "$OUT_DIR/upstream-verified.json"
+
+      - name: Apply the OpenBook patch series (recorded)
+        env:
+          OPENBOOK_BUILD_MODE: release
+        run: |
+          echo "STAGE=applying the patch series" >> "$GITHUB_ENV"
+          build/scripts/apply-patches.sh --source "$SRC" --upstream-record "$UPSTREAM_RECORD" \
+            --record-out "$PATCH_RECORD" 2>&1 | tee "$WORK/logs/apply-patches.log"
+          cp -- "$PATCH_RECORD" "$OUT_DIR/patch-record.json"
+
+      - name: Build (build/scripts/build.sh --target linux-x64, release mode)
+        timeout-minutes: 230
+        env:
+          OPENBOOK_BUILD_MODE: release
+        run: |
+          echo "STAGE=building the browser (build.sh)" >> "$GITHUB_ENV"
+          # build.sh emits the attestation only for a clean checkout, and only
+          # after the compile. Find a dirty tree now, not an hour from now.
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::The checkout is not clean before the build; build.sh would refuse to emit the build attestation after compiling:"
+            git status --porcelain
+            exit 1
+          fi
+          export OPENBOOK_BUILDER="github-hosted ${ImageOS:-unknown} ${ImageVersion:-unknown} run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT} (evidence only)"
+          date -u +"build start %Y-%m-%dT%H:%M:%SZ" | tee "$WORK/logs/build-times.txt"
+          build/scripts/build.sh --source "$SRC" --target linux-x64 \
+            --upstream-record "$UPSTREAM_RECORD" --patch-record "$PATCH_RECORD" 2>&1 | tee "$WORK/logs/build.log"
+          date -u +"build end   %Y-%m-%dT%H:%M:%SZ" | tee -a "$WORK/logs/build-times.txt"
+          df -h "$WORK"
+          echo "OBJ=$SRC/obj-openbook-linux-x64" >> "$GITHUB_ENV"
+
+      - name: Disposable signing key (generated here; never a release key)
+        run: |
+          echo "STAGE=generating the disposable signing key" >> "$GITHUB_ENV"
+          fpr="$(ci/disposable-signing-key.sh --gnupg-home "$WORK/gnupg" \
+                   --keyring-out "$WORK/disposable-keyring.gpg" \
+                   --label "run ${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}")"
+          {
+            echo "GNUPGHOME=$WORK/gnupg"
+            echo "OPENBOOK_GPG_KEY_ID=$fpr"
+            echo "OPENBOOK_PROVENANCE_PUBKEY=$fpr"
+            echo "OPENBOOK_PROVENANCE_KEYRING=$WORK/disposable-keyring.gpg"
+          } >> "$GITHUB_ENV"
+          echo "- Disposable signing key for this run: \`$fpr\`" | tee -a "$OUT_DIR/NOT-PROMOTABLE.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign the build attestation, then package (package.sh signs the seal and writes the manifest)
+        run: |
+          echo "STAGE=signing and packaging" >> "$GITHUB_ENV"
+          prov="$OBJ/dist/bin/openbook-build-provenance.json"
+          test -f "$prov" || { echo "::error::build.sh wrote no build attestation"; exit 1; }
+          build/scripts/sign.sh --target linux-x64 --artifact "$prov"
+          # With OPENBOOK_GPG_KEY_ID exported, package.sh signs the package seal
+          # itself and then validates the archive and writes the manifest.
+          build/scripts/package.sh --source "$SRC" --target linux-x64 --format tar.xz 2>&1 \
+            | tee "$WORK/logs/package.log"
+          mapfile -t archives < <(find "$OBJ/dist" -maxdepth 1 -type f -name '*.tar.xz' | LC_ALL=C sort)
+          if [ "${#archives[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one packaged archive under $OBJ/dist, found ${#archives[@]}"
+            exit 1
+          fi
+          archive="${archives[0]}"
+          manifest="${archive%.tar.xz}.manifest.json"
+          test -f "$manifest"
+          test -f "${archive}.packageseal.json"
+          test -f "${archive}.packageseal.json.asc"
+          sha="$(sha256sum "$archive" | awk '{print $1}')"
+          printf '%s  %s\n' "$sha" "$(basename "$archive")" | tee "$OUT_DIR/candidate.sha256"
+          cp -- "$manifest" "${archive}.packageseal.json" "${archive}.packageseal.json.asc" "$OUT_DIR/"
+          {
+            echo "CANDIDATE=$archive"
+            echo "CANDIDATE_SHA256=$sha"
+            echo "CANDIDATE_MANIFEST=$manifest"
+            echo "CANDIDATE_PROVENANCE=$prov"
+          } >> "$GITHUB_ENV"
+
+      - name: Installed-candidate acceptance (build/scripts/candidate-acceptance.sh)
+        timeout-minutes: 60
+        env:
+          # The extension harnesses (ADR-0057) enter the watched namespace with
+          # nsenter and need root. The command itself stays the ordinary runner
+          # user (ADR-0059): with this set it takes root for those harnesses only,
+          # through its own non-interactive step, and says so on their rows
+          # (ADR-0060). Unset, the harnesses report the missing root and are BLOCKED.
+          OPENBOOK_ACCEPTANCE_SUDO: "1"
+        run: |
+          echo "STAGE=running candidate acceptance" >> "$GITHUB_ENV"
+          # As the runner user: the launch gate is "starts as an ordinary user".
+          # The root the extension harnesses need is taken by the command for
+          # those harnesses only; the egress observer gets its namespace from Docker.
+          rc=0
+          build/scripts/candidate-acceptance.sh \
+            --candidate "$CANDIDATE" \
+            --descriptor "$CANDIDATE_MANIFEST" \
+            --package-seal "${CANDIDATE}.packageseal.json" \
+            --build-provenance "$CANDIDATE_PROVENANCE" \
+            --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \
+            --approved-keyring "$OPENBOOK_PROVENANCE_KEYRING" \
+            --out "$OUT_DIR/acceptance.json" 2>&1 | tee "$OUT_DIR/acceptance.log" || rc="${PIPESTATUS[0]}"
+          echo "candidate-acceptance.sh exit status: $rc"
+          # Recorded, not acted on here: the summary and the upload come first,
+          # and the last step turns this status into the job's result.
+          echo "ACCEPT_RC=$rc" >> "$GITHUB_ENV"
+          echo "STAGE=after acceptance" >> "$GITHUB_ENV"
+
+      - name: Summary (every required gate, with its status)
+        if: ${{ always() }}
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          OUT_DIR="${OUT_DIR:-$RUNNER_TEMP/hosted-candidate-out}"
+          mkdir -p "$OUT_DIR"
+          if [ -n "${WORK:-}" ] && [ -f "$WORK/logs/build.log" ]; then
+            {
+              if [ -f "$WORK/logs/build-times.txt" ]; then cat "$WORK/logs/build-times.txt"; fi
+              echo "---- last 400 lines of build.log ----"
+              tail -n 400 "$WORK/logs/build.log"
+            } > "$OUT_DIR/build-log-tail.txt"
+          else
+            echo "the build did not start (stopped at: ${STAGE:-before the first step})" > "$OUT_DIR/build-log-tail.txt"
+          fi
+          if [ -n "${WORK:-}" ]; then
+            for f in fetch-verify.log apply-patches.log package.log; do
+              if [ -f "$WORK/logs/$f" ]; then cp -- "$WORK/logs/$f" "$OUT_DIR/$f"; fi
+            done
+          fi
+          [ -f "$OUT_DIR/candidate.sha256" ] || echo "no candidate was produced (stopped at: ${STAGE:-before the first step})" > "$OUT_DIR/candidate.sha256"
+          python3 ci/acceptance-summary.py \
+            --report "$OUT_DIR/acceptance.json" \
+            --stopped-at "the run stopped at: ${STAGE:-before the first step}" \
+            --acceptance-exit "${ACCEPT_RC:-}" \
+            --key-fingerprint "${OPENBOOK_PROVENANCE_PUBKEY:-}" \
+            --ipv6-preflight "${IPV6_PREFLIGHT:-not reached}" \
+            --candidate-sha256 "${CANDIDATE_SHA256:-}" \
+            --run-url "$RUN_URL" \
+            --context-out "$OUT_DIR/hosted-run.json" | tee "$OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the evidence (report, logs and capture, candidate SHA-256, build log tail)
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hosted-candidate-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hosted-candidate-out
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Job status follows the acceptance exit status
+        if: ${{ always() }}
+        run: |
+          if [ -z "${ACCEPT_RC:-}" ]; then
+            echo "::error::candidate-acceptance.sh did not run (stopped at: ${STAGE:-before the first step}). Every acceptance gate is BLOCKED for this run."
+            exit 1
+          fi
+          case "$ACCEPT_RC" in
+            0)  : ;;
+            1)  echo "::error::acceptance FAILED: a gate failed (exit 1)." ;;
+            77) echo "::error::acceptance BLOCKED: nothing failed, but a gate could not run (exit 77). Not a pass." ;;
+            *)  echo "::error::candidate-acceptance.sh exited $ACCEPT_RC without completing (usage or input error)." ;;
+          esac
+          if [ "$ACCEPT_RC" -ne 0 ]; then exit "$ACCEPT_RC"; fi
+          # Exit 0 covers only the gates the command records. A required gate it
+          # has no row for is BLOCKED, and a BLOCKED run is not green.
+          unmet="$(python3 -I -c 'import json, sys
+          rows = json.load(open(sys.argv[1]))["acceptance"]["gates"]
+          print(", ".join(g["id"] for g in rows if g["status"] not in ("PASS", "NOT PRODUCED HERE")))' "${OUT_DIR}/hosted-run.json")" \
+            || { echo "::error::could not read hosted-run.json; refusing to report success."; exit 1; }
+          if [ -n "$unmet" ]; then
+            echo "::error::candidate-acceptance.sh exited 0, but these required gates are not PASS: $unmet. Not a pass (exit 77)."
+            exit 77
+          fi
+          echo "Every gate promotion requires from acceptance PASSED for this artifact. It is still NOT promotable: disposable key, no maintainer signature, and component-gates is not produced here."

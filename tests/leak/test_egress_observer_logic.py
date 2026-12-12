@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -332,6 +333,26 @@ def main() -> int:
     check(cp.returncode == 77 and "BLOCKED" in (cp.stdout + cp.stderr),
           f"a bare .deb is BLOCKED (77), not 'observed' (rc={cp.returncode})")
 
+    # --- ADR-0058: a launch-only scenario runs a profile on which nothing was
+    # chosen, so a flow the policy allows in normal browsing FAILS there.
+    rs = [frame_hex(tls_frame("34.1.2.3", "firefox.settings.services.mozilla.com"))]
+    with tempfile.TemporaryDirectory(prefix="ob-logic-") as td:
+        info = run_capture(Path(td), {}, [{"frames": rs, "stdout": OK_OUT}])
+        policy = json.loads((ROOT / "release" / "egress-policy.json").read_text())
+        plain = observer.judge_scenario(info, {"id": "first-launch-idle", "launches": 1}, policy)
+        check(plain["verdict"] == "PASS" and plain["observed_flows"] == 1,
+              f"(control) Remote Settings is allowed for a scenario that declares no mode ({plain['verdict']})")
+        chosen = observer.judge_scenario(info, {"id": "first-launch-idle", "launches": 1, "mode": "unconfigured"}, policy)
+        check(chosen["verdict"] == "FAIL" and len(chosen["prohibited_or_unattributed"]) == 1
+              and chosen["prohibited_or_unattributed"][0]["verdict"] == "prohibited",
+              f"ADR-0058: the same flow on a profile that has not chosen a mode FAILS ({chosen['verdict']})")
+    sys.path.insert(0, str(HERE / "capture"))
+    import scenarios as _scn
+    check(all(s.get("mode") == "unconfigured" for s in _scn.BROWSER_SCENARIOS),
+          "ADR-0058: every launch-only browser scenario declares mode 'unconfigured' (no flow is allowed)")
+    check({"normal-mode-background-egress", "startup-window-with-url"} <= {s["id"] for s in _scn.AUTOMATION_GATED},
+          "ADR-0058: the normal-mode scenarios launch-only runs no longer reach are listed as NOT RUN")
+
     scenario_checks()
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0
@@ -339,20 +360,102 @@ def main() -> int:
 
 # --- the scenario programs themselves, run for real against a fake browser ------
 
-FAKE_BROWSER = r'''#!/usr/bin/env bash
-# args: -headless -no-remote -profile DIR about:blank
-P=""; while [ $# -gt 0 ]; do [ "$1" = "-profile" ] && P="$2"; shift; done
-echo "$$" >> "$P/launch-pids"
-[ -n "${FB_DIE_AFTER:-}" ] && { sleep "$FB_DIE_AFTER"; exit 1; }
-[ -n "${FB_FRESH_PROFILE:-}" ] && P=$(mktemp -d)
-touch "$P/compatibility.ini"
-trap 'cd /; [ -z "${FB_NO_PERSIST:-}" ] && { [ -f "$P/user.js" ] && cat "$P/user.js" | grep -v "browser\.\(ml\|ai\)" > "$P/prefs.js" ; [ -n "${FB_LEAK_AI:-}" ] && echo "user_pref(\"browser.ml.enable\", true);" >> "$P/prefs.js"; }; exit ${FB_EXIT:-0}' TERM
-while :; do sleep 0.2; done
+FAKE_BROWSER = r'''#!/usr/bin/env python3
+# A stand-in that behaves the way the real browser was OBSERVED to behave (ADR-0066): it shuts down, with exit status 0, only when
+# it is asked to quit through its Marionette server; SIGTERM keeps its default disposition here, so a scenario that still stopped
+# the browser with `kill -TERM` would see it die by the signal (143), as it does with Gecko.
+# args: -headless -no-remote -marionette -profile DIR about:blank      env: FB_MARIONETTE_PORT and the FB_* switches below
+import json, os, socket, sys, tempfile, time
+a = sys.argv[1:]
+P = a[a.index("-profile") + 1]
+with open(os.path.join(P, "launch-pids"), "a") as fh:
+    fh.write("%d\n" % os.getpid())
+if os.environ.get("FB_DIE_AFTER"):
+    time.sleep(float(os.environ["FB_DIE_AFTER"])); sys.exit(1)
+if os.environ.get("FB_FRESH_PROFILE"):
+    P = tempfile.mkdtemp()
+open(os.path.join(P, "compatibility.ini"), "a").close()
+if os.environ.get("FB_NO_MARIONETTE") or "-marionette" not in a:      # no remote-control server: nothing can ask it to quit
+    while True:
+        time.sleep(0.2)
+srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", int(os.environ["FB_MARIONETTE_PORT"]))); srv.listen(1)
+
+def shutdown():
+    if not os.environ.get("FB_NO_PERSIST"):
+        uj = os.path.join(P, "user.js")
+        if os.path.exists(uj):          # Gecko writes the user values of LOCKED preferences too: they are inert, not absent
+            open(os.path.join(P, "prefs.js"), "w").writelines(open(uj).readlines())
+    os._exit(int(os.environ.get("FB_EXIT", "0")))
+
+AI_OK = "browser.ml.enable=false:true;browser.ai.control.default=blocked:true;browser.ai.control.sidebarChatbot=blocked:true"
+AI_BAD = "browser.ml.enable=true:false;browser.ai.control.default=available:false;browser.ai.control.sidebarChatbot=available:false"
+
+def send(c, m):
+    b = json.dumps(m, separators=(",", ":")).encode()
+    c.sendall(b"%d:" % len(b) + b)
+
+def recv(c):
+    n = b""
+    while True:
+        ch = c.recv(1)
+        if not ch:
+            return None
+        if ch == b":":
+            break
+        n += ch
+    need, buf = int(n), b""
+    while len(buf) < need:
+        chunk = c.recv(need - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return json.loads(buf.decode())
+
+while True:
+    c, _ = srv.accept()
+    send(c, {"applicationType": "gecko", "marionetteProtocol": 3})
+    opened = False
+    while True:
+        m = recv(c)
+        if m is None:
+            break
+        kind, mid, name, params = m
+        if name == "WebDriver:NewSession" and kind == 0:
+            opened = True
+            send(c, [1, mid, None, {"sessionId": "fake", "capabilities": {}}])
+        elif name == "Marionette:SetContext" and kind == 0 and opened and params == {"value": "chrome"}:
+            send(c, [1, mid, None, {}])
+        elif name == "WebDriver:ExecuteScript" and kind == 0 and opened:
+            if os.environ.get("FB_DROP_ON_SCRIPT"):      # the connection is lost before the reply
+                c.close()
+                break
+            if os.environ.get("FB_NO_CHROME"):
+                send(c, [1, mid, {"error": "unsafe argument", "message": "system access refused"}, None])
+            else:
+                send(c, [1, mid, None, {"value": AI_BAD if os.environ.get("FB_LEAK_AI") else AI_OK}])
+        elif name == "Marionette:Quit" and kind == 0 and opened and params.get("flags") == ["eForceQuit"]:
+            send(c, [1, mid, None, {"cause": "shutdown", "forced": True}])
+            if os.environ.get("FB_IGNORE_QUIT"):
+                continue
+            c.close()
+            shutdown()
+        else:
+            send(c, [1, mid, {"error": "unsupported"}, None])
 '''
 
 
-def run_scenario(sid: str, env_extra: dict | None = None, cfg_lines: str = "") -> subprocess.CompletedProcess:
-    scen = next(s for s in __import__("scenarios").BROWSER_SCENARIOS if s["id"] == sid)
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def run_scenario(sid: str, env_extra: dict | None = None, cfg_lines: str = "", stop_wait: int = 30) -> subprocess.CompletedProcess:
+    import scenarios as _s
+    scen = next(x for x in _s.BROWSER_SCENARIOS if x["id"] == sid)
+    port = _free_port()
     with tempfile.TemporaryDirectory(prefix="ob-scn-") as td:
         root = Path(td)
         b = root / "openbook"
@@ -362,12 +465,45 @@ def run_scenario(sid: str, env_extra: dict | None = None, cfg_lines: str = "") -
             'lockPref("browser.ml.enable", false);\nlockPref("browser.ai.control.default", "blocked");\n'
             'lockPref("browser.ai.control.sidebarChatbot", "blocked");\n')
         cmd = scen["command"](str(root))
-        # shrink the real windows: the program is the one under test, not the clock
-        script = cmd[2].replace("seq 1 45", "seq 1 1").replace("seq 1 60", "seq 1 1")
-        env = dict(os.environ, **(env_extra or {}))
+        # shrink the real windows: the program is the one under test, not the clock; move the port to a free one
+        script = (cmd[2].replace("seq 1 45", "seq 1 1").replace("seq 1 60", "seq 1 1")
+                  .replace("seq 1 30", f"seq 1 {stop_wait}")
+                  .replace(f"/dev/tcp/127.0.0.1/{_s.MARIONETTE_PORT}", f"/dev/tcp/127.0.0.1/{port}")
+                  # the browser's log lives in this run's own directory: a fixed /tmp path is shared between users and runs
+                  # (a root-owned /tmp/browser-1.log made every scenario of an ordinary user fail with "Permission denied")
+                  .replace("/tmp/browser-", f"{td}/browser-"))
+        env = dict(os.environ, FB_MARIONETTE_PORT=str(port), **(env_extra or {}))
         r = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=240, cwd=td)
         r.root = root  # type: ignore[attr-defined]
         return r
+
+
+def survivors(r: subprocess.CompletedProcess) -> list:
+    """Pids the fake browser recorded for a run that are still alive afterwards (they are killed here, so a failing check
+    does not leave an orphan behind). A zombie counts as dead, and a process that was sent SIGKILL a moment ago is given up to
+    3 s to be gone: the signal is delivered asynchronously and the machine running this may be busy."""
+    prof = [l.split("=", 1)[1] for l in r.stdout.splitlines() if l.startswith("profile-dir=")]
+    pids = Path(prof[0], "launch-pids").read_text().split() if prof and Path(prof[0], "launch-pids").is_file() else []
+
+    def is_alive(pid: int) -> bool:
+        try:
+            state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except (OSError, IndexError):
+            return False
+        return state not in ("Z", "X")
+
+    deadline = time.monotonic() + 3.0
+    alive = [int(x) for x in pids]
+    while alive and time.monotonic() < deadline:
+        alive = [pid for pid in alive if is_alive(pid)]
+        if alive:
+            time.sleep(0.05)
+    for pid in alive:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+    return alive
 
 
 def scenario_checks() -> None:
@@ -399,12 +535,52 @@ def scenario_checks() -> None:
     check(r.returncode == 20, f"a browser that dies during the window FAILS (rc={r.returncode})")
     r = run_scenario("returning-profile", {"FB_EXIT": "3"})
     check(r.returncode == 22, f"an unclean shutdown FAILS (rc={r.returncode})")
+    r = run_scenario("first-launch-idle", {"FB_NO_MARIONETTE": "1"})
+    check(r.returncode == 22 and "could not be asked to quit through Marionette" in r.stderr,
+          f"ADR-0066: a browser that cannot be asked to quit FAILS the scenario and is not left running (rc={r.returncode}: {r.stderr[-160:]})")
+    check(r.stderr.count("SCENARIO FAILED") == 1 and "Bad file descriptor" not in r.stderr,
+          "ADR-0066: a browser that cannot be asked to quit is reported once, for that cause, and is not driven on over a closed socket "
+          f"(a second 'unclean shutdown' for a process the scenario itself killed would blame the browser): {r.stderr[-300:]}")
+    left = survivors(r)
+    check(left == [], f"ADR-0066: a browser that cannot be asked to quit is not left running (alive: {left})")
+    r = run_scenario("first-launch-idle", {"FB_IGNORE_QUIT": "1"}, stop_wait=2)
+    check(r.returncode == 22 and "did not shut down within 30s" in r.stderr,
+          f"ADR-0066: a browser that acknowledges the quit and keeps running FAILS (a hard kill is not a shutdown) (rc={r.returncode}: {r.stderr[-160:]})")
+    left = survivors(r)
+    check(left == [], f"ADR-0066: a browser that ignores the quit is killed when the scenario gives up (alive: {left})")
+    for s_ in scenarios.BROWSER_SCENARIOS:
+        prog = s_["command"]("/opt/ob")[2]
+        check("kill -TERM" not in prog and "-marionette" in prog and 'user_pref("remote.prefs.recommended", false);' in prog,
+              f"ADR-0066: {s_['id']} stops the browser through Marionette (never SIGTERM, which Gecko turns into death by signal, exit 143) "
+              "and keeps Marionette's recommended preferences off")
+        check(("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1" in prog) == (s_["id"] == "ai-disabled-default"),
+              f"ADR-0066: {s_['id']}: chrome-context access is granted to the launch only where the scenario reads the AI preferences")
     r = run_scenario("ai-disabled-default")
     check(r.returncode == 0 and "SCENARIO-OK ai-disabled-default" in r.stdout, f"ai scenario passes on a locked install ({r.returncode}: {r.stderr[-300:]})")
+    prof = [l.split("=", 1)[1] for l in r.stdout.splitlines() if l.startswith("profile-dir=")]
+    persisted_js = Path(prof[0], "prefs.js").read_text() if prof and Path(prof[0], "prefs.js").is_file() else ""
+    check('user_pref("browser.ml.enable", true);' in persisted_js and "ai-effective launch 1: " in r.stdout,
+          "ADR-0066: the inert user values of the locked AI preferences are persisted by a real shutdown and the scenario still passes, "
+          "because it judges the effective, locked values read from the running browser")
     r = run_scenario("ai-disabled-default", cfg_lines="// nothing locked\n")
     check(r.returncode == 23, f"an install that does not lock the AI prefs FAILS before launching (rc={r.returncode})")
     r = run_scenario("ai-disabled-default", {"FB_LEAK_AI": "1"})
-    check(r.returncode == 24, f"a profile that can switch AI on FAILS (rc={r.returncode})")
+    check(r.returncode == 24 and "could switch an AI feature on" in r.stderr,
+          f"a profile that can switch AI on FAILS (the running browser reports it unlocked) (rc={r.returncode}: {r.stderr[-200:]})")
+    left = survivors(r)
+    check(left == [], f"a failed AI check does not leave the browser running (alive: {left})")
+    r = run_scenario("ai-disabled-default", {"FB_NO_CHROME": "1"})
+    check(r.returncode == 24 and "could not be read from the running browser" in r.stderr and "could switch" not in r.stderr,
+          f"ADR-0066: a browser that refuses the read FAILS the scenario, and the log says the read was refused, not that a profile "
+          f"switched AI on (rc={r.returncode}: {r.stderr[-260:]})")
+    left = survivors(r)
+    check(left == [], f"a refused AI read does not leave the browser running (alive: {left})")
+    r = run_scenario("ai-disabled-default", {"FB_DROP_ON_SCRIPT": "1"})
+    check(r.returncode == 24 and "could not be read from the running browser" in r.stderr and "could switch" not in r.stderr
+          and r.stderr.count("SCENARIO FAILED") == 1,
+          f"ADR-0066: a connection lost during the read FAILS the scenario as unreadable, once (rc={r.returncode}: {r.stderr[-260:]})")
+    left = survivors(r)
+    check(left == [], f"a lost AI read does not leave the browser running (alive: {left})")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+diag first-launch-idle: PASS flows=0 local=3 launch=completed
+diag returning-profile: PASS flows=0 local=3 launch=completed
+diag newtab-and-preferences: PASS flows=0 local=3 launch=completed
+diag ai-disabled-default: FAIL flows=0 local=3 launch=ai-profile-override
+diag done

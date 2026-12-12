@@ -1,0 +1,52 @@
+{"kind": "socks-up", "port": 33047, "ts": 1797054704.487}
+{"atyp": "domain", "client": "172.18.0.2", "host": "health.obfixture.test", "kind": "socks-connect", "port": 33207, "served": true, "ts": 1797054737.439}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 33207, "ts": 1797054737.439}
+{"client": "172.18.0.1", "host": "health.obfixture.test:33207", "kind": "origin-request", "method": "HEAD", "path": "/health", "port": 33207, "ts": 1797054737.444}
+{"atyp": "domain", "client": "172.18.0.2", "host": "health.obfixture.test", "kind": "socks-connect", "port": 33207, "served": true, "ts": 1797054739.489}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 33207, "ts": 1797054739.489}
+{"client": "172.18.0.1", "host": "health.obfixture.test:33207", "kind": "origin-request", "method": "HEAD", "path": "/health", "port": 33207, "ts": 1797054739.491}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 38445, "served": true, "ts": 1797054741.058}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 38445, "ts": 1797054741.059}
+{"client": "172.18.0.1", "host": "172.18.0.1:38445", "kind": "origin-request", "method": "GET", "path": "/", "port": 38445, "ts": 1797054741.062}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 38445, "served": true, "ts": 1797054741.094}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 38445, "ts": 1797054741.094}
+{"client": "172.18.0.1", "host": "172.18.0.1:38445", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 38445, "ts": 1797054741.097}
+{"atyp": "domain", "client": "172.18.0.2", "host": "proxied.obfixture.test", "kind": "socks-connect", "port": 38445, "served": true, "ts": 1797054741.102}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 38445, "ts": 1797054741.102}
+{"client": "172.18.0.1", "host": "proxied.obfixture.test:38445", "kind": "origin-request", "method": "GET", "path": "/", "port": 38445, "ts": 1797054741.105}
+{"client": "172.18.0.2", "error": "peer closed", "kind": "socks-error", "ts": 1797054741.139}
+{"kind": "socks-down", "port": 33047, "reset_connections": 0, "ts": 1797054741.178}
+{"kind": "socks-up", "port": 33047, "ts": 1797054773.045}
+{"atyp": "domain", "client": "172.18.0.2", "host": "health.obfixture.test", "kind": "socks-connect", "port": 33207, "served": true, "ts": 1797054773.068}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 33207, "ts": 1797054773.068}
+{"client": "172.18.0.1", "host": "health.obfixture.test:33207", "kind": "origin-request", "method": "HEAD", "path": "/health", "port": 33207, "ts": 1797054773.072}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 34317, "served": true, "ts": 1797054774.639}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 34317, "ts": 1797054774.64}
+{"client": "172.18.0.1", "host": "172.18.0.1:34317", "kind": "origin-request", "method": "GET", "path": "/", "port": 34317, "ts": 1797054774.643}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 34317, "served": true, "ts": 1797054774.676}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 34317, "ts": 1797054774.676}
+{"client": "172.18.0.1", "host": "172.18.0.1:34317", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 34317, "ts": 1797054774.682}
+{"atyp": "domain", "client": "172.18.0.2", "host": "recover.obfixture.test", "kind": "socks-connect", "port": 34317, "served": true, "ts": 1797054774.687}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 34317, "ts": 1797054774.687}
+{"client": "172.18.0.1", "host": "recover.obfixture.test:34317", "kind": "origin-request", "method": "GET", "path": "/", "port": 34317, "ts": 1797054774.69}
+{"atyp": "domain", "client": "172.18.0.2", "host": "recover.obfixture.test", "kind": "socks-connect", "port": 34317, "served": true, "ts": 1797054774.722}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 34317, "ts": 1797054774.722}
+{"client": "172.18.0.1", "host": "recover.obfixture.test:34317", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 34317, "ts": 1797054774.725}
+{"kind": "socks-down", "port": 33047, "reset_connections": 0, "ts": 1797054774.742}
+{"kind": "socks-up", "port": 33047, "ts": 1797054830.801}
+{"atyp": "domain", "client": "172.18.0.2", "host": "health.obfixture.test", "kind": "socks-connect", "port": 33207, "served": true, "ts": 1797054830.855}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 33207, "ts": 1797054830.856}
+{"client": "172.18.0.1", "host": "health.obfixture.test:33207", "kind": "origin-request", "method": "HEAD", "path": "/health", "port": 33207, "ts": 1797054830.861}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 36465, "served": true, "ts": 1797054832.429}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 36465, "ts": 1797054832.43}
+{"client": "172.18.0.1", "host": "172.18.0.1:36465", "kind": "origin-request", "method": "GET", "path": "/", "port": 36465, "ts": 1797054832.434}
+{"atyp": "domain", "client": "172.18.0.2", "host": "172.18.0.1", "kind": "socks-connect", "port": 36465, "served": true, "ts": 1797054832.479}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 36465, "ts": 1797054832.479}
+{"client": "172.18.0.1", "host": "172.18.0.1:36465", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 36465, "ts": 1797054832.483}
+{"atyp": "domain", "client": "172.18.0.2", "host": "restart-recover.obfixture.test", "kind": "socks-connect", "port": 36465, "served": true, "ts": 1797054832.499}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 36465, "ts": 1797054832.499}
+{"client": "172.18.0.1", "host": "restart-recover.obfixture.test:36465", "kind": "origin-request", "method": "GET", "path": "/", "port": 36465, "ts": 1797054832.51}
+{"atyp": "domain", "client": "172.18.0.2", "host": "restart-recover.obfixture.test", "kind": "socks-connect", "port": 36465, "served": true, "ts": 1797054832.55}
+{"client": "172.18.0.1", "kind": "origin-connection", "port": 36465, "ts": 1797054832.55}
+{"client": "172.18.0.1", "host": "restart-recover.obfixture.test:36465", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 36465, "ts": 1797054832.556}
+{"kind": "socks-down", "port": 33047, "reset_connections": 0, "ts": 1797054858.279}

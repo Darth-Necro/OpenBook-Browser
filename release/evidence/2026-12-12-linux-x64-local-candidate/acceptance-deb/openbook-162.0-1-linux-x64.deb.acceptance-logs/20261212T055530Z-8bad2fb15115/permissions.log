@@ -1,0 +1,1 @@
+verify-release-permissions: OK — deb /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb: privileged entries are root-owned, correctly typed, and not user-writable (root='openbook')

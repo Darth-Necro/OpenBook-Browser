@@ -1,0 +1,30 @@
+[PASS   ] deb_identity: openbook 162.0-1 amd64, 1 menu entry, control members ['control', 'postinst', 'postrm', 'prerm']
+[PASS   ] apt_dependency_resolution: installed with 146 packages pulled in by apt (116 Depends-only), archives ~141.0 MB, ~200.0 MB on disk, components {'main': 145, '(local .deb)': 1}
+[PASS   ] payload_library_closure: 25 ELF files; all 36 distro libraries they need are installed (27 owning packages); glibc need 2.18 <= 2.39
+[PASS   ] closure_removal: removed cleanly with no cache helpers installed (95 paths owned, none left)
+[PASS   ] session_environment: session container ready: 293 packages incl. the test harness; other-browser default set for 'tester'
+[PASS   ] session_install: installed on the desktop baseline; 4 further package(s) pulled in beyond the harness
+[PASS   ] default_browser_unchanged_by_install: no explicit selection changed (xdg-settings, xdg-mime, ~/.config/mimeapps.list, x-www-browser/gnome-www-browser alternatives, system mimeapps/defaults
+[PASS   ] desktop_entry: desktop-file-validate clean; exactly one menu entry (openbook.desktop)
+[PASS   ] icons: scalable SVG + 9 PNG sizes valid; icon cache lists openbook
+[PASS   ] menu_and_mime_cache: mimeinfo.cache registers openbook.desktop for http, https and text/html (the chooser's source)
+[PASS   ] installed_permissions: the installed /usr/lib/openbook passes verify_release_permissions.py --full (all root-owned, none user-writable, no setuid, no escaping links); uid 20
+[PASS   ] x_session: Xvfb + openbox + D-Bus session bus running as an unprivileged user
+[PASS   ] launch_as_root_refused: the installed launcher refuses to run as root with a message
+[PASS   ] first_launch: window WM_CLASS=('Navigator', 'openbook') matches StartupWMClass='openbook'; main process pid 6061 runs as uid 2001 (unprivileged); it created ['.cach
+[PASS   ] first_run_screenshot: saved screenshots/first-run.png (1280x800, 6994 colors, stable after 2 captures) before any input was sent; window title 'Welcome to OpenBook — OpenBo
+[PASS   ] first_run_toolbar_and_sidebar: proxy-manager_openbook_browser-browser-action is placed in nav-bar; no saved window has a sidebar panel open (panelOpen False, command '')
+[PASS   ] choose_openbook_with_user_tools: xdg-settings/xdg-mime now report openbook.desktop as the user's http/https handler (user-level, throwaway HOME)
+[PASS   ] link_blocked_before_choice: before any first-run choice, links to loopback (http://127.0.0.1:8765/before-choice-loopback) and to the container's private address (http://172.17.0.
+[PASS   ] first_run_choice_by_automation: keys 'Tab Return' made the first-run choice: the first-run page closed itself and http://172.17.0.2:8766/after-choice, which the browser could not rea
+[PASS   ] link_xdg_open: xdg-open handed the link to the running instance (pid 6061); no second main process, windows 1->1, server saw request=True
+[PASS   ] link_gtk_launch: gtk-launch handed the link to the running instance (pid 6061); no second main process, windows 1->1, server saw request=True
+[PASS   ] relaunch_from_desktop_entry: gtk-launch openbook started a new instance (pid 7922) in the same profile; window class 'openbook'
+[PASS   ] uninstall: apt-get remove deleted all 96 owned paths, the .desktop entry, the icons, the mimeinfo.cache lines and the icon-cache entry; the profile ['.cache/mesa
+[NOT_RUN] graphical_installer: needs a real graphical session with that installer; PackageKit/polkit are not driven here (walkthrough step 2)
+[NOT_RUN] app_menu_search: needs GNOME Shell or KDE application search; this run only proves the .desktop file and icon files (walkthrough step 3)
+[NOT_RUN] dock_pinning: needs a dock or taskbar; this run only proves WM_CLASS equals StartupWMClass and that gtk-launch relaunches (walkthrough
+[NOT_RUN] browser_chooser_gui: needs GNOME Settings (Default Applications) or KDE System Settings; this run only proves the handler registration in mim
+[NOT_RUN] first_run_choice_by_mouse: needs a person or an AT-SPI driver on a real session (walkthrough step 5)
+
+HEADLESS_CHECKS_PASS_GUI_STEPS_NOT_RUN: 23 PASS, 0 FAIL, 5 NOT_RUN  ->  /home/user/ob-final2/evidence/deb-verifier/real-deb/report.json

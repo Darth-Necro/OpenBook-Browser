@@ -212,8 +212,28 @@ network.http.referer.XOriginTrimmingPolicy
 network.http.speculative-parallel-limit
 network.prefetch-next
 network.proxy.allow_bypass
+# ADR-0058 start-up block. Declared in modules/libpref/init/all.js
+# (http, http_port, ssl, ssl_port, socks, socks_port, socks_version,
+# no_proxies_on, autoconfig_url), modules/libpref/init/StaticPrefList.yaml
+# (type, socks5_remote_dns) and browser/app/profile/firefox.js
+# (share_proxy_settings). These are the proxy prefs
+# toolkit/components/extensions/parent/ext-proxy.js lists for proxy.settings.
+# Carried over from the earlier branch's reading of the 162.0 source; not
+# re-read in this change (no source tree was unpacked for it).
+network.proxy.autoconfig_url
 network.proxy.failover_direct
+network.proxy.http
+network.proxy.http_port
+network.proxy.no_proxies_on
+network.proxy.share_proxy_settings
+network.proxy.socks
+network.proxy.socks5_remote_dns
+network.proxy.socks_port
 network.proxy.socks_remote_dns
+network.proxy.socks_version
+network.proxy.ssl
+network.proxy.ssl_port
+network.proxy.type
 # Runtime-created: declared in no pref file, but read by shipped product code —
 # netwerk/dns/TRRService.cpp:400-402 Preferences::GetCString(TRR_PREF("bootstrapAddr")).
 # Set so the DoH host is resolved without a cleartext bootstrap query to the OS

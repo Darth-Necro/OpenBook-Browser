@@ -282,6 +282,28 @@ def main() -> int:
         refuses("a unit test standing in for an installed-candidate gate",
                 descriptor=good_descriptor(digest), evidence=wrong_kind)
 
+        # The pre-ship gates of the shipped extensions are required exactly like the rest
+        # (ADR-0041 item 3). Pinned per gate id, so narrowing the derived set, or treating
+        # these two rows more leniently than the others, fails here (ADR-0057).
+        for gid in ("proxy-live-leak-capture", "ai-provider-integration"):
+            def with_row(change, _gid=gid):
+                doc = json.loads(json.dumps(ev))
+                doc["gates"] = [g for g in (change(g) if g["id"] == _gid else g for g in doc["gates"]) if g is not None]
+                return doc
+            check(any(g["id"] == gid and g["status"] == "PASS" and g["kind"] == "installed-candidate"
+                      for g in ev["gates"]), f"(setup) the approved evidence carries a PASS installed-candidate row for {gid}")
+            refuses(f"evidence with no {gid} row", descriptor=good_descriptor(digest), evidence=with_row(lambda g: None))
+            for bad_status in ("BLOCKED", "FAIL", "NOT_RUN"):
+                refuses(f"{gid} recorded {bad_status}", descriptor=good_descriptor(digest),
+                        evidence=with_row(lambda g, b=bad_status: {**g, "status": b}))
+            refuses(f"{gid} observed on ANOTHER artifact", descriptor=good_descriptor(digest),
+                    evidence=with_row(lambda g: {**g, "candidate_sha256": "c" * 64}))
+            refuses(f"{gid} with no candidate hash", descriptor=good_descriptor(digest),
+                    evidence=with_row(lambda g: {k: v for k, v in g.items() if k != "candidate_sha256"}))
+            for kind in ("unit", "fixture-integration"):
+                refuses(f"{gid} satisfied by {kind} evidence (only an installed-candidate observation counts)",
+                        descriptor=good_descriptor(digest), evidence=with_row(lambda g, k=kind: {**g, "kind": k}))
+
         d = good_descriptor(digest); d["classification"] = "developer-preview"
         refuses("a dev-only classification", descriptor=d, evidence=ev)
 

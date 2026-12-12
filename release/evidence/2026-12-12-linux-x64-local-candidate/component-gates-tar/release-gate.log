@@ -1,0 +1,100 @@
+
+== Gate dependencies (locked parser for the packaging closure gate) ==
+  PASS-INTEGRATION npm ci --prefix tools/gate-deps (es-module-lexer 2.3.2)
+
+== Offline Python gates (logs: /tmp/gate-tar/tmp/openbook-gate.muSaev) ==
+  PASS tests/phase0/test_phase0_structure.py
+  PASS tests/privacy-regression/test_autoconfig_hardening.py
+  PASS tests/privacy-regression/test_autoconfig_js.py
+  PASS tests/privacy-regression/test_branding_assets.py
+  PASS tests/privacy-regression/test_build_failclosed.py
+  PASS tests/privacy-regression/test_mozconfig_branding.py
+  PASS tests/privacy-regression/test_no_telemetry_endpoints.py
+  PASS tests/privacy-regression/test_policies_json.py
+  PASS tests/privacy-regression/test_policy_cfg_agreement.py
+  PASS tests/phase1/test_phase1_config.py
+  PASS tests/release/test_acceptance_extension_gates.py
+  PASS tests/release/test_acceptance_privilege.py
+  PASS tests/release/test_apply_patches.py
+  PASS tests/release/test_build_provenance.py
+  PASS tests/release/test_candidate_acceptance.py
+  PASS tests/release/test_candidate_acceptance_exit.py
+  PASS tests/release/test_ci_workflows.py
+  PASS tests/release/test_deb_control_scripts.py
+  PASS tests/release/test_deb_listing.py
+  PASS tests/release/test_doc_consistency.py
+  PASS tests/release/test_evidence_manifest_guard.py
+  PASS tests/release/test_extension_gate_verdicts.py
+  PASS tests/release/test_fetch_verify_record.py
+  PASS tests/release/test_fetch_verify_upstream.py
+  PASS tests/release/test_gate_manifest.py
+  PASS tests/release/test_hosted_acceptance.py
+  PASS tests/release/test_install_claims.py
+  PASS tests/release/test_installed_deb_verifier.py
+  PASS tests/release/test_leak_scenarios.py
+  PASS tests/release/test_ledger.py
+  PASS tests/release/test_mfsa_track.py
+  PASS tests/release/test_package_binding.py
+  PASS tests/release/test_package_identity.py
+  PASS tests/release/test_patch_scope.py
+  PASS tests/release/test_pin_signer.py
+  PASS tests/release/test_private_window_coverage.py
+  PASS tests/release/test_promote_handoff.py
+  PASS tests/release/test_promotion.py
+  PASS tests/release/test_real_archive_shape.py
+  PASS tests/release/test_release_gate_behavior.py
+  PASS tests/release/test_release_gate_evidence.py
+  PASS tests/release/test_release_gate_privilege.py
+  PASS tests/release/test_release_layer.py
+  PASS tests/release/test_scope_manifest.py
+  PASS tests/release/test_sign_attestation_sidecar.py
+  PASS tests/release/test_source_chain.py
+  PASS tests/release/test_verify_permissions.py
+  PASS tests/release/test_workflow_hardening.py
+  PASS tests/desktop-integration/test_desktop_and_launcher.py
+  PASS tests/install-upgrade/test_deb_build.py
+  PASS tests/install-upgrade/test_component_assembly.py
+  PASS tests/install-upgrade/test_apt_repo.py
+  PASS tests/install-upgrade/test_rehearse_update.py (run as root through sudo -n)
+  PASS tests/install-upgrade/test_ext_dist_fresh.py
+  PASS tests/leak/test_egress_classifier.py
+  PASS tests/leak/failclosed_sim.py
+  PASS tests/leak/leak_assertions.py
+  PASS tests/leak/test_leak_assertions_values.py
+  PASS tests/leak/test_capture_parser.py
+  PASS tests/leak/test_egress_observer_logic.py
+  PASS tests/leak/test_capture_validity.py
+  PASS tests/leak/test_detector_mutations.py
+  PASS tests/leak/test_first_run_scaffold.py
+  PASS tests/leak/test_capture_hardening.py
+  PASS tests/acceptance/test_expectations_are_real_prefs.py
+  PASS tests/acceptance/test_marionette_probe.py
+  PASS tests/acceptance/test_marionette_probe_mutations.py
+  PASS tests/acceptance/test_private_window_plan.py
+  PASS tests/repro/test_repro_diff.py
+  PASS tests/repro/test_docker_base_pinned.py
+  PASS tests/repro/test_repro_build.py
+
+== node:test regressions (deps-free) ==
+  # tests 551
+  # pass 551
+  # fail 0
+
+== Shell syntax ==
+  PASS
+
+== Locked extension build + test (strict compiler + Jest) ==
+  PASS-INTEGRATION extensions/proxy-manager (npm ci + build + test)
+  PASS-INTEGRATION extensions/ai-sidebar (npm ci + build + test)
+
+== Result ==
+kinds: PASS-UNIT (source assertion) | PASS-INTEGRATION (real tool, real fixture)
+       PASS-INSTALLED (built browser — NEVER produced here) | FAIL | BLOCKED (could not run)
+NOT RUN: cargo test/clippy/build (native hosts are EXCLUDED from the shipping
+       scope — see .github/workflows/experimental.yml), every installed-browser
+       check, browser reproducibility, and release signing.
+logs: /tmp/gate-tar/tmp/openbook-gate.muSaev
+COMPONENT GATES: PASS — component layer only (locked compile + Jest + packaging fixtures).
+Installed-browser acceptance is NOT covered: run build/scripts/candidate-acceptance.sh on a build host.
+  evidence row component-gates=PASS -> /tmp/gate-tar/component-gates.json
+release-gate rc=0

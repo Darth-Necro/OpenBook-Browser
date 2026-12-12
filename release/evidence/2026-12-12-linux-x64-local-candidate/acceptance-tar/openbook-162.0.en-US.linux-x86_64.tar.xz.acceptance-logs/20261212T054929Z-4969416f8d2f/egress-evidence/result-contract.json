@@ -1,0 +1,55 @@
+{
+  "contract": "openbook-result-contract/1",
+  "controls": [
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 1,
+        "passed": 0
+      },
+      "command": "python3 tests/leak/netns_egress_observer.py",
+      "evidence_kind": "observed-capture",
+      "id": "negative-control",
+      "identity": {
+        "interval": null,
+        "launch": null
+      },
+      "log_refs": [
+        {
+          "path": "negative-control/capture.pcap",
+          "sha256": "f8d78f07fed29d6d51ef74cff4a20858365e40940ec6de639e3292face882d3f"
+        },
+        {
+          "path": "negative-control/collector.log",
+          "sha256": "b986b99365c40b20ce807980a13d751ec6ea7dfb072efc5b52019ead7febf6e8"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "FAIL"
+    }
+  ],
+  "counts": {
+    "blocked": 0,
+    "controls": 1,
+    "executed": 1,
+    "failed": 1,
+    "passed": 0,
+    "skipped": 0
+  },
+  "environment": {
+    "machine": "x86_64",
+    "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "exit_code": 1,
+  "identity": {
+    "browser_root": "/home/user/ob-final2/evidence/acceptance-tar/tmp/openbook-acceptance.tyvq5Q/unpack/openbook",
+    "policy_sha256": "e7f6f236575bed235e6db138f3964fc4c1460dcf3a7b6aee807d9a32d19f9e47"
+  },
+  "status": "FAIL"
+}

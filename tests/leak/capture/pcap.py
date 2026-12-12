@@ -231,6 +231,55 @@ def _iter_records(data: bytes):
         yield ("tail", len(data) - off)
 
 
+ARPHRD_LOOPBACK = 772        # Linux device type of "lo" (include/uapi/linux/if_arp.h)
+SLL_PACKET_OUTGOING = 4      # "sent by us": sll_pkttype PACKET_OUTGOING
+
+
+def count_loopback_records(data: bytes) -> int:
+    """How many records of a Linux "cooked" capture are frames the loopback device
+    delivered INCOMING.
+
+    This is NOT an egress judgement (loopback never leaves the namespace; to_flows
+    records those flows as scope `loopback` and does not judge them). It is the
+    arithmetic that lets the collector's own packet counters be checked exactly.
+    On Linux the kernel hands a capture socket TWO copies of every loopback frame
+    (once outgoing, once incoming) and counts both in "packets received by filter";
+    libpcap then discards the outgoing copy in user space so that tcpdump does not
+    show the packet twice (pcap-linux.c, linux_check_direction(): "If this is from
+    the loopback device, reject it; we'll see the packet as an incoming packet as
+    well, and we don't want to see it twice"). So for every loopback frame in the
+    file the kernel count carries exactly one more packet than the file does.
+
+    Returns 0 for any other link type and for a file that cannot be read, which
+    makes the caller as strict as it was before this function existed.
+    """
+    n = 0
+    try:
+        link = None
+        for rec in _iter_records(data):
+            if rec[0] == "header":
+                link = rec[1]
+                if link not in (LINKTYPE_LINUX_SLL, LINKTYPE_LINUX_SLL2):
+                    return 0
+            elif rec[0] == "record":
+                pkt = rec[3]
+                if link == LINKTYPE_LINUX_SLL2:
+                    # SLL2: proto(2) rsvd(2) ifindex(4) arphrd(2) pkttype(1) alen(1) addr(8)
+                    if len(pkt) < 20:
+                        continue
+                    arphrd, pkttype = struct.unpack("!H", pkt[8:10])[0], pkt[10]
+                else:
+                    # SLL: pkttype(2) arphrd(2) alen(2) addr(8) proto(2)
+                    if len(pkt) < 16:
+                        continue
+                    pkttype, arphrd = struct.unpack("!H", pkt[0:2])[0], struct.unpack("!H", pkt[2:4])[0]
+                if arphrd == ARPHRD_LOOPBACK and pkttype != SLL_PACKET_OUTGOING:
+                    n += 1
+    except (PcapError, struct.error):
+        return 0
+    return n
+
+
 def _strip_link(link: int, pkt: bytes):
     """Return (ethertype, payload) or (None, None) when the frame is not IP."""
     if link == LINKTYPE_ETHERNET:

@@ -39,6 +39,82 @@ All ten are mandatory (`release/mandatory-gates.json`). Exit contract of `candid
 0 only if every gate is PASS; 1 if any gate FAILED; 77 if nothing failed but at least one gate is
 BLOCKED. NOT_RUN is never a pass.
 
+`proxy-live-leak-capture` and `ai-provider-integration` are produced by
+`tests/acceptance/proxy_leak_gate.py` and `tests/acceptance/ai_provider_gate.py`
+(ADR-0057), which `candidate-acceptance.sh` runs for every gate the scope manifest
+names. They need Docker, root and `nsenter` on the acceptance host; without them, or
+without a harness or a browser binary, the row is BLOCKED and names the prerequisite.
+Neither has been run against a candidate built from the current tree: both rows in
+`release/evidence-manifest.json` are NOT_RUN.
+
+Who runs what (ADR-0060). The launch and probe gates are "starts as an ordinary user"; the
+two harnesses need root. Both hold whoever starts the command. Started as an ordinary user
+(the hosted runner), the browser gates run as that user. Each harness is run through
+`sudo -n` only when `OPENBOOK_ACCEPTANCE_SUDO=1` is set and passwordless sudo works, its
+evidence handed back to the invoking user; the hosted workflow sets it. Root is never taken
+silently: without the variable (or without sudo) nothing is escalated and the harness
+reports the missing root. Started as root, each harness runs as root and the browser gates
+drop to uid 65534 (`setpriv`; `OPENBOOK_ACCEPTANCE_UID` overrides the uid,
+`OPENBOOK_ACCEPTANCE_SETPRIV` the tool). If privileges cannot be dropped those rows are
+BLOCKED; a root launch is never recorded as an ordinary-user launch. Each browser row records
+the uid it started as, and each harness row says when it ran as root through `sudo -n`. The
+checkout and the extraction directory must be readable by that uid, or the rows are BLOCKED
+saying so.
+
+Each run keeps its logs, captures and verdicts in its own directory,
+`<archive>.acceptance-logs/<UTC>-<sha12>/` beside the report, and never removes an
+earlier run's. Rows name their log relative to the report, and the report records
+`evidence_retention`. If the evidence cannot be copied there, no row stays PASS and the
+exit status is not 0.
+
+`package-identity-and-seal` runs `verify_payload.py` on the unpacked tree without the
+build attestation (a packaged tree never matches the build-output seal member for
+member), then checks the attestation's signature, version, upstream and release-grade
+completeness, and the archive against the signed package seal pinned to it.
+
+## Running it on a GitHub-hosted runner (evidence only)
+
+`.github/workflows/hosted-candidate-acceptance.yml` builds a Linux x64 candidate on a standard
+hosted runner and runs `candidate-acceptance.sh` on it (ADR-0059). It exists because the only build
+host used so far has a kernel without IPv6: the egress observer's negative control cannot show an
+IPv6 packet there, so `independent-egress-capture` FAILs on every candidate before the browser is
+looked at. **The workflow has not been run. Treat every runner-specific step as unverified until it
+has.**
+
+To run it: on GitHub, **Actions, "Hosted candidate acceptance (evidence only, not promotable)", Run
+workflow**, choose the branch, leave `build_without_ipv6` off. It never starts by itself. Expect
+two to three hours of one standard runner.
+
+How to read the result:
+
+- **The candidate is not promotable, whatever the result.** It is signed with a one-day key
+  generated inside the job (`ci/disposable-signing-key.sh`). The private key is discarded with the
+  runner and the archive is not uploaded. Nothing in the seal itself marks the key as disposable:
+  what keeps the candidate out of the channel is that it does not exist after the run and that
+  promotion needs the maintainer's key.
+- **Red is the expected colour.** The job's result is the command's exit status. Today the best
+  possible status is `77`: `signed-update-n-to-n1` needs a previously published signed build, and
+  `independent-egress-capture` is BLOCKED while scenarios remain unautomated (ADR-0047). What the
+  run can show is whether the egress gate moves from FAIL (collector blind to IPv6) to BLOCKED
+  (control passed, observation partial). Read the summary, not the colour.
+- **The run summary** has, in order: the runner's CPUs, memory and free disk; the IPv6 preflight
+  (kernel, a container on Docker's default bridge, an IPv6 packet between two containers); the
+  observer's negative control run on its own before the build; then every gate promotion requires
+  (`release/mandatory-gates.json` plus the scope manifest's acceptance gates) with its status, and
+  what the negative control saw during acceptance. A required gate with no row in the report is
+  listed `BLOCKED` with the reason, including every gate when the run stopped before acceptance.
+  If the command ever exits `0` while a required gate has no row, the job still ends `77`.
+- **Stopped at the preflight or the capture self-test** means the runner cannot exercise the
+  IPv6-dependent capture; nothing was built. Setting `build_without_ipv6` builds anyway and
+  reproduces the container host's result.
+- **Stopped at the disk check** means the runner had less than 25 GB free after cleanup; the table
+  shows what it had.
+- **The artifact** `hosted-candidate-acceptance-<run>-<attempt>` (kept 7 days) holds
+  `acceptance.json`, its `<archive>.acceptance-logs/` directory (the egress capture is under
+  `egress-evidence/` there), the candidate's manifest, package seal and SHA-256, the source-chain
+  records, `build-log-tail.txt`, the preflight logs and `hosted-run.json`, which restates the
+  disposable key and the not-promotable status next to the report.
+
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package
@@ -113,9 +189,12 @@ one alone lets silence be misread.
 ## Result contract adoption (what actually emits `result-contract.json`)
 
 `tests/lib/result_contract.py` defines PASS / FAIL / BLOCKED / SKIP, the exit codes
-(0 / 1 / 77) and a validator. Today exactly ONE runner emits the document:
-`tests/leak/netns_egress_observer.py` (`result-contract.json` in its evidence
-directory). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
+(0 / 1 / 77) and a validator. THREE runners emit the document
+(`result-contract.json` in their evidence directory):
+`tests/leak/netns_egress_observer.py`, and the two extension gate harnesses
+`tests/acceptance/proxy_leak_gate.py` and `tests/acceptance/ai_provider_gate.py`
+(one control per sub-check; `candidate-acceptance.sh` validates the document before it
+records PASS). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
 Python test scripts, `marionette_probe.py`) speaks only the exit-code convention
 `0 pass / 1 fail / 77 blocked`; the gate wrappers map 77 to BLOCKED and never to a
 pass, and candidate-acceptance.sh exits 0 only when EVERY gate passed (77 when

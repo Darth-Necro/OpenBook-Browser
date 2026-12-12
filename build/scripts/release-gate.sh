@@ -62,17 +62,27 @@
 # [{name, status, exit_code, log_sha256}...]}]}. A row with no --candidate-sha256 binds
 # to no candidate, which promotion refuses; a run that skipped or blocked anything is
 # never PASS; the row is written for FAIL and BLOCKED runs too.
+#
+# WHO RUNS IT. Run it as an ordinary user with passwordless sudo (a CI runner, a developer
+# machine), the context CI gives the same suites and the one tests/README.md documents. One of
+# its Python gates, tests/install-upgrade/test_rehearse_update.py, needs real root (unshare,
+# chroot) while test_deb_build.py needs a non-root user, so a single uid could never pass both:
+# this script runs the first through `sudo -n` as CI does and everything else as you. Where
+# passwordless sudo is not available the gate still exits 77 and is still counted as a FAIL:
+# nothing is skipped, excused or weakened (ADR-0062). Started as root it remains the context
+# tests/README.md documents as failing (test_deb_build.py, test_evidence_manifest_guard.py).
 set -uo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)"
 
 CLEAN=0
-EVIDENCE_OUT="" CANDIDATE_SHA="" EMIT_FROM="" EMIT_RC=""
+EVIDENCE_OUT="" CANDIDATE_SHA="" EMIT_FROM="" EMIT_RC="" PRIVILEGE_PLAN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --clean) CLEAN=1; shift ;;
     --evidence-out) EVIDENCE_OUT="${2:?--evidence-out needs a file}"; shift 2 ;;
     --candidate-sha256) CANDIDATE_SHA="${2:?--candidate-sha256 needs a hex digest}"; shift 2 ;;
+    --privilege-plan) PRIVILEGE_PLAN="${2:?}"; shift 2 ;;            # internal: tests/release/test_release_gate_privilege.py
     --emit-from) EMIT_FROM="${2:?}"; EMIT_RC="${3:?}"; shift 3 ;;   # internal: tests/release/test_release_gate_evidence.py
     -h|--help) sed -n '1,60p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "release-gate.sh: unknown argument: $1 (try --help)" >&2; exit 2 ;;
@@ -158,8 +168,13 @@ row = {
     "generated_by": "release-gate.sh",
 }
 import datetime
+# promote_candidate.py refuses an evidence DOCUMENT that does not name, at its top level, the source revision the
+# candidate was built from (evidence_source_problem); the row's own revision is not read for that. The first real run of
+# this script's output through `promote.sh --dry-run` was refused for exactly this, because the document carried the
+# revision only inside the row. The value is the row's: one measurement, stated twice, and null where it could not be made.
 doc = {"manifest_kind": "openbook-evidence-manifest", "schema_version": 1,
        "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "source_revision": rev,
        "gates": [row]}
 tmp = os.environ["OB_OUT"] + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:
@@ -168,6 +183,34 @@ os.replace(tmp, os.environ["OB_OUT"])
 print(f"  evidence row component-gates={status} -> {os.environ['OB_OUT']}")
 PYEV
 }
+
+# gate_prefix GATE : the command prefix (GATE_PREFIX) and a note (GATE_NOTE) giving the Python
+# gate GATE the privilege it needs. CI runs test_deb_build.py as the runner user and
+# test_rehearse_update.py through `sudo -E env "PATH=$PATH"` (ci.yml, release.yml); this loop used
+# to run every gate under ONE uid, so an ordinary user got `SKIP: needs root for namespaces`
+# (exit 77, a FAIL) from test_rehearse_update.py and the component-gates row could not be PASS
+# for any candidate (ADR-0062). Root is NOT given a drop for test_deb_build.py: root also fails
+# test_evidence_manifest_guard.py (tests/README.md, "Caveat: --clean and root"), so that drop
+# would not make a root run pass and is not offered as support. The prefix is empty when the
+# context cannot be had without a prompt (no sudo, a sudo that wants a password): the gate then
+# exits 77 exactly as before and is still a FAIL, never an excuse.
+gate_prefix() {
+  GATE_PREFIX=(); GATE_NOTE=""
+  case "$1" in
+    tests/install-upgrade/test_rehearse_update.py)
+      if [[ "$(id -u)" -ne 0 ]] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        GATE_PREFIX=(sudo -n -E env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1)
+        GATE_NOTE="run as root through sudo -n"
+      fi ;;
+  esac
+}
+
+if [[ -n "$PRIVILEGE_PLAN" ]]; then
+  gate_prefix "$PRIVILEGE_PLAN"
+  printf 'prefix:'; printf ' %s' ${GATE_PREFIX[@]+"${GATE_PREFIX[@]}"}; printf '\n'
+  printf 'note: %s\n' "$GATE_NOTE"
+  exit 0
+fi
 
 if [[ -n "$EMIT_FROM" ]]; then
   emit_evidence "$EMIT_FROM" "$EMIT_RC"; exit $?
@@ -318,9 +361,10 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
   # show the tail inline on failure so CI logs carry the reason.
-  python3 "$t" >"$_log" 2>&1; rc=$?
+  gate_prefix "$t"
+  ${GATE_PREFIX[@]+"${GATE_PREFIX[@]}"} python3 "$t" >"$_log" 2>&1; rc=$?
   if [[ "$rc" -eq 0 ]]; then
-    echo "  PASS $t"; rec "$t" PASS 0 "$_log"
+    echo "  PASS $t${GATE_NOTE:+ ($GATE_NOTE)}"; rec "$t" PASS 0 "$_log"
   elif [[ "$rc" -eq 77 ]]; then
     # 77 is the project's SKIP convention. A SKIP is NOT a pass: the gate did not
     # run. It is BLOCKED only if we already know why (the parser bootstrap above

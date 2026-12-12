@@ -30,7 +30,8 @@
   },
   "browser_action": {
     "default_title": "OpenBook Proxy",
-    "default_popup": "popup.html"
+    "default_popup": "popup.html",
+    "default_area": "navbar"
   },
   "options_ui": {
     "page": "options.html",

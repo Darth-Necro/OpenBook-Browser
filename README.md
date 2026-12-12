@@ -19,7 +19,13 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 
 **Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
-package/update path. Retained features ship only after their live acceptance gates pass; every
+package/update path.
+
+**Supported desktop: one, and not yet verified.** The `.deb` targets **Ubuntu 24.04 LTS (noble),
+amd64, stock GNOME** and nothing else. No graphical-installer walkthrough of a release `.deb` has
+been recorded on any desktop, so that is the target, not a verified claim (`docs/INSTALL.md`,
+"Supported desktop"; the walkthrough is `tests/desktop-integration/README.md`). Debian, other
+Ubuntu releases and flavours, other desktops, Windows and macOS are outside this preview's claims. Retained features ship only after their live acceptance gates pass; every
 installed-candidate gate is currently NOT_RUN or BLOCKED (see `release/evidence-manifest.json`; this is
 the manifest's vocabulary, and no gate is a pass because a build exists). The independent egress-capture
 gate cannot reach PASS from a partial observation: the six driven scenarios must all be automated or
@@ -85,12 +91,26 @@ ESR, but the 162.0 candidate reported DuckDuckGo as the effective default
 
 Read `docs/PROTECTED-MODE.md` before relying on the proxy manager. In short:
 
-- **Extension lifetime boundary.** The fail-closed routing gate is a WebExtension. It makes **no
-  claim** before the extension has loaded (startup window), after it is disabled or removed (the
-  browser then browses normally and shows no warning), or for non-browser / system traffic
-  (other applications, the OS, anything outside this browser process). Only the pref and policy
-  layers (`openbook.cfg`, `policies.json`) cover the first two situations, and only the settings
-  they actually lock.
+- **Blocked until you choose (ADR-0058).** `openbook.cfg` starts every launch with all traffic
+  pointed at a dead loopback proxy (`127.0.0.1:9`). The browser is offline until you pick
+  *Start Browsing* or set up a proxy on the welcome page; pages opened at start-up show a proxy
+  error and are loaded again once the block is lifted; proxy settings typed into Firefox's own
+  Network Settings are reset at the next start; and with the proxy manager disabled or removed
+  the browser stays offline. A proxy must be given as an IP address (a host name cannot be looked
+  up while a proxy is expected). This is a default, not a lock: `about:config` or another
+  extension with the proxy permission can change it within a session, until the next start.
+  The pref layer alone does not stop loopback (loopback is not sent to the proxy), but while
+  the proxy manager is loaded it cancels every request, loopback included, until you choose.
+  Implemented and component-tested, and seen once in a local 162.0 candidate installed from its
+  `.deb` (a link opened from another application before the choice reached neither a loopback
+  nor a private-address server; after the choice it reached both). That candidate used a
+  disposable signing key and cannot be promoted: **not yet observed on an accepted build**
+  (`release/evidence/2026-12-12-linux-x64-local-candidate/`).
+- **Extension lifetime boundary.** The fail-closed routing gate (kill switch, health probe,
+  WebRTC control) is a WebExtension. It makes **no claim** for non-browser / system traffic
+  (other applications, the OS, anything outside this browser process). Before the extension has
+  loaded, and after it is disabled or removed, only the pref and policy layers (`openbook.cfg`,
+  `policies.json`) apply: the start-up block above, and the settings they lock.
 - **Private windows are not proven.** `proxy-manager` declares `"incognito": "spanning"` and the
   enterprise policy sets `private_browsing: true` for it, but neither the manifest key nor the
   policy proves protection in a private window. Acceptance requires
