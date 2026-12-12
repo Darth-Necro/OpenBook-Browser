@@ -158,9 +158,10 @@ locked at its blocked/false value (exit 24): a clean shutdown persists the profi
 of locked preferences into prefs.js, so the persisted file says nothing about what the browser uses.
 `result-contract.json` in the evidence directory is the machine-readable form
 (`tests/lib/result_contract.py`: PASS/FAIL/BLOCKED/SKIP, counts, prerequisites,
-evidence kind, command, identity, log references). Scenarios that need browser
-automation (proxy failure, WebRTC, ...) appear as `SKIP`, required=false: the run
-`PASS` covers the executed scenarios only. This is the ONLY runner that emits the
+evidence kind, command, identity, log references). The eight scenarios that operate the
+browser (proxy failure, WebRTC, ...; ADR-0069) are required rows. Where root, Docker or the
+egress images are missing they are listed as required and not run and the run is `BLOCKED`
+with the reason; they are never `SKIP`. This is the ONLY runner that emits the
 contract document; the other runners use the 0/1/77 exit convention (docs/ACCEPTANCE.md,
 "Result contract adoption").
 
@@ -175,5 +176,24 @@ Evidence directories hold `capture.pcap`, `collector.log`, `subject.*.log`,
 relative, sha256-bound references, so they stay valid when copied.
 
 Regressions: `test_capture_validity.py` (fast, adversarial), `test_detector_mutations.py`
-(breaks each detector in a scratch copy and requires a test to notice), and the
-scripted-fake-docker `test_egress_observer_logic.py` (60-80 s).
+(breaks each detector in a scratch copy and requires a test to notice), the
+scripted-fake-docker `test_egress_observer_logic.py` (60-80 s), and
+`test_driven_scenarios_logic.py` (the driven scenarios' verdict logic, no Docker).
+
+## Driven scenarios (ADR-0069)
+
+`driven_scenarios.py` operates the browser in its own watched namespace per scenario (own throwaway profile,
+own capture) and records a run record: phases with wall-clock spans, per-step observations, the fixtures' event
+log. `capture/driven.py` judges it. Every captured flow is classified by the one repository classifier, in the
+mode of the phase it started in: `unconfigured` (nothing may leave), `proxy-active` (only the proxy endpoint),
+`normal` (policy services, DoH, harness-navigated origins), `transition` (either neighbour's rule), `control`
+(the harness's own datagram, which the capture and the fixture must both see) and `block-then-normal` (a relaunch,
+split at the last attempt at the start-up block; none captured is BLOCKED, never PASS). A flow outside every
+phase is judged `unconfigured`. The eight: `proxy-failure-failclosed`, `proxy-reconfiguration`, `webrtc-leak`,
+`normal-mode-background-egress`, `startup-window-with-url`, `resolver-fallback`, `extension-restart-crash`,
+`consented-provider-request`. Diagnostic use, as root with Docker and the egress images:
+
+    sudo python3 tests/leak/driven_scenarios.py --binary <install-root> --out <dir> [--scenario <id>|all]
+
+Exit 0 PASS, 1 FAIL, 77 BLOCKED. A diagnostic run is not gate evidence: the gate runs them through
+`netns_egress_observer.py`, after its negative control, on a host that can capture IPv6.

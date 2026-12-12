@@ -93,10 +93,12 @@ How to read the result:
   what keeps the candidate out of the channel is that it does not exist after the run and that
   promotion needs the maintainer's key.
 - **Red is the expected colour.** The job's result is the command's exit status. Today the best
-  possible status is `77`: `signed-update-n-to-n1` needs a previously published signed build, and
-  `independent-egress-capture` is BLOCKED while scenarios remain unautomated (ADR-0047). What the
-  run can show is whether the egress gate moves from FAIL (collector blind to IPv6) to BLOCKED
-  (control passed, observation partial). Read the summary, not the colour.
+  possible status is `77`: `signed-update-n-to-n1` needs a previously published signed build.
+  `independent-egress-capture` can pass on a host with IPv6, root and Docker, where the observer
+  also operates the browser through the eight driven scenarios (ADR-0069); where it cannot run
+  them the gate is BLOCKED and says what is missing (ADR-0047). What the run can show is whether
+  the egress gate moves from FAIL (collector blind to IPv6) to PASS (control passed, every
+  scenario observed and every flow allowed) or BLOCKED. Read the summary, not the colour.
 - **The run summary** has, in order: the runner's CPUs, memory and free disk; the IPv6 preflight
   (kernel, a container on Docker's default bridge, an IPv6 packet between two containers); the
   observer's negative control run on its own before the build; then every gate promotion requires
@@ -250,12 +252,14 @@ the rebuilt candidate. Nothing is carried forward as a pass.
 The egress gate's verdict is "every observed connection matches an allowed rule on all typed fields"
 (`release/egress-policy.json`), not "no connections". A first-run capture that shows approved
 security-service flows (revocation, Remote Settings, the DoH resolver) is judged flow by flow against
-the policy, but the GATE cannot reach PASS from a partial observation (ADR-0047): the scenarios that
-need the browser driven (proxy failure and reconfiguration, WebRTC, resolver fallback, extension
-restart, a consented provider request) are not automated yet, so every capture today records the gate
-BLOCKED with the count of unrun scenarios. It can pass only when ALL scenarios are automated or
-evidenced; one that shows a prohibited category or an unattributed flow FAILS. Do not write or accept "zero routable flows" as a
-result; that summary is wrong.
+the policy, but the GATE cannot reach PASS from a partial observation (ADR-0047): it passes only when
+every scenario ran, the launch scenarios and the eight that operate the browser
+(`tests/leak/driven_scenarios.py`, ADR-0069: proxy failure and reconfiguration, WebRTC, normal-mode idle,
+start-up window with a URL, resolver fallback, extension restart, a consented provider request). The driven
+scenarios need root, Docker with the egress images and an installed browser tree; on a host without them the
+run is BLOCKED and names what is missing, and the negative control still needs a host that can capture IPv6.
+A scenario that shows a prohibited category or an unattributed flow FAILS. Do not write or accept "zero
+routable flows" as a result; that summary is wrong.
 
 ## What is still out of reach here
 

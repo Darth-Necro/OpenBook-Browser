@@ -76,6 +76,15 @@ Behaviour changes since the re-pin, all source and component-test level unless s
 - **Release gate evidence (ADR-0062, ADR-0067).** `release-gate.sh` runs as an ordinary
   user with sudo where the update rehearsal needs root, and its evidence document states the
   source revision at its top level, which promotion requires.
+- **Egress observer (ADR-0069).** The eight scenarios that were listed as not run (proxy failure and
+  reconfiguration, WebRTC, normal-mode idle, start-up window with a URL, resolver fallback, extension restart,
+  a consented provider request) are driven by the repository, each in its own watched namespace, and every
+  captured flow is judged by the one classifier in the mode of the phase it started in. They need root, Docker
+  and the egress images (BLOCKED, with the reason, without them) and add about 11 minutes of scenario time,
+  plus a browser start and a capture shutdown each, to acceptance; the hosted acceptance step timeout is
+  90 minutes. Run on the disposable-key candidate's extracted tree as a
+  diagnostic, all eight passed; that is not gate evidence, and the gate itself still needs a host that can
+  capture IPv6.
 - **Known issues in the local candidate, not fixed here.** The "OpenBook" wordmark on the New
   Tab page is white on a near-white background (the two wordmark SVGs hard-code
   `fill="#ffffff"`; upstream uses `context-fill`). A link opened from another application

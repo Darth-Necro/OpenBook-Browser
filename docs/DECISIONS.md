@@ -2444,3 +2444,115 @@ Debian mirror were reachable, so nothing below claims a graphical result.
 - **Scope and limits.** The artifacts exist only on the build host and are not committed; they are identified by
   hash. The dry run signed nothing and no release key was used. The five NOT_RUN walkthrough steps need a real
   GNOME session. The record shows a failing release, which is its purpose.
+
+## ADR-0069 — The eight egress scenarios reported as not run are driven by the repository: one watched namespace each, every flow judged in the mode of the phase it started in (2026-12-12)
+
+- **Context.** ADR-0047 makes `independent-egress-capture` BLOCKED while any scenario is not run, and the observer
+  listed eight as automation-gated: `proxy-failure-failclosed`, `proxy-reconfiguration`, `webrtc-leak`,
+  `normal-mode-background-egress`, `startup-window-with-url`, `resolver-fallback`, `extension-restart-crash` and
+  `consented-provider-request`. The gate therefore could not reach PASS on any host, IPv6 or not; ADR-0068 recorded
+  that as an obstacle separate from the build host's IPv6-blind negative control. All eight need the browser
+  operated, not only launched: a proxy configured through the
+  extension's popup and then killed, a route switched, Start Browsing clicked, a relaunch with URLs on the command
+  line, the extension disabled and its process killed, an AI consent prompt answered. The proxy leak gate and the AI
+  provider gate already do that inside a watched namespace (`tests/acceptance/observed_browser.py`,
+  `local_fixtures.py`), but they answer their own questions (what a fixture saw); the proxy gate reads
+  `release/egress-policy.json` only for the DoH addresses, and neither classifies every captured flow.
+- **Decision.** Automate all eight, and keep one rule for what counts as a leak. `tests/leak/driven_scenarios.py` drives
+  and records, `tests/leak/capture/driven.py` judges (pure logic, no Docker), and
+  `netns_egress_observer.judge_driven_scenario()` composes them with the repository's one classifier (`classify_flow`).
+  Each scenario gets its own `ObservedNamespace` (internal network, IPv6 requested), its own throwaway profile and its
+  own capture, so a captured flow belongs to exactly one scenario. The driver writes a run record: phases with
+  wall-clock spans, per-step observations, and the fixtures' own event log. The judge classifies every captured flow
+  in the **mode of the phase it started in**: `unconfigured` (nothing may leave), `proxy-active` (only flows to the
+  proxy endpoint, stamped as proxied and user-initiated; everything else, DoH included, is prohibited), `normal` (the
+  policy's allowed services, DoH, and flows to the origins the harness navigated to), `transition` (allowed if allowed
+  under either neighbour), `control` (the harness's own datagram at a fixture: seen by the capture and by the fixture
+  or the scenario FAILS), and `block-then-normal` (a relaunch, split at the last pure SYN to the start-up block at
+  127.0.0.1:9 into an `unconfigured` part and a `normal` part; with no attempt captured the scenario is BLOCKED, never
+  PASS). A flow outside every phase, or without a timestamp, is judged `unconfigured`. A scenario is FAIL on any flow
+  that is not allowed, on a capture problem, or on a FAIL check; BLOCKED on an inconclusive capture or a BLOCKED check;
+  PASS otherwise. Generic checks apply to all eight (run completed, phases valid, every flow inside a phase, no direct
+  connection to an origin while a proxy was in force or a switch was in progress, no plaintext DNS, every control
+  seen); each scenario adds its own.
+- **Mechanism per scenario.** (1) `proxy-failure-failclosed`: navigate before any choice (the start-up block: no origin
+  connection, popup says blocked), configure the SOCKS fixture through the popup, confirm a proxied session, stop the
+  proxy, navigate at once and again after the popup reports blocked (zero origin connections and zero loaded pages in
+  each), restart the proxy and require recovery through it.
+  (2) `proxy-reconfiguration`: normal, proxied, normal, proxied again; each page must take the route the popup says
+  and the popup status must follow the choices. (3) `webrtc-leak`: a page asks for an `RTCPeerConnection` with the
+  STUN fixture named, at start-up, proxied, and with the proxy dead; the fixture must receive nothing from the
+  browser, no ICE candidate may be offered, no UDP may leave the namespace; after the browser quits the harness sends
+  one control datagram that the capture and the fixture must both see. (4) `normal-mode-background-egress`: Start
+  Browsing, 120 s idle (at least 100 s required), then a navigation that must load and reach the origin directly, so
+  the silence before it was an open route and not a closed one; the effective `network.trr.mode` must be 3.
+  (5) `startup-window-with-url`: choose normal browsing, quit, relaunch the same profile with two URLs on the command
+  line; the capture must show attempts at the start-up block, nothing leaving before the block was lifted, and the
+  pages loading afterwards. (6) `resolver-fallback`: DoH-only to the pinned resolver, which is unreachable; names must
+  not load by any other path, no plaintext DNS may appear, and an attempt at the resolver must be captured.
+  (7) `extension-restart-crash`: with a proxied session established, disable the extension (no page, no direct
+  connection), re-enable it, kill its process (`remoteType` extension, respawned by the browser in about three
+  seconds), navigate at once; every sample of the proxy preference (20 per run) must be non-direct, and recovery must
+  go through the proxy. (8) `consented-provider-request`: the provider fixture must see no contact before the browser's
+  own permission prompt is answered Allow, exactly one `POST /api/chat` between Allow and switching the feature off, no
+  contact after, and nothing at the exfiltration fixture.
+- **Wiring.** `observe()` runs the driven scenarios after the launch scenarios. `ob.prerequisites()` (root, Docker with
+  the egress images, `nsenter`, `ip`) not met: the scenario list is returned required-and-not-run with the reasons, and
+  the run is BLOCKED (exit 77), never SKIP. `AUTOMATION_GATED` is now an explicit empty list so a future gated scenario
+  stays visible. Evidence per scenario (`run.json`, `checks.json`, fixture events, the throwaway CA, the browser log)
+  is written next to the capture and sha256-bound from the verdict. `candidate-acceptance.sh` runs the observer through
+  `AS_ROOT` and hands the evidence directory back to the invoking user; the hosted workflow's acceptance step timeout
+  goes from 60 to 90 minutes (the driven phase spans measured in the diagnostic runs sum to about 11 minutes, and every
+  scenario adds a browser start, a namespace and a capture shutdown on top).
+- **What real runs showed.** All eight drivers were run as root on the extracted `.tar.xz` of the disposable-key
+  candidate (built from b73937c) and all eight reached PASS. The first runs found defects in the harness and the judge,
+  each fixed before the final run, none by loosening a check: a popup tab opened before Start Browsing showed a stale
+  "blocked" status (`proxy-reconfiguration` FAIL; the driver now opens a fresh popup tab after the choice), the
+  control datagram's own flow was counted as a leak (`webrtc-leak` FAIL), and a phase-name lookup in the judge
+  made `startup-window-with-url` BLOCKED. Measured in the final runs: `proxy-failure-failclosed` flows only to the SOCKS
+  fixture, zero origin connections and zero pages while the proxy was dead; `webrtc-leak` `typeof RTCPeerConnection`
+  is `undefined` in all three states, zero STUN datagrams from the browser; `normal-mode-background-egress` 120 s idle,
+  only DoH attempts to 9.9.9.9:443 before the final navigation; `startup-window-with-url` 8 attempts at the block within
+  about 6 ms in the first run and 22 within 28 ms in the repeat; `resolver-fallback` `network.trr.mode` 3, the pinned
+  resolver tried at 9.9.9.9:443, zero plaintext DNS, zero pages; `extension-restart-crash` zero pages and zero direct
+  connections while disabled, process killed, 20 preference samples none direct, recovery through the proxy;
+  `consented-provider-request` Allow at 27.5 s, one provider connection and one `POST /api/chat` at 29.7 s, nothing
+  before consent or after switching off. A rehearsal of `observe()` itself on the same tree, with only the negative
+  control stubbed, ran the four launch scenarios and the eight driven ones in 894 s (619 s of it the driven ones):
+  exit 0, observer verdict PASS, `not_run` empty, thirteen rows PASS, 107 hash-bound evidence references re-verified,
+  `result-contract.json` valid (13 controls, 13 executed, 13 passed, none blocked or skipped). That exercised the
+  evidence writer, the contract and the exit code, which the unit tests stub. **These runs are diagnostics, not gate
+  evidence.** The host kernel has no IPv6, so the real negative control cannot pass here; the committed candidate
+  evidence predates this code and still records `independent-egress-capture` FAIL.
+- **Alternatives rejected.** (1) Extend the Docker launch harness to click and kill: it starts a browser and watches,
+  and giving it hands would duplicate the namespace, fixture and Marionette code that the proxy and AI gates already
+  maintain. (2) One shared namespace and capture for all eight: a stray flow could not be attributed, and a scenario
+  that wedges the browser would contaminate the next. (3) Judge a whole capture in one mode: `normal` lets proxy-mode
+  DoH and direct flows pass, `unconfigured` fails the user's own navigations. (4) Ignore flows outside the recorded
+  phases: they would pass silently, so they are judged `unconfigured`. (5) A lenient start-up window (accept pages that
+  loaded with no attempt at the block captured): it would pass a browser whose block was already lifted; the scenario is
+  BLOCKED instead.
+- **Test.** `tests/leak/test_driven_scenarios_logic.py` (127 checks, in CI, `release.yml`, `release-gate.sh` and
+  `tests/gate-manifest.json`): classification in every mode with the real classifier and the real policy, the
+  block-then-normal split, the generic checks, a good record and many mutants per scenario, dispatch (an unknown id and
+  a crashing judge FAIL), and the composition with `judge_capture`. A mutation sweep applied 59 single-edit mutants
+  to the judges, the classification and the observer's composition in scratch copies; four survived the first pass
+  (recovery through a direct connection, no preference samples, samples taken only while the process was dead, no name
+  navigated) and four cases were added; all 59 are now killed. Also updated and re-run: `test_capture_validity.py`
+  (142 checks: missing prerequisites exit 77 with all eight required and not run, a driven FAIL exits 1, a driven BLOCKED
+  exits 77, a harness error is FAIL, a blocked harness is BLOCKED), `test_acceptance_privilege.py` (42),
+  `test_hosted_acceptance.py` (100), `test_egress_observer_logic.py` (70), `test_gate_manifest.py` (59).
+  `test_detector_mutations.py` failed its control after this change, because its scratch tree lacked the acceptance
+  modules the observer now imports; it stages them, runs the new suite, repairs its "exit 77" mutation (the return it
+  targeted moved) and carries eleven driven-layer mutants (45 mutations, all killed). The driver CLI maps a blocked
+  harness to exit 77 and a harness error to 1 instead of a traceback.
+- **Scope and limits.** Needs root, Docker with the egress images, an installed browser tree, and an IPv6-capable host
+  for the negative control; without root the observer escalates through `AS_ROOT` only when
+  `OPENBOOK_ACCEPTANCE_SUDO=1`. IPv6-specific flows (neighbour discovery, MLD, treated as local scope like IGMP
+  224.0.0.22) have not been seen by these scenarios because the build host cannot produce them. The start-up block
+  window is milliseconds long: a run that captures no attempt is BLOCKED, so the failure mode is a rerun, not a false
+  PASS. `normal-mode-background-egress` and `resolver-fallback` judge the settings as shipped (DoH-only mode, add-on
+  update checks), which are still pending the owner's confirmation; if the owner changes either, the matching check and
+  this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
+  it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
+  read PASS for an artifact.
