@@ -102,16 +102,26 @@ STEP_TITLES = {
     "x_session": "Xvfb + openbox + D-Bus session as an unprivileged user",
     "launch_as_root_refused": "The installed launcher refuses to run as root",
     "first_launch": "Launch /usr/bin/openbook as an unprivileged user with a fresh HOME; WM_CLASS/_NET_WM_PID vs StartupWMClass",
-    "first_run_screenshot": "X screenshot of the first-run window",
+    "first_run_screenshot": "X screenshot of the first-run window, before any input",
+    "first_run_toolbar_and_sidebar": "First-run profile: the OpenBook Proxy button is on the toolbar and the AI assistant sidebar is not open",
     "choose_openbook_with_user_tools": "Make OpenBook the user's handler with xdg-settings/xdg-mime (throwaway profile)",
+    "link_blocked_before_choice": "Before the first-run choice, links to loopback and to a private address are taken by the browser but never reach their servers (fail closed)",
+    "first_run_choice_by_automation": "The first-run choice sent by keyboard/click automation lifts the block: the same address now reaches the server",
     "link_xdg_open": "xdg-open http://127.0.0.1:PORT/ is taken by the running instance",
     "link_gtk_launch": "gtk-launch openbook URL is taken by the running instance",
     "relaunch_from_desktop_entry": "Close, then relaunch with gtk-launch openbook (what a dock icon runs)",
     "uninstall": "apt-get remove: entry, icons, mimeinfo.cache lines gone; profile kept; purge clean",
 }
 DOCKER_STEPS = [k for k in STEP_TITLES if k != "deb_identity"]
-REAL_BROWSER_STEPS = ("first_launch", "first_run_screenshot", "choose_openbook_with_user_tools", "link_xdg_open", "link_gtk_launch",
+REAL_BROWSER_STEPS = ("first_launch", "first_run_screenshot", "first_run_toolbar_and_sidebar", "choose_openbook_with_user_tools",
+                      "link_blocked_before_choice", "first_run_choice_by_automation", "link_xdg_open", "link_gtk_launch",
                       "relaunch_from_desktop_entry")
+# Firefox names an extension's toolbar widget makeWidgetId(extension id) + "-browser-action" (every non-word character of
+# "proxy-manager@openbook.browser" becomes "_"); the saved toolbar layout lists that id under the area it sits in
+PROXY_WIDGET_ID = "proxy-manager_openbook_browser-browser-action"
+UI_STATE_PREF = "browser.uiCustomization.state"
+BLOCK_TEST_PORT = 8766                       # a second web server, on the container's own private address (the first one listens on loopback, 8765)
+PROBE_PATH = "/reachability-probe"           # what the verifier itself requests from its test servers; any other request in their logs is the browser's
 
 
 class StepSkip(Exception):
@@ -330,6 +340,251 @@ def parse_click(spec: str) -> tuple[int, int]:
     if not m:
         raise ValueError(f"expected X,Y in window pixels (for example 640,380), got {spec!r}")
     return int(m.group(1)), int(m.group(2))
+
+
+# ---- what the saved first-run profile shows (prefs.js and the session store), read without starting the browser's own tooling
+MOZLZ4_MAGIC = b"mozLz40\0"
+
+
+def lz4_block_decompress(src: bytes, size: int) -> bytes:
+    """One LZ4 block (no frame) -> bytes; ValueError on anything malformed. Firefox's session files (*.jsonlz4) are an 8-byte magic, a 4-byte
+    little-endian size and one such block, so this is the whole decoder they need and the verifier stays on the standard library."""
+    out = bytearray()
+    i, n = 0, len(src)
+    try:
+        while i < n:
+            token = src[i]
+            i += 1
+            lit = token >> 4
+            if lit == 15:
+                while True:
+                    b = src[i]
+                    i += 1
+                    lit += b
+                    if b != 255:
+                        break
+            if i + lit > n:
+                raise ValueError("a literal run goes past the end of the block")
+            out += src[i:i + lit]
+            i += lit
+            if len(out) > size:
+                raise ValueError(f"more than the {size} bytes the header promised")
+            if i >= n:
+                break                                       # the last sequence carries literals only
+            offset = src[i] | (src[i + 1] << 8)
+            i += 2
+            if offset == 0 or offset > len(out):
+                raise ValueError(f"a match points {offset} bytes back but only {len(out)} bytes exist")
+            ml = token & 15
+            if ml == 15:
+                while True:
+                    b = src[i]
+                    i += 1
+                    ml += b
+                    if b != 255:
+                        break
+            ml += 4
+            if len(out) + ml > size:
+                raise ValueError(f"more than the {size} bytes the header promised")
+            start = len(out) - offset
+            for k in range(ml):                             # byte by byte: a match may overlap the bytes it is writing
+                out.append(out[start + k])
+    except IndexError:
+        raise ValueError("the block ends inside a sequence") from None
+    if len(out) != size:
+        raise ValueError(f"decoded {len(out)} bytes, the header says {size}")
+    return bytes(out)
+
+
+def mozlz4_decode(data: bytes) -> bytes:
+    """A Firefox *.jsonlz4 file -> the JSON bytes inside it."""
+    if len(data) < 12 or data[:8] != MOZLZ4_MAGIC:
+        raise ValueError("not a mozlz4 file (bad magic)")
+    size = int.from_bytes(data[8:12], "little")
+    if size > 64 * 1024 * 1024:
+        raise ValueError(f"implausible decoded size {size}")
+    return lz4_block_decompress(data[12:], size)
+
+
+_PREF_LINE = re.compile(r'^\s*user_pref\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*(.*?)\s*\)\s*;\s*$')
+
+
+def parse_prefs_js(text: str) -> dict:
+    """prefs.js -> {name: value}. Firefox writes one `user_pref("name", value);` per line with only \\" \\\\ \\n \\r escaped, which is JSON; a line
+    that is not of that shape is skipped, never guessed."""
+    out: dict = {}
+    for line in (text or "").splitlines():
+        m = _PREF_LINE.match(line)
+        if not m:
+            continue
+        try:
+            out[m.group(1)] = json.loads(m.group(2))
+        except ValueError:
+            continue
+    return out
+
+
+def toolbar_findings(prefs: dict, widget_id: str = PROXY_WIDGET_ID) -> dict:
+    """Where the saved toolbar layout (browser.uiCustomization.state) puts the extension's button. state: "pass" = in nav-bar (the toolbar);
+    "fail" = listed, but not in nav-bar (Firefox 162 puts a browser action without default_area into unified-extensions-area, the Extensions panel,
+    where a first-time user does not see it); "unknown" = the layout is not saved yet, is unreadable, or does not list the button at all."""
+    raw = prefs.get(UI_STATE_PREF)
+    if not isinstance(raw, str):
+        return {"state": "unknown", "area": None, "areas": [], "why": f"{UI_STATE_PREF} is not in the saved prefs.js"}
+    try:
+        layout = json.loads(raw)
+    except ValueError:
+        return {"state": "unknown", "area": None, "areas": [], "why": f"{UI_STATE_PREF} is not valid JSON"}
+    placements = layout.get("placements") if isinstance(layout, dict) else None
+    if not isinstance(placements, dict):
+        return {"state": "unknown", "area": None, "areas": [], "why": f"{UI_STATE_PREF} has no placements"}
+    areas = sorted(a for a, ids in placements.items() if isinstance(ids, list) and widget_id in ids)
+    nav = placements.get("nav-bar") if isinstance(placements.get("nav-bar"), list) else None
+    if "nav-bar" in areas:
+        return {"state": "pass", "area": "nav-bar", "areas": areas, "nav_bar": nav, "why": f"{widget_id} is placed in nav-bar"}
+    if areas:
+        return {"state": "fail", "area": areas[0], "areas": areas, "nav_bar": nav,
+                "why": f"{widget_id} is placed in {areas[0]!r}, not in nav-bar (the toolbar)"}
+    return {"state": "unknown", "area": None, "areas": [], "nav_bar": nav, "why": f"the saved layout ({len(placements)} areas) does not list {widget_id}"}
+
+
+def session_has_page(session, needle: str = "welcome.html") -> bool:
+    """True when any saved tab of any window has a history entry whose URL contains `needle`."""
+    for w in (session.get("windows") or []) if isinstance(session, dict) else []:
+        for t in (w.get("tabs") or []) if isinstance(w, dict) else []:
+            for e in (t.get("entries") or []) if isinstance(t, dict) else []:
+                if isinstance(e, dict) and needle in str(e.get("url", "")):
+                    return True
+    return False
+
+
+def sidebar_findings(session) -> dict:
+    """Whether a sidebar panel is open in the saved session (sessionstore-backups/recovery.jsonlz4, windows[].sidebar, the object Firefox's
+    SidebarController.getUIState() returns). state: "open" (panelOpen true, or, where the key does not exist, a command), "closed", or "unknown"
+    (no window, or no window carries a sidebar state)."""
+    wins = session.get("windows") if isinstance(session, dict) else None
+    if not isinstance(wins, list) or not wins:
+        return {"state": "unknown", "why": "the saved session has no window"}
+    states = [w["sidebar"] for w in wins if isinstance(w, dict) and isinstance(w.get("sidebar"), dict)]
+    if not states:
+        return {"state": "unknown", "why": "no window of the saved session carries a sidebar state"}
+    for sb in states:
+        opened = sb["panelOpen"] is True if "panelOpen" in sb else bool(sb.get("command"))
+        if opened:
+            return {"state": "open", "command": sb.get("command") or None, "panelOpen": sb.get("panelOpen"),
+                    "why": f"the saved window has the sidebar panel open (command {sb.get('command')!r}, panelOpen {sb.get('panelOpen')!r})"}
+    sb = states[0]
+    return {"state": "closed", "command": sb.get("command") or None, "panelOpen": sb.get("panelOpen"),
+            "why": f"no saved window has a sidebar panel open (panelOpen {sb.get('panelOpen')!r}, command {sb.get('command')!r})"}
+
+
+def first_run_ui_verdict(prefs: dict | None, session, session_current: bool = True) -> tuple[str, str, dict, list[str]]:
+    """(status, detail, facts, warnings) for the first-run toolbar and sidebar. FAIL: the button is somewhere other than the toolbar, or a sidebar
+    panel is open at first start. PASS: the button is on the toolbar and the sidebar is saved as closed; or the button is on the toolbar and the
+    sidebar state is not readable, which is then said in a warning and in the detail (what is not asserted is named, never implied).
+    NOT_RUN: the toolbar layout could not be read, so the one thing that must be asserted is not. `session_current` is False when the saved
+    session predates the first-run page: a sidebar saved as closed then says nothing about first start (an open one still fails)."""
+    tb = toolbar_findings(prefs) if prefs is not None else {"state": "unknown", "area": None, "areas": [], "why": "prefs.js could not be read"}
+    sb = sidebar_findings(session) if session is not None else {"state": "unknown", "why": "the session store could not be read"}
+    if sb["state"] == "closed" and not session_current:
+        sb = {"state": "unknown", "why": "the saved session was written before the first-run page opened, so its closed sidebar says nothing about first start"}
+    facts = {"toolbar": tb, "sidebar": sb}
+    problems = []
+    if tb["state"] == "fail":
+        problems.append(tb["why"])
+    if sb["state"] == "open":
+        problems.append(sb["why"])
+    if problems:
+        return FAIL, "; ".join(problems), facts, []
+    if tb["state"] != "pass":
+        return NOT_RUN, (f"the toolbar placement could not be read from the saved first-run profile: {tb['why']}"
+                         + (f"; the sidebar: {sb['why']}" if sb["state"] == "unknown" else "; the sidebar is saved as closed")), facts, []
+    if sb["state"] == "closed":
+        return PASS, f"{tb['why']}; {sb['why']}", facts, []
+    why = f"the sidebar open state is NOT asserted: {sb['why']}; read it off first-run.png"
+    return PASS, f"{tb['why']}; {why}", facts, [why]
+
+
+def pick_ipv4(text: str) -> str | None:
+    """The first private (RFC 1918: 10/8, 172.16/12, 192.168/16) IPv4 address in `text`, else None. Private, because Firefox's HTTPS-Only mode, which
+    OpenBook locks on (openbook.cfg), upgrades every http:// address except loopback and these local ones (nsHTTPSOnlyUtils::LoopbackOrLocalException,
+    NetAddr::IsIPAddrLocal): the plain-HTTP test server is only loadable after the first-run choice if its address is one of them. Docker's bridge
+    networks (172.17.0.0/16 and up) are."""
+    for tok in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text or ""):
+        p = [int(x) for x in tok.split(".")]
+        if all(0 <= x <= 255 for x in p) and (p[0] == 10 or (p[0] == 172 and 16 <= p[1] <= 31) or (p[0] == 192 and p[1] == 168)):
+            return tok
+    return None
+
+
+def blocked_link_verdict(first: int, before_main: list[int], after_main: list[int], wins_before: int, wins_after: int, title_before, title_after,
+                         browser_requests: list[str], opener_rc: int, probe_ok: bool) -> tuple[str, list[str]]:
+    """(status, reasons) for 'before the first-run choice a link to a NON-LOOPBACK address is taken by the running browser and never reaches the
+    server'. FAIL: a request from the browser reached the server (the block is not in force), the link started or ended a process, a window
+    vanished, or the opener failed. NOT_RUN: the control request from inside the container to the same server failed, or nothing shows the running
+    instance took the link: in both cases a missing request proves nothing. PASS needs both the missing request and the proof it could have arrived."""
+    probs = []
+    if browser_requests:
+        probs.append(f"{len(browser_requests)} request(s) from the browser reached the local server before the first-run choice: {browser_requests[:4]}")
+    if before_main != after_main or after_main != [first]:
+        probs.append(f"the link started or ended a process: before {before_main}, after {after_main} (the running instance is {first})")
+    if wins_after < wins_before:
+        probs.append(f"the number of OpenBook windows fell from {wins_before} to {wins_after}")
+    if opener_rc != 0:
+        probs.append(f"the opener exited {opener_rc}")
+    if probs:
+        return FAIL, probs
+    if not probe_ok:
+        return NOT_RUN, ["a direct request from inside the container to the same server failed, so a missing request from the browser proves nothing"]
+    if title_after == title_before and wins_after <= wins_before:
+        return NOT_RUN, ["nothing shows the running instance took the link (same window title, same window count), so a missing request proves nothing"]
+    return PASS, []
+
+
+BLOCK_TARGETS = ("loopback", "private address")
+
+
+def block_step_verdict(results: dict) -> tuple[str, list[str]]:
+    """(status, reasons) for link_blocked_before_choice from one (status, reasons) per target in BLOCK_TARGETS. The browser blocks in two layers: the
+    AutoConfig default proxy, a dead SOCKS endpoint that Firefox never applies to loopback (openbook.cfg, nsProtocolProxyService.cpp), and the
+    proxy-manager extension's blocking webRequest listener, which cancels every request, loopback included, until a choice is made. So the loopback
+    link tests the extension's layer and the private-address link a destination that neither layer exempts. FAIL if either got through; PASS only
+    when BOTH were shown blocked (a target that did not run is NOT_RUN, never assumed blocked)."""
+    fails, notes = [], []
+    for t in BLOCK_TARGETS:
+        status, reasons = results.get(t, (NOT_RUN, ["not tried"]))
+        if status == FAIL:
+            fails += [f"{t}: {r}" for r in reasons]
+        elif status != PASS:
+            notes += [f"{t}: {r}" for r in reasons or ["not shown blocked"]]
+    if fails:
+        return FAIL, fails
+    return (NOT_RUN, notes) if notes else (PASS, [])
+
+
+def choice_verdict(real: bool, standin_recorded: bool, welcome_before: bool, welcome_after: bool, reached: bool, changed: bool,
+                   blocked_before: bool = True, opener_rc: int = 0) -> tuple[str, list[str]]:
+    """(status, reasons) for the first-run choice made by input automation. Stand-in: its own record of the Start Browsing press. Real browser:
+    PASS when the private address that was refused before the choice (blocked_before: link_blocked_before_choice showed it blocked) now reaches
+    the server; if the block was never shown to be in force for it, a lift cannot be claimed (NOT_RUN). If the address is still refused: the Welcome page
+    having closed itself (it does that only after the choice is confirmed, extensions/proxy-manager/src/welcome.ts) is a FAIL; a page that is
+    still showing means the input did not press the button, so the choice was not made (NOT_RUN, never a guess)."""
+    if not real:
+        return (PASS, []) if standin_recorded else (FAIL, ["the input sent to the stand-in's first-run window did not press its Start Browsing button"])
+    if reached:
+        if blocked_before:
+            return PASS, []
+        return NOT_RUN, ["the address reaches the server after the choice, but it was not shown blocked before it (the private-address link of "
+                         "link_blocked_before_choice did not PASS), so a lifted block cannot be claimed"]
+    if opener_rc != 0:
+        return NOT_RUN, [f"xdg-open exited {opener_rc}, so nothing shows the address was tried after the choice"]
+    if welcome_before and not welcome_after:
+        return FAIL, ["the Welcome page closed itself, which it does only after the choice is confirmed, yet the address that was refused before "
+                      "the choice is still refused"]
+    if not changed:
+        return NOT_RUN, ["the input changed nothing on screen and the address is still refused: the choice was probably not made"]
+    return NOT_RUN, ["the screen changed but the Welcome page is still showing and the address is still refused: the input probably did not press "
+                     "Start Browsing, so the choice was not made"]
 
 
 def perm_problems(stat_lines: list[str]) -> list[str]:
@@ -1309,63 +1564,144 @@ def capture_stable(ctx: Ctx, name: str, timeout: float) -> dict:
             "sha256": info[3] if info else None, "captures": attempts, "stable": stable}
 
 
-def step_first_run_screenshot(ctx: Ctx):
-    c = ctx.o["session"]
-    env = session_env(ctx)
+def window_titles(ctx: Ctx) -> list[str]:
     want = ctx.o["startup_wm_class"]
+    return [w["name"] or "" for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
+
+
+def openbook_windows(ctx: Ctx) -> list[dict]:
+    want = ctx.o["startup_wm_class"]
+    return [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
+
+
+def screenshot_wait(ctx: Ctx) -> float:
+    return ctx.a.screenshot_timeout if ctx.payload_kind != "stand-in" else 8
+
+
+def step_first_run_screenshot(ctx: Ctx):
     real = ctx.payload_kind != "stand-in"
     warn = ctx.report.top.setdefault("warnings", [])
-
-    def titles() -> list[str]:
-        return [w["name"] or "" for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
     time.sleep(ctx.a.settle)
     # a real browser opens the first-run page a little after its window maps: the window title says when it is the page on screen
-    welcome = wait_for(lambda: welcome_title(titles()), ctx.a.screenshot_timeout) if real else None
-    long_wait = ctx.a.screenshot_timeout if real else 8
-    before = capture_stable(ctx, "first-run", long_wait)
+    welcome = wait_for(lambda: welcome_title(window_titles(ctx)), ctx.a.screenshot_timeout) if real else None
+    before = capture_stable(ctx, "first-run", screenshot_wait(ctx))
+    ctx.o["first_run_sha"] = before["sha256"]
+    ctx.o["first_run_screenshot_epoch"] = time.time()
     obs = {"png": before["png"], "size": before["size"], "unique_colors": before["colors"], "captures": before["captures"],
            "stable_between_the_last_two_captures": before["stable"], "taken": "before any key or click was sent: the first-run window as a user first sees it",
-           "window_titles": titles(), "first_run_page_title_seen": welcome,
-           "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready"}
+           "window_titles": window_titles(ctx), "first_run_page_title_seen": welcome,
+           "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready; "
+                          "first_run_toolbar_and_sidebar reads the saved profile for the toolbar button and the sidebar, this picture is the second witness"}
     if real and not welcome:
         warn.append(f"no OpenBook window title mentioned 'Welcome' within {ctx.a.screenshot_timeout} s (titles: {obs['window_titles']}): "
                     f"{before['png']} may not show the first-run page")
-    click = parse_click(ctx.a.first_run_click) if ctx.a.first_run_click else None
-    if ctx.a.first_run_keys or click:
-        # the choice by input automation (NOT a person with a mouse): the evidence is what changes on screen, and later whether the request arrives
-        wid = ctx.o["window_id"]
-        parts = [f"windowactivate {wid}"]
-        if click:
-            parts.append(f"mousemove --window {wid} {click[0]} {click[1]} click 1")
-        if click and ctx.a.first_run_keys:
-            parts.append("sleep 0.5")
-        if ctx.a.first_run_keys:
-            parts.append(f"key --clearmodifiers {ctx.a.first_run_keys}")
-        ctx.x(c, "timeout 20 xdotool " + " ".join(parts), user="tester", env=env)
-        sent = " and ".join(x for x in (f"a click at {click[0]},{click[1]} in the window" if click else "",
-                                         f"keys {ctx.a.first_run_keys!r}" if ctx.a.first_run_keys else "") if x)
-        time.sleep(3)
-        after = capture_stable(ctx, "first-run-after-choice", long_wait)
-        changed = bool(before["sha256"] and after["sha256"] and before["sha256"] != after["sha256"])
-        obs["input_sent"] = sent
-        obs["keys_sent"] = ctx.a.first_run_keys
-        obs["click_sent"] = list(click) if click else None
-        obs["after_choice"] = {"png": after["png"], "unique_colors": after["colors"], "screen_changed_by_the_input": changed, "stable": after["stable"],
-                               "window_titles": titles()}
-        if not real:
-            obs["after_choice"]["standin_recorded_the_choice"] = any(e["kind"] == "start-browsing" for e in standin_events(ctx))
-        if not changed:
-            warn.append(f"{sent} changed nothing visible in the window ({after['png']} is identical to {before['png']}): "
-                        "the input probably did not reach the first-run page, so the choice was probably NOT made")
     if not before["png"] or before["colors"] < 12:
         return FAIL, f"the screenshot is missing or blank ({before['colors']} unique colors after {before['captures']} captures)", obs
-    if (ctx.a.first_run_keys or click) and not real and not obs["after_choice"]["standin_recorded_the_choice"]:
-        return FAIL, "the input sent to the stand-in's first-run window did not press its Start Browsing button", obs
     return PASS, (f"saved {obs['png']} ({obs['size']}, {before['colors']} colors, {'stable' if before['stable'] else 'still changing'} after "
-                  f"{before['captures']} captures) before any input was sent; window title {(obs['window_titles'] or ['?'])[0]!r}"
-                  + (f"; then {obs['input_sent']} and {obs['after_choice']['png']} (screen changed: {obs['after_choice']['screen_changed_by_the_input']})"
-                     if ctx.a.first_run_keys or click else "")
-                  + ". The files prove a window painted; whether the text is right is for a person to judge"), obs
+                  f"{before['captures']} captures) before any input was sent; window title {(obs['window_titles'] or ['?'])[0]!r}. "
+                  "The files prove a window painted; whether the text is right is for a person to judge"), obs
+
+
+# the small files that say what the first run did to the toolbar and the sidebar; copied out of the RUNNING browser's profile
+FIRST_RUN_PROFILE_FILES = ("prefs.js", "times.json", "extensions.json", "xulstore.json", "sessionstore-backups/recovery.jsonlz4",
+                           "sessionstore-backups/recovery.baklz4", "sessionstore.jsonlz4")
+
+
+def copy_first_run_profile(ctx: Ctx, pid: int) -> dict:
+    """Copy FIRST_RUN_PROFILE_FILES of the running browser's profile to /shared/first-run-profile/. The profile is the directory whose `lock`
+    symlink names this process (its target ends in :+PID); failing that, the one with the newest prefs.js. -> {profile, files: {name: {bytes, mtime_epoch}}}"""
+    names = " ".join(shlex.quote(n) for n in FIRST_RUN_PROFILE_FILES)
+    script = ("rm -rf /shared/first-run-profile; mkdir -p /shared/first-run-profile/sessionstore-backups; "      # a poll never reads the previous poll's copy
+              f"d=$(find /home/tester -maxdepth 6 -type l -name lock \\( -lname '*:+{int(pid)}' -o -lname '*:{int(pid)}' \\) -printf '%h\\n' 2>/dev/null | head -1); "
+              "[ -n \"$d\" ] || d=$(find /home/tester -maxdepth 6 -type f -name prefs.js -printf '%T@ %h\\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-); "
+              "[ -n \"$d\" ] || { echo no-profile; exit 0; }; echo \"profile=$d\"; "
+              f"for n in {names}; do if [ -f \"$d/$n\" ]; then cp -p \"$d/$n\" \"/shared/first-run-profile/$n\" && "
+              "echo \"copied=$n $(stat -c '%s %Y' \"$d/$n\")\"; fi; done; chmod -R a+rX /shared/first-run-profile; true")
+    rc, out = ctx.x(ctx.o["session"], script, quiet=True)
+    info: dict = {"profile": None, "files": {}}
+    for ln in out.splitlines():
+        if ln.startswith("profile="):
+            info["profile"] = ln[len("profile="):]
+        elif ln.startswith("copied="):
+            parts = ln[len("copied="):].rsplit(" ", 2)
+            if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+                info["files"][parts[0]] = {"bytes": int(parts[1]), "mtime_epoch": int(parts[2])}
+    return info
+
+
+def read_first_run_profile(d: Path) -> tuple[dict | None, object, dict]:
+    """(prefs, session, notes) from the files copied by copy_first_run_profile; None for what is missing or unreadable, and `notes` says why."""
+    notes: dict = {}
+    prefs = session = None
+    pj = d / "prefs.js"
+    if pj.is_file():
+        prefs = parse_prefs_js(pj.read_text(errors="replace"))
+    else:
+        notes["prefs.js"] = "not in the profile (yet)"
+    for name in ("sessionstore-backups/recovery.jsonlz4", "sessionstore.jsonlz4", "sessionstore-backups/recovery.baklz4"):
+        f = d / name
+        if not f.is_file():
+            continue
+        try:
+            session = json.loads(mozlz4_decode(f.read_bytes()))
+            notes["session_file"] = name
+            break
+        except (ValueError, OSError) as exc:
+            notes[name] = f"unreadable: {exc}"
+    if session is None and "session_file" not in notes:
+        notes.setdefault("session", "no session store file in the profile (yet)")
+    return prefs, session, notes
+
+
+def session_urls(session) -> list[str]:
+    """The URL of the current history entry of every saved tab (what was on screen), for the evidence."""
+    urls = []
+    for w in (session.get("windows") or []) if isinstance(session, dict) else []:
+        for t in (w.get("tabs") or []) if isinstance(w, dict) else []:
+            ents = [e for e in ((t.get("entries") or []) if isinstance(t, dict) else []) if isinstance(e, dict)]
+            if not ents:
+                continue
+            try:
+                i = int(t.get("index", len(ents)))
+            except (TypeError, ValueError):
+                i = len(ents)
+            urls.append(str(ents[min(max(i, 1), len(ents)) - 1].get("url", "")))
+    return urls
+
+
+def step_first_run_toolbar_and_sidebar(ctx: Ctx):
+    if ctx.payload_kind == "stand-in":
+        raise StepSkip("the stand-in is not Firefox: it has no toolbar layout (browser.uiCustomization.state) and no session store to read; "
+                       "this step needs the real browser")
+    c = ctx.o["session"]
+    d = ctx.shared / c / "first-run-profile"
+    deadline = time.time() + ctx.a.profile_timeout
+    polls, info, prefs, session, notes = 0, {}, None, None, {}
+    while True:
+        polls += 1
+        info = copy_first_run_profile(ctx, ctx.o["first_pid"])
+        prefs, session, notes = read_first_run_profile(d)
+        if prefs is not None and toolbar_findings(prefs)["state"] != "unknown" and session is not None and session_has_page(session):
+            break                     # the layout is saved and the session was written after the first-run page opened
+        if time.time() >= deadline:
+            break
+        time.sleep(4)
+    current = session is not None and session_has_page(session)
+    if session is not None:
+        (d / "session.json").write_text(json.dumps(session, indent=1) + "\n")
+    status, detail, facts, warnings = first_run_ui_verdict(prefs, session, current)
+    written = info["files"].get(notes.get("session_file", ""), {}).get("mtime_epoch")
+    obs = {"profile_dir": info.get("profile"), "polls": polls, "profile_timeout_s": ctx.a.profile_timeout, "files_copied": info.get("files", {}),
+           "ui_state_pref": UI_STATE_PREF, "widget_id": PROXY_WIDGET_ID, "toolbar": facts["toolbar"], "sidebar": facts["sidebar"],
+           "session_file": notes.get("session_file"), "session_has_the_first_run_page": current,
+           "session_urls": session_urls(session) if session is not None else [],
+           "session_written_after_the_first_run_screenshot": (written >= int(ctx.o.get("first_run_screenshot_epoch", 0))) if written else None,
+           "notes": {k: v for k, v in notes.items() if k != "session_file"},
+           "evidence": f"shared/{c}/first-run-profile/ (prefs.js, the session store files, session.json = the decoded session)",
+           "what_is_not_proven": "the sidebar is read from the session store, which Firefox rewrites on tab and window events about every 15 s: it is the sidebar as of "
+                                 "its last write; first-run.png is the second witness. The toolbar is read from the saved layout, which is the state the next start restores"}
+    ctx.report.top.setdefault("warnings", []).extend(warnings)
+    return status, detail, obs
 
 
 def step_choose_openbook_with_user_tools(ctx: Ctx):
@@ -1387,8 +1723,7 @@ def start_httpd(ctx: Ctx):
     port = 8765
     ctx.x(c, f"cd /srv/www && exec python3 -m http.server {port} --bind 127.0.0.1 >/shared/httpd.log 2>&1", user="tester",
           env=session_env(ctx), detach=True)
-    ok = wait_for(lambda: ctx.x(c, f"python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:{port}/', timeout=2)\" && echo up",
-                                user="tester", env=session_env(ctx), quiet=True)[1].strip().endswith("up"), 20)
+    ok = wait_for(lambda: server_probe(ctx, "127.0.0.1", port), 20)
     if not ok:
         raise StepSkip("the local web server inside the container did not start")
     ctx.o["httpd"] = port
@@ -1409,6 +1744,206 @@ def standin_events(ctx: Ctx) -> list[dict]:
         except ValueError:
             pass
     return ev
+
+
+def container_ipv4(ctx: Ctx) -> str | None:
+    """The session container's own non-loopback IPv4 address (the bridge address Docker gave it), or None."""
+    rc, out = ctx.x(ctx.o["session"], "hostname -I 2>/dev/null; python3 -c \"import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); "
+                                      "s.connect(('192.0.2.1', 9)); print(s.getsockname()[0])\" 2>/dev/null; true", quiet=True)
+    return pick_ipv4(out)
+
+
+def probe_code(host: str, port: int) -> str:
+    """The python the container runs to ask a test server directly (no proxy): prints `up` when the server answered with any HTTP status."""
+    return ("import urllib.request as u, urllib.error as e\n"
+            "o = u.build_opener(u.ProxyHandler({}))\n"
+            f"try:\n    o.open('http://{host}:{port}{PROBE_PATH}', timeout=3)\n"
+            "except e.HTTPError:\n    pass\nprint('up')\n")
+
+
+def server_probe(ctx: Ctx, host: str, port: int) -> bool:
+    """A direct request, from inside the container and with no proxy, to one of the verifier's test web servers: it answers (any HTTP status), so a
+    request that the browser never makes is the browser's doing and not the server's. The path is PROBE_PATH, which the verdicts ignore in the log."""
+    rc, out = ctx.x(ctx.o["session"], "python3 -c " + shlex.quote(probe_code(host, port)), user="tester", env=session_env(ctx), quiet=True)
+    return out.strip().endswith("up")
+
+
+def start_block_server(ctx: Ctx) -> str:
+    """A second web server, on the container's own PRIVATE address (not loopback). Loopback has the extension's webRequest layer only (Firefox never
+    applies the AutoConfig dead-proxy block to it); a private address, which neither layer exempts, is the destination the block exists for, and
+    it is the address the choice step then reaches once the choice has lifted the block."""
+    if ctx.o.get("block_server"):
+        return ctx.o["block_server"]
+    c = ctx.o["session"]
+    ip = container_ipv4(ctx)
+    if not ip:
+        raise StepSkip("the session container has no private (RFC 1918) IPv4 address (is it running with --network none, or on a public-range network?), so the "
+                       "first-run block cannot be tested with an address that is neither exempt from the proxy (loopback) nor upgraded to https (public)")
+    ctx.x(c, f"cd /srv/www && exec python3 -m http.server {BLOCK_TEST_PORT} --bind {ip} >/shared/httpd-nonloopback.log 2>&1", user="tester",
+          env=session_env(ctx), detach=True)
+    if not wait_for(lambda: server_probe(ctx, ip, BLOCK_TEST_PORT), 20):
+        raise StepSkip(f"the web server on the container's non-loopback address {ip}:{BLOCK_TEST_PORT} did not start")
+    ctx.o["block_server"] = ip
+    return ip
+
+
+def block_server_requests(ctx: Ctx) -> list[str]:
+    """Every request path the non-loopback server logged, the verifier's own reachability probe included."""
+    p = ctx.shared / ctx.o["session"] / "httpd-nonloopback.log"
+    return re.findall(r'"[A-Z]+ (\S+) HTTP', p.read_text(errors="replace")) if p.exists() else []
+
+
+def close_new_tab(ctx: Ctx, wins_before: list[dict], titles_start: list[str]) -> dict:
+    """The link just sent opened a tab (or a window) that is now in front. Close that one tab with ctrl+w so the page that was in front before
+    is in front again; the next step presses keys in it."""
+    old_ids = {w["id"] for w in wins_before}
+    fresh = [w for w in openbook_windows(ctx) if w["id"] not in old_ids]
+    target = fresh[0]["id"] if fresh else ctx.o["window_id"]
+    xq(ctx, f"timeout 20 xdotool windowactivate {target} sleep 0.7 key --clearmodifiers ctrl+w", quiet=True)
+    back = wait_for(lambda: window_titles(ctx) == titles_start and len(openbook_windows(ctx)) == len(wins_before), 10)
+    return {"closed": "the new window" if fresh else "the new tab", "window": target, "back_to_the_titles_before": bool(back), "titles_now": window_titles(ctx)}
+
+
+def open_link_and_close_tab(ctx: Ctx, url: str, tag: str, patience: float) -> dict:
+    """xdg-open URL against the running instance, then watch what the instance does with it, then close the tab the link opened (only if the
+    instance showed it took the link: otherwise ctrl+w would close the page that was already there)."""
+    first = ctx.o["first_pid"]
+    titles_start = window_titles(ctx)
+    wins_before = openbook_windows(ctx)
+    title_before = wins_before[0]["name"] if wins_before else None
+    before_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
+    t0 = time.time()
+    rc, out = xq(ctx, f"xdg-open {url}", timeout=60, quiet=False)
+
+    def took() -> bool:
+        ws = openbook_windows(ctx)
+        return len(ws) > len(wins_before) or bool(ws and ws[0]["name"] != title_before)
+    took_it = bool(wait_for(took, 12))
+    time.sleep(patience)               # a request that is going to arrive arrives well within this
+    wait_for(lambda: sorted(m["pid"] for m in main_browser_processes(procs(ctx))) == [first], 15)
+    after_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
+    wins_after = openbook_windows(ctx)
+    title_after = wins_after[0]["name"] if wins_after else None
+    shot = snap(ctx, f"link-{tag}")
+    res = {"command": f"xdg-open {url}", "rc": rc, "main_pids_before": before_main, "main_pids_after": after_main, "windows_before": len(wins_before),
+           "windows_after": len(wins_after), "window_title_before": title_before, "window_title_after": title_after, "took_the_link": took_it,
+           "screenshot_with_the_link_in_front": shot, "seconds": round(time.time() - t0, 1)}
+    first_run_page_in_front = bool(welcome_title([title_after] if title_after else []))
+    if took_it and (len(wins_after) > len(wins_before) or not first_run_page_in_front):
+        res["closing_the_link_tab"] = close_new_tab(ctx, wins_before, titles_start)
+        res["first_run_page_back"] = res["closing_the_link_tab"]["back_to_the_titles_before"]
+    elif took_it:
+        res["not_closed"] = "the first-run page's title is still the one in front, so ctrl+w was not sent: it would have closed that page"
+    return res
+
+
+def step_link_blocked_before_choice(ctx: Ctx):
+    if ctx.payload_kind == "stand-in":
+        raise StepSkip("the stand-in has no network stack and no first-run block; this step needs the real browser")
+    first = ctx.o["first_pid"]
+    warn = ctx.report.top.setdefault("warnings", [])
+    results: dict = {}
+    plan: list[tuple] = []                  # (label, url, host, port, tag, how to read what that server logged)
+    try:
+        port = start_httpd(ctx)
+        plan.append(("loopback", f"http://127.0.0.1:{port}/before-choice-loopback", "127.0.0.1", port, "before-choice-loopback", lambda: httpd_paths(ctx)))
+    except StepSkip as skip:
+        results["loopback"] = (NOT_RUN, [str(skip)])
+    try:
+        ip = start_block_server(ctx)
+        plan.append(("private address", f"http://{ip}:{BLOCK_TEST_PORT}/before-choice", ip, BLOCK_TEST_PORT, "before-choice", lambda: block_server_requests(ctx)))
+    except StepSkip as skip:
+        results["private address"] = (NOT_RUN, [str(skip)])
+    obs: dict = {"first_run_page_was_on_screen": bool(welcome_title(window_titles(ctx))), "targets": {},
+                 "the_two_layers": "AutoConfig sets a dead SOCKS proxy as the default (openbook.cfg), which Firefox never applies to loopback "
+                                   "(nsProtocolProxyService.cpp, network.proxy.allow_hijacking_localhost false); the proxy-manager extension's blocking webRequest listener "
+                                   "cancels every request, loopback included, until a choice is made. The loopback link therefore tests the extension's layer, the "
+                                   "private-address link a destination that neither layer exempts",
+                 "server_logs": [f"shared/{ctx.o['session']}/httpd.log (loopback)", f"shared/{ctx.o['session']}/httpd-nonloopback.log (private address)"]}
+    for label, url, host, port, tag, seen in plan:
+        if any(t.get("first_run_page_back") is False for t in obs["targets"].values()):
+            results[label] = (NOT_RUN, ["the first-run page could not be brought back to the front after the previous link, so no further link was sent"])
+            continue
+        probe_ok = server_probe(ctx, host, port)
+        res = open_link_and_close_tab(ctx, url, tag, patience=5.0)
+        paths = seen()
+        browser_requests = [p for p in paths if p != PROBE_PATH]
+        status, probs = blocked_link_verdict(first, res["main_pids_before"], res["main_pids_after"], res["windows_before"], res["windows_after"],
+                                             res["window_title_before"], res["window_title_after"], browser_requests, res["rc"], probe_ok)
+        results[label] = (status, probs)
+        obs["targets"][label] = dict(res, url=url, direct_probe_reached_the_server=probe_ok, requests_the_server_logged=paths,
+                                     requests_from_the_browser=browser_requests, verdict=status, reasons=probs)
+        if res.get("first_run_page_back") is False:
+            warn.append(f"after the {label} link sent before the choice the verifier could not bring the first-run page back to the front "
+                        f"(window titles now {res['closing_the_link_tab']['titles_now']}): the first-run choice step may act on the wrong tab")
+    if not obs["first_run_page_was_on_screen"]:
+        warn.append("the first-run page's title was not on screen when the first link was sent before the choice; the browser had still not been given any choice")
+    ctx.o["private_block_proven"] = results.get("private address", (None, []))[0] == PASS
+    status, reasons = block_step_verdict(results)
+    if status != PASS:
+        return status, "; ".join(reasons), obs
+    t = obs["targets"]
+    return PASS, (f"before any first-run choice, links to loopback ({t['loopback']['url']}) and to the container's private address ({t['private address']['url']}) "
+                  f"were taken by the running instance (pid {first}; window title {t['loopback']['window_title_before']!r} -> {t['loopback']['window_title_after']!r}) "
+                  "and neither reached its server, although a direct request from the container reached both; the first-run page was brought back after each"), obs
+
+
+def step_first_run_choice_by_automation(ctx: Ctx):
+    c = ctx.o["session"]
+    env = session_env(ctx)
+    real = ctx.payload_kind != "stand-in"
+    warn = ctx.report.top.setdefault("warnings", [])
+    click = parse_click(ctx.a.first_run_click) if ctx.a.first_run_click else None
+    if not (ctx.a.first_run_keys or click):
+        raise StepSkip("no first-run input was given (--first-run-keys 'Tab Return', or --first-run-click X,Y read off first-run.png), so the verifier did not make the "
+                       "first-run choice; making it with a mouse is the NOT_RUN step first_run_choice_by_mouse")
+    ip = start_block_server(ctx) if real else None      # before any input: a missing address must not leave the choice half done
+    wait = screenshot_wait(ctx)
+    before = capture_stable(ctx, "first-run-before-input", wait)
+    titles_before = window_titles(ctx)
+    welcome_before = bool(welcome_title(titles_before))
+    wid = ctx.o["window_id"]
+    parts = [f"windowactivate {wid}"]
+    if click:
+        parts.append(f"mousemove --window {wid} {click[0]} {click[1]} click 1")
+    if click and ctx.a.first_run_keys:
+        parts.append("sleep 0.5")
+    if ctx.a.first_run_keys:
+        parts.append(f"key --clearmodifiers {ctx.a.first_run_keys}")
+    ctx.x(c, "timeout 20 xdotool " + " ".join(parts), user="tester", env=env)
+    sent = " and ".join(x for x in (f"a click at {click[0]},{click[1]} in the window" if click else "",
+                                     f"keys {ctx.a.first_run_keys!r}" if ctx.a.first_run_keys else "") if x)
+    time.sleep(3)
+    after = capture_stable(ctx, "first-run-after-choice", wait)
+    changed = bool(before["sha256"] and after["sha256"] and before["sha256"] != after["sha256"])
+    titles_after = window_titles(ctx)
+    welcome_after = bool(welcome_title(titles_after))
+    obs = {"input_sent": sent, "keys_sent": ctx.a.first_run_keys, "click_sent": list(click) if click else None,
+           "before_input": {"png": before["png"], "unique_colors": before["colors"], "stable": before["stable"], "window_titles": titles_before,
+                            "same_picture_as_first_run_png": before["sha256"] == ctx.o.get("first_run_sha") if before["sha256"] else None},
+           "after_choice": {"png": after["png"], "unique_colors": after["colors"], "screen_changed_by_the_input": changed, "stable": after["stable"],
+                            "window_titles": titles_after}, "first_run_page_closed_itself": welcome_before and not welcome_after}
+    if not changed:
+        warn.append(f"{sent} changed nothing visible in the window ({after['png']} is identical to {before['png']}): "
+                    "the input probably did not reach the first-run page, so the choice was probably NOT made")
+    reached, standin_recorded, rc = False, False, 0
+    if real:
+        url = f"http://{ip}:{BLOCK_TEST_PORT}/after-choice"
+        rc, out = xq(ctx, f"xdg-open {url}", timeout=60, quiet=False)
+        reached = bool(wait_for(lambda: "/after-choice" in block_server_requests(ctx), 15))
+        obs["after_choice_link"] = {"url": url, "opener_exit": rc, "server_saw_the_request": reached, "screenshot": snap(ctx, "link-after-choice"),
+                                    "window_titles": window_titles(ctx), "requests_the_server_logged": block_server_requests(ctx)}
+    else:
+        standin_recorded = any(e["kind"] == "start-browsing" for e in standin_events(ctx))
+        obs["after_choice"]["standin_recorded_the_choice"] = standin_recorded
+    blocked_before = bool(ctx.o.get("private_block_proven"))
+    status, reasons = choice_verdict(real, standin_recorded, welcome_before, welcome_after, reached, changed, blocked_before, rc)
+    if status != PASS:
+        return status, "; ".join(reasons), obs
+    if not real:
+        return PASS, f"{sent} pressed the stand-in's Start Browsing button ({after['png']}, screen changed: {changed})", obs
+    return PASS, (f"{sent} made the first-run choice: the first-run page closed itself and {obs['after_choice_link']['url']}, which the browser could not reach before the "
+                  f"choice (link_blocked_before_choice), now reaches the server; {after['png']} shows the window afterwards (screen changed: {changed})"), obs
 
 
 def link_step(ctx: Ctx, how: str, tag: str):
@@ -1624,6 +2159,8 @@ def main(argv=None) -> int:
     ap.add_argument("--window-timeout", type=int, default=120, help="seconds to wait for the real browser's window")
     ap.add_argument("--settle", type=float, default=4.0, help="seconds to let the window paint before the screenshot")
     ap.add_argument("--screenshot-timeout", type=int, default=60, help="seconds to keep capturing until the first-run window has content and stops changing (real browser)")
+    ap.add_argument("--profile-timeout", type=int, default=60, help="seconds to wait for the running browser to save its toolbar layout and a session that includes "
+                                                                    "the first-run page, which first_run_toolbar_and_sidebar reads (real browser)")
     ap.add_argument("--keep", action="store_true", help="leave the containers running for inspection (you must `docker rm -f` them)")
     ap.add_argument("--self-test", action="store_true", help="build a stand-in .deb and verify it (proves the mechanics, not a release)")
     ap.add_argument("--unit", action="store_true", help="run the offline parser checks and exit")
@@ -1705,8 +2242,15 @@ def main(argv=None) -> int:
             else:
                 run_step(ctx, "first_launch", T["first_launch"], kind, lambda: step_first_launch(ctx), requires=gate)
                 run_step(ctx, "first_run_screenshot", T["first_run_screenshot"], kind, lambda: step_first_run_screenshot(ctx), requires=("first_launch",))
+                # everything up to the first-run choice looks at the browser as a first-time user finds it; the choice comes after
+                run_step(ctx, "first_run_toolbar_and_sidebar", T["first_run_toolbar_and_sidebar"], kind, lambda: step_first_run_toolbar_and_sidebar(ctx),
+                         requires=("first_launch", "first_run_screenshot"))
                 run_step(ctx, "choose_openbook_with_user_tools", T["choose_openbook_with_user_tools"], "package",
                          lambda: step_choose_openbook_with_user_tools(ctx), requires=("session_install",))
+                run_step(ctx, "link_blocked_before_choice", T["link_blocked_before_choice"], kind, lambda: step_link_blocked_before_choice(ctx),
+                         requires=("first_launch", "first_run_screenshot", "choose_openbook_with_user_tools"))
+                run_step(ctx, "first_run_choice_by_automation", T["first_run_choice_by_automation"], kind, lambda: step_first_run_choice_by_automation(ctx),
+                         requires=("first_launch", "first_run_screenshot"))
                 run_step(ctx, "link_xdg_open", T["link_xdg_open"], kind, lambda: step_link_xdg_open(ctx), requires=("first_launch", "choose_openbook_with_user_tools"))
                 run_step(ctx, "link_gtk_launch", T["link_gtk_launch"], kind, lambda: step_link_gtk_launch(ctx), requires=("first_launch", "choose_openbook_with_user_tools"))
                 run_step(ctx, "relaunch_from_desktop_entry", T["relaunch_from_desktop_entry"], kind, lambda: step_relaunch(ctx), requires=("first_launch",))
@@ -1893,6 +2437,264 @@ def unit_checks() -> int:
             chk(snap_res["copied"] == ["shared/c1/profile/mozilla_openbook_p.default_prefs.js"], f"only the small configuration files are copied: {snap_res['copied']}")
         except (OSError, KeyError) as exc:
             chk(False, f"profile snapshot could not run: {exc!r}")
+    # ---- mozlz4 (Firefox's *.jsonlz4) and the saved first-run profile
+    def lit_block(data: bytes) -> bytes:                    # a valid LZ4 block holding only literals, written from the format description
+        k = len(data)
+        if k < 15:
+            return bytes([k << 4]) + data
+        ext, rest = [], k - 15
+        while rest >= 255:
+            ext.append(255)
+            rest -= 255
+        return bytes([0xF0]) + bytes(ext + [rest]) + data
+
+    def mozlz4(data: bytes) -> bytes:
+        return MOZLZ4_MAGIC + len(data).to_bytes(4, "little") + lit_block(data)
+    # vectors written by the reference implementation (python-lz4 4.4.5, lz4.block.compress(store_size=False)); the decoder was also compared with it
+    # on 818 generated inputs (text, repeats, random, overlapping and 255-extended matches) when it was written
+    for want, hexv in ((b"hello world", "b068656c6c6f20776f726c64"), (b"abc" * 10, "3f616263030003506263616263"),
+                       (b"a" * 1000, "1f610100ffffffd2506161616161")):
+        chk(lz4_block_decompress(bytes.fromhex(hexv), len(want)) == want, f"LZ4 block {hexv[:12]}... decodes to {want[:12]!r}")
+    chk(lz4_block_decompress(bytes([0xF0, 255, 30]) + bytes(range(256)) + bytes(44), 300) == bytes(range(256)) + bytes(44), "a literal run longer than 270 (length bytes)")
+    chk(lz4_block_decompress(b"", 0) == b"", "an empty block decodes to nothing")
+    chk(mozlz4_decode(mozlz4(b'{"windows":[]}')) == b'{"windows":[]}' and mozlz4_decode(mozlz4(b"x" * 70000)) == b"x" * 70000, "mozlz4 envelope, small and large")
+    good_env = mozlz4(b'{"a":1}')
+    for label, blob in (("bad magic", b"mozLz41\0" + good_env[8:]), ("short file", good_env[:10]), ("not mozlz4", b'{"a":1}'),
+                        ("size too big", good_env[:8] + (99).to_bytes(4, "little") + good_env[12:]),
+                        ("size too small", good_env[:8] + (3).to_bytes(4, "little") + good_env[12:]),
+                        ("truncated literal run", good_env[:-2]),
+                        ("implausible size", good_env[:8] + (0x7FFFFFFF).to_bytes(4, "little") + good_env[12:])):
+        try:
+            mozlz4_decode(blob)
+            chk(False, f"a damaged mozlz4 file ({label}) is refused")
+        except ValueError:
+            chk(True, "")
+    for label, blk, size, why in (("a match pointing before the start", bytes([0x30]) + b"abc" + bytes([5, 0]), 7, "bytes back"),    # python's negative indexing would decode it
+                                  ("a zero offset", bytes([0x10, 0x61, 0x00, 0x00]), 9, "bytes back"),
+                                  ("a match cut off in its offset", bytes([0x10, 0x61, 0x01]), 5, "ends inside a sequence"),
+                                  ("length bytes cut off", bytes([0xF0, 255]), 270, "ends inside a sequence"),
+                                  ("more output than the header says", bytes([0x1F, 0x61, 0x01, 0x00, 255, 255, 0x00]), 5, "promised")):
+        try:
+            lz4_block_decompress(blk, size)
+            chk(False, f"a damaged LZ4 block ({label}) is refused")
+        except ValueError as exc:
+            chk(why in str(exc), f"a damaged LZ4 block ({label}) is refused for the right reason: {exc}")
+    bomb = bytes([0x1F, 0x61, 0x01, 0x00]) + bytes([255]) * 287844 + bytes([80])        # a real LZ4 block that expands to exactly 70 MiB
+    try:
+        mozlz4_decode(MOZLZ4_MAGIC + (70 * 1024 * 1024).to_bytes(4, "little") + bomb)
+        chk(False, "a session file that claims to expand to 70 MiB is refused")
+    except ValueError as exc:
+        chk("implausible" in str(exc), f"a session file that claims to expand to 70 MiB is refused up front, not decoded: {exc}")
+    state = {"placements": {"widget-overflow-fixed-list": [], "unified-extensions-area": [], "nav-bar": ["back-button", "urlbar-container", PROXY_WIDGET_ID, "unified-extensions-button"],
+                            "TabsToolbar": ["tabbrowser-tabs"], "PersonalToolbar": ["personal-bookmarks"]}, "seen": [PROXY_WIDGET_ID], "currentVersion": 23}
+    prefs_js = ("# Mozilla User Preferences\n\n" + f'user_pref("{UI_STATE_PREF}", {json.dumps(json.dumps(state))});\n'
+                'user_pref("app.normandy.first_run", false);\nuser_pref("a.b", "say \\"hi\\" \\\\ there");\nuser_pref("n", 42);\nuser_pref("garbage line\n'
+                '// user_pref("commented", 1);\nuser_pref("bad.json", {not json});\n')
+    pj = parse_prefs_js(prefs_js)
+    chk(pj.get("app.normandy.first_run") is False and pj.get("n") == 42 and pj.get("a.b") == 'say "hi" \\ there', f"prefs.js values keep their type and escapes: {pj}")
+    chk("commented" not in pj and "bad.json" not in pj and "garbage line" not in pj, "comments and malformed lines are skipped, not guessed")
+    chk(parse_prefs_js("") == {} and parse_prefs_js(None) == {}, "an empty prefs.js is an empty dict")
+    tf = toolbar_findings(pj)
+    chk(tf["state"] == "pass" and tf["area"] == "nav-bar" and PROXY_WIDGET_ID in tf["nav_bar"], f"the proxy button in nav-bar passes: {tf}")
+
+    def with_area(area):
+        st = json.loads(json.dumps(state))
+        st["placements"]["nav-bar"].remove(PROXY_WIDGET_ID)
+        st["placements"].setdefault(area, []).append(PROXY_WIDGET_ID)
+        return {UI_STATE_PREF: json.dumps(st)}
+    tf = toolbar_findings(with_area("unified-extensions-area"))
+    chk(tf["state"] == "fail" and tf["area"] == "unified-extensions-area", f"the button in the Extensions panel fails: {tf}")
+    chk(toolbar_findings(with_area("widget-overflow-fixed-list"))["state"] == "fail", "the button in the overflow list fails")
+    chk(toolbar_findings(with_area("TabsToolbar"))["state"] == "fail", "the button on the tab strip is not the navigation toolbar: fails")
+    st_none = json.loads(json.dumps(state))
+    st_none["placements"]["nav-bar"].remove(PROXY_WIDGET_ID)
+    chk(toolbar_findings({UI_STATE_PREF: json.dumps(st_none)})["state"] == "unknown", "a layout that does not list the button proves nothing")
+    for label, prefs_x in (("no pref", {}), ("not a string", {UI_STATE_PREF: 5}), ("not JSON", {UI_STATE_PREF: "{nope"}), ("no placements", {UI_STATE_PREF: "{}"}),
+                           ("a list", {UI_STATE_PREF: "[]"}), ("placements not a dict", {UI_STATE_PREF: '{"placements": []}'})):
+        chk(toolbar_findings(prefs_x)["state"] == "unknown", f"an unreadable layout ({label}) is unknown, never pass")
+    chk(toolbar_findings({UI_STATE_PREF: json.dumps({"placements": {"nav-bar": [PROXY_WIDGET_ID + "x"]}})})["state"] == "unknown", "a different widget id does not count")
+
+    def win(**sb):
+        return {"tabs": [], "sidebar": sb}
+    chk(sidebar_findings({"windows": [win(command="viewBookmarksSidebar", panelOpen=True)]})["state"] == "open", "panelOpen true: the sidebar is open")
+    chk(sidebar_findings({"windows": [win(command="ai-sidebar_openbook_browser-sidebar-action", panelOpen=True)]})["state"] == "open", "the AI sidebar open is open")
+    chk(sidebar_findings({"windows": [win(command="", panelOpen=False)]})["state"] == "closed", "no command and not open: closed")
+    chk(sidebar_findings({"windows": [win(command="viewBookmarksSidebar", panelOpen=False)]})["state"] == "closed", "panelOpen is the flag: a remembered command alone is closed")
+    chk(sidebar_findings({"windows": [win(command="viewBookmarksSidebar")]})["state"] == "open", "a legacy state with a command and no panelOpen is open (SidebarState.loadCurrentState)")
+    chk(sidebar_findings({"windows": [win(command="")]})["state"] == "closed", "a legacy state without a command is closed")
+    chk(sidebar_findings({"windows": [win(command="", panelOpen=False), win(command="x", panelOpen=True)]})["state"] == "open", "one open window is enough")
+    for label, sess in (("no windows", {"windows": []}), ("no key", {}), ("not a dict", []), ("no sidebar object", {"windows": [{"tabs": []}]}),
+                        ("sidebar null (a popup window)", {"windows": [{"sidebar": None}]}), ("sidebar not a dict", {"windows": [{"sidebar": "open"}]})):
+        chk(sidebar_findings(sess)["state"] == "unknown", f"a session with {label} proves nothing about the sidebar")
+    chk(sidebar_findings({"windows": [win(command="", panelOpen="false")]})["state"] == "closed" and
+        sidebar_findings({"windows": [win(command="x", panelOpen="true")]})["state"] == "closed", "only a real boolean true is open")
+    sess_welcome = {"windows": [{"tabs": [{"entries": [{"url": "about:home"}], "index": 1},
+                                          {"entries": [{"url": "moz-extension://abc/welcome.html"}], "index": 1}], "sidebar": {"command": "", "panelOpen": False}}]}
+    chk(session_has_page(sess_welcome) and not session_has_page({"windows": [{"tabs": [{"entries": [{"url": "about:home"}]}]}]}) and not session_has_page(None),
+        "the first-run page is found in a saved tab, and its absence is noticed")
+    chk(session_urls(sess_welcome) == ["about:home", "moz-extension://abc/welcome.html"], "the current entry of every tab is listed")
+    chk(session_urls({"windows": [{"tabs": [{"entries": [{"url": "a"}, {"url": "b"}], "index": 1}, {"entries": [{"url": "c"}, {"url": "d"}]}, {"entries": []}]}]}) == ["a", "d"],
+        "tab.index is 1-based and defaults to the last entry")
+    # the verdict the step reports
+    ok_prefs, bad_prefs = {UI_STATE_PREF: json.dumps(state)}, with_area("unified-extensions-area")
+    sess_closed = {"windows": [win(command="", panelOpen=False)]}
+    sess_open = {"windows": [win(command="ai-sidebar_openbook_browser-sidebar-action", panelOpen=True)]}
+    chk(first_run_ui_verdict(ok_prefs, sess_closed)[0] == PASS and first_run_ui_verdict(ok_prefs, sess_closed)[3] == [], "button on the toolbar, sidebar closed: PASS, nothing left unasserted")
+    v_old = first_run_ui_verdict(bad_prefs, sess_open)
+    chk(v_old[0] == FAIL and "unified-extensions-area" in v_old[1] and "panel open" in v_old[1], f"the old package (button in the panel, AI sidebar open) fails on both counts: {v_old[1]}")
+    chk(first_run_ui_verdict(bad_prefs, sess_closed)[0] == FAIL, "button in the panel with the sidebar closed: FAIL")
+    chk(first_run_ui_verdict(ok_prefs, sess_open)[0] == FAIL, "button on the toolbar but the sidebar open: FAIL")
+    v_unk = first_run_ui_verdict(ok_prefs, {"windows": [{"tabs": []}]})
+    chk(v_unk[0] == PASS and v_unk[3] and "NOT asserted" in v_unk[1], f"toolbar proven and sidebar unreadable: PASS that says what it did not assert: {v_unk[:2]}")
+    v_stale = first_run_ui_verdict(ok_prefs, sess_closed, session_current=False)
+    chk(v_stale[0] == PASS and v_stale[3] and "before the first-run page opened" in v_stale[3][0], f"a session older than the first-run page cannot show a closed sidebar: {v_stale[3]}")
+    chk(first_run_ui_verdict(bad_prefs, sess_open, session_current=False)[0] == FAIL, "an open sidebar fails even in an old session")
+    chk(first_run_ui_verdict({}, sess_closed)[0] == NOT_RUN and first_run_ui_verdict(None, sess_closed)[0] == NOT_RUN, "no saved toolbar layout: NOT_RUN, never PASS")
+    chk(first_run_ui_verdict(ok_prefs, None)[0] == PASS and first_run_ui_verdict(ok_prefs, None)[3], "no session store at all: the toolbar is asserted, the sidebar is named as not asserted")
+    chk(first_run_ui_verdict({}, sess_open)[0] == FAIL, "an open sidebar fails even when the toolbar layout is unknown")
+    # what a real Firefox 162.0 first run of the preview .deb as built before the toolbar and sidebar fixes saved (fixtures/first-run-profile/README.txt):
+    # the button in the Extensions panel and the AI sidebar open at first start. prefs.js is the real lines; the session is the real structure with
+    # invented values (a session store holds browsing history, so the repository never holds a captured one)
+    old_dir = HERE / "fixtures" / "first-run-profile" / "old-package"
+    try:
+        old_prefs = parse_prefs_js((old_dir / "prefs.js").read_text())
+        old_session = json.loads((old_dir / "recovery.json").read_text())
+    except (OSError, ValueError) as exc:
+        chk(False, f"the first-run profile fixture of the old package could not be read: {exc!r}")
+    else:
+        old_tb, old_sb = toolbar_findings(old_prefs), sidebar_findings(old_session)
+        chk(old_tb["state"] == "fail" and old_tb["area"] == "unified-extensions-area" and PROXY_WIDGET_ID not in old_tb["nav_bar"]
+            and "unified-extensions-button" in old_tb["nav_bar"], f"old-package layout (real lines): the button is in the Extensions panel, not on the toolbar: {old_tb['why']}")
+        chk(old_sb["state"] == "open" and old_sb["command"] == "ai-sidebar_openbook_browser-sidebar-action" and old_sb["panelOpen"] is True,
+            f"old-package session (real structure): the AI sidebar panel is open: {old_sb['why']}")
+        old_urls = session_urls(old_session)
+        chk(session_has_page(old_session) and len(old_urls) == 2 and old_urls[0] == "about:home"
+            and old_urls[1].startswith("moz-extension://") and old_urls[1].endswith("/welcome.html"),
+            f"old-package session (real structure): about:home and the Welcome page are the two tabs: {old_urls}")
+        old_v = first_run_ui_verdict(old_prefs, old_session, session_has_page(old_session))
+        chk(old_v[0] == FAIL and "unified-extensions-area" in old_v[1] and "panel open" in old_v[1], f"the old package FAILs on both counts: {old_v[:2]}")
+        # the same files edited the way the two fixes edit them (the button on the toolbar, the sidebar closed): the PASS path on the real structure
+        fixed_layout = json.loads(old_prefs[UI_STATE_PREF])
+        fixed_layout["placements"]["unified-extensions-area"].remove(PROXY_WIDGET_ID)
+        fixed_layout["placements"]["nav-bar"].insert(fixed_layout["placements"]["nav-bar"].index("unified-extensions-button"), PROXY_WIDGET_ID)
+        fixed_session = json.loads(json.dumps(old_session))
+        fixed_session["windows"][0]["sidebar"].update({"command": "", "panelOpen": False})
+        fixed_v = first_run_ui_verdict({UI_STATE_PREF: json.dumps(fixed_layout)}, fixed_session, session_has_page(fixed_session))
+        chk(fixed_v[0] == PASS and fixed_v[3] == [], f"the same files with the button on the toolbar and the sidebar closed PASS: {fixed_v[:2]}")
+    # the files as copied out of a running profile
+    with tempfile.TemporaryDirectory(prefix="ob-profile-") as d:
+        home, shared = Path(d, "home"), Path(d, "shared", "c1")
+        shared.mkdir(parents=True)
+        mine, other = home / ".mozilla/openbook/abc.default-release", home / ".mozilla/openbook/zzz.default"
+        for prof, pid_, text in ((mine, 4242, prefs_js), (other, 999, 'user_pref("x", 1);\n')):
+            (prof / "sessionstore-backups").mkdir(parents=True)
+            (prof / "prefs.js").write_text(text)
+            (prof / "lock").symlink_to(f"127.0.0.1:+{pid_}")
+            (prof / "sessionstore-backups/recovery.jsonlz4").write_bytes(mozlz4(json.dumps(sess_welcome if pid_ == 4242 else {"windows": []}).encode()))
+        os.utime(other / "prefs.js", (time.time() + 100, time.time() + 100))             # the other profile is the newer one
+
+        class ProfileCtx:
+            shared = Path(d, "shared")
+            o = {"session": "c1"}
+
+            def x(self, c, cmd, **kw):
+                cp = subprocess.run(["bash", "-c", cmd.replace("/home/tester", str(home)).replace("/shared", str(shared))], capture_output=True, text=True)
+                return cp.returncode, cp.stdout + cp.stderr
+        try:
+            info = copy_first_run_profile(ProfileCtx(), 4242)
+            chk(info["profile"] == str(mine) and {"prefs.js", "sessionstore-backups/recovery.jsonlz4"} <= set(info["files"]),
+                f"the profile is found through the lock symlink of the browser's pid, not by recency: {info}")
+            pr, se, notes = read_first_run_profile(shared / "first-run-profile")
+            chk(first_run_ui_verdict(pr, se, session_has_page(se))[0] == PASS and notes["session_file"] == "sessionstore-backups/recovery.jsonlz4",
+                f"the copied profile reads back and passes: {notes}")
+            (mine / "lock").unlink()
+            (mine / "lock").symlink_to("127.0.0.1:4242")                                   # no fcntl lock: no '+' in the signature
+            chk(copy_first_run_profile(ProfileCtx(), 4242)["profile"] == str(mine), "a lock signature without the + is found too")
+            (mine / "lock").unlink()
+            (mine / "lock").symlink_to("127.0.0.1:+14242")
+            chk(copy_first_run_profile(ProfileCtx(), 4242)["profile"] == str(other), "a lock of pid 14242 is not the lock of pid 4242")
+            (mine / "lock").unlink()
+            (mine / "lock").symlink_to("127.0.0.1:+4242")
+            info2 = copy_first_run_profile(ProfileCtx(), 31337)
+            chk(info2["profile"] == str(other), f"without a lock for the pid, the newest prefs.js wins: {info2['profile']}")
+            for f_ in (mine, other):
+                (f_ / "lock").unlink()
+            (mine / "sessionstore-backups/recovery.jsonlz4").write_bytes(b"mozLz40\0\x05\0\0\0\x50ab")
+            info3 = copy_first_run_profile(ProfileCtx(), 4242)
+            pr3, se3, notes3 = read_first_run_profile(shared / "first-run-profile")
+            chk(info3["profile"] == str(other) and se3 is not None, "no lock anywhere: the newest prefs.js, and its session reads")
+            (other / "prefs.js").unlink()
+            (other / "sessionstore-backups/recovery.jsonlz4").write_bytes(b"mozLz40\0\x05\0\0\0\x50ab")
+            copy_first_run_profile(ProfileCtx(), 4242)
+            pr4, se4, notes4 = read_first_run_profile(shared / "first-run-profile")
+            chk(pr4 is not None and se4 is None and "sessionstore-backups/recovery.jsonlz4" in notes4 and "unreadable" in notes4["sessionstore-backups/recovery.jsonlz4"],
+                f"a damaged session file is reported as unreadable, not guessed at: {notes4}")
+            chk(first_run_ui_verdict(pr4, se4)[0] == PASS and first_run_ui_verdict(pr4, se4)[3], "damaged session store: the toolbar passes and the sidebar is named as not asserted")
+            for f_ in (mine, other):
+                shutil.rmtree(f_)
+            chk(copy_first_run_profile(ProfileCtx(), 4242) == {"profile": None, "files": {}}, "no profile yet: nothing found")
+            chk(read_first_run_profile(shared / "first-run-profile")[0] is None, "and nothing to read")
+        except (OSError, KeyError) as exc:
+            chk(False, f"the first-run profile copy could not run: {exc!r}")
+    # the link before the first-run choice
+    chk(pick_ipv4("172.17.0.2 \n") == "172.17.0.2" and pick_ipv4("fe80::1 10.0.0.5") == "10.0.0.5" and pick_ipv4("192.168.1.9 172.17.0.2") == "192.168.1.9",
+        "the container's address is picked out of hostname -I")
+    chk(pick_ipv4("127.0.0.1 169.254.1.1 224.0.0.1 0.0.0.0 999.1.1.1") is None and pick_ipv4("") is None and pick_ipv4(None) is None, "loopback, link-local, multicast and nonsense are not an address")
+    chk(pick_ipv4("8.8.8.8 100.64.0.5 172.32.0.1 172.15.255.1 192.169.0.1 11.0.0.1") is None and pick_ipv4("172.31.255.254") == "172.31.255.254" and pick_ipv4("172.16.0.1") == "172.16.0.1",
+        "only RFC 1918 ranges count: the HTTPS-Only mode OpenBook locks on upgrades everything else, so the plain-HTTP server would not load")
+    bv = blocked_link_verdict
+    chk(bv(5, [5], [5], 1, 1, "Welcome", "Problem loading page", [], 0, True)[0] == PASS, "link taken, nothing reached the server, server reachable: PASS")
+    chk(bv(5, [5], [5], 1, 2, "Welcome", "Welcome", [], 0, True)[0] == PASS, "a new window counts as the instance taking the link")
+    chk(bv(5, [5], [5], 1, 1, "Welcome", "Problem loading page", ["/before-choice"], 0, True)[0] == FAIL, "a request at the server before the choice is a FAIL (the block is not in force)")
+    chk(bv(5, [5], [5], 1, 1, "Welcome", "Welcome", ["/favicon.ico"], 0, True)[0] == FAIL, "any request from the browser is a FAIL, whatever the path")
+    chk(bv(5, [5], [5], 1, 1, "W", "X", [], 0, False)[0] == NOT_RUN, "the server was not reachable in the control: a missing request proves nothing")
+    chk(bv(5, [5], [5], 1, 1, "Welcome", "Welcome", [], 0, True)[0] == NOT_RUN, "no sign the instance took the link: NOT_RUN, not PASS")
+    chk(bv(5, [5], [5, 9], 1, 1, "W", "X", [], 0, True)[0] == FAIL and bv(5, [5], [9], 1, 1, "W", "X", [], 0, True)[0] == FAIL, "a second or a replaced main process is a FAIL")
+    chk(bv(5, [5], [5], 2, 1, "W", "X", [], 0, True)[0] == FAIL and bv(5, [5], [5], 1, 1, "W", "X", [], 3, True)[0] == FAIL, "a vanished window and a failed opener are FAILs")
+    chk(bv(5, [5], [5], 1, 1, "W", "X", ["/a"], 3, False)[0] == FAIL, "a real problem outranks the failed control")
+    P, F, N_ = (PASS, []), (FAIL, ["a request reached the server"]), (NOT_RUN, ["no sign the link was taken"])
+    sv = block_step_verdict
+    chk(sv({"loopback": P, "private address": P}) == (PASS, []), "both targets blocked: PASS")
+    chk(sv({"loopback": F, "private address": P})[0] == FAIL and sv({"loopback": P, "private address": F})[0] == FAIL, "either target getting through is a FAIL")
+    chk(sv({"loopback": F, "private address": F})[1] == ["loopback: a request reached the server", "private address: a request reached the server"], "a FAIL names each target")
+    chk(sv({"loopback": F, "private address": N_})[0] == FAIL, "a FAIL outranks a NOT_RUN")
+    chk(sv({"loopback": P, "private address": N_})[0] == NOT_RUN and sv({"loopback": N_, "private address": P})[0] == NOT_RUN, "a target that was not shown blocked makes the step NOT_RUN")
+    chk(sv({"loopback": P})[0] == NOT_RUN and "private address: not tried" in sv({"loopback": P})[1] and sv({})[0] == NOT_RUN, "a target that was never tried is never assumed blocked")
+    chk(sv({"loopback": (PASS, []), "private address": ("weird", [])})[0] == NOT_RUN, "an unknown status is not a PASS")
+    # the container's probe, run for real against a local server
+    import http.server
+    import threading
+    seen_paths: list[str] = []
+
+    class Recorder(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen_paths.append(self.path)
+            self.send_response(404 if self.path == PROBE_PATH else 200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env_no_proxy = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
+        env_no_proxy["HTTP_PROXY"] = env_no_proxy["http_proxy"] = "http://127.0.0.1:9"       # a probe that honoured a proxy would fail
+        out = subprocess.run([sys.executable, "-c", probe_code("127.0.0.1", srv.server_address[1])], capture_output=True, text=True, env=env_no_proxy, timeout=60)
+        chk(out.stdout.strip() == "up" and seen_paths == [PROBE_PATH], f"the probe asks for {PROBE_PATH} directly (ignoring proxy variables) and prints up on a 404: {out.stdout!r} {seen_paths}")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    dead = subprocess.run([sys.executable, "-c", probe_code("127.0.0.1", srv.server_address[1])], capture_output=True, text=True, timeout=60)
+    chk(dead.stdout.strip() != "up", "a server that is not there is not up")
+    cv = choice_verdict
+    chk(cv(False, True, False, False, False, True)[0] == PASS and cv(False, False, False, False, False, True)[0] == FAIL, "stand-in: its own record of Start Browsing decides")
+    chk(cv(True, False, True, False, True, True, True)[0] == PASS, "real: the address refused before the choice now reaches the server: PASS")
+    chk(cv(True, False, True, False, True, True, False)[0] == NOT_RUN, "real: reached, but the block was never shown to be in force: no lift can be claimed")
+    chk(cv(True, False, True, False, False, True, True)[0] == FAIL, "real: the Welcome page closed itself and the address is still refused: FAIL")
+    chk(cv(True, False, True, True, False, True, True)[0] == NOT_RUN and cv(True, False, True, True, False, False, True)[0] == NOT_RUN, "real: the page is still there, the input did not press the button: NOT_RUN")
+    chk(cv(True, False, False, False, False, False, True)[0] == NOT_RUN, "real: no Welcome page ever seen and nothing changed: NOT_RUN")
+    chk(cv(True, False, True, False, False, True, True, 4)[0] == NOT_RUN, "real: the opener failed, so nothing shows the address was tried: NOT_RUN, not FAIL")
+    chk(cv(True, False, True, False, True, True, True, 4)[0] == PASS, "a request that arrived is proof whatever the opener said")
     if bad:
         print(f"FAILED: {len(bad)} of {n} checks", file=sys.stderr)
         return 1

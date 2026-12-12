@@ -15,7 +15,12 @@ the release gate (it needs Docker and the Ubuntu archive), so this offline test 
     and refuse the defects that matter (wrong Exec/Icon, no StartupWMClass, handlers OpenBook does not implement);
   * its container image is the digest-pinned Ubuntu that tests/leak/capture/harness.py pins, and its hand-assembled stand-in
     ELF is one the packaging's own ELF reader accepts;
-  * a missing --deb is a usage error (exit 2), not a silent pass.
+  * a missing --deb is a usage error (exit 2), not a silent pass;
+  * the first-run assertions are real ones: the toolbar button and the sidebar are read from the saved profile (an unreadable layout
+    is NOT_RUN, a button in the Extensions panel or an open sidebar is FAIL), and the fail-closed start is tested before the first-run
+    choice with two links, one to loopback and one to the container's private address (the AutoConfig proxy block never applies to
+    loopback, so the loopback link tests the extension's webRequest layer and the private one a destination neither layer exempts),
+    each with a control that its server can be reached; either getting through, or either not being shown blocked, fails the step.
 
 Run: python3 -I tests/release/test_installed_deb_verifier.py
 """
@@ -102,7 +107,7 @@ def main() -> int:
 
     # 3. every runnable step is documented
     for sid in m.STEP_TITLES:
-        expect(f"`{sid}`" in readme, f"the README documents the step {sid}")
+        expect(re.search(rf"^\|[^|]*`{sid}`[^|]*\|", readme, re.M) is not None, f"the README's step table has a row for {sid}")
     expect(m.DOCKER_STEPS == [k for k in m.STEP_TITLES if k != "deb_identity"], "only deb_identity runs without a container")
 
     # 4. verdicts never over-claim
@@ -171,6 +176,51 @@ def main() -> int:
             ok = False
             print("  parse_elf:", exc)
         expect(ok, "the stand-in ELF parses with the packaging's own ELF reader and needs no library")
+
+    # 8. the first-run assertions
+    order = ["first_launch", "first_run_screenshot", "first_run_toolbar_and_sidebar", "choose_openbook_with_user_tools", "link_blocked_before_choice",
+             "first_run_choice_by_automation", "link_xdg_open", "link_gtk_launch", "relaunch_from_desktop_entry", "uninstall"]
+    expect([k for k in m.STEP_TITLES if k in order] == order, f"the step table lists the first-run steps in the order they run: {[k for k in m.STEP_TITLES if k in order]}")
+    pos = [src.index(f'run_step(ctx, "{sid}"') for sid in order]
+    expect(pos == sorted(pos), "main() runs the first-run steps in that order: look, then link before the choice, then choose, then link again")
+    for sid in ("first_run_toolbar_and_sidebar", "link_blocked_before_choice", "first_run_choice_by_automation"):
+        expect(sid in m.REAL_BROWSER_STEPS, f"{sid} is a real-browser step (NOT_RUN where the payload is unrecognized)")
+    expect("first_run_toolbar_and_sidebar" not in gui and "first_run_choice_by_automation" not in gui, "the automation steps are not the mouse-driven GUI step")
+    manifest = json.loads((ROOT / "extensions/proxy-manager/manifest.json").read_text(encoding="utf-8"))
+    gecko_id = ((manifest.get("browser_specific_settings") or manifest.get("applications") or {}).get("gecko") or {}).get("id", "")
+    expect(re.sub(r"[^a-z0-9_-]", "_", gecko_id.lower()) + "-browser-action" == m.PROXY_WIDGET_ID,
+           f"the widget id the verifier looks for is the one Firefox derives from the extension id {gecko_id!r}: {m.PROXY_WIDGET_ID}")
+    state = {"placements": {"nav-bar": ["urlbar-container"], "unified-extensions-area": [m.PROXY_WIDGET_ID]}}
+    old_pkg = m.first_run_ui_verdict({m.UI_STATE_PREF: json.dumps(state)}, {"windows": [{"sidebar": {"command": "ai-sidebar_openbook_browser-sidebar-action", "panelOpen": True}}]})
+    expect(old_pkg[0] == "FAIL", f"the package as first built (button in the Extensions panel, AI sidebar open) fails: {old_pkg[:2]}")
+    state["placements"] = {"nav-bar": ["urlbar-container", m.PROXY_WIDGET_ID], "unified-extensions-area": []}
+    closed = {"windows": [{"sidebar": {"command": "", "panelOpen": False}}]}
+    expect(m.first_run_ui_verdict({m.UI_STATE_PREF: json.dumps(state)}, closed)[0] == "PASS", "button on the toolbar and the sidebar closed passes")
+    expect(m.first_run_ui_verdict({}, closed)[0] == "NOT_RUN" and m.first_run_ui_verdict(None, None)[0] == "NOT_RUN", "an unreadable toolbar layout is NOT_RUN, never PASS")
+    unreadable_sidebar = m.first_run_ui_verdict({m.UI_STATE_PREF: json.dumps(state)}, None)
+    expect(unreadable_sidebar[0] == "PASS" and unreadable_sidebar[3] and "NOT asserted" in unreadable_sidebar[1],
+           "an unreadable sidebar state is never passed silently: the step names what it did not assert")
+    expect(m.blocked_link_verdict(5, [5], [5], 1, 1, "Welcome", "Problem loading page", ["/before-choice"], 0, True)[0] == "FAIL",
+           "a request from the browser before the first-run choice fails the step")
+    expect(m.blocked_link_verdict(5, [5], [5], 1, 1, "Welcome", "Problem loading page", [], 0, False)[0] == "NOT_RUN",
+           "without the control request to the server, silence from the browser proves nothing")
+    expect(m.blocked_link_verdict(5, [5], [5], 1, 1, "Welcome", "Welcome", [], 0, True)[0] == "NOT_RUN", "no sign the instance took the link is NOT_RUN")
+    expect(m.blocked_link_verdict(5, [5], [5], 1, 1, "Welcome", "Problem loading page", [], 0, True)[0] == "PASS", "link taken, server reachable, no request: PASS")
+    expect(m.pick_ipv4("127.0.0.1\n") is None and m.pick_ipv4("8.8.8.8") is None and m.pick_ipv4("172.17.0.2") == "172.17.0.2",
+           "the private address under test is RFC 1918 (HTTPS-Only upgrades public ones), never loopback")
+    P, F, NR = ("PASS", []), ("FAIL", ["x"]), ("NOT_RUN", ["x"])
+    expect(m.block_step_verdict({"loopback": P, "private address": P})[0] == "PASS", "both links blocked: PASS")
+    expect(m.block_step_verdict({"loopback": F, "private address": P})[0] == "FAIL" and m.block_step_verdict({"loopback": P, "private address": F})[0] == "FAIL",
+           "either link reaching its server fails the step")
+    expect(m.block_step_verdict({"loopback": P})[0] == "NOT_RUN" and m.block_step_verdict({"loopback": P, "private address": NR})[0] == "NOT_RUN",
+           "a link that was not tried or not shown blocked is never assumed blocked")
+    body = re.search(r"def step_link_blocked_before_choice\(.*?\n\n\n", src, re.S)
+    expect(bool(body) and 'f"http://127.0.0.1:{port}/before-choice-loopback"' in body.group(0) and 'f"http://{ip}:{BLOCK_TEST_PORT}/before-choice"' in body.group(0),
+           "the step sends one link to loopback and one to the container's private address")
+    expect(bool(body) and "server_probe(ctx, host, port)" in body.group(0) and "block_step_verdict(results)" in body.group(0),
+           "each link has its control (a direct request to the same server) and the two results are combined by block_step_verdict")
+    expect("Two layers block before the choice" in readme and "webRequest" in readme and "RFC 1918" in readme,
+           "the README explains the two blocking layers and why the test address is private")
 
     if FAILS:
         print(f"FAILED: {len(FAILS)} of {N} checks", file=sys.stderr)
