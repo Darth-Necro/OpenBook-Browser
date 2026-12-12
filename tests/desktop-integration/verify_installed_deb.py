@@ -98,6 +98,7 @@ STEP_TITLES = {
     "desktop_entry": "desktop-file-validate; exactly one menu entry",
     "icons": "Icon files at every hicolor size, valid, cache refreshed",
     "menu_and_mime_cache": "mimeinfo.cache registers the browser handlers",
+    "installed_permissions": "Installed privileged files are root-owned and not user-writable (verify_release_permissions.py --full, tester cannot write)",
     "x_session": "Xvfb + openbox + D-Bus session as an unprivileged user",
     "launch_as_root_refused": "The installed launcher refuses to run as root",
     "first_launch": "Launch /usr/bin/openbook as an unprivileged user with a fresh HOME; WM_CLASS/_NET_WM_PID vs StartupWMClass",
@@ -295,6 +296,42 @@ def link_verdict(real: bool, first: int, before_main: list[int], after_main: lis
         return FAIL, probs, notes
     took = server_saw or title_after != title_before or wins_after > wins_before
     return (PASS if took else NOT_RUN), [], notes
+
+
+def welcome_title(titles) -> str | None:
+    """The first window title that names the first-run page (extensions/proxy-manager/welcome.html: <title>Welcome to OpenBook</title>); None
+    when no title does. A real browser opens that page a little after its window maps, so the title is the cue that a screenshot shows it."""
+    for t in titles:
+        if t and re.search(r"welcome", t, re.I):
+            return t
+    return None
+
+
+def parse_click(spec: str) -> tuple[int, int]:
+    """'X,Y' (pixels inside the window) -> (X, Y); anything else is a usage error, never a guess."""
+    m = re.fullmatch(r"\s*(\d{1,5})\s*[, ]\s*(\d{1,5})\s*", spec or "")
+    if not m:
+        raise ValueError(f"expected X,Y in window pixels (for example 640,380), got {spec!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def perm_problems(stat_lines: list[str]) -> list[str]:
+    """Lines of `stat -c '%u %g %a %F|%n'` -> what is wrong with them: not root-owned, group/other-writable (a symlink is always 777, so
+    only its owner is judged) or setuid/setgid."""
+    out = []
+    for ln in stat_lines:
+        head, _, name = ln.partition("|")
+        parts = head.split(None, 3)
+        if len(parts) < 4 or not name.strip() or not re.fullmatch(r"[0-7]{3,4}", parts[2]):
+            continue
+        uid, gid, mode, kind = parts[0], parts[1], int(parts[2], 8), parts[3]
+        if uid != "0" or gid != "0":
+            out.append(f"{name.strip()} is owned by {uid}:{gid}, not root")
+        if kind != "symbolic link" and mode & 0o022:
+            out.append(f"{name.strip()} is group/other-writable (mode {parts[2]})")
+        if mode & 0o6000:
+            out.append(f"{name.strip()} has a setuid/setgid bit (mode {parts[2]})")
+    return out
 
 
 # A maintainer script must never touch a default browser (the user's or the system's) and never start the browser.
@@ -745,13 +782,28 @@ def step_payload_library_closure(ctx: Ctx):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def in_chunks(ctx: Ctx, c: str, paths: list[str], body: str, size: int = 250) -> list[str]:
+    """Run `for p in <paths>; do BODY; done` inside container C a chunk at a time (one `docker exec` per ~250 paths: a real browser owns
+    hundreds of files, and a single argument may not exceed 128 KiB) and return the output lines."""
+    lines: list[str] = []
+    for i in range(0, len(paths), size):
+        cmd = "for p in " + " ".join(shlex.quote(p) for p in paths[i:i + size]) + f"; do {body}; done; true"
+        lines += ctx.x(c, cmd, quiet=True)[1].splitlines()
+    return lines
+
+
+def present_files(ctx: Ctx, c: str, paths: list[str]) -> list[str]:
+    """The paths that still exist as a file or a symlink (directories are not counted: other packages share them)."""
+    return [ln for ln in in_chunks(ctx, c, paths, 'if [ -L "$p" ] || [ -f "$p" ]; then echo "$p"; fi') if ln.startswith("/")]
+
+
 def step_closure_removal(ctx: Ctx):
     """In the bare closure container nothing refreshes caches (no desktop-file-utils): removal must still be clean."""
     c = ctx.o["closure"]
     rc, files = ctx.x(c, "dpkg -L openbook", quiet=True)
     owned = [p for p in files.splitlines() if p.startswith("/") and p not in ("/.",)]
     rc, out = ctx.x(c, "apt-get remove -y openbook", timeout=600)
-    left = [p for p in owned if os.path.basename(p) and ctx.x(c, f"test -e {shlex.quote(p)} -a ! -d {shlex.quote(p)} && echo yes", quiet=True)[1].strip() == "yes"]
+    left = present_files(ctx, c, owned)
     rc2, st = ctx.x(c, "dpkg-query -W -f='${db:Status-Abbrev}' openbook 2>&1", quiet=True)
     obs = {"remove_exit": rc, "files_owned": len(owned), "files_left": left[:10], "status_after": st.strip()}
     if rc != 0:
@@ -996,6 +1048,53 @@ def step_menu_and_mime_cache(ctx: Ctx):
     return (FAIL, "; ".join(probs), obs) if probs else (PASS, "mimeinfo.cache registers openbook.desktop for http, https and text/html (the chooser's source)", obs)
 
 
+def step_installed_permissions(ctx: Ctx):
+    """Privileged files (CLAUDE.md invariant 6) as INSTALLED on a real filesystem: the repository's own checker, run on /usr/lib/openbook
+    exactly as package.sh runs it on the staged tree, plus the behavioural test that an unprivileged user cannot change them."""
+    c = ctx.o["session"]
+    checker = REPO / "build" / "scripts" / "verify_release_permissions.py"
+    if not checker.is_file():
+        raise StepSkip(f"{checker} is not in this checkout")
+    rc, out = ctx.run(["docker", "cp", str(checker), f"{c}:/var/tmp/verify_release_permissions.py"])
+    if rc != 0:
+        raise StepSkip("docker cp of verify_release_permissions.py failed: " + out[-200:])
+    out = ctx.x(c, "python3 -I /var/tmp/verify_release_permissions.py --root /usr/lib/openbook --full 2>&1; echo rc=$?")[1]
+    m = re.search(r"rc=(\d+)\s*$", out)
+    checker_rc = int(m.group(1)) if m else -1
+    probe = (r'''cd /usr/lib/openbook || exit 3
+for f in openbook.cfg distribution/policies.json defaults/pref/*.js omni.ja browser/omni.ja; do
+  [ -e "$f" ] || continue
+  echo "STAT $(stat -c '%U:%G %a' "$f") $f"
+  if [ -w "$f" ]; then echo "WRITABLE $f"; fi
+  if ( : >> "$f" ) 2>/dev/null; then echo "APPENDABLE $f"; fi
+done
+for d in /usr/lib/openbook /usr/lib/openbook/distribution /usr/lib/openbook/defaults /usr/lib/openbook/defaults/pref; do
+  if [ -d "$d" ] && [ -w "$d" ]; then echo "WRITABLE_DIR $d"; fi
+done
+true''')
+    pout = ctx.x(c, probe, user="tester", env={"HOME": "/home/tester", "USER": "tester"})[1]
+    stats = [ln[5:] for ln in pout.splitlines() if ln.startswith("STAT ")]
+    writable = [ln for ln in pout.splitlines() if ln.split(" ", 1)[0] in ("WRITABLE", "APPENDABLE", "WRITABLE_DIR")]
+    rc2, files = ctx.x(c, "dpkg -L openbook", quiet=True)
+    outside = [p for p in files.splitlines() if p.startswith("/") and p not in ("/.", "/usr/lib/openbook") and not p.startswith("/usr/lib/openbook/")]
+    stat_lines = in_chunks(ctx, c, outside, "stat -c '%u %g %a %F|%n' -- \"$p\"")
+    others = perm_problems(stat_lines)
+    obs = {"checker": "build/scripts/verify_release_permissions.py --root /usr/lib/openbook --full (run inside the container)",
+           "checker_exit": checker_rc, "checker_output": out.replace(f"rc={checker_rc}", "").strip()[-600:], "privileged_files_seen_by_tester": stats,
+           "writable_by_tester": writable, "owned_paths_outside_the_payload": len(outside), "problems_outside_the_payload": others}
+    probs = []
+    if checker_rc != 0:
+        probs.append(f"verify_release_permissions.py --root /usr/lib/openbook --full exited {checker_rc}: {obs['checker_output'][-300:]}")
+    if not stats:
+        probs.append("none of openbook.cfg, policies.json, defaults/pref/*.js or omni.ja was found under /usr/lib/openbook")
+    if writable:
+        probs.append(f"an unprivileged user can write: {writable}")
+    probs += others
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, (
+        f"the installed /usr/lib/openbook passes verify_release_permissions.py --full (all root-owned, none user-writable, no setuid, no escaping links); "
+        f"uid 2001 cannot write {len(stats)} privileged file(s) or their directories; {len(outside)} other owned paths are root-owned and not writable"), obs)
+
+
 # -- the X session ---------------------------------------------------------------------------------------
 def session_env(ctx: Ctx) -> dict:
     env = {"HOME": "/home/tester", "USER": "tester", "LOGNAME": "tester", "DISPLAY": ":99", "XDG_RUNTIME_DIR": f"/run/user/{TESTER_UID}",
@@ -1180,34 +1279,59 @@ def capture_stable(ctx: Ctx, name: str, timeout: float) -> dict:
 def step_first_run_screenshot(ctx: Ctx):
     c = ctx.o["session"]
     env = session_env(ctx)
+    want = ctx.o["startup_wm_class"]
+    real = ctx.payload_kind != "stand-in"
+    warn = ctx.report.top.setdefault("warnings", [])
+
+    def titles() -> list[str]:
+        return [w["name"] or "" for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
     time.sleep(ctx.a.settle)
-    long_wait = 8 if ctx.payload_kind == "stand-in" else ctx.a.screenshot_timeout
+    # a real browser opens the first-run page a little after its window maps: the window title says when it is the page on screen
+    welcome = wait_for(lambda: welcome_title(titles()), ctx.a.screenshot_timeout) if real else None
+    long_wait = ctx.a.screenshot_timeout if real else 8
     before = capture_stable(ctx, "first-run", long_wait)
     obs = {"png": before["png"], "size": before["size"], "unique_colors": before["colors"], "captures": before["captures"],
-           "stable_between_the_last_two_captures": before["stable"], "taken": "before any key was sent: the first-run window as a user first sees it",
+           "stable_between_the_last_two_captures": before["stable"], "taken": "before any key or click was sent: the first-run window as a user first sees it",
+           "window_titles": titles(), "first_run_page_title_seen": welcome,
            "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready"}
-    if ctx.a.first_run_keys:
-        # the choice by keyboard automation (NOT a person with a mouse): the evidence is what changes on screen, and later whether the request arrives
-        ctx.x(c, f"timeout 20 xdotool windowactivate {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
-        ctx.o["choice_keys_sent"] = True
+    if real and not welcome:
+        warn.append(f"no OpenBook window title mentioned 'Welcome' within {ctx.a.screenshot_timeout} s (titles: {obs['window_titles']}): "
+                    f"{before['png']} may not show the first-run page")
+    click = parse_click(ctx.a.first_run_click) if ctx.a.first_run_click else None
+    if ctx.a.first_run_keys or click:
+        # the choice by input automation (NOT a person with a mouse): the evidence is what changes on screen, and later whether the request arrives
+        wid = ctx.o["window_id"]
+        parts = [f"windowactivate {wid}"]
+        if click:
+            parts.append(f"mousemove --window {wid} {click[0]} {click[1]} click 1")
+        if click and ctx.a.first_run_keys:
+            parts.append("sleep 0.5")
+        if ctx.a.first_run_keys:
+            parts.append(f"key --clearmodifiers {ctx.a.first_run_keys}")
+        ctx.x(c, "timeout 20 xdotool " + " ".join(parts), user="tester", env=env)
+        sent = " and ".join(x for x in (f"a click at {click[0]},{click[1]} in the window" if click else "",
+                                         f"keys {ctx.a.first_run_keys!r}" if ctx.a.first_run_keys else "") if x)
         time.sleep(3)
         after = capture_stable(ctx, "first-run-after-choice", long_wait)
         changed = bool(before["sha256"] and after["sha256"] and before["sha256"] != after["sha256"])
+        obs["input_sent"] = sent
         obs["keys_sent"] = ctx.a.first_run_keys
-        obs["after_choice"] = {"png": after["png"], "unique_colors": after["colors"], "screen_changed_by_the_keys": changed, "stable": after["stable"]}
-        if ctx.payload_kind == "stand-in":
+        obs["click_sent"] = list(click) if click else None
+        obs["after_choice"] = {"png": after["png"], "unique_colors": after["colors"], "screen_changed_by_the_input": changed, "stable": after["stable"],
+                               "window_titles": titles()}
+        if not real:
             obs["after_choice"]["standin_recorded_the_choice"] = any(e["kind"] == "start-browsing" for e in standin_events(ctx))
         if not changed:
-            ctx.report.top.setdefault("warnings", []).append(
-                f"--first-run-keys {ctx.a.first_run_keys!r} changed nothing visible in the window ({after['png']} is identical to {before['png']}): "
-                "the keys probably did not reach the first-run page, so the choice was probably NOT made")
+            warn.append(f"{sent} changed nothing visible in the window ({after['png']} is identical to {before['png']}): "
+                        "the input probably did not reach the first-run page, so the choice was probably NOT made")
     if not before["png"] or before["colors"] < 12:
         return FAIL, f"the screenshot is missing or blank ({before['colors']} unique colors after {before['captures']} captures)", obs
-    if ctx.a.first_run_keys and ctx.payload_kind == "stand-in" and not obs["after_choice"]["standin_recorded_the_choice"]:
-        return FAIL, "the keys sent to the stand-in's first-run window did not press its Start Browsing button", obs
+    if (ctx.a.first_run_keys or click) and not real and not obs["after_choice"]["standin_recorded_the_choice"]:
+        return FAIL, "the input sent to the stand-in's first-run window did not press its Start Browsing button", obs
     return PASS, (f"saved {obs['png']} ({obs['size']}, {before['colors']} colors, {'stable' if before['stable'] else 'still changing'} after "
-                  f"{before['captures']} captures) before any key was sent" + (f"; then keys {ctx.a.first_run_keys!r} and {obs['after_choice']['png']} "
-                  f"(screen changed: {obs['after_choice']['screen_changed_by_the_keys']})" if ctx.a.first_run_keys else "")
+                  f"{before['captures']} captures) before any input was sent; window title {(obs['window_titles'] or ['?'])[0]!r}"
+                  + (f"; then {obs['input_sent']} and {obs['after_choice']['png']} (screen changed: {obs['after_choice']['screen_changed_by_the_input']})"
+                     if ctx.a.first_run_keys or click else "")
                   + ". The files prove a window painted; whether the text is right is for a person to judge"), obs
 
 
@@ -1255,7 +1379,6 @@ def standin_events(ctx: Ctx) -> list[dict]:
 
 
 def link_step(ctx: Ctx, how: str, tag: str):
-    c = ctx.o["session"]
     port = start_httpd(ctx)
     want = ctx.o["startup_wm_class"]
     first = ctx.o["first_pid"]
@@ -1295,7 +1418,7 @@ def link_step(ctx: Ctx, how: str, tag: str):
         obs["tab_evidence"] = "none: no request at the server, the window title and the window count are unchanged"
         return NOT_RUN, (f"{how.split()[0]} left the single running process alone (pid {first}), but nothing shows that it took the link: no request at the "
                          "local server (expected before the first-run choice), no title change, no new window. Look at " + (shot or "the screenshot")
-                         + ", or rerun with --first-run-keys so the first-run choice is made and the request can reach the server"), obs
+                         + ", or rerun with --first-run-keys / --first-run-click so the first-run choice is made and the request can reach the server"), obs
     return PASS, (f"{how.split()[0]} handed the link to the running instance (pid {first}); "
                   f"no second main process, windows {len(wins_before)}->{len(wins_after)}, server saw request={bool(seen)}"), obs
 
@@ -1315,7 +1438,6 @@ def kill_browser(ctx: Ctx, pids: list[int]):
 
 
 def step_relaunch(ctx: Ctx):
-    c = ctx.o["session"]
     want = ctx.o["startup_wm_class"]
     old = ctx.o["first_pid"]
     gone = kill_browser(ctx, [old])
@@ -1347,7 +1469,7 @@ def step_uninstall(ctx: Ctx):
     rc, files = ctx.x(c, "dpkg -L openbook", quiet=True)
     owned = [p for p in files.splitlines() if p.startswith("/")]
     rc, out = ctx.x(c, "apt-get remove -y openbook", timeout=900)
-    rc2, left = ctx.x(c, "for p in " + " ".join(shlex.quote(p) for p in owned) + "; do [ -f \"$p\" -o -L \"$p\" ] && echo \"$p\"; done; true", quiet=True)
+    left = present_files(ctx, c, owned)
     mime = ctx.x(c, "grep -c openbook /usr/share/applications/mimeinfo.cache 2>/dev/null; true", quiet=True)[1].strip()
     icon_cache = ctx.x(c, "grep -c -a openbook /usr/share/icons/hicolor/icon-theme.cache 2>/dev/null; true", quiet=True)[1].strip()
     entry = ctx.x(c, "ls /usr/share/applications | grep -i openbook; true", quiet=True)[1].strip()
@@ -1356,13 +1478,13 @@ def step_uninstall(ctx: Ctx):
     kept = [n for n in prof if ctx.x(c, f"test -e /home/tester/{shlex.quote(n)} && echo y", quiet=True)[1].strip() == "y"]
     audit = ctx.x(c, "dpkg --audit", quiet=True)[1].strip()
     rc3, purge = ctx.x(c, "apt-get purge -y openbook", timeout=600)
-    obs = {"remove_exit": rc, "purge_exit": rc3, "files_owned_before": len(owned), "files_left": left.split()[:10], "mimeinfo_cache_openbook_lines": mime,
+    obs = {"remove_exit": rc, "purge_exit": rc3, "files_owned_before": len(owned), "files_left": left[:10], "mimeinfo_cache_openbook_lines": mime,
            "icon_cache_mentions_openbook": icon_cache, "menu_entries_left": entry, "profile_entries_expected": prof, "profile_entries_kept": kept, "dpkg_audit": audit}
     probs = []
     if rc != 0:
         probs.append(f"apt-get remove exited {rc}")
-    if left.strip():
-        probs.append(f"files remain: {left.split()[:4]}")
+    if left:
+        probs.append(f"files remain: {left[:4]}")
     if entry or listing:
         probs.append(f"menu entry remains: {entry or listing}")
     if mime not in ("", "0"):
@@ -1445,6 +1567,7 @@ def main(argv=None) -> int:
     ap.add_argument("--docker-arg", action="append", default=[], help="extra `docker run` argument, e.g. --docker-arg=--security-opt=seccomp=unconfined (recorded)")
     ap.add_argument("--browser-env", action="append", default=[], help="KEY=VAL given to the browser, e.g. MOZ_DISABLE_CONTENT_SANDBOX=1 (recorded)")
     ap.add_argument("--first-run-keys", default="", help="xdotool key names sent to the first-run window (real browser only), e.g. 'Tab Return'")
+    ap.add_argument("--first-run-click", default="", help="X,Y pixels inside the first-run window to click before the keys (read the position off first-run.png), e.g. 640,380")
     ap.add_argument("--window-timeout", type=int, default=120, help="seconds to wait for the real browser's window")
     ap.add_argument("--settle", type=float, default=4.0, help="seconds to let the window paint before the screenshot")
     ap.add_argument("--screenshot-timeout", type=int, default=60, help="seconds to keep capturing until the first-run window has content and stops changing (real browser)")
@@ -1454,6 +1577,11 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.unit:
         return unit_checks()
+    if a.first_run_click:
+        try:
+            parse_click(a.first_run_click)
+        except ValueError as exc:
+            ap.error(f"--first-run-click: {exc}")
     if a.self_test:
         base = Path(a.out or f"verify-out/selftest-{time.strftime('%Y%m%d-%H%M%S')}")
         if not a.first_run_keys:
@@ -1511,6 +1639,7 @@ def main(argv=None) -> int:
             run_step(ctx, "desktop_entry", T["desktop_entry"], "package", lambda: step_desktop_entry(ctx), requires=("session_install",))
             run_step(ctx, "icons", T["icons"], "package", lambda: step_icons(ctx), requires=("session_install",))
             run_step(ctx, "menu_and_mime_cache", T["menu_and_mime_cache"], "package", lambda: step_menu_and_mime_cache(ctx), requires=("session_install",))
+            run_step(ctx, "installed_permissions", T["installed_permissions"], "package", lambda: step_installed_permissions(ctx), requires=("session_install",))
             kind = "stand-in" if ctx.payload_kind == "stand-in" else ("real-browser" if ctx.payload_kind == "real-browser" else "unrecognized-payload")
             run_step(ctx, "x_session", T["x_session"], "environment", lambda: step_x_session(ctx), requires=("session_install",))
             ctx.report.top["display_server_and_wm"] = ctx.o.get("display_obs", {}).get("server", "not started") + " + " + ctx.o.get("display_obs", {}).get("window_manager", "")
@@ -1623,6 +1752,23 @@ def unit_checks() -> int:
     chk(lv(False, 5, [5], [5], 1, 1, "W", "W", False, 0, True)[0] == FAIL, "stand-in: no request at the server is a FAIL")
     chk(lv(False, 5, [5], [5], 1, 1, "W", "W", True, 0, False)[0] == FAIL, "stand-in: no tab recorded is a FAIL")
     chk(lv(False, 5, [5], [5], 1, 2, "W", "W", True, 0, True)[0] == FAIL, "stand-in: a changed window count is a FAIL")
+    chk(welcome_title(["", None, "Welcome to OpenBook \u2014 OpenBook"]) == "Welcome to OpenBook \u2014 OpenBook", "the first-run page is recognised by its title")
+    chk(welcome_title(["OpenBook", "Problem loading page"]) is None and welcome_title([]) is None, "other titles are not the first-run page")
+    chk(parse_click("640,380") == (640, 380) and parse_click(" 12 40 ") == (12, 40), "click coordinates parse")
+    for bad_click in ("", "640", "a,b", "640,380,1", "-1,5", "1e3,4"):
+        try:
+            parse_click(bad_click)
+            chk(False, f"a malformed click {bad_click!r} is refused")
+        except ValueError:
+            chk(True, "")
+    chk(perm_problems(["0 0 644 regular file|/usr/lib/openbook/openbook.cfg", "0 0 755 directory|/usr/lib/openbook", "0 0 777 symbolic link|/usr/lib/openbook/x",
+                       "0 0 4755 regular file|/usr/lib/openbook/ok-but-suid"]) == ["/usr/lib/openbook/ok-but-suid has a setuid/setgid bit (mode 4755)"],
+        "only the setuid file is reported")
+    pp = perm_problems(["1000 1000 644 regular file|/usr/lib/openbook/openbook.cfg", "0 0 664 regular file|/usr/lib/openbook/a", "0 0 757 directory|/usr/lib/openbook/d",
+                        "1000 0 777 symbolic link|/usr/bin/openbook"])
+    chk(len(pp) == 4 and "owned by 1000:1000" in pp[0] and "group/other-writable (mode 664)" in pp[1] and "(mode 757)" in pp[2] and "owned by 1000:0" in pp[3],
+        f"user-owned, group-writable, other-writable and user-owned symlink are all reported: {pp}")
+    chk(perm_problems(["not a stat line", "", "0 0 xyz regular file|/x"]) == [], "garbage lines are ignored")
     chk(control_script_problems({"postinst": "#!/bin/sh\n# update-alternatives is never used here\nupdate-desktop-database -q /usr/share/applications || true\n"}) == [],
         "comments and cache refreshes are not a problem")
     chk(control_script_problems({"postrm": "rm -f /tmp/x # xdg-mime is only named in this comment\n"}) == [], "an inline comment is not code")

@@ -64,10 +64,11 @@ run (the report names the missing prerequisite).
 | `session_environment`, `session_install` | desktop baseline (desktop-file-utils, shared-mime-info, xdg-utils) plus a test harness, a user who chose another browser, a user who chose nothing, then the `.deb` | environment |
 | `default_browser_unchanged_by_install` | an **explicit** choice survives the install: for a user who chose another browser, `xdg-settings`, `xdg-mime`, `gio mime` and `~/.config/mimeapps.list` are identical before and after; the `x-www-browser` / `gnome-www-browser` alternatives, the system mimeapps files and root's mimeapps are untouched; OpenBook is listed as a registered handler beside the existing browser. For a user who chose nothing, answers that move to `openbook.desktop` are recorded in `warnings`, not failed (see below) | package |
 | `desktop_entry`, `icons`, `menu_and_mime_cache` | `desktop-file-validate`, exactly one entry, every hicolor size valid, the icon cache and `mimeinfo.cache` list OpenBook | package |
+| `installed_permissions` | CLAUDE.md invariant 6 on the **installed** tree: `build/scripts/verify_release_permissions.py --root /usr/lib/openbook --full` (the checker `package.sh` runs on the staged tree) run inside the container, `openbook.cfg` / `policies.json` / `defaults/pref/*.js` / `omni.ja` cannot be written or appended to by the unprivileged user, and every other path the package owns (launcher, `.desktop`, icons) is root-owned, not group/other-writable and not setuid | package |
 | `x_session` | Xvfb + openbox + a D-Bus session bus, as an unprivileged user (NOT GNOME, NOT KDE) | environment |
 | `launch_as_root_refused` | the installed launcher refuses root | stand-in / real browser |
 | `first_launch` | `/usr/bin/openbook` as an unprivileged user with a fresh HOME; the window's `WM_CLASS`, `_NET_WM_PID`, `_GTK_APPLICATION_ID` against `StartupWMClass` | stand-in / real browser |
-| `first_run_screenshot` | an X screenshot of the first-run window before any key is sent (`screenshots/first-run.png`), retaken until it has content and stops changing; with `--first-run-keys`, the keys go to the activated window and a second screenshot follows (`first-run-after-choice.png`, and whether the screen changed). A person must read them | stand-in / real browser |
+| `first_run_screenshot` | an X screenshot of the first-run window before any key or click is sent (`screenshots/first-run.png`), taken once a window title names the Welcome page (real browser) and retaken until it has content and stops changing; with `--first-run-keys` and/or `--first-run-click`, the input goes to the activated window and a second screenshot follows (`first-run-after-choice.png`, the window titles, and whether the screen changed). A person must read them | stand-in / real browser |
 | `choose_openbook_with_user_tools` | `xdg-settings set default-web-browser openbook.desktop` in the throwaway profile | package |
 | `link_xdg_open`, `link_gtk_launch` | a link opened by `xdg-open` / `gtk-launch openbook` is taken by the **running** process (no second main process, same window set) and the local web server sees the request | stand-in / real browser |
 | `relaunch_from_desktop_entry` | after closing, `gtk-launch openbook` (what a dock icon runs) starts it again in the same profile | stand-in / real browser |
@@ -103,7 +104,9 @@ With the real browser, remember:
   (xdotool key names, sent to the activated first window after the first screenshot): on the welcome page of
   `extensions/proxy-manager/welcome.html` the first button is "Start Browsing", so Tab then Return should press it; the report
   says whether the screen changed, and the link steps that follow can then see the request at the local server. That is keyboard
-  automation, not a person with a mouse, so `first_run_choice_by_mouse` stays NOT_RUN. `--self-test` sends the same keys to the
+  automation, not a person with a mouse, so `first_run_choice_by_mouse` stays NOT_RUN. If the keys land elsewhere (the report's
+  warning says when the screen did not change), read the button's position off `first-run.png` and rerun with
+  `--first-run-click X,Y` (pixels inside the window; the click comes first, then any keys). `--self-test` sends the same keys to the
   stand-in. Screenshots are retaken until the window has content and stops changing (`--screenshot-timeout`, default 60 s)
   because a real browser paints late.
 - Where the profile went is found by comparing directory listings of HOME before and after the first launch (the top-most
