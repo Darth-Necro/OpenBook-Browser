@@ -1,0 +1,9 @@
+# icons: Icon files at every hicolor size, valid, cache refreshed
+$ docker cp obverify-053306-12776-session:/usr/share/icons/hicolor /tmp/ob-icons-p7xt952y/hicolor
+
+[rc=0]
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin obverify-053306-12776-session bash -c 'ls -l /usr/share/icons/hicolor/icon-theme.cache 2>&1; grep -c -a openbook /usr/share/icons/hicolor/icon-theme.cache 2>&1; ls /usr/share/icons/hicolor/index.theme'
+-rw-r--r-- 1 root root 552 Dec 12 05:34 /usr/share/icons/hicolor/icon-theme.cache
+1
+/usr/share/icons/hicolor/index.theme
+[rc=0]

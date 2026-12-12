@@ -1,0 +1,25 @@
+# installed_permissions: Installed privileged files are root-owned and not user-writable (verify_release_permissions.py --full, tester cannot write)
+$ docker cp /home/user/ob-desktop/build/scripts/verify_release_permissions.py obverify-053306-12776-session:/var/tmp/verify_release_permissions.py
+
+[rc=0]
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin obverify-053306-12776-session bash -c 'python3 -I /var/tmp/verify_release_permissions.py --root /usr/lib/openbook --full 2>&1; echo rc=$?'
+verify-release-permissions: OK — tree /usr/lib/openbook: privileged entries are root-owned, correctly typed, and not user-writable (root='openbook')
+rc=0
+[rc=0]
+$ docker exec -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester obverify-053306-12776-session bash -c 'cd /usr/lib/openbook || exit 3
+for f in openbook.cfg distribution/policies.json defaults/pref/*.js omni.ja browser/omni.ja; do
+  [ -e "$f" ] || continue
+  echo "STAT $(stat -c '"'"'%U:%G %a'"'"' "$f") $f"
+  if [ -w "$f" ]; then echo "WRITABLE $f"; fi
+  if ( : >> "$f" ) 2>/dev/null; then echo "APPENDABLE $f"; fi
+done
+for d in /usr/lib/openbook /usr/lib/openbook/distribution /usr/lib/openbook/defaults /usr/lib/openbook/defaults/pref; do
+  if [ -d "$d" ] && [ -w "$d" ]; then echo "WRITABLE_DIR $d"; fi
+done
+true'
+STAT root:root 644 openbook.cfg
+STAT root:root 644 distribution/policies.json
+STAT root:root 644 defaults/pref/channel-prefs.js
+STAT root:root 644 omni.ja
+STAT root:root 644 browser/omni.ja
+[rc=0]

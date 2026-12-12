@@ -1,0 +1,2 @@
+profile-dir=/tmp/tmp.mponSnAfoi
+SCENARIO-OK returning-profile launches=2 profile=/tmp/tmp.mponSnAfoi

@@ -1,0 +1,6 @@
+sign.sh: signing target=linux-x64 artifact=/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/openbook-build-provenance.json
+sign.sh: build attestation: detached signature only (no .sha256 sidecar inside the sealed tree)
+sign.sh: creating RELEASE detached GPG signature -> /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/openbook-build-provenance.json.asc (key: C0911FB9A2F526C23874C8E9C6465627D5176166)
+sign.sh: Linux release signing complete (openbook-build-provenance.json.asc; no .sha256 sidecar for the build attestation).
+sign.sh: NOTE: deb/rpm repo signing (Release.gpg / rpm --addsign) is a separate repo-publish step.
+sign.sh: signing orchestration done for target=linux-x64.

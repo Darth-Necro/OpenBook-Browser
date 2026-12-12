@@ -1,0 +1,18 @@
+[
+  {
+    "addr": "127.0.0.1",
+    "direction": "outbound",
+    "ipv6": false,
+    "port": 9,
+    "proto": "tcp",
+    "scope": "loopback"
+  },
+  {
+    "addr": "192.0.2.2",
+    "direction": "inbound",
+    "ipv6": false,
+    "port": 0,
+    "proto": "icmp",
+    "scope": "inbound-reply"
+  }
+]

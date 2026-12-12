@@ -22,6 +22,7 @@
     "tests/leak/test_capture_parser.py",
     "tests/leak/test_egress_observer_logic.py",
     "tests/leak/test_capture_validity.py",
+    "tests/leak/test_driven_scenarios_logic.py",
     "tests/leak/test_detector_mutations.py",
     "tests/leak/test_first_run_scaffold.py",
     "tests/leak/test_capture_hardening.py",

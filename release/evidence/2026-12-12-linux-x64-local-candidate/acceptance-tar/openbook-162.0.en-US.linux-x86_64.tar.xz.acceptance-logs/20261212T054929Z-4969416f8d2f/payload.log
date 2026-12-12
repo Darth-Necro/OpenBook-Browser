@@ -1,0 +1,4 @@
+verify_payload: OK — /home/user/ob-final2/evidence/acceptance-tar/tmp/openbook-acceptance.tyvq5Q/unpack/openbook: real ELF x86-64 OpenBook payload, Gecko runtime present, identity + scope verified
+descriptor binds this exact artifact to an authenticated build attestation
+the build attestation is of this version and upstream, and is release-grade
+build_provenance: OK - archive matches the signed package inventory and attestation

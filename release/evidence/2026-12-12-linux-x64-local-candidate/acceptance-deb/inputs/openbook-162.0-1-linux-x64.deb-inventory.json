@@ -1,0 +1,942 @@
+{
+  "attestation_sha256": "3e6474d0ba72bb07e6306f33338c088ca0953afe1c33911e17c506d0d6278a1e",
+  "control": {
+    "": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "control": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "1fa768af17cc041606d49e8f9c19df032867198e09544a9a43cd42b081a7a289",
+      "size": 931,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "postinst": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "8826dd8694ca973d6dedc3e8594a3c1901c67c4326fdc8f9c9df2999ef1cb70e",
+      "size": 435,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "postrm": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "173ba01289244bff137030bbada97e92b875577cf54afa7ca3ea32dcc9b2214d",
+      "size": 448,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "prerm": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "6b4dc8e071b906bcca5a487a2c66657f6d6f5d5b73d97eca556bfb13c9cd5e88",
+      "size": 24,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    }
+  },
+  "data": {
+    "": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/bin": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/bin/openbook": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "4e3aa63c2ab9b0d4dc2a25991eb3ee844d886c1251acd354769a363cca0e2110",
+      "size": 3951,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/application.ini": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "6340af76a520678b0f77e8ab93ad6691c2dacba683421989b0cd6b865835379c",
+      "size": 473,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default/default128.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "aa2ab8abbf65164967f6ee3760f659d198a416473b44506eac03e455e4ee2a7d",
+      "size": 5529,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default/default16.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "f7153605f54b2e42b76352e1f48f49e4e65025ba05298e7dda9e3f5f18ed5566",
+      "size": 572,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default/default32.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "5e062a27c6f9001c762a57a1a60820590be71fc145befdcaed9c94ec63b3d55b",
+      "size": 1279,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default/default48.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "35b50dd4ef9f8f35c807d33e06b61282fc852a9ed06b7053fb7b56e19a7d0317",
+      "size": 2171,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/chrome/icons/default/default64.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "054f3645e20c8fd81da0cad10d65d3e2e63300146634db82e916fc4a0d3aeb95",
+      "size": 2655,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/extensions": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/extensions/ai-sidebar@openbook.browser.xpi": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "ba8a1987869d83d150818c4cb707965bbbb5843877f9e7fff2f055da1b8d03ef",
+      "size": 73422,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/extensions/proxy-manager@openbook.browser.xpi": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "b3bd5e5f3e4b3807a4dd356f63e6e56d096ea5bd061ad76129860d30dc331506",
+      "size": 77296,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/browser/omni.ja": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "ed9be25211d792fab29f2fc7c3f57e3922caa0e9a1df590edd12cb1c6cc916dd",
+      "size": 55699797,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/defaults": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/defaults/pref": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/defaults/pref/channel-prefs.js": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "7d9d37eff1dc4e59a6437026602f1953ef58ee46ff3d81dbb8e13b0fd0bec86b",
+      "size": 429,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/dependentlibs.list": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "621f575eaaf819dd0b18976c6a8a94d1caae95a9c748f4c9058a052395a4d173",
+      "size": 189,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/distribution": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/distribution/policies.json": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "b44fc3a9bdefbb72b6f50f3e5f7e4075cf5d3e4eaab33673a36b05da04a109b9",
+      "size": 3580,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/fonts": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/fonts/TwemojiMozilla.ttf": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e",
+      "size": 1474284,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/gfxtest": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "b15cc711768d72b896ad2f01885e596a4bb2325ea26b1919e1aee325e09b8fb5",
+      "size": 41848,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/gmp-clearkey": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/gmp-clearkey/0.1": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/gmp-clearkey/0.1/libclearkey.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "19984539011260b8c4957b45856cb2c8137311b4e39dbfe8931f1af4443a0815",
+      "size": 73576,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/gmp-clearkey/0.1/manifest.json": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "b7d65e60cccb80ffb2e95b5ae7e355d2c8c37575e886eef4325ca04fa7ba68fc",
+      "size": 225,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libfreeblpriv3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "f1be6ed75d93284d43186cb3ff3516c5bb7723e4c99f59b1461c63226ee900ec",
+      "size": 1216688,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libgkcodecs.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "fd21c7e59d03633bf10d160ca21fb03fbdfca498510e6d568b7f1c5fa6f87c5b",
+      "size": 9299320,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/liblgpllibs.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "e28ebd3d6226800dc981a060437e549c74337934edc9d61a4b612b9ba86b9f44",
+      "size": 148976,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozavcodec.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "e350afb621cb3d50cb6733ceca0069b9219ee9dbbf3dc51d732b0156859d9075",
+      "size": 4210128,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozavutil.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "5188323eb0bcdcadc257183c19e65375ac71fde5ee394f69413a8c60ea7611c2",
+      "size": 707096,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozgtk.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "31c03fd1a659a69d1dc02a93cd51ae1368581fc412d6820171f619faa7318246",
+      "size": 4576,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozinference.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "151f8af0ab091393821736c0ba4d2b689063b2379d141e500bb03e0c2e89d87e",
+      "size": 2746136,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozsandbox.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "392ee7aaa9629cd3d7e5f887331dfc4ee2ec259be55722ae99b2c778059ac1d5",
+      "size": 224120,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozsqlite3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "03358f3eadaff7298aae03b5e79b79d3023323b47de672d2102b05e57f1d5f0a",
+      "size": 1554880,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libmozwayland.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "fb7d2b90369159f9d9ee14a894fa3185b62cf04da0898cf9d83c42537cf0b3ad",
+      "size": 13392,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libnspr4.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "d3c094fa5972a8eb670639070503e0f2f5d78df5b4da827c21f6873339e9a0c8",
+      "size": 220104,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libnss3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "18a11a7ac7d70855afbe9ced4928ba53b87afb919386f53fba86bd7793059b63",
+      "size": 719296,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libnssutil3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "7c6efbe9e0f955df6c2aecb4c2e4c56b8124f70c54d62d4d4f257c360814670c",
+      "size": 181096,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libonnxruntime.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "ebd232f8649a313d04e425e48aaa38c4ef7e54d58311aca7a16328ab7a166054",
+      "size": 14458896,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libplc4.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "4bcb3929c62840b8b3f72c95458c27a0e9b92a809f30ae68e91d0728bd037890",
+      "size": 17080,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libplds4.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "4081e8d4bdfea6aa7951674d4414f159ea8646db84443071b95fe9c22014e8c2",
+      "size": 12696,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libsmime3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "100d45ab474612774ded39a897719c34e32e3f3a1b2f2a1410d0046fc37dac7d",
+      "size": 172384,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libsoftokn3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "553b728d28f08e693457ce6606608f9acef14420101a3ebfef61261652a9b99b",
+      "size": 364544,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libssl3.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "a6823714dcc10526f4fe7f35d7ec40d1ac166d5b2629c777b1d85692965e07ef",
+      "size": 405512,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/libxul.so": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "d1cfc62034628c18957986dc32e7df0c50dd58b37c6747c2edcbd951b8fb0777",
+      "size": 192071016,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/omni.ja": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "b019c8eacb4471c76cb161ad1d0b09cd88de19058990517d2b441e6f650583de",
+      "size": 49310130,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/openbook": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "94de85362dcd1974ebd0c257ea937746e3cba0749e0790adde197e7849f5d1aa",
+      "size": 579064,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/openbook-bin": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "94de85362dcd1974ebd0c257ea937746e3cba0749e0790adde197e7849f5d1aa",
+      "size": 579064,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/openbook.cfg": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "45b79895b2b1424940c0341eb04841dccc9398f6f5687925570331aa25a4be35",
+      "size": 57507,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/pingsender": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "sha256": "032555e015be86accbe608ba275e854b8fbd7f8289c69633741e2db63cbc9eb1",
+      "size": 668328,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/platform.ini": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "2043e33c20c3c986d389514758676e213ad6c97416634d47068c9d7d006cf3a3",
+      "size": 100,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/precomplete": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "f30ead920079f955435732d9b8c59fc5d4477e03654a75156886d71d55e613c5",
+      "size": 1472,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/lib/openbook/removed-files": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/applications": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/applications/openbook.desktop": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "3569fd1d3cfd2443fa5db7818f740ac205f04c10fee1402812f2a1f013481552",
+      "size": 1396,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/128x128": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/128x128/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/128x128/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "aa2ab8abbf65164967f6ee3760f659d198a416473b44506eac03e455e4ee2a7d",
+      "size": 5529,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/16x16": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/16x16/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/16x16/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "f7153605f54b2e42b76352e1f48f49e4e65025ba05298e7dda9e3f5f18ed5566",
+      "size": 572,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/22x22": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/22x22/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/22x22/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "cddbb6200b842e3acb5261fff4e43765169f95cd3977fb523db2725073594f2f",
+      "size": 902,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/24x24": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/24x24/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/24x24/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "2a4ade1ea2e61a7c078e17f764d81c1be8ec8c442e65ea578a177ff34697326d",
+      "size": 1027,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/256x256": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/256x256/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/256x256/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "4bc20cf732cf5df4103ca6d72c0d53856621c49c307b6648c2f59d86d09d3d68",
+      "size": 11979,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/32x32": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/32x32/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/32x32/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "5e062a27c6f9001c762a57a1a60820590be71fc145befdcaed9c94ec63b3d55b",
+      "size": 1279,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/48x48": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/48x48/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/48x48/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "35b50dd4ef9f8f35c807d33e06b61282fc852a9ed06b7053fb7b56e19a7d0317",
+      "size": 2171,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/512x512": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/512x512/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/512x512/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "bf545aae4a39cb532551346ee382f2a0d2089c524961ec0f97212c708bcf7440",
+      "size": 27647,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/64x64": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/64x64/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/64x64/apps/openbook.png": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "054f3645e20c8fd81da0cad10d65d3e2e63300146634db82e916fc4a0d3aeb95",
+      "size": 2655,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/scalable": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/scalable/apps": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 493,
+      "type": "dir",
+      "uid": 0,
+      "uname": "root"
+    },
+    "usr/share/icons/hicolor/scalable/apps/openbook.svg": {
+      "gid": 0,
+      "gname": "root",
+      "mode": 420,
+      "sha256": "6b5dc7c4cdf69dc3bf544144ac501a31308ff9ff39769e96c85d4fdec7508b33",
+      "size": 2178,
+      "type": "file",
+      "uid": 0,
+      "uname": "root"
+    }
+  },
+  "deb": "openbook-162.0-1-linux-x64.deb",
+  "deb_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+  "generated_by": "deb_binding.py",
+  "manifest_kind": "openbook-deb-inventory",
+  "package_inventory_sha256": "d71430663cfdd8e33d132921c8b7d6653e8f136ecb4ea28e6e35cf18c2314bb9",
+  "payload_root": "usr/lib/openbook",
+  "schema_version": 1
+}

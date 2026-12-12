@@ -1,0 +1,157 @@
+{
+  "candidate": {
+    "archive": "openbook-162.0-1-linux-x64.deb",
+    "sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1"
+  },
+  "evidence_retention": {
+    "reason": "",
+    "retained": true,
+    "run_dir": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115"
+  },
+  "gates": [
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "verify-release-permissions.sh --archive <candidate> --full",
+      "exit_code": 0,
+      "id": "release-permissions-invariant",
+      "kind": "fixture-integration",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/permissions.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "verify_payload.py + descriptor + deb_binding.py --verify (attestation, archive inventory and deb inventory signatures re-verified; every deb member compared)",
+      "exit_code": 0,
+      "id": "package-identity-and-seal",
+      "kind": "fixture-integration",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/payload.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written; started as uid 30033)",
+      "exit_code": 0,
+      "id": "installed-candidate-launch",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/launch.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "marionette_probe.py --binary <install>/openbook --expect expect-preview.json (started as uid 30033)",
+      "exit_code": 0,
+      "id": "runtime-hardening-effective",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/probe.log",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "marionette_probe.py (addons_enabled expectations; started as uid 30033)",
+      "exit_code": 0,
+      "id": "installed-extension-activation",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/probe.json",
+      "status": "PASS"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "netns_egress_observer.py (negative control + browser scenarios)",
+      "evidence_files": 9,
+      "evidence_tree_sha256": "528e9d966362c32fd7b6f7c0777fd30e7b609665db5a19c4e6e56905ffcb9305",
+      "exit_code": 1,
+      "id": "independent-egress-capture",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/egress.log",
+      "scenarios_not_run": [],
+      "scenarios_run": [
+        "negative-control"
+      ],
+      "status": "FAIL"
+    },
+    {
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "needs a previously published signed build plus the release key: publish N, then run promote.sh for N+1 and apt-get upgrade from N, then pass --update-rehearsal",
+      "exit_code": 77,
+      "id": "signed-update-n-to-n1",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/unpack.log",
+      "status": "BLOCKED"
+    },
+    {
+      "blocked_reason": "",
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "proxy_leak_gate.py could not run or complete: ipv6-no-bypass-on-the-wire",
+      "evidence_files": 15,
+      "evidence_tree_sha256": "9a65c2fb2e85379e34001bee845c6df7964a63dc7e230c6b017f5d25a7e4c6a8",
+      "exit_code": 77,
+      "id": "proxy-live-leak-capture",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/proxy-live-leak-capture.log",
+      "status": "BLOCKED",
+      "subchecks": {
+        "BLOCKED": [
+          "ipv6-no-bypass-on-the-wire"
+        ],
+        "PASS": [
+          "observer-control-raw",
+          "positive-control-direct",
+          "direct-mode-strict-doh",
+          "positive-control-dns",
+          "positive-control-webrtc",
+          "startup-fail-closed",
+          "proxied-routing",
+          "connection-loss-fail-closed",
+          "connection-loss-after-recheck",
+          "recovery-through-proxy",
+          "restart-recovery-through-proxy",
+          "restart-fail-closed",
+          "dns-no-leak",
+          "webrtc-no-leak",
+          "ipv6-policy-and-warning",
+          "no-direct-route-bypass",
+          "shipped-configuration",
+          "capture-validity"
+        ]
+      },
+      "verdict_problems": []
+    },
+    {
+      "blocked_reason": "",
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "ai_provider_gate.py --binary <install>/openbook (every sub-check PASS; captures and verdict kept under ai-provider-integration-evidence/; run as root through sudo -n)",
+      "evidence_files": 7,
+      "evidence_tree_sha256": "3cea43335e4b1ca692af75e908a5b939321c9a39e0f38c1e3c832a750b62c5ac",
+      "exit_code": 0,
+      "id": "ai-provider-integration",
+      "kind": "installed-candidate",
+      "log": "openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/ai-provider-integration.log",
+      "status": "PASS",
+      "subchecks": {
+        "PASS": [
+          "observer-control",
+          "namespace-is-loopback-only",
+          "starts-off",
+          "off-means-no-contact",
+          "unlisted-host-refused-without-prompt",
+          "acknowledgement-required-before-prompt",
+          "permission-prompt-deny",
+          "permission-prompt-allow",
+          "no-provider-contact-before-opt-in",
+          "provider-round-trip",
+          "page-content-is-untrusted-data",
+          "confirmation-boundary",
+          "turning-off-revokes",
+          "shipped-configuration",
+          "capture-validity"
+        ]
+      },
+      "verdict_problems": []
+    }
+  ],
+  "generated_utc": "2026-12-12T05:55:30Z",
+  "manifest_kind": "openbook-candidate-acceptance",
+  "note": "Runtime acceptance of ONE artifact. A gate that could not run is BLOCKED with its prerequisite, never omitted and never PASS; build/scripts/promote.sh treats BLOCKED exactly like FAIL, so an unrunnable gate cannot pass by staying silent.",
+  "schema_version": 1,
+  "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d"
+}

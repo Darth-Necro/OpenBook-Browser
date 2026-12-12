@@ -1,0 +1,40 @@
+{
+  "canary": {
+    "addr": "192.0.2.222",
+    "label": "ai-disabled-default",
+    "nonce": "60350ce99a990bb1",
+    "port": 45036,
+    "token_end": "OBCANARY-60350ce99a990bb1-end",
+    "token_start": "OBCANARY-60350ce99a990bb1-start"
+  },
+  "collector_alive_at_end": true,
+  "collector_exit_code": 0,
+  "collector_image": "openbook-egress-collector",
+  "collector_log": "tcpdump: data link type LINUX_SLL2\ntcpdump: listening on any, link-type LINUX_SLL2 (Linux cooked v2), snapshot length 262144 bytes\n63 packets captured\n117 packets received by filter\n0 packets dropped by kernel",
+  "collector_stats": {
+    "captured": 63,
+    "dropped": 0,
+    "received": 117
+  },
+  "harness_addresses": [
+    "172.17.0.1",
+    "invalid",
+    "IP"
+  ],
+  "harness_codes": [],
+  "harness_exemptions": [],
+  "harness_inconclusive": [],
+  "harness_problems": [],
+  "image": "openbook-egress-subject",
+  "pcap": "capture.pcap",
+  "pcap_bytes": 6934,
+  "seconds": 48.5,
+  "subject_addresses": [
+    "172.17.0.2",
+    "invalid",
+    "IP"
+  ],
+  "subject_exit": 0,
+  "window_ended": 1797055575.504968,
+  "window_started": 1797055527.0148883
+}

@@ -70,7 +70,7 @@ test("OB-L10N-PM-4: accessible names in welcome.html and popup.html; popup scope
 });
 
 test("OB-L10N-PM-5: privacy-critical phrasing — blocked states say the CONNECTION is blocked and never read as protected", () => {
-  for (const k of ["status_blocked", "status_blocked_nocheck", "status_blocked_webrtc", "status_leaky"]) {
+  for (const k of ["status_blocked", "status_blocked_nocheck", "status_blocked_webrtc", "status_blocked_unchosen", "status_blocked_route", "status_leaky"]) {
     assert.match(ES[k]!.message, /bloquead/i, `${k}`);
     assert.doesNotMatch(ES[k]!.message, /protegid/i, `${k} must not read as protected`);
   }

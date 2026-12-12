@@ -64,6 +64,14 @@ document said the default allowlist was empty and that a bare first run should n
 contact the DoH resolver; that contradicted both the policy and the only valid
 observation on a built candidate, and was removed.
 
+- **Before a connection mode is chosen: nothing (ADR-0058).** A profile on which
+  nobody clicked *Start Browsing* or configured a proxy starts with all traffic
+  pointed at a dead loopback proxy, so a bare first run must produce **no packet
+  off the machine at all**: no DoH, no Remote Settings, no revocation fetch
+  (`release/egress-policy.json` `blocked_until_chosen`; the launch-only capture
+  scenarios declare mode `unconfigured`). Not yet observed on a built browser
+  with this change. The items below apply only **after normal browsing has been
+  chosen**.
 - **Startup / background security services** (permitted on a no-navigation run,
   each only on its typed rule, carrying no browsing history): Remote Settings with
   its attachment CDN and content-signature host; certificate revocation (OCSP/CRL);

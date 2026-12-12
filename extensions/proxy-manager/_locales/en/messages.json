@@ -11,6 +11,10 @@
     "message": "Browse using your normal Internet connection with OpenBook's privacy settings.",
     "description": "Explains what 'Start Browsing' does: no proxy, normal connection."
   },
+  "welcome_offline_note": {
+    "message": "OpenBook stays offline until you choose one of these.",
+    "description": "First-run page: no page loads and nothing is sent until the user picks normal browsing or configures a proxy."
+  },
   "welcome_start": {
     "message": "Start Browsing",
     "description": "Primary button: normal browsing without a proxy."
@@ -61,6 +65,14 @@
   "status_blocked_nocheck": {
     "message": "Blocked (fail-closed) — set a health-check URL so the proxy can be proven healthy",
     "description": "Observed state: connection blocked. fail-closed = traffic is blocked rather than sent directly."
+  },
+  "status_blocked_unchosen": {
+    "message": "Blocked until you choose — OpenBook stays offline until you start normal browsing or set up a proxy",
+    "description": "Observed state: connection blocked because no connection mode has been chosen on this profile yet."
+  },
+  "status_blocked_route": {
+    "message": "Blocked — the browser's start-up block could not be confirmed or lifted; nothing is sent until it is",
+    "description": "Observed state: connection blocked because the browser-level proxy setting is not the one the chosen mode needs."
   },
   "status_blocked": {
     "message": "Blocked (fail-closed)",

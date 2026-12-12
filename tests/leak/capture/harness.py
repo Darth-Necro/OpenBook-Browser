@@ -252,25 +252,48 @@ def _subject_addresses(subject: str) -> dict:
     return {"own": own, "gateway": gw}
 
 
-def collector_completeness(stats: dict, exit_code, log: str) -> list:
+def loopback_allowance(pcap_path) -> int:
+    """The loopback frames in the written capture, for collector_completeness.
+
+    Read back from the FILE the judgement is about, with the repository's own pcap
+    reader, so the excuse is exactly as large as what the collector provably wrote.
+    Any problem reading it yields 0: the caller is then as strict as before."""
+    try:
+        return _pcapmod().count_loopback_records(Path(pcap_path).read_bytes())
+    except (OSError, ValueError, ImportError):
+        return 0
+
+
+def collector_completeness(stats: dict, exit_code, log: str, loopback_packets: int = 0) -> list:
     """Judge the collector's own account of itself. Returns [(code, message, soft)]:
     soft = the capture MAY be incomplete (BLOCKED); not soft = the collector
     misbehaved (FAIL). A pcap that parses perfectly can still be missing packets the
     kernel dropped before tcpdump saw them, and a missing statistics line means
-    nobody can say whether any were: neither is a leak and neither is clean."""
+    nobody can say whether any were: neither is a leak and neither is clean.
+
+    `loopback_packets` is the number of loopback frames in the capture FILE (see
+    loopback_allowance). With `-i any` libpcap discards the outgoing copy of every
+    loopback frame after the kernel has counted it in "received by filter", so a
+    capture that holds N loopback frames legitimately shows N more received than
+    captured + dropped. Nothing else is excused: one unexplained packet is still a
+    soft `received-exceeds-captured`. The default 0 is the strict behaviour."""
     out = []
     if exit_code not in (0,):
         out.append(("collector-unclean-exit",
                     f"the collector exited with status {exit_code}, not a clean stop: {(log or '')[-300:]}", False))
     if stats.get("dropped", 0) > 0:
         out.append(("kernel-drops", f"the collector dropped {stats['dropped']} packet(s): the capture is incomplete", True))
-    if stats.get("received", 0) > stats.get("captured", 0) + stats.get("dropped", 0):
+    allowance = (loopback_packets if isinstance(loopback_packets, int) and not isinstance(loopback_packets, bool)
+                 and loopback_packets > 0 else 0)
+    if stats.get("received", 0) > stats.get("captured", 0) + stats.get("dropped", 0) + allowance:
         # "received by filter" counts what the kernel matched; tcpdump accounts for it
-        # as captured + dropped. More received than captured + dropped means packets
-        # were matched and never recorded, even with a dropped counter of 0.
+        # as captured + dropped (+ one discarded outgoing copy per loopback frame it
+        # wrote). More received than that means packets were matched and never
+        # recorded, even with a dropped counter of 0.
+        why = (f" (after the {allowance} loopback duplicate(s) libpcap discards by design)" if allowance else "")
         out.append(("received-exceeds-captured",
                     f"the collector received {stats['received']} packet(s) but captured only "
-                    f"{stats.get('captured', 0)}: matched packets were lost before they were written", True))
+                    f"{stats.get('captured', 0)}{why}: matched packets were lost before they were written", True))
     if "captured" not in stats or "dropped" not in stats:
         out.append(("collector-stats-missing",
                     "the collector's capture statistics (captured / dropped by kernel) are missing: completeness "
@@ -362,7 +385,7 @@ def capture(subject_cmd: list, *, image: str, seconds: int, out_dir: Path,
         log = _logs(collector_name)
         stats = parse_tcpdump_stats(log)
         exit_code = st.get("ExitCode")
-        for code, msg, soft in collector_completeness(stats, exit_code, log):
+        for code, msg, soft in collector_completeness(stats, exit_code, log, loopback_allowance(pcap_path)):
             bad(code, msg, soft=soft)
         # Keep what the collector said next to the capture: the evidence directory
         # must stand on its own after any temporary directory is cleaned up.

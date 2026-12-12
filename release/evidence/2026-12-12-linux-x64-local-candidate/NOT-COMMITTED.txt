@@ -1,0 +1,52 @@
+Files that were produced by this run and left out of the committed record on purpose, with the size and
+SHA-256 of each. Detached signatures (*.asc) are not committed by repository convention (.gitignore);
+packet captures, archives, add-on packages and databases are binary evidence kept on the build host;
+browser profiles, temporary trees and keyring homes are never copied. Directories skipped by name: __pycache__, first-run-profile, gnupg, inputs-keyring, node_modules, profile, tmp.
+
+83c7cb927131336d8c6b79d9a620739877ca6bdd68cbb7c24acc8e5eab96d67b        228  acceptance-deb/inputs/openbook-162.0-1-linux-x64.deb-inventory.json.asc
+36e066e539e92395ff865bd560e37811903b3586551a0cbcc52622bb43c075e9        228  acceptance-deb/inputs/openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json.asc
+3e6474d0ba72bb07e6306f33338c088ca0953afe1c33911e17c506d0d6278a1e    4696970  acceptance-deb/inputs/openbook-build-provenance.json
+270b3ea561361ce216d8f5a3f57d34809277a9bd661d67fb8fc94c326624deb4        228  acceptance-deb/inputs/openbook-build-provenance.json.asc
+dc7bf2db948c594fcf7dbdb3e327fab4f1644438adb8fbbf0e2a518fa77c22cb     173502  acceptance-deb/openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/ai-provider-integration-evidence/capture.pcap
+e5e7743a314dd4056f81e0bbeae3a42ff5cd1c2f023825d0a9365db38e45324f       2034  acceptance-deb/openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/egress-evidence/negative-control/capture.pcap
+d55484a21911be2530fe9dd27a9fdea84f4e4e19a13fff775619bb55c453fb86      54484  acceptance-deb/openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/proxy-live-leak-capture-evidence/control/capture.pcap
+7974fd7f8002ef7a58b5d8dd40f8b2a6ed14d6588c7e865123e8ebb2790b168b     205167  acceptance-deb/openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115/proxy-live-leak-capture-evidence/protected/capture.pcap
+36e066e539e92395ff865bd560e37811903b3586551a0cbcc52622bb43c075e9        228  acceptance-tar/inputs/openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json.asc
+3e6474d0ba72bb07e6306f33338c088ca0953afe1c33911e17c506d0d6278a1e    4696970  acceptance-tar/inputs/openbook-build-provenance.json
+270b3ea561361ce216d8f5a3f57d34809277a9bd661d67fb8fc94c326624deb4        228  acceptance-tar/inputs/openbook-build-provenance.json.asc
+1d0efeaca4db65dd5c74491119f3db38942171f61b81707de23073491a786efb     173150  acceptance-tar/openbook-162.0.en-US.linux-x86_64.tar.xz.acceptance-logs/20261212T054929Z-4969416f8d2f/ai-provider-integration-evidence/capture.pcap
+f8d78f07fed29d6d51ef74cff4a20858365e40940ec6de639e3292face882d3f       2034  acceptance-tar/openbook-162.0.en-US.linux-x86_64.tar.xz.acceptance-logs/20261212T054929Z-4969416f8d2f/egress-evidence/negative-control/capture.pcap
+b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947      54837  acceptance-tar/openbook-162.0.en-US.linux-x86_64.tar.xz.acceptance-logs/20261212T054929Z-4969416f8d2f/proxy-live-leak-capture-evidence/control/capture.pcap
+5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7     210793  acceptance-tar/openbook-162.0.en-US.linux-x86_64.tar.xz.acceptance-logs/20261212T054929Z-4969416f8d2f/proxy-live-leak-capture-evidence/protected/capture.pcap
+415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a     173585  ai-gate-precheck/out/capture.pcap
+ec6ba1d944cde008b90de405d8a866887d0f203998adc06d2625710e0f58523c       5320  ai-prefs-exp/capture/capture.pcap
+7e7ed14ea19ac9c6c9b3cac6c1c68b99ccf538db61b9eeba1157e03ab72725a5       6934  egress-diag-final/out/ai-disabled-default/capture.pcap
+14c50e9a8e1e0b7556f006cc45668739808b27c1974318e9bf52100d1a8a6931       5836  egress-diag-final/out/first-launch-idle/capture.pcap
+f38cc02022826ec4c029e676c3cbd3178d735add278a9353a949a958eeaad446       6250  egress-diag-final/out/newtab-and-preferences/capture.pcap
+bd36bb57fc09913d43860639a6b1d5222911e0fd870744c2a524431b1cc363fd      11591  egress-diag-final/out/returning-profile/capture.pcap
+79634dc94d103e56cb522a794392f825a4ccc2b64eecb686de012d4d2fc7d35d       7055  egress-diag-marionette-quit-v2/out/ai-disabled-default/capture.pcap
+37fd011931ef02900a9b75b82feb01f19cd1ced362a1acd8b1815b633f506c4f       5836  egress-diag-marionette-quit-v2/out/first-launch-idle/capture.pcap
+b29cf8950c13eba726470d7115abfec3fb8ea2bd33cd50a915d4ff7c14d454ea       5708  egress-diag-marionette-quit-v2/out/newtab-and-preferences/capture.pcap
+51103b80f369e8f041a037a0a904f7a734b49c1268cd683418edd89357964d5f      11470  egress-diag-marionette-quit-v2/out/returning-profile/capture.pcap
+0baa6cc409bca867e687b709880c0bdf25b1566d45a29b324077b10e191e1102       6129  egress-diag-marionette-quit/out/ai-disabled-default/capture.pcap
+ce5ce82eb656d9f7bc118beddba9505c7c6493befc5fc8dafedf1c1c379c9b89       6008  egress-diag-marionette-quit/out/first-launch-idle/capture.pcap
+8c6aaf968049a604678436574743f7e8ec5f8b4af68d07cbfa73b342b6d813b5       5880  egress-diag-marionette-quit/out/newtab-and-preferences/capture.pcap
+29051f6776c7cb1c8d6aaac1955b4245407604c2665acf939290d939c4f641ff      11814  egress-diag-marionette-quit/out/returning-profile/capture.pcap
+a556c267898c03be1c88af21090850f63e4d44ca84a9356fb8c9279d3e1250bd       3764  egress-diag-precheck/out/ai-disabled-default/capture.pcap
+2ec7662a6b27c99e383cabed650476e8726d19c0bc4c930a9cabc1fc26094b04       3471  egress-diag-precheck/out/first-launch-idle/capture.pcap
+1b34662b9564bb347439d07af909c8c1c1d0bfcae5838979d5aae1dba53ad2ef       3764  egress-diag-precheck/out/newtab-and-preferences/capture.pcap
+caa863ebe85a833ad7b8b3be5093ba5686333e11b5e437c2ad596215a834a518       3420  egress-diag-precheck/out/returning-profile/capture.pcap
+c0e7c4f026999dad2dad0f83b3676b525b0cac025eb9d55d8c7323c2138208dd        228  preflight-deb-whatif/candidate.acceptance.json.asc
+7f472cd6aa022cc09b1fbea6a32b469c28f9b74240f1005301ddf00ef4bd1ff0        228  preflight-deb-whatif/component-gates.json.asc
+5816bd3fe114685e41e7792f239d0f7c8f5052cf3048d6ce6efd50cdaf6ae0e1        228  preflight-deb-whatif/pin-currency.json.asc
+c0e7c4f026999dad2dad0f83b3676b525b0cac025eb9d55d8c7323c2138208dd        228  preflight-deb/candidate.acceptance.json.asc
+ce844ad72d02cb348ad6584f0d96937241c6698c43fbbcf2aebea4b33d7f2e6f        228  preflight-deb/component-gates.json.asc
+5816bd3fe114685e41e7792f239d0f7c8f5052cf3048d6ce6efd50cdaf6ae0e1        228  preflight-deb/pin-currency.json.asc
+abaf0ef315dead667265b56a7d74e0708bea2dd7a8332521ef3fbc9eb3b22458        228  preflight-tar-whatif/candidate.acceptance.json.asc
+0d2bbdfcdeb17a0c91722a7b8122d64ff6180164cf7e4e3b1918360378933e37        228  preflight-tar-whatif/component-gates.json.asc
+a050617de4f03459456a05962bd7d82bf4aef3707ec093cbfb5ba30db49cc584        228  preflight-tar-whatif/pin-currency.json.asc
+abaf0ef315dead667265b56a7d74e0708bea2dd7a8332521ef3fbc9eb3b22458        228  preflight-tar/candidate.acceptance.json.asc
+078d1cea7eb394f1ab105f2e4cd1c25aab58834b86eccb9a4bc56c3f6466dae0        228  preflight-tar/component-gates.json.asc
+a050617de4f03459456a05962bd7d82bf4aef3707ec093cbfb5ba30db49cc584        228  preflight-tar/pin-currency.json.asc
+5be8e669028efd46bd7c8ae8e6300ba9283387b86144719366f20a6e0cf74e7b      55008  proxy-gate-precheck/out/control/capture.pcap
+9a4458e9c988bd9f33ed9b0801ff64f1fe117944e10c715a4187257136e69ee5     203304  proxy-gate-precheck/out/protected/capture.pcap

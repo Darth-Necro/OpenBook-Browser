@@ -68,6 +68,11 @@
     "extensions.update.background.url",
     "extensions.update.url",
     "general.config.filename",
+    "network.proxy.type",
+    "network.proxy.socks",
+    "network.proxy.socks_port",
+    "network.proxy.socks5_remote_dns",
+    "network.proxy.no_proxies_on",
     "network.trr.bootstrapAddr",
     "network.trr.uri",
     "remote.prefs.recommended.applied",
@@ -90,5 +95,6 @@
   "_safebrowsing_note": "Safe Browsing is UNAVAILABLE (no Google API key is compiled in: SafeBrowsing.sys.mjs clears every google* provider's updateURL/gethashURL) and the features are locked OFF in openbook.cfg. The earlier expectation that the BROWSER switches them off itself was an artifact of Marionette's recommended prefs (the shipped browser reported true and unlocked). If a maintainer build supplies a key, flip the locks in openbook.cfg and this file in the same commit as the mozconfig change.",
   "_trackingprotection_note": "privacy.trackingprotection.enabled is deliberately NOT asserted: Firefox's content-blocking category machinery owns that pref on the user branch. The protection actually in force is asserted through cookieBehavior and the fingerprinting/cryptomining prefs.",
   "_dead_pref_note": "Names here are cross-checked against tests/privacy-regression/known_prefs_162.txt by tests/acceptance/test_expectations_are_real_prefs.py. This matters because a lockPref on a preference the browser does not implement CREATES that preference with our value, so the runtime probe reports it as present and locked and the check passes while protecting nothing. identity.fxa.enabled was exactly that: the Firefox Accounts kill switch, asserted and 'verified', under a name Firefox 156 does not have (the real one is identity.fxaccounts.enabled).",
+  "_startup_block_note": "ADR-0058: network.proxy.{type,socks,socks_port,socks5_remote_dns,no_proxies_on} are REPORTED (probe_prefs), not asserted. On a profile where no connection mode was chosen the expected values are 1, 127.0.0.1, 9, true and the empty string (the start-up block); after 'Start Browsing' proxy-manager sets type 0 for the session, so an assertion would depend on the profile's history. Read them in the probe's JSON.",
   "_remote_settings_note": "services.settings.server is locked to the production Remote Settings URL (an approved security service, release/egress-policy.json). extensions.blocklist.enabled stays ON by decision: it is delivered through Remote Settings, not a separate host, and is only probed (probe_prefs), never asserted."
 }
