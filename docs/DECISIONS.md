@@ -2169,3 +2169,31 @@ Debian mirror were reachable, so nothing below claims a graphical result.
 - **Scope.** A shipped file changed, so every artifact built before this commit is superseded and
   needs its acceptance evidence collected again on the new hash.
 
+## ADR-0064 — The proxy button is placed on the toolbar, not in the Extensions panel (2026-12-12)
+
+- **Context.** The release requirement for the desktop path says a first-time user "can tell from the
+  UI whether browsing is blocked or ready". That state is shown by the popup behind the "OpenBook
+  Proxy" button (for example "Blocked until you choose", "Direct (no proxy)", "Protected (SOCKS - DNS
+  proxied)"). With no `default_area`, Firefox 162 puts a new `browser_action` in the Extensions
+  panel: in the real-`.deb` run the saved `browser.uiCustomization.state` held
+  `proxy-manager_openbook_browser-browser-action` in `unified-extensions-area`, and no first-run
+  screenshot shows the button, only the generic puzzle icon. The one control that says whether
+  browsing is blocked was therefore hidden from exactly the person who needs it.
+- **Decision.** `browser_action.default_area` is `"navbar"`. On a copy of the extracted candidate
+  with only that key added and a fresh profile, the saved state has the widget in `nav-bar` and an
+  empty `unified-extensions-area`, and the screenshot shows the button next to the Extensions icon.
+- **What this does not do.** The state is read by opening the popup; no badge or tooltip changes
+  with it, because nothing in the extension sets one (`browserAction.setBadgeText` and `setTitle` are
+  not used anywhere in `extensions/proxy-manager/src`). The extension declares no icon, so the
+  button shows Firefox's generic extension icon with the tooltip "OpenBook Proxy". Both are
+  follow-ups, not part of this change: a badge needs background-script code with its own tests, and no test or gate in the repository reads the button's placement or icon (searched `tests/` and `build/scripts/` for `default_area`, `browser_action`, `browser-action`, `unified-extensions` and `CustomizableUI`).
+- **Alternatives rejected.** (1) A badge driven by the background state: the better indicator, more
+  than a manifest key, and a behaviour change in the extension that holds the fail-closed logic;
+  left for its own change. (2) Turn the unified-extensions UI off by preference: it changes every
+  extension's placement and the browser's UI for one button. (3) Leave it in the panel and say so
+  in the install notes: the requirement is about what a first-time user can see.
+- **Test.** `extensions/proxy-manager/nodetests/home.nodetest.ts` asserts `default_area` is
+  `"navbar"` and the button still opens `popup.html`; removing the key, `"menupanel"` and a changed
+  popup are each caught.
+- **Scope.** A shipped file changed: same consequence as ADR-0063.
+
