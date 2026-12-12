@@ -1683,3 +1683,111 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+## ADR-0059 — A manual hosted-runner build-and-accept workflow, for evidence only; narrow amendment of ADR-0020 (2026-12-12)
+
+- **Context.** ADR-0020 treats GitHub-hosted runners as suitable for static checks only
+  and requires a self-hosted pool (16 GB RAM, 50 GB free disk) for full builds. No such
+  pool exists and the owner has no larger hosted runners. The one host that has built
+  162.0 is a 4-core, 15 GB container whose kernel has no IPv6. There the egress
+  observer's negative control cannot show an IPv6 packet, so the collector is declared
+  blind and `independent-egress-capture` FAILs on every candidate before the browser is
+  looked at.
+- **Observation (reference host, 2026-12-11).** The full 162.0 build completed with
+  `OPENBOOK_BUILD_JOBS=4` and `--disable-debug-symbols` (already in
+  `build/mozconfig/mozconfig.linux-x64`): 47 to 60 minutes of compile, about 14 GB for
+  source, objdir and bootstrapped toolchains, Rust 1.97.0 from `rustup` (outside Mozilla
+  automation `mach` does not bootstrap Rust). ADR-0020's "proven impossible" was written
+  before that configuration existed; the figures it requires are more than this build used.
+- **Decision.** Add `.github/workflows/hosted-candidate-acceptance.yml`: one
+  `workflow_dispatch`-only job on `ubuntu-24.04` that frees disk, runs
+  `ci/ipv6-preflight.sh` and the observer's own negative control
+  (`netns_egress_observer.py --negative-control-only`) BEFORE the build, then drives the
+  repository's scripts unchanged: `fetch-verify-upstream.sh`, `apply-patches.sh` and
+  `build.sh` in release mode with both source-chain records (the arguments
+  `repro-build.sh` uses), `sign.sh` on the attestation, `package.sh` (which signs the
+  package seal and writes the manifest when a key handle is exported, ADR-0035), and
+  `candidate-acceptance.sh`. ADR-0020 is amended only to this extent: a hosted runner may
+  be tried for a full build whose purpose is acceptance evidence. It stays in force for
+  everything else: hosted runners are not a release build host and `ci.yml` and
+  `release.yml` still build no browser.
+- **Why not an existing entry point.** `repro-build.sh` stops at an unsigned
+  `mach package` archive and produces no attestation signature, seal or manifest, so
+  acceptance could not bind the artifact; calling it and then `package.sh` would package
+  twice. `experimental.yml` is for the excluded components. `ci.yml`'s patch-apply smoke
+  stops after patching. Nothing on `main` builds and accepts a candidate in CI.
+- **This is an unverified attempt.** The workflow has never run and cannot be run from
+  the environment that wrote it. Not known, and what the job does about each:
+  - *Runner disk.* Measured after removing unused preinstalled toolchains; the job stops
+    before any download below 25 GB.
+  - *IPv6 in the runner's kernel and Docker.* The preflight checks the kernel, a
+    container on the default bridge (global address and default route) and a packet
+    between two containers on an `--internal --ipv6` network, configuring the daemon if
+    needed. The capture self-test then runs the real negative control. If either does
+    not pass, the job stops before the build unless `build_without_ipv6` is set (default
+    false).
+  - *Wall time.* 300-minute job limit (hosted maximum 360); build start and end recorded.
+  - *The release-mode chain on a real build.* `main`'s chain was exercised on a real
+    archive with a synthetic source chain (ADR-0048). The real fetch, the patch record,
+    the post-build tree re-hash and the attestation's completeness check have not run
+    together on a real build. The job checks the one cheap precondition it can (a clean
+    checkout) before compiling; any other refusal appears after the compile.
+  - *Everything else runner-specific:* package names, the preinstalled `rustup`,
+    Mozilla's toolchain downloads, the Docker daemon restart, running the browser and
+    the capture containers as the runner user.
+- **Not a release path.** `permissions: contents: read`, `persist-credentials: false`,
+  no token. The signing key is generated in the job by `ci/disposable-signing-key.sh`
+  (one day, user ID says DISPOSABLE). The candidate archive is not uploaded; the only
+  output is one workflow artifact kept 7 days. No release, tag, push or promotion.
+  Honest limit: the seal carries no marker that its signer is disposable. What keeps
+  the candidate out of the channel is that the private key and the archive are gone
+  when the runner is, that promotion needs the maintainer's key, and that the gates are
+  not all PASS.
+- **Mozilla keyring.** `main`'s CI mechanism is the `OPENBOOK_UPSTREAM_GPG_KEYRING_B64`
+  secret (ADR-0037), which the owner may not have set. The job uses the secret when it
+  is set and otherwise downloads Mozilla's `KEY` file for the pinned release. This does
+  not move the trust anchor: `fetch-verify-upstream.sh` accepts a signature only from
+  the fingerprint it pins and no option that relaxes the pin is passed (ADR-0036). The
+  secret is a public keyring and is the only secret the workflow may reference (tested).
+- **Job status and summary.** The job's result is `candidate-acceptance.sh`'s exit
+  status: 0, 1 or 77 (ADR-0054). `ci/acceptance-summary.py` lists every gate promotion
+  requires, taken from `promote_candidate.required_gate_ids` (ADR-0041), not from a
+  list of its own. A required gate with no row in the report is shown BLOCKED with the
+  reason, including every gate when the run stops before acceptance. On this revision
+  `candidate-acceptance.sh` records seven gates and has no row for
+  `proxy-live-leak-capture` or `ai-provider-integration`; both are therefore shown
+  BLOCKED. If the command ever exits 0 while a required gate has no PASS row, the job
+  ends 77.
+- **Expected result today: red.** `signed-update-n-to-n1` needs a previously published
+  signed build, and `independent-egress-capture` cannot reach PASS from a partial
+  observation (ADR-0047). The useful outcome is the egress gate moving from FAIL
+  (collector blind to IPv6) to BLOCKED (control passed), with the capture kept.
+- **Choices.**
+  - *Toolchain on the runner, not `build/docker/build.linux.Dockerfile`.* `build.sh`
+    runs `mach` where it is invoked. The reference build used `--enable-bootstrap` plus
+    a `rustup` Rust; the Dockerfile records that it has not been rebuilt for the 162.0
+    Rust minimum, and acceptance needs the host's Docker daemon regardless.
+  - *Acceptance as the runner user, not root.* The launch gate is "starts as an ordinary
+    user" and the observer gets its namespace from Docker.
+  - *No new action.* `actions/checkout`, `actions/setup-node`, `actions/upload-artifact`
+    at the SHAs `ci.yml` pins.
+  - *Manual trigger only.* Each run is hours of runner time and is useful only when
+    someone will read the result.
+  - *Preflight exit codes* follow the repository convention: 0, 1, 77 (BLOCKED), 2.
+- **Outbound connections made by the job** (build-time, not the browser's): the Ubuntu
+  package mirrors, `ftp.mozilla.org`, Mozilla's toolchain artifact host,
+  `static.rust-lang.org`, the npm registry and the container registry for the pinned
+  Ubuntu base image. The negative control deliberately sends probe packets to public
+  resolvers, as on any acceptance host.
+- **Tests.** `tests/release/test_hosted_acceptance.py`: each workflow rule is checked on
+  the real file and on a mutated copy that breaks it (trigger, token, secret, pins,
+  timeout, runner label, no publish, one short-retention upload, script order with the
+  preflight and self-test before the build, release-mode chain with both records, no
+  override switches, acceptance arguments, key source, job status). It runs the summary
+  on reports in `candidate-acceptance.sh`'s format, generates a disposable key and
+  verifies a signature with `build_provenance.verify_signature`, and runs the preflight
+  without Docker (never exit 0). `tests/release/test_ci_workflows.py` puts the file
+  under the workflow-wide pin rules. `ci/ipv6-preflight.sh` reports "no IPv6", exit 1,
+  on the container host; its Docker checks and `--configure` were not exercised there.
+- **Status.** Written, not run. Every runner-specific step is unverified until the
+  owner starts the workflow after merge.
