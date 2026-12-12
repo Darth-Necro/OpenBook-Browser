@@ -9,8 +9,11 @@ PASS `proxy-live-leak-capture` or `ai-provider-integration`. The command now ser
 both, whoever starts it:
 
   * started as an ordinary user: the browser gates run as that user; each extension
-    harness runs through `sudo -n` when passwordless sudo exists, and the evidence it
-    wrote is handed back to the invoking user; without sudo nothing is escalated;
+    harness runs through `sudo -n` ONLY when OPENBOOK_ACCEPTANCE_SUDO=1 is set and
+    passwordless sudo works (the hosted workflow sets it), and the evidence it wrote
+    is handed back to the invoking user; root is never taken silently, so a host that
+    merely has passwordless sudo (a CI runner, a warm sudo timestamp) runs the harnesses
+    unescalated unless asked, and the stub-driven tests stay hermetic there;
   * started as root: each harness runs as root; the browser gates (launch, probe)
     drop to an unprivileged uid with setpriv; when that is impossible (no setpriv, a
     uid that is not unprivileged) those rows are BLOCKED, never a root launch recorded
@@ -215,19 +218,29 @@ def main() -> int:
                   f"OPENBOOK_ACCEPTANCE_UID={bad!r}: BLOCKED and the browser is not started")
 
         print("\n== started as an ordinary user with passwordless sudo (the hosted runner)")
-        r = Run(td, "user-sudo", euid="user", sudo=True, extra_env={"OPENBOOK_REQUIRE_TOOLS": "1"})
+        r = Run(td, "user-sudo", euid="user", sudo=True,
+                extra_env={"OPENBOOK_REQUIRE_TOOLS": "1", "OPENBOOK_ACCEPTANCE_SUDO": "1"})
         got = case_user_sudo(r)
         check(got["no_setpriv"] and got["started"], "the browser gates run as the invoking user: no privilege drop is attempted")
         check(got["asked_sudo"], "passwordless sudo is probed with `sudo -n true`")
         check(got["harness_escalated"], "each extension harness runs through `sudo -n -H env PATH=... python3 <harness>`")
         check(got["env_passed"], "OPENBOOK_* variables reach the escalated harness")
+        check(all("run as root through sudo -n" in r.rows.get(g, {}).get("command", "") for g in GATES),
+              "the harness rows say they were run as root through sudo -n")
         check(got["handed_back"], "the evidence each harness wrote is handed back to the invoking user")
         launch = r.rows.get("installed-candidate-launch", {})
         check(f"uid {r.uid}" in launch.get("command", ""), f"the launch row records the invoking uid ({launch.get('command')!r})")
         check(all(r.rows.get(g, {}).get("status") == "PASS" for g in GATES), "both extension gates reach PASS")
 
-        print("\n== started as an ordinary user without sudo: nothing is escalated")
-        r = Run(td, "user-nosudo", euid="user", sudo=False)
+        print("\n== started as an ordinary user, sudo available but NOT asked for (a CI runner): nothing is escalated")
+        r = Run(td, "user-optout", euid="user", sudo=True)
+        check(not [c for c in r.calls if c.startswith("sudo ")], f"sudo is not even probed ({[c for c in r.calls if c.startswith('sudo ')]})")
+        check(not r.lines("setpriv"), "no privilege drop either")
+        check(all(r.rows.get(g, {}).get("status") == "PASS" and "sudo" not in r.rows[g].get("command", "") for g in GATES),
+              "the harnesses ran as the invoking user, and the stub's own control variable reached them")
+
+        print("\n== asked for, but sudo is not available: nothing is escalated")
+        r = Run(td, "user-nosudo", euid="user", sudo=False, extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
         check([c for c in r.calls if c.startswith("sudo ")] == ["sudo -n true"], f"only the probe was made ({[c for c in r.calls if c.startswith('sudo ')]})")
         check(not r.lines("setpriv"), "no privilege drop either")
 
@@ -241,13 +254,20 @@ def main() -> int:
         mutate(mut_repo, '  ${AS_UNPRIV[@]+"${AS_UNPRIV[@]}"} python3 "$PROBE"', '  python3 "$PROBE"')
         r = Run(td, "mut-probe-run", euid="root", sudo=False, repo=mut_repo)
         check(not case_root(r)["probe_dropped"], "mutation: the probe without the privilege drop is detected")
+        mut_repo = base.mini_repo(td / "mut-optin")
+        mutate(mut_repo, 'elif [[ "${OPENBOOK_ACCEPTANCE_SUDO:-}" == "1" ]] && command -v sudo', 'elif command -v sudo')
+        r = Run(td, "mut-optin-run", euid="user", sudo=True, repo=mut_repo)
+        check(bool([c for c in r.calls if c.startswith("sudo ")]),
+              "mutation: escalation without the opt-in (the CI failure) is detected: sudo is probed although it was not asked for")
         mut_repo = base.mini_repo(td / "mut-harness")
         mutate(mut_repo, '  ${AS_ROOT[@]+"${AS_ROOT[@]}"} python3 "$harness"', '  python3 "$harness"')
-        r = Run(td, "mut-harness-run", euid="user", sudo=True, repo=mut_repo)
+        r = Run(td, "mut-harness-run", euid="user", sudo=True, repo=mut_repo,
+                extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
         check(not case_user_sudo(r)["harness_escalated"], "mutation: a harness that is not escalated is detected")
         mut_repo = base.mini_repo(td / "mut-handback")
         mutate(mut_repo, '[[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown', '[[ ${#AS_ROOT[@]} -eq 0 ]] || true # sudo -n chown')
-        r = Run(td, "mut-handback-run", euid="user", sudo=True, repo=mut_repo)
+        r = Run(td, "mut-handback-run", euid="user", sudo=True, repo=mut_repo,
+                extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
         check(not case_user_sudo(r)["handed_back"], "mutation: evidence that is not handed back is detected")
     finally:
         shutil.rmtree(td, ignore_errors=True)
