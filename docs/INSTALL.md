@@ -121,8 +121,18 @@ the maintainer scripts for exactly this). OpenBook is meant to appear in your de
 browser chooser (GNOME: Settings, Default Applications), because its desktop entry declares
 the http, https and HTML handlers; that has not been observed in a graphical session yet.
 Pick it there if you want links in other applications to open in OpenBook; until you do,
-your existing default keeps handling them. Command-line helpers such as `sensible-browser`
+a default you have chosen keeps handling them. Command-line helpers such as `sensible-browser`
 keep using whatever they used before.
+
+One caveat, the same for every browser package: if you have never chosen a default browser
+and nothing on your system ranks a browser you have installed, the desktop answers "which
+browser?" with the first one registered, which can then be OpenBook. Ubuntu's own default
+list (`gnome-mimeapps.list`, from `gnome-session-common`) ranks Firefox and GNOME Web first
+for web links, so a desktop that has either keeps it. Both points were checked in a clean
+Ubuntu 24.04 container with `xdg-settings`, `xdg-mime` and `gio` by
+`tests/desktop-integration/verify_installed_deb.py` (the Ubuntu list is emulated from its
+file, not a GNOME session), against a stand-in package only: not on a real desktop and not
+on the release `.deb`.
 
 ## Updating
 
