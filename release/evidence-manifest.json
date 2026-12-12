@@ -57,7 +57,7 @@
       "command": "python3 tests/privacy-regression/test_autoconfig_hardening.py",
       "exit_code": 0,
       "why_it_matters": "openbook.cfg locks the privacy baseline",
-      "result": "OK: openbook.cfg hardening verified (173 prefs parsed, 37 checks).",
+      "result": "OK: openbook.cfg hardening verified (173 prefs parsed, 42 checks).",
       "seconds": 0.0
     },
     {
@@ -127,7 +127,7 @@
       "command": "python3 tests/privacy-regression/test_policy_cfg_agreement.py",
       "exit_code": 0,
       "why_it_matters": "the AutoConfig and policy layers agree",
-      "result": "OK policy/cfg agreement (8 checks)",
+      "result": "OK policy/cfg agreement (9 checks)",
       "seconds": 0.0
     },
     {
@@ -137,7 +137,7 @@
       "command": "python3 tests/leak/test_egress_classifier.py",
       "exit_code": 0,
       "why_it_matters": "the typed egress policy denies by default and cannot be coerced by a malformed record",
-      "result": "OK: egress classifier — 32 checks passed.",
+      "result": "OK: egress classifier — 49 checks passed.",
       "seconds": 0.0
     },
     {
