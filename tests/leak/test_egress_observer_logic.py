@@ -350,8 +350,18 @@ def main() -> int:
     import scenarios as _scn
     check(all(s.get("mode") == "unconfigured" for s in _scn.BROWSER_SCENARIOS),
           "ADR-0058: every launch-only browser scenario declares mode 'unconfigured' (no flow is allowed)")
-    check({"normal-mode-background-egress", "startup-window-with-url"} <= {s["id"] for s in _scn.AUTOMATION_GATED},
-          "ADR-0058: the normal-mode scenarios launch-only runs no longer reach are listed as NOT RUN")
+    driven_ids = {s["id"] for s in _scn.DRIVEN_SCENARIOS}
+    check({"normal-mode-background-egress", "startup-window-with-url"} <= driven_ids,
+          "ADR-0058/ADR-0069: the normal-mode scenarios launch-only runs cannot reach are DRIVEN scenarios (the browser is operated)")
+    sys.path.insert(0, str(ROOT / "tests" / "acceptance"))
+    import driven as _drv
+    import driven_scenarios as _drs
+    check(driven_ids == set(_drs.SCENARIOS) == set(_drv.JUDGES) and len(driven_ids) == 8,
+          "every driven scenario the gate names has a driver AND a judge, and nothing has a driver or judge without being named "
+          f"({sorted(driven_ids ^ set(_drs.SCENARIOS))} {sorted(driven_ids ^ set(_drv.JUDGES))})")
+    check(_scn.AUTOMATION_GATED == [] or not (set(s["id"] for s in _scn.AUTOMATION_GATED) & driven_ids),
+          "a scenario is either driven or listed as not automated, never both")
+    check(not ({s["id"] for s in _scn.BROWSER_SCENARIOS} & driven_ids), "no scenario is both launch-only and driven")
 
     scenario_checks()
     print(f"\n{checks} checks, {len(failures)} failures")

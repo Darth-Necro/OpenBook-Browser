@@ -231,35 +231,41 @@ BROWSER_SCENARIOS = [
     },
 ]
 
-# Each needs the browser driven, not just launched. Marionette gives chrome-level
-# control (tests/acceptance/marionette_probe.py already speaks it), so these are
-# implementable — they are simply not implemented yet, and must not be reported
-# as passing.
-AUTOMATION_GATED = [
+# These scenarios OPERATE the browser rather than launch it: they configure a proxy through the
+# extension's popup, kill it, switch routes, click Start Browsing, relaunch with a URL, turn the
+# extension off, answer the consent prompt (ADR-0069). tests/leak/driven_scenarios.py drives them, in
+# a watched namespace of their own per scenario, and tests/leak/capture/driven.py judges them: every
+# captured flow is classified in the mode the browser was in WHEN IT WAS SENT. `needs` says what a host
+# must provide; the observer reports BLOCKED, never a pass, when it does not.
+DRIVEN_SCENARIOS = [
     {"id": "proxy-failure-failclosed",
      "why": "traffic must stop when the configured proxy dies mid-session",
-     "needs": "Marionette-driven proxy configuration plus a proxy the harness can kill"},
+     "needs": "root on the host (network namespaces) and a proxy the harness can kill"},
     {"id": "proxy-reconfiguration",
      "why": "switching proxy/direct must not leak during the transition",
-     "needs": "Marionette-driven settings changes"},
+     "needs": "root on the host (network namespaces)"},
     {"id": "webrtc-leak",
      "why": "WebRTC must not reveal a non-proxied address",
-     "needs": "a page that starts a peer connection, and a STUN endpoint to observe"},
+     "needs": "root on the host (network namespaces) and a STUN endpoint to observe"},
     {"id": "normal-mode-background-egress",
      "why": ("after 'Start Browsing', only the allowed background services and DoH may be "
              "contacted; launch-only scenarios no longer reach this state (ADR-0058)"),
-     "needs": "Marionette-driven click on the welcome page's Start Browsing"},
+     "needs": "root on the host (network namespaces)"},
     {"id": "startup-window-with-url",
      "why": ("a profile that chose normal browsing, launched with a URL: nothing may leave before "
              "the extension lifts the start-up block, and nothing to the OS resolver ever (ADR-0058)"),
-     "needs": "a profile carried through 'Start Browsing' first, then relaunched with a URL"},
+     "needs": "root on the host (network namespaces)"},
     {"id": "resolver-fallback",
      "why": "a DoH outage must produce NO plaintext DNS at all (DoH only; ADR-0049, ADR-0058)",
-     "needs": "a controllable DNS failure inside the namespace"},
+     "needs": "root on the host (network namespaces)"},
     {"id": "extension-restart-crash",
      "why": "routing must stay closed while the proxy extension is restarting",
-     "needs": "Marionette add-on disable/enable"},
+     "needs": "root on the host (network namespaces)"},
     {"id": "consented-provider-request",
      "why": "after explicit opt-in, exactly one provider origin may be contacted",
-     "needs": "Marionette-driven consent plus a stub provider endpoint"},
+     "needs": "root on the host (network namespaces) and a stub provider endpoint"},
 ]
+
+# Scenarios the egress gate names that nothing runs. Empty: every one has a driver and a judge, and
+# tests/leak/test_driven_scenarios_logic.py fails if a scenario is added above without both.
+AUTOMATION_GATED: list = []

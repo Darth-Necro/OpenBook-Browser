@@ -351,6 +351,7 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/leak/failclosed_sim.py tests/leak/leak_assertions.py \
          tests/leak/test_leak_assertions_values.py tests/leak/test_capture_parser.py \
          tests/leak/test_egress_observer_logic.py tests/leak/test_capture_validity.py \
+         tests/leak/test_driven_scenarios_logic.py \
          tests/leak/test_detector_mutations.py tests/leak/test_first_run_scaffold.py \
          tests/leak/test_capture_hardening.py \
          tests/acceptance/test_expectations_are_real_prefs.py \
