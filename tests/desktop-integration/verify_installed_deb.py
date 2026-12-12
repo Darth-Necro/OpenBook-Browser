@@ -1146,20 +1146,17 @@ def step_first_launch(ctx: Ctx):
                   f"runs as uid {uid} (unprivileged); it created {new_dirs[:4]} in a fresh HOME"), obs
 
 
-def step_first_run_screenshot(ctx: Ctx):
+def capture_stable(ctx: Ctx, name: str, timeout: float) -> dict:
+    """Capture the root window to OUT/screenshots/NAME.png until it has content and two captures in a row are identical (a real browser
+    paints late). Returns {png, size, colors, sha256, captures, stable}."""
     c = ctx.o["session"]
     env = session_env(ctx)
-    if ctx.a.first_run_keys and ctx.payload_kind != "stand-in":
-        ctx.x(c, f"timeout 20 xdotool windowactivate {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
-        time.sleep(3)
-    time.sleep(ctx.a.settle)
-    # a real browser paints late: capture until the picture has content and two captures in a row are identical
-    deadline = time.time() + (8 if ctx.payload_kind == "stand-in" else ctx.a.screenshot_timeout)
+    deadline = time.time() + timeout
     prev_hash, info, attempts, stable = None, None, 0, False
     while True:
         attempts += 1
-        rc, out = ctx.x(c, "import -window root /shared/first-run.png && identify -format '%w %h %k\\n' /shared/first-run.png && "
-                           "sha256sum /shared/first-run.png", user="tester", env=env, quiet=True)
+        rc, out = ctx.x(c, f"import -window root /shared/{name}.png && identify -format '%w %h %k\\n' /shared/{name}.png && "
+                           f"sha256sum /shared/{name}.png", user="tester", env=env, quiet=True)
         m = re.search(r"(\d+) (\d+) (\d+)\s*\n([0-9a-f]{64})", out)
         info = (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) if m else None
         if info and info[2] >= 12 and prev_hash == info[3]:
@@ -1169,19 +1166,49 @@ def step_first_run_screenshot(ctx: Ctx):
         if time.time() >= deadline:
             break
         time.sleep(3)
-    shot = ctx.shared / c / "first-run.png"
-    dest = ctx.out / "screenshots"
-    dest.mkdir(exist_ok=True)
+    shot = ctx.shared / c / f"{name}.png"
+    png = None
     if shot.exists():
-        shutil.copy(shot, dest / "first-run.png")
-    colors = info[2] if info else 0
-    obs = {"png": "screenshots/first-run.png", "size": f"{info[0]}x{info[1]}" if info else None, "unique_colors": colors, "captures": attempts,
-           "stable_between_the_last_two_captures": stable,
+        dest = ctx.out / "screenshots"
+        dest.mkdir(exist_ok=True)
+        shutil.copy(shot, dest / f"{name}.png")
+        png = f"screenshots/{name}.png"
+    return {"png": png, "size": f"{info[0]}x{info[1]}" if info else None, "colors": info[2] if info else 0,
+            "sha256": info[3] if info else None, "captures": attempts, "stable": stable}
+
+
+def step_first_run_screenshot(ctx: Ctx):
+    c = ctx.o["session"]
+    env = session_env(ctx)
+    time.sleep(ctx.a.settle)
+    long_wait = 8 if ctx.payload_kind == "stand-in" else ctx.a.screenshot_timeout
+    before = capture_stable(ctx, "first-run", long_wait)
+    obs = {"png": before["png"], "size": before["size"], "unique_colors": before["colors"], "captures": before["captures"],
+           "stable_between_the_last_two_captures": before["stable"], "taken": "before any key was sent: the first-run window as a user first sees it",
            "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready"}
-    if not shot.exists() or colors < 12:
-        return FAIL, f"the screenshot is missing or blank ({colors} unique colors after {attempts} captures)", obs
-    return PASS, (f"saved {obs['png']} ({obs['size']}, {colors} colors, {'stable' if stable else 'still changing'} after {attempts} captures). "
-                  "The file proves a window painted; whether its text is right is for a person to judge"), obs
+    if ctx.a.first_run_keys:
+        # the choice by keyboard automation (NOT a person with a mouse): the evidence is what changes on screen, and later whether the request arrives
+        ctx.x(c, f"timeout 20 xdotool windowactivate {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
+        ctx.o["choice_keys_sent"] = True
+        time.sleep(3)
+        after = capture_stable(ctx, "first-run-after-choice", long_wait)
+        changed = bool(before["sha256"] and after["sha256"] and before["sha256"] != after["sha256"])
+        obs["keys_sent"] = ctx.a.first_run_keys
+        obs["after_choice"] = {"png": after["png"], "unique_colors": after["colors"], "screen_changed_by_the_keys": changed, "stable": after["stable"]}
+        if ctx.payload_kind == "stand-in":
+            obs["after_choice"]["standin_recorded_the_choice"] = any(e["kind"] == "start-browsing" for e in standin_events(ctx))
+        if not changed:
+            ctx.report.top.setdefault("warnings", []).append(
+                f"--first-run-keys {ctx.a.first_run_keys!r} changed nothing visible in the window ({after['png']} is identical to {before['png']}): "
+                "the keys probably did not reach the first-run page, so the choice was probably NOT made")
+    if not before["png"] or before["colors"] < 12:
+        return FAIL, f"the screenshot is missing or blank ({before['colors']} unique colors after {before['captures']} captures)", obs
+    if ctx.a.first_run_keys and ctx.payload_kind == "stand-in" and not obs["after_choice"]["standin_recorded_the_choice"]:
+        return FAIL, "the keys sent to the stand-in's first-run window did not press its Start Browsing button", obs
+    return PASS, (f"saved {obs['png']} ({obs['size']}, {before['colors']} colors, {'stable' if before['stable'] else 'still changing'} after "
+                  f"{before['captures']} captures) before any key was sent" + (f"; then keys {ctx.a.first_run_keys!r} and {obs['after_choice']['png']} "
+                  f"(screen changed: {obs['after_choice']['screen_changed_by_the_keys']})" if ctx.a.first_run_keys else "")
+                  + ". The files prove a window painted; whether the text is right is for a person to judge"), obs
 
 
 def step_choose_openbook_with_user_tools(ctx: Ctx):
@@ -1429,6 +1456,8 @@ def main(argv=None) -> int:
         return unit_checks()
     if a.self_test:
         base = Path(a.out or f"verify-out/selftest-{time.strftime('%Y%m%d-%H%M%S')}")
+        if not a.first_run_keys:
+            a.first_run_keys = "Tab Return"     # the stand-in's first-run window has a Start Browsing button: exercises the keys path too
         a.deb = str(build_standin_deb(base / "standin"))
         a.out = str(base)
         print(f"stand-in .deb built: {a.deb}", flush=True)

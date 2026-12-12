@@ -67,7 +67,7 @@ run (the report names the missing prerequisite).
 | `x_session` | Xvfb + openbox + a D-Bus session bus, as an unprivileged user (NOT GNOME, NOT KDE) | environment |
 | `launch_as_root_refused` | the installed launcher refuses root | stand-in / real browser |
 | `first_launch` | `/usr/bin/openbook` as an unprivileged user with a fresh HOME; the window's `WM_CLASS`, `_NET_WM_PID`, `_GTK_APPLICATION_ID` against `StartupWMClass` | stand-in / real browser |
-| `first_run_screenshot` | an X screenshot of the first-run window (`screenshots/first-run.png`); a person must read it | stand-in / real browser |
+| `first_run_screenshot` | an X screenshot of the first-run window before any key is sent (`screenshots/first-run.png`), retaken until it has content and stops changing; with `--first-run-keys`, the keys go to the activated window and a second screenshot follows (`first-run-after-choice.png`, and whether the screen changed). A person must read them | stand-in / real browser |
 | `choose_openbook_with_user_tools` | `xdg-settings set default-web-browser openbook.desktop` in the throwaway profile | package |
 | `link_xdg_open`, `link_gtk_launch` | a link opened by `xdg-open` / `gtk-launch openbook` is taken by the **running** process (no second main process, same window set) and the local web server sees the request | stand-in / real browser |
 | `relaunch_from_desktop_entry` | after closing, `gtk-launch openbook` (what a dock icon runs) starts it again in the same profile | stand-in / real browser |
@@ -99,9 +99,13 @@ With the real browser, remember:
   request only after that choice. Before it, the verifier looks for what it can see without a click: the single running process
   is unchanged (a short-lived second client that hands the URL over and exits is waited for), the window title changed or a new
   window opened, and it saves `screenshots/link-xdg-open.png` / `link-gtk-launch.png`. If it sees none of those it reports the
-  step `NOT_RUN` (not PASS, not FAIL) and says so. To make the choice by keyboard, pass `--first-run-keys 'Tab Return'`
-  (xdotool key names, sent to the activated first window); the first-run screenshot is taken afterwards, and it is retaken until
-  it has content and stops changing (`--screenshot-timeout`, default 60 s) because a real browser paints late.
+  step `NOT_RUN` (not PASS, not FAIL) and says so. To make the choice by keyboard automation, pass `--first-run-keys 'Tab Return'`
+  (xdotool key names, sent to the activated first window after the first screenshot): on the welcome page of
+  `extensions/proxy-manager/welcome.html` the first button is "Start Browsing", so Tab then Return should press it; the report
+  says whether the screen changed, and the link steps that follow can then see the request at the local server. That is keyboard
+  automation, not a person with a mouse, so `first_run_choice_by_mouse` stays NOT_RUN. `--self-test` sends the same keys to the
+  stand-in. Screenshots are retaken until the window has content and stops changing (`--screenshot-timeout`, default 60 s)
+  because a real browser paints late.
 - Where the profile went is found by comparing directory listings of HOME before and after the first launch (the top-most
   new directories, wherever they are), not by assuming a new top-level entry; the uninstall step checks those directories
   survive `apt-get remove` and `purge`.
