@@ -2197,3 +2197,58 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   popup are each caught.
 - **Scope.** A shipped file changed: same consequence as ADR-0063.
 
+## ADR-0065 — Capture completeness accounts for the loopback frames libpcap discards (2026-12-12)
+
+- **Context.** In the first installed-candidate run, `capture-validity` was BLOCKED for both browser
+  gates that capture traffic (`ai-provider-integration`: "the collector received 1852 packet(s) but
+  captured only 926: matched packets were lost before they were written"; `proxy-live-leak-capture`:
+  476 against 292 and 1317 against 830). That is the V4 rule (`received > captured + dropped` is loss; `docs/adr-pending/D3.md` item 4), and it fired on every capture a real browser produced, because the rule was only ever tested with synthetic counters (the remediation ledger records V4's verified boundary as "synthetic tcpdump counters"). The cause is not loss.
+  The collector is `tcpdump -i any` (tcpdump 4.99.4, libpcap 1.10.4, the digest-pinned Ubuntu 24.04
+  image). Linux delivers two copies of every loopback frame to a packet socket and counts both in
+  "packets received by filter"; libpcap then discards the outgoing copy in user space so that a
+  frame is not shown twice (`pcap-linux.c`, `linux_check_direction()`: "If this is from the loopback
+  device, reject it; we'll see the packet as an incoming packet as well, and we don't want to see it
+  twice", libpcap tag `libpcap-1.10.4`, file SHA-256 `70b602ec...`). Every browser scenario has
+  loopback traffic (Marionette, the fixture servers), and the egress negative control emits a
+  loopback probe on purpose (V3), so the rule flagged every one of them.
+- **Measurement.** received - captured - dropped, against the number of incoming loopback records
+  (device type 772) read back from the same capture file, in all five captures kept from the two runs (four from the first acceptance run, one from the diagnostic re-run of the AI gate):
+
+  | capture | captured | received | dropped | loopback frames in the file |
+  | --- | --- | --- | --- | --- |
+  | ai-provider-integration | 926 | 1852 | 0 | 926 |
+  | egress negative control | 23 | 25 | 0 | 2 |
+  | proxy-live-leak-capture, control | 292 | 476 | 0 | 184 |
+  | proxy-live-leak-capture, protected | 830 | 1317 | 0 | 487 |
+  | ai-provider-integration (a second run) | 930 | 1860 | 0 | 930 |
+
+  A controlled run reproduced it: 50 UDP datagrams to a closed loopback port (100 frames with the
+  ICMP replies) gave 100 captured and 200 received; adding 20 datagrams out of `eth0` gave 130
+  captured and 230 received, a difference of exactly the 100 loopback frames.
+- **Decision.** `collector_completeness` takes the loopback frame count of the capture file as a
+  fourth argument and judges `received > captured + dropped + loopback`. The count comes from
+  `pcap.count_loopback_records` (incoming frames of device type loopback in a Linux cooked
+  capture, SLL or SLL2) through `harness.loopback_allowance`, and both production callers, the
+  harness's `capture()` and the browser gates' `ObservedBrowser.stop_capture`, pass it. Any capture
+  that cannot be read, any other link type and any unusable value excuse nothing, so the rule is
+  exactly as strict as before there. One packet that the collector matched and did not write is still
+  a soft `received-exceeds-captured`; kernel drops, missing statistics and an unclean collector exit
+  are judged as before.
+- **Alternatives rejected.** (1) Drop the rule: it is the only check that a "complete" capture was
+  complete. (2) Compare against `captured` only for scenarios with no loopback traffic: the browser
+  scenarios all have it, so the rule would never run on them. (3) Capture each interface separately
+  or with `-Q in`: libpcap still counts the discarded copy, and per-interface collectors are a larger
+  change to the evidence format. (4) Replace the counter comparison by a canary-only check: the
+  canaries prove the window was observed at both ends, not that nothing in it was lost.
+- **Test.** `tests/leak/test_capture_hardening.py` (`test_loopback_accounting`, 56 checks) builds
+  SLL and SLL2 captures byte by byte, asserts the counter on outgoing, ethernet and truncated
+  records, and runs the rule on the five real counter sets above: each is flagged without the
+  allowance, clean with it, flagged again with one unexplained packet, with an allowance one short,
+  and with one packet unwritten. Thirteen mutations were run: twelve are caught, and the thirteenth
+  (`return n` for `return 0` in the handler of a parse error) is equivalent, because the reader
+  reports an unreadable tail as a record, not an exception, so that handler is reached only before
+  any frame has been counted.
+- **Scope.** Test tooling and its documentation only (`tests/leak/README.md`); no packaged file
+  changed. It removes a false BLOCKED from `capture-validity`; it does not make any gate pass
+  that has another reason to be blocked (the missing IPv6 route, the eight scenarios the egress
+  observer does not automate, the update predecessor).

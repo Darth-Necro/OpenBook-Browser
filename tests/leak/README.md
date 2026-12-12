@@ -138,6 +138,14 @@ scenario and per run, kept apart on purpose:
 | `BLOCKED` | nothing provably wrong but the capture may be incomplete (kernel drops, snaplen truncation, a partial packet record, collector statistics unavailable): no verdict is possible | 77 |
 
 `FAIL` dominates `BLOCKED`. A run with no browser supplied is `BLOCKED`.
+
+Completeness is judged from tcpdump's own account: "packets received by filter" must not exceed
+"captured" plus "dropped by kernel" (`received-exceeds-captured`, `BLOCKED`). One term is added to that
+sum: with `tcpdump -i any`, libpcap discards the outgoing copy of every loopback frame after the kernel has
+counted it, so a capture holding N loopback frames shows N more received than captured. The harness reads N
+back from the written capture (`pcap.count_loopback_records`) and excuses exactly that many, nothing more;
+an unreadable capture excuses none. Measured on real captures: received - captured - dropped equalled the
+loopback frame count in all five (ADR-0065).
 `result-contract.json` in the evidence directory is the machine-readable form
 (`tests/lib/result_contract.py`: PASS/FAIL/BLOCKED/SKIP, counts, prerequisites,
 evidence kind, command, identity, log references). Scenarios that need browser

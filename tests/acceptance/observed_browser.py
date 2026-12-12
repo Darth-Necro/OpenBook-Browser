@@ -259,7 +259,8 @@ class ObservedNamespace:
         st = capture_harness._inspect_state(self.collector) or {}
         log = capture_harness._logs(self.collector)
         stats = capture_harness.parse_tcpdump_stats(log)
-        for code, msg, soft in capture_harness.collector_completeness(stats, st.get("ExitCode"), log):
+        for code, msg, soft in capture_harness.collector_completeness(
+                stats, st.get("ExitCode"), log, capture_harness.loopback_allowance(pcap)):
             (inconclusive if soft else self._problems).append(msg)
             self._codes.append(code)
         try:
