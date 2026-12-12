@@ -577,10 +577,17 @@ def _have_rasterizer() -> bool:
 
 @contextlib.contextmanager
 def path_without(*names: str):
-    """A PATH directory holding a symlink to every executable on the current PATH except `names`."""
+    """A PATH directory holding a symlink to every executable on the current PATH except `names`.
+
+    The system directories are searched first, whatever order the caller's PATH has: a session wrapper
+    may put a shim ahead of /usr/bin (a hosted root shell puts an `rm` stand-in there that execs "the next
+    rm on PATH"; linked on its own it finds none and prints "rm: command not found").
+    """
+    system = [p for p in ("/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")]
+    order = system + [p for p in os.environ.get("PATH", "").split(":") if p not in system]
     with tempfile.TemporaryDirectory(prefix="ob-path-") as d:
         seen: set[str] = set()
-        for pd in os.environ.get("PATH", "").split(":"):
+        for pd in order:
             if not pd or not os.path.isdir(pd):
                 continue
             for n in os.listdir(pd):
