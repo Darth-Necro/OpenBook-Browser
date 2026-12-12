@@ -462,16 +462,30 @@ case "$FORMAT" in
     sed "s/@VERSION@/$OB_VERSION/g" "$REPO_ROOT/packaging/linux/openbook.desktop.in" \
       > "$BUILDROOT/usr/share/applications/openbook.desktop"
 
-    # Icons: the scalable SVG is always shippable; PNG sizes require a rasterizer
-    # (best-effort — a missing one is a WARNING here, not a failure, so the deb is
-    # still buildable in a dev env; a release build installs the full PNG set).
+    # Icons: the scalable SVG plus a PNG at every hicolor size in generate-icons.sh. A release
+    # build REQUIRES the full set (it is what makes the app-menu entry show the OpenBook icon on a
+    # desktop whose icon loader cannot render SVG, and in every launcher size); a missing or
+    # failing rasterizer stops it (exit 4), as does any PNG that is not a complete image of
+    # exactly its size, or an SVG that is not inert (verify_icons.py). Only --dev may ship the SVG
+    # alone, and says so.
     install -m 0644 "$REPO_ROOT/branding/openbook/content/icon.svg" \
       "$BUILDROOT/usr/share/icons/hicolor/scalable/apps/openbook.svg"
-    if "$REPO_ROOT/build/scripts/generate-icons.sh" --out "$BUILDROOT/usr/share/icons" --linux >/dev/null 2>&1; then
+    _ICONS_ONLY_SVG=""
+    if "$REPO_ROOT/build/scripts/generate-icons.sh" --out "$BUILDROOT/usr/share/icons" --linux >"$BUILDROOT/icons.log" 2>&1; then
       echo "$PROG: generated hicolor PNG icon set"
+    elif [[ "$RELEASE_MODE" -eq 1 ]]; then
+      cat "$BUILDROOT/icons.log" >&2
+      die 4 "the hicolor PNG icon set could not be generated: a release .deb needs every size (install librsvg2-bin for rsvg-convert, or inkscape or imagemagick)"
     else
-      echo "$PROG: WARNING: no SVG rasterizer — shipping scalable SVG only (PNG sizes NOT RUN). Install librsvg2-bin for the full set." >&2
+      cat "$BUILDROOT/icons.log" >&2
+      echo "$PROG: WARNING: no usable SVG rasterizer (--dev) - shipping the scalable SVG only; PNG sizes NOT RUN. A release build refuses this." >&2
+      rm -rf "$BUILDROOT"/usr/share/icons/hicolor/[0-9]*x[0-9]*
+      _ICONS_ONLY_SVG="--svg-only"
     fi
+    rm -f "$BUILDROOT/icons.log"
+    # shellcheck disable=SC2086  # the optional flag is deliberately unquoted
+    python3 -I "$REPO_ROOT/build/scripts/verify_icons.py" --root "$BUILDROOT/usr/share/icons" $_ICONS_ONLY_SVG \
+      || die 6 "the staged hicolor icon set failed verification (verify_icons.py)"
 
     # Depends is DERIVED from the staged payload (the DT_NEEDED sonames and the glibc/libstdc++
     # symbol versions of every ELF file that ships), the way dpkg-shlibdeps does it, never

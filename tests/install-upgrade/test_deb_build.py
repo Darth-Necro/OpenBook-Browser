@@ -12,6 +12,7 @@ Run: python3 tests/install-upgrade/test_deb_build.py
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -27,6 +28,7 @@ sys.path.insert(0, str(ROOT / "build" / "scripts"))
 import build_provenance as bp  # noqa: E402
 import deb_binding as db  # noqa: E402
 import deb_depends as dd  # noqa: E402
+import verify_icons as vi  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 import chain_fixture  # noqa: E402
 HAVE_GPG = shutil.which("gpg") is not None
@@ -274,8 +276,8 @@ def _emit_and_sign(src: str, env: dict) -> None:
     env["GNUPGHOME"] = gnupghome
 
 
-def run_pkg(src: str, use_fakeroot: bool, extra_env: dict | None = None) -> subprocess.CompletedProcess:
-    cmd = ["build/scripts/package.sh", "--source", src, "--target", "linux-x64", "--format", "deb"]
+def run_pkg(src: str, use_fakeroot: bool, extra_env: dict | None = None, extra_args: tuple = ()) -> subprocess.CompletedProcess:
+    cmd = ["build/scripts/package.sh", "--source", src, "--target", "linux-x64", "--format", "deb", *extra_args]
     if use_fakeroot:
         cmd = ["fakeroot"] + cmd
     env = os.environ.copy()
@@ -565,6 +567,195 @@ def test_deb_maintainer_scripts_refresh_caches_and_touch_nothing_else() -> None:
 
 
 
+
+RASTERIZERS = ("rsvg-convert", "inkscape", "convert")
+
+
+def _have_rasterizer() -> bool:
+    return any(shutil.which(r) for r in RASTERIZERS)
+
+
+@contextlib.contextmanager
+def path_without(*names: str):
+    """A PATH directory holding a symlink to every executable on the current PATH except `names`."""
+    with tempfile.TemporaryDirectory(prefix="ob-path-") as d:
+        seen: set[str] = set()
+        for pd in os.environ.get("PATH", "").split(":"):
+            if not pd or not os.path.isdir(pd):
+                continue
+            for n in os.listdir(pd):
+                full = os.path.join(pd, n)
+                if n in names or n in seen or not os.path.isfile(full) or not os.access(full, os.X_OK):
+                    continue
+                try:
+                    os.symlink(full, os.path.join(d, n)); seen.add(n)
+                except OSError:
+                    pass
+        yield d
+
+
+def _png(size: int, *, truncate: bool = False) -> bytes:
+    import zlib
+
+    def chunk(t: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + t + body + struct.pack(">I", zlib.crc32(t + body))
+    rows = b"".join(b"\x00" + b"\x2f\x6d\xf0" * size for _ in range(size))
+    data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+    return data[:-12] if truncate else data
+
+
+GOOD_SVG = (b'<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
+            b'<defs><linearGradient id="a"><stop offset="0" stop-color="#fff"/></linearGradient></defs>'
+            b'<rect width="512" height="512" fill="url(#a)"/></svg>\n')
+
+
+def _icon_tree(root: str, *, svg: bytes | None = GOOD_SVG, sizes=vi.SIZES, **bad) -> str:
+    if svg is not None:
+        Path(root, "hicolor/scalable/apps").mkdir(parents=True, exist_ok=True)
+        Path(root, "hicolor/scalable/apps/openbook.svg").write_bytes(svg)
+    for s_ in sizes:
+        d = Path(root, f"hicolor/{s_}x{s_}/apps"); d.mkdir(parents=True, exist_ok=True)
+        d.joinpath("openbook.png").write_bytes(bad.get(str(s_)) if str(s_) in bad else _png(s_))
+    return root
+
+
+def test_icon_verifier_unit() -> None:
+    gen = (ROOT / "build" / "scripts" / "generate-icons.sh").read_text()
+    m = __import__("re").search(r"^LINUX_SIZES=\(([0-9 ]+)\)", gen, __import__("re").M)
+    check(m is not None and tuple(int(x) for x in m.group(1).split()) == vi.SIZES,
+          f"verify_icons.SIZES equals LINUX_SIZES in generate-icons.sh: {m.group(1) if m else None} vs {vi.SIZES}")
+    with tempfile.TemporaryDirectory() as d:
+        check(vi.tree_problems(_icon_tree(os.path.join(d, "ok"))) == [], "a complete, correct set passes")
+        t = _icon_tree(os.path.join(d, "missing"), sizes=[s_ for s_ in vi.SIZES if s_ != 48])
+        p = vi.tree_problems(t)
+        check(len(p) == 1 and "48x48" in p[0], f"a missing size is named: {p}")
+        check(vi.tree_problems(t, require_png=False) == [], "--svg-only (developer build) accepts a missing PNG set")
+        p = vi.tree_problems(_icon_tree(os.path.join(d, "svgonly"), sizes=[]))
+        check(len(p) == len(vi.SIZES), f"a release build with the SVG alone fails every size: {len(p)}")
+        p = vi.tree_problems(_icon_tree(os.path.join(d, "wrong"), **{"64": _png(32)}))
+        check(len(p) == 1 and "is 32x32, expected 64x64" in p[0], f"a PNG of the wrong size is refused: {p}")
+        p = vi.tree_problems(_icon_tree(os.path.join(d, "trunc"), **{"128": _png(128, truncate=True)}))
+        check(len(p) == 1 and "truncated" in p[0], f"a truncated PNG is refused: {p}")
+        p = vi.tree_problems(_icon_tree(os.path.join(d, "junk"), **{"16": b"not a png at all" * 20}))
+        check(len(p) == 1 and "not a PNG" in p[0], f"a non-PNG file is refused: {p}")
+        p = vi.tree_problems(_icon_tree(os.path.join(d, "empty"), **{"22": b""}))
+        check(len(p) == 1 and "implausible size" in p[0], f"an empty file is refused: {p}")
+        check(vi.tree_problems(_icon_tree(os.path.join(d, "badpng"), **{"22": b""}), require_png=False),
+              "a broken PNG is refused even under --svg-only (only an ABSENT one is tolerated)")
+        t = _icon_tree(os.path.join(d, "link"))
+        os.remove(os.path.join(t, "hicolor/32x32/apps/openbook.png")); os.symlink("../../48x48/apps/openbook.png", os.path.join(t, "hicolor/32x32/apps/openbook.png"))
+        p = vi.tree_problems(t)
+        check(len(p) == 1 and "not a regular file" in p[0], f"a symlinked icon is refused: {p}")
+        for label, svg in (
+                ("a script", GOOD_SVG.replace(b"</svg>", b"<script>alert(1)</script></svg>")),
+                ("a DOCTYPE", b'<!DOCTYPE svg [<!ENTITY x "y">]>' + GOOD_SVG),
+                ("an external image", GOOD_SVG.replace(b"</svg>", b'<image href="http://example.invalid/t.png"/></svg>')),
+                ("an external href", GOOD_SVG.replace(b"<rect", b'<use xlink:href="https://example.invalid/a.svg#b"/><rect')),
+                ("an external url()", GOOD_SVG.replace(b"url(#a)", b"url(http://example.invalid/x)")),
+                ("an event handler", GOOD_SVG.replace(b"<rect ", b'<rect onload="x()" ')),
+                ("a foreignObject", GOOD_SVG.replace(b"</svg>", b"<foreignObject/></svg>")),
+                ("not XML", b"<svg xmlns='http://www.w3.org/2000/svg'><rect></svg>"),
+                ("another root element", b"<html xmlns='http://www.w3.org/1999/xhtml'/>")):
+            p = vi.tree_problems(_icon_tree(os.path.join(d, "svg-" + label.replace(" ", "-")), svg=svg))
+            check(len(p) == 1 and "openbook.svg" in p[0], f"an SVG with {label} is refused: {p}")
+        check(vi.tree_problems(_icon_tree(os.path.join(d, "nosvg"), svg=None)), "a missing SVG is refused")
+        real = (ROOT / "branding" / "openbook" / "content" / "icon.svg").read_bytes()
+        check(vi.tree_problems(_icon_tree(os.path.join(d, "realsvg"), svg=real)) == [], "the real branding icon.svg is inert and well-formed")
+        cp = subprocess.run([sys.executable, "-I", str(ROOT / "build/scripts/verify_icons.py"), "--root", os.path.join(d, "ok")],
+                            capture_output=True, text=True)
+        check(cp.returncode == 0 and "OK" in cp.stdout, f"CLI: complete set exits 0: {cp.stderr[-200:]}")
+        cp = subprocess.run([sys.executable, "-I", str(ROOT / "build/scripts/verify_icons.py"), "--root", os.path.join(d, "missing")],
+                            capture_output=True, text=True)
+        check(cp.returncode == 1 and "48x48" in cp.stderr, f"CLI: a missing size exits 1 and names it: rc={cp.returncode}")
+        cp = subprocess.run([sys.executable, "-I", str(ROOT / "build/scripts/verify_icons.py"), "--root", os.path.join(d, "nope")],
+                            capture_output=True, text=True)
+        check(cp.returncode == 3, f"CLI: an absent directory exits 3: rc={cp.returncode}")
+
+
+def test_generate_icons_fails_closed_without_writing_a_partial_tree() -> None:
+    with path_without(*RASTERIZERS) as p, tempfile.TemporaryDirectory() as out:
+        cp = subprocess.run([str(ROOT / "build/scripts/generate-icons.sh"), "--out", out, "--linux"], capture_output=True, text=True,
+                            env={**os.environ, "PATH": p})
+        check(cp.returncode == 4 and "NOT RUN" in cp.stderr, f"no rasterizer: exit 4 and NOT RUN, not success: rc={cp.returncode} {cp.stderr[-200:]}")
+        check(not os.listdir(out), f"nothing is written (no scalable-only hicolor tree): {os.listdir(out)}")
+
+
+def _need_build_tools() -> bool:
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        skip_tool("fakeroot/dpkg-deb unavailable")
+        return False
+    return True
+
+
+def test_deb_ships_every_hicolor_size_and_exactly_one_menu_entry() -> None:
+    # Requirement 2: ONE app-menu entry with the OpenBook icon, and the icon resolves from hicolor.
+    if not _need_build_tools():
+        return
+    deb = _default_deb()
+    if deb is None:
+        return
+    lines = _deb_contents(deb)
+    names = [ln.split()[-1] for ln in lines if not ln.startswith("l")]
+    for sz in vi.SIZES:
+        check(f"./usr/share/icons/hicolor/{sz}x{sz}/apps/openbook.png" in names, f"the .deb ships the {sz}x{sz} icon")
+    check("./usr/share/icons/hicolor/scalable/apps/openbook.svg" in names, "the .deb ships the scalable icon")
+    apps = [n for n in names if n.startswith("./usr/share/applications/") and not n.endswith("/")]
+    check(apps == ["./usr/share/applications/openbook.desktop"], f"exactly one desktop entry ships: {apps}")
+    icons = [n for n in names if n.startswith("./usr/share/icons/") and not n.endswith("/")]
+    check(len(icons) == len(vi.SIZES) + 1, f"nothing but those ten icon files ships under usr/share/icons: {len(icons)}")
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["dpkg-deb", "-x", str(deb), d], check=True, capture_output=True)
+        check(vi.tree_problems(os.path.join(d, "usr/share/icons")) == [], f"the icons in the built .deb verify: {vi.tree_problems(os.path.join(d, 'usr/share/icons'))}")
+        check(Path(d, "usr/share/icons/hicolor/scalable/apps/openbook.svg").read_bytes() == (ROOT / "branding/openbook/content/icon.svg").read_bytes(),
+              "the scalable icon is the branding master, byte for byte")
+        desk = Path(d, "usr/share/applications/openbook.desktop").read_text()
+        check("\nIcon=openbook\n" in desk, "the desktop entry names the icon by theme name, which the files above provide")
+
+
+def test_deb_release_build_refuses_without_a_rasterizer_and_dev_says_so() -> None:
+    if not _need_build_tools():
+        return
+    with path_without(*RASTERIZERS) as p:
+        with tempfile.TemporaryDirectory() as d:
+            src = make_fake_source(d)
+            cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": p})
+            check(cp.returncode == 4, f"a release build without a rasterizer exits 4, rc={cp.returncode}\n{cp.stderr[-300:]}")
+            check("PNG icon set" in cp.stderr and "librsvg2-bin" in cp.stderr, "it says what to install")
+            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(), "no .deb is produced")
+        with tempfile.TemporaryDirectory() as d:
+            src = make_fake_source(d)
+            cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": p}, extra_args=("--dev",))
+            deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+            check(cp.returncode == 0 and deb.exists(), f"--dev still builds without a rasterizer: rc={cp.returncode}\n{cp.stderr[-300:]}")
+            check("WARNING" in cp.stderr and "PNG sizes NOT RUN" in cp.stderr and "release build refuses" in cp.stderr, "and says so loudly")
+            if deb.exists():
+                names = [ln.split()[-1] for ln in _deb_contents(deb)]
+                check("./usr/share/icons/hicolor/scalable/apps/openbook.svg" in names and not any(n.endswith(".png") for n in names),
+                      "the developer package carries the SVG and no half-written PNG set")
+
+
+def test_deb_refuses_a_rasterizer_that_writes_bad_images() -> None:
+    if not _need_build_tools() or not shutil.which("rsvg-convert"):
+        if shutil.which("fakeroot"):
+            skip_tool("rsvg-convert unavailable for the wrong-size case")
+        return
+    real = shutil.which("rsvg-convert")
+    for label, body in (
+            ("garbage", 'echo "not an image" > "$out"'),
+            ("the wrong size", f'exec {real} -w 16 -h 16 "$in" -o "$out"'),
+            ("an empty file", ': > "$out"')):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as stubs:
+            stub = Path(stubs, "rsvg-convert")
+            stub.write_text('#!/bin/sh\nout=""; in=""\nwhile [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; -w|-h) shift 2;; *) in="$1"; shift;; esac; done\n'
+                            + body + "\n")
+            stub.chmod(0o755)
+            src = make_fake_source(d)
+            cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": stubs + ":" + os.environ["PATH"]})
+            check(cp.returncode == 6 and "verify_icons" in cp.stderr, f"a rasterizer writing {label} is refused (exit 6): rc={cp.returncode}\n{cp.stderr[-300:]}")
+            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(), f"no .deb for {label}")
+
+
 def _deb_contents(deb: Path) -> list[str]:
     return subprocess.run(["dpkg-deb", "--contents", str(deb)], capture_output=True, text=True).stdout.splitlines()
 
@@ -728,8 +919,17 @@ def print(*args, **kw):  # noqa: A001 - counts SKIP lines so a skipped suite can
     _real_print(*args, **kw)
 
 
+PURE_TESTS = ("test_deb_depends_deriver_unit", "test_deb_depends_table_matches_the_vendor_list_for_firefox_162",
+              "test_icon_verifier_unit", "test_generate_icons_fails_closed_without_writing_a_partial_tree")
+
+
 def main() -> int:
-    for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    if not _have_rasterizer():
+        # A release .deb refuses to build without the PNG icon set, so no build-based test can run here.
+        skip_tool("no SVG rasterizer (rsvg-convert, inkscape or ImageMagick convert): a release .deb build exits 4 without one")
+        tests = [t for t in tests if t.__name__ in PURE_TESTS]
+    for fn in tests:
         fn()
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} checks", file=sys.stderr)
