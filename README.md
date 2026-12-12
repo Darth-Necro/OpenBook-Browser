@@ -19,7 +19,13 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 
 **Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
-package/update path. Retained features ship only after their live acceptance gates pass; every
+package/update path.
+
+**Supported desktop: one, and not yet verified.** The `.deb` targets **Ubuntu 24.04 LTS (noble),
+amd64, stock GNOME** and nothing else. No graphical-installer walkthrough of a release `.deb` has
+been recorded on any desktop, so that is the target, not a verified claim (`docs/INSTALL.md`,
+"Supported desktop"; the walkthrough is `tests/desktop-integration/README.md`). Debian, other
+Ubuntu releases and flavours, other desktops, Windows and macOS are outside this preview's claims. Retained features ship only after their live acceptance gates pass; every
 installed-candidate gate is currently NOT_RUN or BLOCKED (see `release/evidence-manifest.json`; this is
 the manifest's vocabulary, and no gate is a pass because a build exists). The independent egress-capture
 gate cannot reach PASS from a partial observation: the six driven scenarios must all be automated or

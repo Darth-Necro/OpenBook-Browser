@@ -1683,3 +1683,62 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+## ADR-0060 — Linux `.deb` desktop integration: derived `Depends`, a `postrm`, fail-closed icons, one named desktop (2026-12-12)
+
+Audit of the install / app-menu / default-browser path against the Linux x64 preview acceptance
+requirement. Static and headless only: no graphical session, no real OpenBook build and no
+Debian mirror were reachable, so nothing below claims a graphical result.
+
+- **`Depends` is derived, not written (`build/scripts/deb_depends.py`).** The hand-written list
+  (`libgtk-3-0, libdbus-glib-1-2, libx11-6, libxcb1, libxext6, fontconfig`) pulled in 153 packages
+  on a clean noble but not `libasound2t64` or `libx11-xcb1`, both in the `NEEDED` list of Mozilla's
+  162.0 `libxul.so`, and named two packages (`libdbus-glib-1-2`, `fontconfig`) that nothing in that
+  payload needs. The packager now reads the staged payload's ELF files (parsing
+  only, nothing is executed), maps every `DT_NEEDED` to a reviewed package, writes `libc6` and
+  `libstdc++6` floors from the symbol versions actually used, and **fails the build** on a library
+  nobody reviewed, a symbol-version node it cannot place, a corrupt ELF or a payload with no ELF
+  (exit 6). Names with a `t64` rename are written `libasound2t64 | libasound2` because on noble the
+  old name is only a virtual package with two providers, which GDebi cannot resolve. Run over the
+  payload of Mozilla's own Firefox 162.0 `.deb` it reproduces Mozilla's `Depends` (27 packages,
+  `libc6 >= 2.18`, `libstdc++6 >= 4.8`) plus the alternatives. The real OpenBook build's list is
+  unknown until it is built; the derivation will produce it.
+- **A `postrm`, and exactly one allowlist widening.** dpkg's `desktop-file-utils` trigger refreshes
+  `mimeinfo.cache` on removal, but no trigger exists for the hicolor icon cache on noble, so
+  `postinst` and a new `postrm` refresh both caches, only for `configure` and
+  `remove|purge|disappear`, never failing dpkg. `build/scripts/deb_binding.py` `ALLOWED_CONTROL`
+  gains `postrm` and nothing else (`preinst`, `conffiles`, `triggers`, `shlibs`, `md5sums`,
+  `config`, `templates` and `etc/cron.d/*` stay refused); `verify_release_permissions.py` inherits
+  it through `policy_problems`. Tests: `tests/release/test_deb_control_scripts.py`.
+- **No default browser is ever set, and no `x-www-browser` alternative is registered.** Mozilla's
+  own `.deb` registers `x-www-browser` and `gnome-www-browser` at priority 100, which in automatic
+  mode makes it the system default for `sensible-browser` and for `xdg-open` outside a full
+  desktop. OpenBook's scripts call no `update-alternatives`, `xdg-settings`, `xdg-mime` or
+  `gsettings`, touch no home directory and never start the browser. The desktop entry's
+  `x-scheme-handler/http(s)` and `text/html` declarations put OpenBook in the desktop's browser
+  chooser; choosing is the user's act.
+- **Icons fail closed.** A release `.deb` build now requires a rasterizer and the full hicolor set
+  (16, 22, 24, 32, 48, 64, 128, 256, 512 plus scalable), verified by `build/scripts/verify_icons.py`;
+  before, a missing rasterizer was a warning and the package shipped whatever had been generated
+  (the SVG alone, or a partial PNG set), so an incomplete icon set could be released unnoticed.
+  `--dev` may still ship the SVG alone and says so.
+- **The launcher exports `MOZ_APP_LAUNCHER=/usr/bin/openbook`.** Gecko's default-browser code
+  compares the executable it finds in `openbook.desktop` with its own path
+  (`/usr/lib/openbook/openbook`); without the variable they never match, Settings never reports
+  OpenBook as default and "Make default" writes a hidden per-user desktop file. The variable lets a
+  caller override it. Not observed in a built browser.
+- **The desktop entry did not change.** `desktop-file-validate` is clean; `StartupWMClass=openbook`
+  equals the X11 `WM_CLASS` class and the Wayland `app_id` Firefox 162 sets from the remoting name
+  (`nsAppRunner.cpp` `g_set_prgname`, `nsAppShell.cpp` `gdk_set_program_class`, `nsWindow.cpp`
+  WM_CLASS), and exactly one `.desktop` ships. `Exec=/usr/bin/openbook %u` is correct for a URL, a
+  path and no argument.
+- **Support statement.** One named target, unverified: Ubuntu 24.04 LTS (noble), amd64, stock GNOME.
+  Debian 12/13 are not claimed: the dependency names are written for them but the Debian mirrors
+  were not reachable, so it was never tried. Other desktops, Windows and macOS are outside the claim.
+  None of the graphical installers (App Center, GNOME Software, GDebi, KDE Discover) was run.
+- **Open risks, not decided here.** Ubuntu 24.04 restricts unprivileged user namespaces by
+  AppArmor and its stock Firefox profile attaches to `/usr/lib/firefox*`, not `/usr/lib/openbook`;
+  the content sandbox may degrade or fail until a profile for OpenBook exists (needs a real 24.04
+  session; a shipped `/etc/apparmor.d` file would need its own allowlist decision). Whether the
+  proxy manager's toolbar button is visible by default on a first run, and the exact first-run copy
+  (the block-until-chosen work changes it), are first-run questions for a built browser.

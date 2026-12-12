@@ -13,14 +13,20 @@ choice. This document records what is implemented and unit/gate-tested here, and
 what requires a real build host / clean VM / signing keys (marked BLOCKED with
 exact commands). It does not claim any graphical clean-machine run happened.
 
+**Supported desktop.** One, and not yet verified: Ubuntu 24.04 LTS (noble), amd64, stock
+GNOME (`docs/INSTALL.md`, "Supported desktop"). Nothing here supports a claim for any other
+desktop, for Debian, for Windows or for macOS.
+
 ## Implemented + tested in this repo (no GUI needed)
 
 | Piece | Where | Evidence |
 |---|---|---|
-| FHS `.deb` recipe (payload → `/usr/lib/openbook/`, `/usr/bin/openbook`, desktop entry, icon), §11 perms on the install root, `dpkg-deb --root-owner-group` | `build/scripts/package.sh` (deb branch) | `tests/install-upgrade/test_deb_build.py` (12 checks, real dpkg-deb under fakeroot; privileged files root-owned) |
+| FHS `.deb` recipe (payload → `/usr/lib/openbook/`, `/usr/bin/openbook`, desktop entry, icon), §11 perms on the install root, `dpkg-deb --root-owner-group` | `build/scripts/package.sh` (deb branch) | `tests/install-upgrade/test_deb_build.py` (249 checks as an ordinary user; real dpkg-deb under fakeroot; privileged files root-owned; `Depends` derived from the payload; control scripts; icon set) |
+| `Depends` derived from the staged payload's own ELF files (every `DT_NEEDED` mapped to a reviewed Ubuntu/Debian package with a `t64` alternative; `libc6`/`libstdc++6` floors from the symbol versions actually used; an unreviewed library fails the build) | `build/scripts/deb_depends.py`, `package.sh` (deb branch) | `test_deb_build.py`; run over the payload of Mozilla's own Firefox 162.0 `.deb` it reproduces Mozilla's `Depends` plus the `t64` alternatives. Not yet run over an OpenBook build |
+| Maintainer scripts: `postinst` and `postrm` only refresh the desktop-entry database and the hicolor icon cache; they never set or register a default browser, never touch a home directory, never launch anything; `prerm` is a no-op | `package.sh` (deb branch); `postrm` added to the allowlist in `build/scripts/deb_binding.py` | `test_deb_build.py` (scripts run against recording stubs), `tests/release/test_deb_control_scripts.py` |
 | Desktop entry: `Terminal=false`, launches installed binary, `StartupWMClass=openbook`, http/https/html handlers only (no mailto), New/Private-Window actions | `packaging/linux/openbook.desktop.in` | `tests/desktop-integration/test_desktop_and_launcher.py` |
-| `/usr/bin/openbook` launcher: verbatim arg passing (`exec "$@"`, no eval/shell interpolation), refuses root, fails closed if binary missing | `packaging/linux/openbook-launcher.sh` | same test — spaces/Unicode/query-strings/local-HTML/injection args pass through with no side effects |
-| Deterministic icon pipeline (hicolor PNG sizes + scalable SVG; ICO/icns where tools exist; fails closed if no rasterizer) | `build/scripts/generate-icons.sh` | rasterization BLOCKED here (no rsvg/inkscape/convert); SVG always shipped |
+| `/usr/bin/openbook` launcher: verbatim arg passing (`exec "$@"`, no eval/shell interpolation), refuses root, fails closed if binary missing, exports `MOZ_APP_LAUNCHER=/usr/bin/openbook` so Firefox's "make default" finds `openbook.desktop` as its own entry (unverified in a built browser) | `packaging/linux/openbook-launcher.sh` | same test — spaces/Unicode/query-strings/local-HTML/injection args pass through with no side effects |
+| Deterministic icon pipeline (hicolor PNG 16, 22, 24, 32, 48, 64, 128, 256, 512 + scalable SVG; ICO/icns where tools exist). A release `.deb` build **fails closed** without a rasterizer (`librsvg2-bin`, inkscape or ImageMagick) and verifies every size; `--dev` may ship the SVG alone and says so | `build/scripts/generate-icons.sh`, `build/scripts/verify_icons.py`, `package.sh` | `test_deb_build.py` (rasterizer removed from `PATH`; a rasterizer that writes bad images is refused; the built `.deb` carries every size and exactly one menu entry) |
 | Versioned connection mode + safe first-run/migration logic | `extensions/proxy-manager/src/statestore.ts`, `enforcement.ts`, `background.ts` | `extensions/proxy-manager/nodetests/*` (22 checks) |
 | Scope exclusion of vault/VPN from the artifact + policies | `release/scope-manifest.json`, `package-components.sh`, `policies.json` | `tests/release/test_scope_manifest.py` |
 
@@ -97,32 +103,41 @@ The rules the module enforces:
 
 ## Default browser + external links (proposal §7/§9)
 
-`Make OpenBook My Default Browser` uses the OS-supported flow and registers only
-HTTP/HTTPS/HTML (the desktop entry's `MimeType`). No silent takeover, no repeated
-nagging, no association re-grab on update. Repeated icon clicks and external
-links must use Gecko remoting/profile-lock (single instance, correct profile).
+Installing the package never selects a default browser: `postinst`/`postrm` call no
+`update-alternatives`, `xdg-settings`, `xdg-mime` or `gsettings`, write nothing under any home
+directory and never start the browser (tested against recording stubs in `test_deb_build.py`).
+OpenBook also does **not** register `x-www-browser` or `gnome-www-browser` alternatives, unlike
+Mozilla's own `.deb`, which registers both at priority 100: in automatic mode that would make
+it the system's `x-www-browser` default (used by `sensible-browser`, and by `xdg-open` outside
+a full desktop session) without the user choosing. The desktop entry declares
+only HTTP/HTTPS/HTML (`MimeType`), which is what puts OpenBook in the desktop's browser chooser;
+the user picks it there. No silent takeover, no repeated nagging, no association re-grab on
+update. Repeated icon clicks and external links must use Gecko remoting/profile-lock (single
+instance, correct profile): the launcher runs the real binary once with the URL as its argument
+and Gecko hands it to the running instance (D-Bus remoting needs a session bus; observation in
+a built browser is BLOCKED).
 
 ## Acceptance matrix (proposal §12 / §10) — status
 
 | Acceptance | Status | Note |
 |---|---|---|
-| Install via graphical controls, no dev tools | BLOCKED | needs clean VM + `.deb` from a real build |
-| App appears with correct icon in the menu | BLOCKED | icon rasterization + installed desktop DB |
+| Install via graphical controls, no dev tools | BLOCKED | needs a graphical Ubuntu 24.04 GNOME VM + the release `.deb`. The dependency half (every library the payload needs resolves from the distro archive via `apt`) is a separate, headless check on a release `.deb` |
+| App appears with correct icon in the menu | BLOCKED | the icon set is generated and verified at build time (fail-closed) and exactly one `.desktop` is asserted in the built `.deb`; the GNOME application search itself is NOT_RUN |
 | Icon launch opens the browser, no terminal, ordinary user | design tested (Terminal=false, launcher refuses root) | full launch BLOCKED (needs build) |
 | First-run Normal choice works without optional setup | logic tested | UI BLOCKED (needs build) |
 | Reopen skips onboarding, retains mode | logic tested (persist + migrate) | UI BLOCKED |
 | Toolbar/URL/bookmarks/downloads act on the real browser | native Firefox | BLOCKED (needs a desktop session) |
 | Home/new-tab surface | shipped extension page (`extensions/proxy-manager/home.html`), registered via `chrome_url_overrides` | rendering BLOCKED |
 | Shortcuts survive restart/update; no 3rd-party favicon fetch | tested (sanitizer, no-fetch trip-wire, conflict-aware persistence) | on-profile persistence BLOCKED |
-| External HTTP(S)/HTML open in OpenBook after user opts in | design (MimeType) | BLOCKED |
+| External HTTP(S)/HTML open in OpenBook after user opts in | design (MimeType; no default is set by the package) | BLOCKED (needs a built browser) |
 | Repeated activation / concurrent links don't corrupt/mislaunch | Gecko remoting | BLOCKED |
-| Icons correct across scale/reboot | BLOCKED | rasterizer + VM |
+| Icons correct across scale/reboot | BLOCKED | every hicolor size is present and a valid square PNG (build-time check); how the shell renders them across scale/reboot needs a VM |
 | Second OS user gets an independent profile; shared files protected | §11 perms tested on install root | multi-user BLOCKED |
 | Existing Firefox untouched | design (own MOZ_APP_NAME/ID/profile) | BLOCKED to verify |
 | Protected proxy stays blocked on failure/corrupt; never silent direct | tested (statestore) | packet-level BLOCKED |
 | Local home/settings work offline; graphical recovery | home page tested offline (no-network-on-open trip-wire); graphical recovery design | rendering BLOCKED |
 | Signed N→N+1 preserves profile/shortcuts/settings; invalid rejected | design (docs/UPDATE-CHANNEL.md) | BLOCKED |
-| Uninstall removes owned artifacts, keeps personal profile | design (prerm; profile outside install tree) | BLOCKED |
+| Uninstall removes owned artifacts, keeps personal profile | design (`postrm` refreshes the menu and icon caches; profile outside install tree) | BLOCKED (needs a release `.deb` and a graphical remove) |
 | No misleading vault/VPN/hardware/agent buttons ship | done (scope excludes them from artifact + policy) | gate-tested |
 
 ## Maintainer checklist — BLOCKED here (exact commands / inputs / expected output)
