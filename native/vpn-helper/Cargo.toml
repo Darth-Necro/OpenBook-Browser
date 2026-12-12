@@ -22,7 +22,7 @@ edition = "2021"
 rust-version = "1.74"
 license = "MPL-2.0"
 description = "OpenBook Browser VPN exit-IP verification native messaging host (DEFERRED scaffold; verifies, never tunnels)."
-repository = "https://github.com/openbook-browser/openbook"
+repository = "https://github.com/Darth-Necro/OpenBook-Browser"
 publish = false
 
 [[bin]]

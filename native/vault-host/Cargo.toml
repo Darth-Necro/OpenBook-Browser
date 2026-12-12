@@ -15,7 +15,7 @@ edition = "2021"
 rust-version = "1.89"
 license = "MPL-2.0"
 description = "OpenBook Browser cryptographic-lockout native messaging host (data-at-rest protection)."
-repository = "https://github.com/openbook-browser/openbook"
+repository = "https://github.com/Darth-Necro/OpenBook-Browser"
 publish = false
 
 [[bin]]

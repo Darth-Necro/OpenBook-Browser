@@ -11,8 +11,12 @@ All tests are plain Python (stdlib only). Run any one directly:
 ```sh
 python3 tests/privacy-regression/test_autoconfig_hardening.py
 python3 tests/privacy-regression/test_autoconfig_js.py
-python3 tests/privacy-regression/test_policies_json.py
+python3 tests/privacy-regression/test_branding_assets.py
+python3 tests/privacy-regression/test_build_failclosed.py
+python3 tests/privacy-regression/test_mozconfig_branding.py
 python3 tests/privacy-regression/test_no_telemetry_endpoints.py
+python3 tests/privacy-regression/test_policies_json.py
+python3 tests/privacy-regression/test_policy_cfg_agreement.py
 ```
 
 Each exits 0 on success and prints a one-line summary. They are also

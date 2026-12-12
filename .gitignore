@@ -13,6 +13,12 @@ node_modules/
 **/node_modules/
 extensions/**/dist/
 *.tsbuildinfo
+# Logs from npm, Jest and ad-hoc runs. This rule used to be repeated in three
+# per-extension .gitignore files; it now lives here as the single source.
+*.log
+# Release-evidence logs are protected records. Keep them addable so that a
+# restored log can be committed with a plain `git add`.
+!release/evidence/**/*.log
 
 # Firefox upstream + build outputs
 /upstream/
@@ -34,8 +40,15 @@ obj-openbook-*/
 *.msi
 *.exe
 *.mar
+# Release signatures are made on maintainer hardware and attached to the draft
+# release by hand (.github/workflows/release.yml), so they are not committed.
+# CAUTION: *.asc also matches an ASCII-armored PUBLIC key. A key that must live in
+# the repository needs an explicit `!path` rule, or `git add` will refuse it.
 *.asc
 *.sig
+# Re-included so that a detached signature of .well-known/security.txt can be
+# committed beside the file once one exists. None is committed yet.
+!.well-known/security.txt.sig
 
 # Python
 __pycache__/
@@ -45,7 +58,9 @@ __pycache__/
 
 # Editor / OS
 .DS_Store
+desktop.ini
 *.swp
+*~
 .idea/
 .vscode/
 
@@ -72,6 +87,14 @@ id_ed25519.pub
 *.core
 core.*
 *.dmp
+
+# Egress captures (pcap) and browser session stores (mozlz4 / jsonlz4) contain
+# browsing history, cookies and open tabs. They must never be repository content,
+# including as test output; a fixture must be synthesized, not captured.
+*.pcap
+*.pcapng
+*.mozlz4
+*.jsonlz4
 
 # Claude Code local state (per-machine settings, harness worktrees)
 .claude/
