@@ -21,6 +21,20 @@ const allowlistHosts = optional
   .filter((p) => p.startsWith("https://"))
   .map((p) => p.slice("https://".length).replace(/\/\*$/, ""));
 
+// --- the panel must not open by itself -------------------------------------
+
+test("invariant 5: the assistant panel does not open at install (open_at_install is false)", () => {
+  // Firefox opens a sidebar_action panel when the extension is installed unless
+  // the manifest says otherwise (default true). OpenBook installs this extension
+  // for every new profile, so without the key the panel is on screen at the first
+  // start although the assistant is off. The installed-candidate gate
+  // (tests/acceptance/ai_provider_gate.py, `starts-off`) observes the same fact.
+  const sa = manifest["sidebar_action"] as Record<string, unknown> | undefined;
+  assert.ok(sa && typeof sa === "object", "manifest.json declares a sidebar_action");
+  assert.strictEqual(sa!["open_at_install"], false, "sidebar_action.open_at_install must be the boolean false");
+  assert.strictEqual(sa!["default_panel"], "sidebar.html", "the panel is still the shipped sidebar page");
+});
+
 // --- manifest CSP -----------------------------------------------------------
 
 test("OB6-HONESTY: the manifest declares a connect-src CSP limited to loopback + the allowlist", () => {

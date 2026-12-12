@@ -2138,3 +2138,34 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   changed, so no artifact built before this commit is affected. The evidence row of a candidate
   must still be produced from a commit that contains this change, because the row binds to the
   commit the script ran on.
+## ADR-0063 — The assistant panel is declared closed at install (2026-12-12)
+
+- **Context.** The first real execution of the `ai-provider-integration` gate against an installed
+  candidate (commit 61183a4, `openbook-162.0.en-US.linux-x86_64.tar.xz`, SHA-256 `9a0daca2...`)
+  failed its `starts-off` sub-check: "fresh profile: panel page shows the off notice=True ... assistant
+  sidebar open at start-up=True". The installed-package verifier saw the same thing on the real
+  `.deb`: a screenshot of the first-run window with the "OpenBook Assistant" panel open beside the
+  Welcome tab. Cause: `extensions/ai-sidebar/manifest.json` declared `sidebar_action` without
+  `open_at_install`, which Firefox defaults to true, and the add-on is installed into every new
+  profile, so the panel opens on a user's first start although the assistant is off. Security
+  invariant 5 is "AI is off by default"; an assistant panel on screen at first start is not what
+  that sentence means to the person looking at it, and the gate (correctly) fails it.
+- **Decision.** `sidebar_action.open_at_install` is `false`. Nothing else about the panel changes:
+  it stays in the sidebar launcher (`sidebar.main.tools` of a fresh profile still lists
+  `ai-sidebar@openbook.browser`) and behind the toolbar's sidebar button, and it still renders the
+  off notice until the person opts in.
+- **Evidence.** On a copy of the extracted candidate in which only that key was added to the shipped
+  XPI, the gate's own harness reported `starts-off` PASS ("assistant sidebar open at start-up=False")
+  where the unmodified candidate reported FAIL, and a fresh-profile screenshot of that copy shows no
+  panel. That copy is a diagnostic, not release evidence: the release evidence is the acceptance
+  run of the rebuilt candidate.
+- **Alternatives rejected.** (1) Relax the gate so it ignores sidebar state: it weakens a mandatory
+  gate to hide a real first-run behaviour. (2) Close the panel from the background script after
+  install: the panel would flash open on every first start and the fix would depend on timing, where
+  the manifest key is declarative. (3) Drop `sidebar_action`: it removes the feature.
+- **Test.** `extensions/ai-sidebar/nodetests/honesty.nodetest.ts` asserts the key is the boolean
+  `false` and the panel is still `sidebar.html`; removing the key, setting it true and writing it as
+  the string "false" are each caught.
+- **Scope.** A shipped file changed, so every artifact built before this commit is superseded and
+  needs its acceptance evidence collected again on the new hash.
+
