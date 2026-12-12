@@ -95,3 +95,27 @@ rebuilders.
 `repro_diff.py` compares already-produced trees/files; it does not itself make a
 build deterministic. Determinism comes from the pinned toolchain +
 `SOURCE_DATE_EPOCH` + deterministic packaging above. This tool is the **verifier**.
+
+## Measured status (2026-12-11, Firefox 162.0, ADR-0056)
+
+`repro_diff.py` records a symlink by its target, and `dist/bin` of a Firefox
+objdir is mostly absolute symlinks into the source tree, so compare a
+dereferenced copy (`cp -aL obj-*/dist/bin snap`) or the packaged tree
+(`obj-*/dist/openbook` after `mach package`), not the objdir path itself.
+
+Two builds of the same verified source, patches, toolchain and
+`SOURCE_DATE_EPOCH` in two different directories, with
+`build/mozconfig/mozconfig.linux-x64` as committed:
+
+| Tree compared | Identical | Differing | Result |
+|---|---|---|---|
+| `dist/bin` (dereferenced) | 8,159 of 8,162 | `.lldbinit`, `modules/RFPTargetConstants.sys.mjs`, `openbook-build-provenance.json` | MISMATCH |
+| packaged tree (`dist/openbook`) | 43 of 44 | `omni.ja` (its `modules/RFPTargetConstants.sys.mjs` member only) | MISMATCH |
+
+Every compiled file matched, including `libxul.so`. All three remaining
+differences are text that contains the build directory; none is excluded from
+the comparison. Building both trees at the same absolute path is the only
+currently available way to make them match.
+
+`tests/repro/test_path_remapping_config.py` checks that the configuration this
+result depends on is still present. It does not rebuild anything.

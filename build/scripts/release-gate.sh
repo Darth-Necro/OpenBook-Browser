@@ -314,7 +314,8 @@ for t in tests/phase0/test_phase0_structure.py tests/privacy-regression/test_*.p
          tests/acceptance/test_marionette_probe.py tests/acceptance/test_marionette_probe_mutations.py \
          tests/acceptance/test_private_window_plan.py \
          tests/repro/test_repro_diff.py tests/repro/test_docker_base_pinned.py \
-         tests/repro/test_repro_build.py; do
+         tests/repro/test_repro_build.py \
+         tests/repro/test_path_remapping_config.py; do
   _log="$LOGDIR/$(echo "$t" | tr '/' '_').log"
   # Preserve each gate's diagnostics to a persistent per-test log (never /dev/null);
   # show the tail inline on failure so CI logs carry the reason.

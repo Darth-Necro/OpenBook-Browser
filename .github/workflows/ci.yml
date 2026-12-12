@@ -167,6 +167,8 @@ jobs:
           python3 tests/repro/test_repro_build.py
       - name: Docker base images are digest-pinned
         run: python3 tests/repro/test_docker_base_pinned.py
+      - name: Release mozconfig remaps build paths (ADR-0056)
+        run: python3 tests/repro/test_path_remapping_config.py
       - name: First-run egress scaffold parses and SKIPs cleanly (folded from phase1.yml)
         run: |
           # This is a SPECIFICATION scaffold, not a gate: a real first-run egress
