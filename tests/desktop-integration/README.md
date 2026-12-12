@@ -111,7 +111,10 @@ With the real browser, remember:
   because a real browser paints late.
 - Where the profile went is found by comparing directory listings of HOME before and after the first launch (the top-most
   new directories, wherever they are), not by assuming a new top-level entry; the uninstall step checks those directories
-  survive `apt-get remove` and `purge`.
+  survive `apt-get remove` and `purge`. Just before the removal it saves a listing of everything the first run left in HOME
+  (`shared/<container>/profile-listing.txt`: type, size, time, path) and the small configuration files (`prefs.js`, `user.js`,
+  `extensions.json`, `handlers.json`, `times.json`, `compatibility.ini`, copied to `shared/<container>/profile/`), so the
+  evidence outlives the container.
 - Docker's default seccomp/AppArmor profiles can stop the content sandbox from starting. If the browser does not start,
   rerun with `--docker-arg=--security-opt=seccomp=unconfined` and/or `--browser-env MOZ_DISABLE_CONTENT_SANDBOX=1`; both
   are written into the report as deviations. A sandbox that cannot start is a finding, not something to hide.
