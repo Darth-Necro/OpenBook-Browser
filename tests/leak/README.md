@@ -146,6 +146,16 @@ counted it, so a capture holding N loopback frames shows N more received than ca
 back from the written capture (`pcap.count_loopback_records`) and excuses exactly that many, nothing more;
 an unreadable capture excuses none. Measured on real captures: received - captured - dropped equalled the
 loopback frame count in all five (ADR-0065).
+
+How a launch scenario stops the browser (ADR-0066): through Marionette, not SIGTERM. Gecko answers SIGTERM
+by releasing the profile lock and dying BY the signal within a fraction of a second (exit status 143, no
+shutdown sequence), so "exit 0 within 30 s" can never be met that way. The scenario launches with `-marionette`
+(loopback, inside the observed namespace; `remote.prefs.recommended` false so the browser keeps the
+preferences it ships with), opens a session and sends `Marionette:Quit` with `eForceQuit`, then requires exit
+0 within 30 s; a browser that cannot be asked, one that keeps running, and one that exits non-zero all FAIL
+(exit 22). The AI scenario reads the three AI preferences from the running browser and requires each to be
+locked at its blocked/false value (exit 24): a clean shutdown persists the profile's inert `user.js` values
+of locked preferences into prefs.js, so the persisted file says nothing about what the browser uses.
 `result-contract.json` in the evidence directory is the machine-readable form
 (`tests/lib/result_contract.py`: PASS/FAIL/BLOCKED/SKIP, counts, prerequisites,
 evidence kind, command, identity, log references). Scenarios that need browser

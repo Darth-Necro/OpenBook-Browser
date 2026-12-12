@@ -2252,3 +2252,81 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   changed. It removes a false BLOCKED from `capture-validity`; it does not make any gate pass
   that has another reason to be blocked (the missing IPv6 route, the eight scenarios the egress
   observer does not automate, the update predecessor).
+
+## ADR-0066 — Launch scenarios stop the browser through Marionette; the AI scenario judges the effective lock, not the persisted file (2026-12-12)
+
+- **Context.** Two assumptions in `tests/leak/capture/scenarios.py` had never met a real browser. ADR-0041
+  recorded both as unverified for want of a build ("the assumption that Gecko exits 0 on SIGTERM and
+  persists a user.js pref into prefs.js at shutdown is unverified (a wrong assumption fails the scenario
+  closed)"). The first release-mode OpenBook 162.0 build tested them, and both are wrong.
+  1. **SIGTERM does not end Gecko cleanly.** The scenarios ended the browser with `kill -TERM` and required
+     exit 0. On the real build SIGTERM ends it in 0.1 s *by the signal* (status 143, "terminated by signal
+     15"); the `lock` symlink is present before and absent after, and nothing else of a shutdown runs. The
+     cause is upstream: `toolkit/profile/nsProfileLock.cpp` (Firefox 162.0, SHA-256 `6a02cedf...`) installs
+     `FatalSignalHandler` for SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGABRT, SIGSEGV and SIGTERM; it removes the
+     profile's lock files, restores the earlier disposition (default, for SIGTERM) and `raise(signo)`s, with
+     the comment "We need it to get Mozilla to dump core". No Gecko build can satisfy "SIGTERM, then exit 0".
+     Run through the repository's own harness, judge and policy (without the negative control), all four
+     launch scenarios failed closed for that reason alone: `SCENARIO FAILED: unclean shutdown, exit 143
+     (launch 1)`, with 0 non-local flows and 2 local ones. `independent-egress-capture` could therefore not have passed on any build, whatever the runner.
+  2. **A locked preference is still written to `prefs.js`.** With shutdown fixed, `ai-disabled-default`
+     failed with exit 24 (`ai-profile-override`), because it read `prefs.js` after the run and treated the
+     hostile values a hostile `user.js` had asked for as proof the install had let a profile switch an AI
+     feature on. In the running browser, queried from chrome context over Marionette, all three preferences
+     are locked and effective as the install sets them (`browser.ml.enable` false, `browser.ai.control.default`
+     "blocked", `browser.ai.control.sidebarChatbot` "blocked", each `locked: true`, `hasUserValue: true`), and
+     the same clean shutdown writes `user_pref("browser.ml.enable", true)` and the two "available" values
+     into `prefs.js`. Gecko persists the user value of a locked preference; the lock masks it when read. The
+     check measured what was written, not what was in force, so it failed every correct install, and a
+     profile with no lock fails it in the same way: it could not tell the two apart.
+- **Decision.**
+  - The launch scenarios start the browser with `-marionette` and `remote.prefs.recommended` false (ADR-0049:
+    the browser keeps the preferences it ships with) and end it with `Marionette:Quit` (`eForceQuit`), sent
+    over loopback inside the namespace being observed, by a bash client (the pinned subject image has bash
+    with `/dev/tcp` and perl, and no python, nc, curl or socat). That is the shutdown a user's quit takes.
+    `kill -TERM` is not used. The wait that follows is unchanged: exit 0 within 30 s, otherwise a hard kill
+    and a failure (exit 22). A browser that cannot be asked to quit is also a failure (exit 22).
+  - `ai-disabled-default` reads the three preferences from the running browser (chrome context, with
+    `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1` for this scenario only) before the quit, and requires
+    `false:true`, `blocked:true`, `blocked:true` (effective value, locked). A different value, an unlocked
+    preference or an answer that cannot be read is exit 24. The old `prefs.js` grep is removed. The
+    `persisted` check (the harness marker reaches `prefs.js`, proving a clean shutdown wrote the profile) is
+    unchanged.
+- **Alternatives rejected.** (1) Accept death by SIGTERM as a clean exit: a crash and a kill are then
+  indistinguishable from a shutdown, and the only shutdown work done is removing the lock. (2) Quit through a
+  headed window (Xvfb, a window manager, a key press): the pinned subject image has none of that, and it would
+  change the scenario's launch from `-headless`. (3) Patch Gecko to exit 0 on SIGTERM: a product change to a
+  crash-reporting path, made for a test. (4) Keep the `prefs.js` grep and expect the values to be absent:
+  false for every build, shown above.
+- **Fidelity.** `-marionette` adds one loopback listener; it changes nothing the browser sends off the host.
+  Real-browser runs of the four scenarios with the quit through Marionette: 4 of 4 `launch=completed`, 0
+  non-local flows, 3 local flows (2 in the SIGTERM runs; the added one is the control connection).
+  `ai-disabled-default` printed `ai-effective launch 1: browser.ml.enable=false:true;
+  browser.ai.control.default=blocked:true;browser.ai.control.sidebarChatbot=blocked:true`. The runs were taken on the files of the
+  first release-mode build (commit 61183a4, since superseded); the shutdown path they exercise is Gecko's own, which
+  the later extension changes do not touch. Those runs are diagnostics: they use the repository's harness, judge and policy without the negative
+  control, so the gate's verdict is only the one `candidate-acceptance.sh` records. Evidence:
+  `release/evidence/2026-12-12-linux-x64-local-candidate/` (`egress-diag-*`).
+- **Test.** `tests/leak/test_egress_observer_logic.py` fakes a Gecko as measured: it dies by signal on SIGTERM,
+  listens on Marionette only when started with `-marionette`, requires the `eForceQuit` flag, answers the
+  chrome-context read, and writes every `user.js` line into `prefs.js` at shutdown, and keeps its log in the run's own
+  directory. 67 checks, including a
+  browser that never listens (exit 22), one that acknowledges the quit and keeps running (exit 22, "did not
+  shut down within 30s"), a profile whose AI preference is not locked (exit 24), an unreadable answer (exit
+  24), and a pin that each scenario launches with `-marionette`, never sends SIGTERM, and sets the system-access
+  variable only for the AI scenario. Seventeen mutations of the scenario program were run, each applied alone to `scenarios.py` with the
+  test run and the file restored (the quit without `-marionette`; the wrong quit flag; Marionette's recommended
+  preferences left on; SIGTERM sent again; any exit status accepted; a hard kill accepted as a shutdown; the
+  lock state, the AI check, its mismatch branch or its read-failure branch dropped; the system-access variable
+  granted to every scenario; a quit that cannot be sent not ending the scenario; the browser left running after a
+  failure; a refused read passing). All seventeen are caught. Two survived the first version of the test (a
+  quit that cannot be sent still carrying on, and an unreadable read ignored), and one was skipped by the runner
+  for a quoting error and caught when rerun (the wrong quit flag); the checks that the browser is not left
+  running, that a failure is reported once and for its own cause, and that a refused or lost read is reported as
+  unreadable rather than as a product verdict were added for them.
+- **Scope.** Test tooling and its README only; no packaged file changed. It removes a failure that no build could
+  have avoided; it does not make `independent-egress-capture` pass. That gate's negative control needs an IPv6
+  route (the acceptance host's kernel has none), and eight scenarios (proxy failure and reconfiguration, WebRTC,
+  normal-mode background egress, start-up window with a URL, resolver fallback, extension restart or crash, a
+  consented provider request) are still listed NOT_RUN; the observer reports a partial run as BLOCKED
+  (ADR-0047, ADR-0059).
