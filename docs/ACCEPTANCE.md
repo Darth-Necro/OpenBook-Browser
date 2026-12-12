@@ -39,6 +39,25 @@ All ten are mandatory (`release/mandatory-gates.json`). Exit contract of `candid
 0 only if every gate is PASS; 1 if any gate FAILED; 77 if nothing failed but at least one gate is
 BLOCKED. NOT_RUN is never a pass.
 
+`proxy-live-leak-capture` and `ai-provider-integration` are produced by
+`tests/acceptance/proxy_leak_gate.py` and `tests/acceptance/ai_provider_gate.py`
+(ADR-0057), which `candidate-acceptance.sh` runs for every gate the scope manifest
+names. They need Docker, root and `nsenter` on the acceptance host; without them, or
+without a harness or a browser binary, the row is BLOCKED and names the prerequisite.
+Neither has been run against a candidate built from the current tree: both rows in
+`release/evidence-manifest.json` are NOT_RUN.
+
+Each run keeps its logs, captures and verdicts in its own directory,
+`<archive>.acceptance-logs/<UTC>-<sha12>/` beside the report, and never removes an
+earlier run's. Rows name their log relative to the report, and the report records
+`evidence_retention`. If the evidence cannot be copied there, no row stays PASS and the
+exit status is not 0.
+
+`package-identity-and-seal` runs `verify_payload.py` on the unpacked tree without the
+build attestation (a packaged tree never matches the build-output seal member for
+member), then checks the attestation's signature, version, upstream and release-grade
+completeness, and the archive against the signed package seal pinned to it.
+
 ## Why the stripped binaries are bound by build-id, not by hash
 
 `mach package` strips the launcher and `libxul.so`, so the bytes in the package
@@ -113,9 +132,12 @@ one alone lets silence be misread.
 ## Result contract adoption (what actually emits `result-contract.json`)
 
 `tests/lib/result_contract.py` defines PASS / FAIL / BLOCKED / SKIP, the exit codes
-(0 / 1 / 77) and a validator. Today exactly ONE runner emits the document:
-`tests/leak/netns_egress_observer.py` (`result-contract.json` in its evidence
-directory). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
+(0 / 1 / 77) and a validator. THREE runners emit the document
+(`result-contract.json` in their evidence directory):
+`tests/leak/netns_egress_observer.py`, and the two extension gate harnesses
+`tests/acceptance/proxy_leak_gate.py` and `tests/acceptance/ai_provider_gate.py`
+(one control per sub-check; `candidate-acceptance.sh` validates the document before it
+records PASS). Every other runner (`release-gate.sh`, `candidate-acceptance.sh`, the
 Python test scripts, `marionette_probe.py`) speaks only the exit-code convention
 `0 pass / 1 fail / 77 blocked`; the gate wrappers map 77 to BLOCKED and never to a
 pass, and candidate-acceptance.sh exits 0 only when EVERY gate passed (77 when
