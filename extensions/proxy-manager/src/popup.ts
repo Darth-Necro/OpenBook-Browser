@@ -28,6 +28,9 @@ interface StateResponse {
   pending?: boolean;
   /** True only when the EFFECTIVE WebRTC value was read back as the required policy. */
   webRtcVerified?: boolean;
+  /** The browser-level route (ADR-0058). While `inPlace` is false the start-up
+   * block is not confirmed or not lifted, and everything is blocked. */
+  baseRoute?: { wanted?: string; verified?: string | null; inPlace?: boolean };
   error?: string;
 }
 
@@ -67,13 +70,13 @@ async function command(
   if (res && res.ok) {
     if (fresh) {
       renderedSeq = seq;
-      if (res.state) render(res.state, res.status, res.pending, res.webRtcVerified);
+      if (res.state) render(res.state, res.status, res.pending, res.webRtcVerified, res.baseRoute?.inPlace);
       setText("form-error", "");
     }
   } else {
     if (fresh && res && res.state && !keepForm) {
       renderedSeq = seq;
-      render(res.state, res.status, res.pending, res.webRtcVerified);
+      render(res.state, res.status, res.pending, res.webRtcVerified, res.baseRoute?.inPlace);
     }
     // A refusal is always reported (the user's change was NOT applied), even
     // when a newer reply already painted the state.
@@ -85,7 +88,8 @@ function render(
   state: ProxyManagerState,
   reported?: DisplayStatus,
   pending?: boolean,
-  webRtcVerified?: boolean
+  webRtcVerified?: boolean,
+  routeInPlace?: boolean
 ): void {
   // Status pill. The background derives the status from the SAME routing
   // decision the request callbacks use; the local fallback only exists for a
@@ -97,8 +101,15 @@ function render(
   const statusText: Record<typeof status, string> = {
     protected: t("status_protected"),
     "proxied-dns-local": t("status_partial"),
-    blocked: paused
+    // The reason shown is the one that is true (ADR-0058): the browser-level
+    // route is not the one this state needs; or no mode was ever chosen and the
+    // browser is offline by design until one is.
+    blocked: routeInPlace === false
+      ? t("status_blocked_route")
+      : paused
       ? t("status_blocked_paused")
+      : state.connectionChoice === "unset" && !state.proxyEnabled
+      ? t("status_blocked_unchosen")
       : state.webRtcControlFailed
       ? t("status_blocked_webrtc")
       : state.proxyEnabled && state.proxy !== null && !state.proxy.checkUrl
