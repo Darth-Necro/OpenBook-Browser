@@ -2061,6 +2061,36 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   session; a shipped `/etc/apparmor.d` file would need its own allowlist decision). Whether the
   proxy manager's toolbar button is visible by default on a first run, and the exact first-run copy
   (the block-until-chosen work changes it), are first-run questions for a built browser.
+- **An installed-package verifier, run by hand against the release `.deb`
+  (`tests/desktop-integration/verify_installed_deb.py`).** It installs the exact file with
+  `apt-get install ./openbook.deb` in two containers made from the digest-pinned Ubuntu 24.04
+  image (the pin in `tests/leak/capture/harness.py`; Docker, not a debootstrap chroot, because the
+  integration host has Docker and a container is disposable), records every package apt pulled in
+  and from which archive component, checks the payload's `DT_NEEDED` closure against what is then
+  installed, validates the desktop entry and hicolor sizes, launches `/usr/bin/openbook` as an
+  unprivileged user under Xvfb with a bare window manager, compares the real window's `WM_CLASS`
+  with `StartupWMClass`, hands `http` links to the running instance with `xdg-open` and
+  `gtk-launch`, relaunches, removes the package and checks that the entry, icons, `mimeinfo.cache`
+  lines and cache entries are gone while the profile stays. The report records the `.deb` SHA-256,
+  the OS release, the display server and window manager, and PASS, FAIL or NOT_RUN per step.
+  The graphical installer, application-menu search, dock pinning, the desktop's browser chooser
+  and a mouse-driven first-run choice are always NOT_RUN. It is not named `test_*.py` (it needs
+  Docker and the Ubuntu archive, and `test_gate_manifest.py` would require a gate row), so no CI
+  job runs it; `release/evidence-manifest.json` has no row for it either, which is for that
+  file's owner to decide. Run on a stand-in package built with the repository's own packager it
+  gave 19 PASS, 0 FAIL, 5 NOT_RUN, which proves the mechanics and nothing about a release.
+- **What "leaves the default browser alone" can and cannot mean.** The verifier found that a user
+  who has never chosen a browser sees `xdg-mime`, `xdg-settings` and `gio` answer `openbook.desktop`
+  after the install: with no explicit entry the XDG lookup returns the first handler registered in
+  `mimeinfo.cache`, alphabetically, and registering `x-scheme-handler/http(s)` is what puts OpenBook
+  in the chooser. That is true of every browser package, the package writes nothing to cause it, and
+  an explicit choice (`~/.config/mimeapps.list`, `xdg-settings`, `gio mime`) is untouched, so it is
+  not treated as a defect and the verifier reports it as a warning, not a failure. Ubuntu 24.04's
+  own list (`gnome-session-common` 46.0-1ubuntu4, `gnome-mimeapps.list`) ranks `firefox_firefox`,
+  `firefox-esr`, `firefox` and `org.gnome.Epiphany` for `http`, `https`, `text/html` and
+  `application/xhtml+xml`; with a fixture browser of that name and `XDG_CURRENT_DESKTOP=ubuntu:GNOME`
+  the default stays with it after the install, and without the list the fallback would have been
+  OpenBook. That is an emulation of the list file in a container, not a GNOME session.
 
 ## ADR-0062 — The component gate runs its root-only Python gate through sudo, as CI does (2026-12-12)
 
