@@ -462,16 +462,40 @@ case "$FORMAT" in
     sed "s/@VERSION@/$OB_VERSION/g" "$REPO_ROOT/packaging/linux/openbook.desktop.in" \
       > "$BUILDROOT/usr/share/applications/openbook.desktop"
 
-    # Icons: the scalable SVG is always shippable; PNG sizes require a rasterizer
-    # (best-effort — a missing one is a WARNING here, not a failure, so the deb is
-    # still buildable in a dev env; a release build installs the full PNG set).
+    # Icons: the scalable SVG plus a PNG at every hicolor size in generate-icons.sh. A release
+    # build REQUIRES the full set (it is what makes the app-menu entry show the OpenBook icon on a
+    # desktop whose icon loader cannot render SVG, and in every launcher size); a missing or
+    # failing rasterizer stops it (exit 4), as does any PNG that is not a complete image of
+    # exactly its size, or an SVG that is not inert (verify_icons.py). Only --dev may ship the SVG
+    # alone, and says so.
     install -m 0644 "$REPO_ROOT/branding/openbook/content/icon.svg" \
       "$BUILDROOT/usr/share/icons/hicolor/scalable/apps/openbook.svg"
-    if "$REPO_ROOT/build/scripts/generate-icons.sh" --out "$BUILDROOT/usr/share/icons" --linux >/dev/null 2>&1; then
+    _ICONS_ONLY_SVG=""
+    if "$REPO_ROOT/build/scripts/generate-icons.sh" --out "$BUILDROOT/usr/share/icons" --linux >"$BUILDROOT/icons.log" 2>&1; then
       echo "$PROG: generated hicolor PNG icon set"
+    elif [[ "$RELEASE_MODE" -eq 1 ]]; then
+      cat "$BUILDROOT/icons.log" >&2
+      die 4 "the hicolor PNG icon set could not be generated: a release .deb needs every size (install librsvg2-bin for rsvg-convert, or inkscape or imagemagick)"
     else
-      echo "$PROG: WARNING: no SVG rasterizer — shipping scalable SVG only (PNG sizes NOT RUN). Install librsvg2-bin for the full set." >&2
+      cat "$BUILDROOT/icons.log" >&2
+      echo "$PROG: WARNING: no usable SVG rasterizer (--dev) - shipping the scalable SVG only; PNG sizes NOT RUN. A release build refuses this." >&2
+      rm -rf "$BUILDROOT"/usr/share/icons/hicolor/[0-9]*x[0-9]*
+      _ICONS_ONLY_SVG="--svg-only"
     fi
+    rm -f "$BUILDROOT/icons.log"
+    # shellcheck disable=SC2086  # the optional flag is deliberately unquoted
+    python3 -I "$REPO_ROOT/build/scripts/verify_icons.py" --root "$BUILDROOT/usr/share/icons" $_ICONS_ONLY_SVG \
+      || die 6 "the staged hicolor icon set failed verification (verify_icons.py)"
+
+    # Depends is DERIVED from the staged payload (the DT_NEEDED sonames and the glibc/libstdc++
+    # symbol versions of every ELF file that ships), the way dpkg-shlibdeps does it, never
+    # hand-written: a person installing from a graphical installer cannot repair a library the
+    # list forgot, and the old six-entry list forgot libasound2 and libx11-xcb1 (libxul.so
+    # needs both). A library that is not in the reviewed table stops the build (exit 6).
+    DEB_DEPENDS="$(python3 -I "$REPO_ROOT/build/scripts/deb_depends.py" --root "$INSTALL_ROOT" --explain)" \
+      || die 6 "could not derive the .deb Depends from the staged payload (see deb_depends.py above)"
+    [[ -n "$DEB_DEPENDS" && "$DEB_DEPENDS" != *$'\n'* ]] || die 6 "deb_depends.py produced an unusable Depends value"
+    echo "$PROG: Depends: $DEB_DEPENDS"
 
     # DEBIAN metadata.
     cat > "$BUILDROOT/DEBIAN/control" <<CONTROL
@@ -481,22 +505,36 @@ Architecture: $_DEB_ARCH
 Maintainer: OpenBook <security@openbook.browser>
 Section: web
 Priority: optional
-Depends: libgtk-3-0, libdbus-glib-1-2, libx11-6, libxcb1, libxext6, fontconfig
+Depends: $DEB_DEPENDS
 Description: OpenBook Browser (privacy-hardened Firefox fork)
  Privacy-hardened, telemetry-free web browser built on Firefox $UPSTREAM_VERSION.
  Ships hardened AutoConfig + enterprise policy, the fail-closed proxy manager,
  and an opt-in, off-by-default AI assistant. Not a VPN; no profile encryption or
  hardware lockout in this preview.
 CONTROL
-    # postinst/prerm: refresh desktop+icon caches; NEVER launch the browser (and
-    # never as root). Guarded so a minimal environment without the helpers is ok.
+    # Maintainer scripts. postinst (after install) and postrm (after removal) refresh the desktop-
+    # entry database and the hicolor icon cache, so the app-menu entry and its icon appear, and
+    # after removal disappear, without logging out. (dpkg triggers of desktop-file-utils already
+    # rebuild mimeinfo.cache on install AND removal where that package is installed; nothing
+    # triggers the icon cache, so postrm does it, as dh_icons would.) The scripts do NOTHING else:
+    # they never start the browser, never act on a user's home (profiles, bookmarks and settings
+    # survive remove and purge), and never change the default browser: no update-alternatives
+    # (x-www-browser/gnome-www-browser are NOT registered, so OpenBook can never win an
+    # "automatic" default), no xdg-settings/xdg-mime, no mimeapps.list. Every helper is guarded so
+    # a minimal system without it (a container, a chroot) is not a failed install.
     cat > "$BUILDROOT/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh
 set -e
+case "$1" in
+  configure) ;;
+  *) exit 0 ;;
+esac
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
 fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+if command -v update-icon-caches >/dev/null 2>&1; then
+  update-icon-caches /usr/share/icons/hicolor || true
+elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
 exit 0
@@ -506,7 +544,24 @@ POSTINST
 set -e
 exit 0
 PRERM
-    chmod 0755 "$BUILDROOT/DEBIAN/postinst" "$BUILDROOT/DEBIAN/prerm"
+    cat > "$BUILDROOT/DEBIAN/postrm" <<'POSTRM'
+#!/bin/sh
+set -e
+case "$1" in
+  remove|purge|disappear) ;;
+  *) exit 0 ;;
+esac
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v update-icon-caches >/dev/null 2>&1; then
+  update-icon-caches /usr/share/icons/hicolor || true
+elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+exit 0
+POSTRM
+    chmod 0755 "$BUILDROOT/DEBIAN/postinst" "$BUILDROOT/DEBIAN/prerm" "$BUILDROOT/DEBIAN/postrm"
 
     # Root-own the tree (root or fakeroot). Abort if we cannot — an honest
     # root-owned package requires privilege.
