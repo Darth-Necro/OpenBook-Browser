@@ -21,6 +21,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GATE = ROOT / "build" / "scripts" / "release-gate.sh"
+sys.path.insert(0, str(ROOT / "build" / "scripts"))
+import promote_candidate as pc  # noqa: E402  (the consumer of the document this script writes)
 CAND = "ab" * 32
 checks = 0
 failures: list[str] = []
@@ -67,6 +69,8 @@ def main() -> int:
         check([r["name"] for r in row["results"]] == ["tests/a.py", "tests/b.py"] and all(r["log_sha256"] for r in row["results"]),
               "every executed check is listed with its log hash")
         check("source_revision" in row and "source_tree_dirty" in row, "the row records the source revision and dirtiness")
+        check("source_revision" in doc and doc["source_revision"] == row["source_revision"],
+              "the DOCUMENT states the row's source revision at its top level (promote reads it there, not in the row)")
 
         row = emit(tmp, p + [f"tests/c.py\tFAIL\t1\t{log}"], 1)["gates"][0]
         check(row["status"] == "FAIL", "a failing check makes the row FAIL")
@@ -96,19 +100,35 @@ def main() -> int:
             return subprocess.run(["git", "-C", str(mini), *a], capture_output=True, text=True, env=genv).stdout.strip()
         git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "x")
         head = git("rev-parse", "HEAD")
+        last_doc: dict = {}
         def clean_row():
             out = tmp / "clean-ev.json"
             out.unlink(missing_ok=True)
             env = {k: v for k, v in genv.items() if not k.startswith("OPENBOOK_")}
             subprocess.run(["bash", str(mini / "build/scripts/release-gate.sh"), "--clean", "--evidence-out", str(out)],
                            capture_output=True, text=True, env=env, cwd=str(mini), timeout=300)
-            return json.loads(out.read_text())["gates"][0] if out.is_file() else None
+            last_doc.clear()
+            if out.is_file():
+                last_doc.update(json.loads(out.read_text()))
+            return last_doc["gates"][0] if last_doc else None
         r0 = clean_row()
         check(r0 is not None and r0["source_revision"] == head and r0["source_tree_dirty"] is False
               and r0["source_kind"] == "clean-export" and len(r0.get("exported_tree_sha256") or "") == 64,
               f"--clean on a clean checkout records the REAL revision, dirty=false and the exported tree hash ({r0 and (r0['source_revision'], r0['source_tree_dirty'])})")
+        d0 = dict(last_doc)
+        check(pc.evidence_source_problem(d0, "component-gates.json", head) is None,
+              "the document the real emitter wrote, from a real clean checkout, passes promote's document-level source check")
+        check(pc.evidence_source_problem(d0, "component-gates.json", "0" * 40) is not None
+              and pc.evidence_source_problem(d0, "component-gates.json", "") is not None,
+              "the same document is refused for any other revision and where the descriptor names none")
+        old_shape = {k: v for k, v in d0.items() if k != "source_revision"}
+        problem = pc.evidence_source_problem(old_shape, "component-gates.json", head)
+        check(problem is not None and "<none>" in problem,
+              "a document that states its revision only inside the row (what this script wrote before) is refused by promote: "
+              "that is the defect the top-level field closes")
         (mini / "README.md").write_text("hello, dirtied\n")
         r1 = clean_row()
+        check(last_doc.get("source_revision") == head, "a dirty tree's document still names the revision it was measured at")
         check(r1 is not None and r1["source_tree_dirty"] is True and r1["source_revision"] == head,
               f"dirtying a tracked file flips source_tree_dirty to true in the --clean evidence row ({r1 and r1['source_tree_dirty']})")
         (mini / "README.md").write_text("hello\n")
@@ -120,7 +140,10 @@ def main() -> int:
         (tmp / "nogit/r.tsv").write_text(f"tests/a.py\tPASS\t0\t{log}\n")
         subprocess.run(["bash", str(ng / "release-gate.sh"), "--evidence-out", str(tmp / "nogit/ev.json"), "--emit-from",
                         str(tmp / "nogit/r.tsv"), "0"], capture_output=True, text=True)
-        rb = json.loads((tmp / "nogit/ev.json").read_text())["gates"][0]
+        nodoc = json.loads((tmp / "nogit/ev.json").read_text())
+        check(nodoc["source_revision"] is None and pc.evidence_source_problem(nodoc, "component-gates.json", head) is not None,
+              "where the revision cannot be determined the document's revision is null and promote refuses it")
+        rb = nodoc["gates"][0]
         check(rb["status"] == "BLOCKED" and rb["source_revision"] is None and rb["source_tree_dirty"] is None,
               f"an all-PASS run whose revision/dirtiness cannot be determined is BLOCKED, not PASS (got {rb['status']})")
         # no git at all: the revision/dirtiness cannot be determined -> BLOCKED with nulls, never a clean-looking PASS

@@ -168,8 +168,13 @@ row = {
     "generated_by": "release-gate.sh",
 }
 import datetime
+# promote_candidate.py refuses an evidence DOCUMENT that does not name, at its top level, the source revision the
+# candidate was built from (evidence_source_problem); the row's own revision is not read for that. The first real run of
+# this script's output through `promote.sh --dry-run` was refused for exactly this, because the document carried the
+# revision only inside the row. The value is the row's: one measurement, stated twice, and null where it could not be made.
 doc = {"manifest_kind": "openbook-evidence-manifest", "schema_version": 1,
        "generated_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+       "source_revision": rev,
        "gates": [row]}
 tmp = os.environ["OB_OUT"] + ".tmp"
 with open(tmp, "w", encoding="utf-8") as fh:

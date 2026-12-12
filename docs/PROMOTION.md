@@ -154,6 +154,11 @@ Rules this encodes:
   (`component-gates`) must carry the candidate's own `source_revision` and
   `source_tree_dirty: false`. A candidate hash alone is a label anyone can re-stamp.
   Without the evidence key, re-stamping is also refused by the signature.
+- **Every evidence document names its source.** Each `--evidence` document must state
+  `source_revision` at its own top level, equal to the descriptor's (`release-gate.sh` and
+  `candidate-acceptance.sh` both write it there); the revision inside a row does not stand
+  in for it. A document produced before ADR-0067 lacks the field and is refused, so the
+  build to be promoted must be made at a commit that includes that change.
 - **Schema.** Evidence documents must have a known `manifest_kind`, string gate ids,
   known statuses, well-formed hashes, no duplicate row for one gate and no
   disagreement between documents. A row for a gate that is not required is ignored.

@@ -2330,3 +2330,44 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   normal-mode background egress, start-up window with a URL, resolver fallback, extension restart or crash, a
   consented provider request) are still listed NOT_RUN; the observer reports a partial run as BLOCKED
   (ADR-0047, ADR-0059).
+
+## ADR-0067 — The component-gates evidence document states its source revision at its top level, where promotion reads it (2026-12-12)
+
+- **Context.** The first real document written by `release-gate.sh` to go through `promote.sh --dry-run`
+  (component gates PASS on commit b73937c, clean tree, bound to the tar.xz candidate's SHA-256) was refused
+  with "evidence document component-gates.json names source revision <none>, the descriptor names
+  b73937cb46c3: evidence must be produced from the candidate's source". `promote_candidate.py` requires every
+  evidence document to carry `source_revision` at its own top level, equal to the descriptor's (main ADR-0035,
+  review finding 4: "hand-written or stale PASS records bound only to a hash anyone can copy are not evidence").
+  `candidate-acceptance.sh` writes the field there. `release-gate.sh` wrote it only inside its `component-gates`
+  row, which promote reads for a different rule (`requires_source_identity`, per row). Both halves were tested,
+  never against each other: every promotion test builds its evidence documents by hand with the revision in both
+  places (`tests/release/test_promotion.py`), and `tests/release/test_release_gate_evidence.py` looked only at the
+  row. As written, no document that the repository's own gate script produces could be promoted, whatever its
+  gates said, and the refusal would have appeared only after every other prerequisite (release key, IPv6 host,
+  a published predecessor) had been met.
+- **Decision.** `release-gate.sh` writes the row's `source_revision` at the document's top level as well: one
+  measurement, stated twice, and null where it could not be made (which promote refuses). The refusal that read
+  it is now the function `promote_candidate.evidence_source_problem(doc, name, want_rev)`, with the same logic and
+  the same message, so that a test can apply promote's own check to the document the real emitter writes. Nothing
+  is relaxed: a document without the field, or naming another revision, is refused as before, and a row's
+  revision still does not stand in for the document's.
+- **Alternatives rejected.** (1) Let promote take the revision from the rows: it moves a check about the document
+  into the part of the file the producer fills row by row, and bends the verifier to fit one producer. (2) Add the
+  field by hand to the evidence before signing it: hand-edited evidence is what the check exists to refuse. (3)
+  Document a manual step for the maintainer: an undocumented edit on the release path, in a place where a
+  mistake looks like a pass.
+- **Test.** `tests/release/test_release_gate_evidence.py` (25 checks) applies `evidence_source_problem` to
+  documents written by the real emitter: a clean checkout's passes, any other revision and an empty one are
+  refused, the old shape (revision in the row only) is refused with "<none>", a dirty tree's document still names
+  its revision (the dirtiness stays the row's, which promote refuses), and a tree with no git gives a null that is
+  refused. Five mutations were run, each alone: no field written; a wrong field written; promote reading the row
+  instead of the document; promote never refusing; promote no longer calling the check. All five are caught, the
+  last by `tests/release/test_promotion.py`, which already covered the refusal. `test_promotion.py`,
+  `test_promote_handoff.py`, `test_hosted_acceptance.py` and `tests/install-upgrade/test_apt_repo.py`, which use
+  `promote_candidate`, pass unchanged.
+- **Scope and limits.** One script, one verifier function (behaviour unchanged) and `docs/PROMOTION.md`; no packaged
+  file changed. A document made before this change, including the component-gates evidence of the local candidate
+  in ADR-0068, lacks the field and is refused. The revision must equal the one the artifact was built from, so the
+  build that is to be promoted has to be made at a commit that includes this change; evidence from a later commit
+  cannot be attached to an earlier build.
