@@ -253,6 +253,23 @@ def closure_problems(elfs: list, ld: dict[str, str]) -> tuple[dict[str, list[str
     return missing, provided
 
 
+def classify_ldd(lines: list[str], provided: set[str]) -> tuple[list[str], list[str]]:
+    """`<file>: <TAB><soname> => not found` lines of a BARE ldd -> (sonames the payload itself ships, "<file> needs <soname>" for the rest).
+    The payload's libraries carry no RPATH/RUNPATH (the stock Firefox 162.0 libraries do not either): Gecko loads them by path, in the order of
+    dependentlibs.list, so a bare ldd of one library cannot find its siblings. That is not a defect; a library that nobody ships is."""
+    shipped: set[str] = set()
+    missing: list[str] = []
+    for ln in lines:
+        m = re.match(r"(.+?):\s+(\S+) => not found", ln)
+        if not m:
+            continue
+        if m.group(2) in provided:
+            shipped.add(m.group(2))
+        else:
+            missing.append(f"{m.group(1)} needs {m.group(2)}")
+    return sorted(shipped), missing
+
+
 def ver_tuple(v: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", v))
 
@@ -769,11 +786,21 @@ def step_payload_library_closure(ctx: Ctx):
         if cxx_missing:
             probs.append(f"libstdc++ symbol versions not provided by the image: {cxx_missing}")
         if ctx.payload_kind == "real-browser":
-            rc, out = ctx.x(c, "cd /usr/lib/openbook && for f in openbook *.so; do [ -f \"$f\" ] && ldd \"./$f\" 2>&1 | grep -E 'not found' | sed \"s|^|$f: |\"; done; true",
-                            user=None, timeout=300)
-            obs["ldd_not_found"] = [ln for ln in out.splitlines() if "not found" in ln]
-            if obs["ldd_not_found"]:
-                probs.append(f"ldd reports {obs['ldd_not_found'][:3]}")
+            rels = sorted(os.path.relpath(e.path, root) for e in elfs)
+            plain = ldd_not_found(ctx, c, rels, False)
+            with_dir = ldd_not_found(ctx, c, rels, True)
+            shipped, system_missing = classify_ldd(plain, provided)
+            obs["ldd"] = {"files_checked": len(rels), "bare_ldd_not_found_lines": len(plain),
+                          "bare_ldd_not_found_but_shipped_in_the_payload": shipped,
+                          "bare_ldd_not_found_and_shipped_by_nobody": system_missing,
+                          "not_found_with_the_payload_directory_on_LD_LIBRARY_PATH": with_dir,
+                          "why_a_bare_ldd_is_not_the_test": "the payload's libraries carry no RPATH/RUNPATH (the stock Firefox 162.0 ones do not either); "
+                                                           "Gecko loads them by path (dependentlibs.list), so ldd of one library cannot find its siblings. "
+                                                           "The tests: nothing is missing that the payload does not ship, and with the payload directory searched nothing is missing at all"}
+            if system_missing:
+                probs.append(f"ldd finds libraries that neither the payload nor an installed package provides: {system_missing[:4]}")
+            if with_dir:
+                probs.append(f"ldd with the payload directory on LD_LIBRARY_PATH still reports {with_dir[:4]}")
         if probs:
             return FAIL, "; ".join(probs), obs
         return PASS, (f"{len(elfs)} ELF files; all {len(needed)} distro libraries they need are installed "
@@ -795,6 +822,12 @@ def in_chunks(ctx: Ctx, c: str, paths: list[str], body: str, size: int = 250) ->
 def present_files(ctx: Ctx, c: str, paths: list[str]) -> list[str]:
     """The paths that still exist as a file or a symlink (directories are not counted: other packages share them)."""
     return [ln for ln in in_chunks(ctx, c, paths, 'if [ -L "$p" ] || [ -f "$p" ]; then echo "$p"; fi') if ln.startswith("/")]
+
+
+def ldd_not_found(ctx: Ctx, c: str, rels: list[str], search_payload: bool) -> list[str]:
+    """`ldd` of every payload ELF (paths relative to /usr/lib/openbook) inside container C; the 'not found' lines, prefixed with the file."""
+    env = "LD_LIBRARY_PATH=/usr/lib/openbook " if search_payload else ""
+    return [ln for ln in in_chunks(ctx, c, rels, f'{env}ldd "/usr/lib/openbook/$p" 2>&1 | grep "not found" | sed "s|^|$p: |"') if "not found" in ln]
 
 
 def step_closure_removal(ctx: Ctx):
@@ -1772,6 +1805,11 @@ def unit_checks() -> int:
     chk(lv(False, 5, [5], [5], 1, 1, "W", "W", False, 0, True)[0] == FAIL, "stand-in: no request at the server is a FAIL")
     chk(lv(False, 5, [5], [5], 1, 1, "W", "W", True, 0, False)[0] == FAIL, "stand-in: no tab recorded is a FAIL")
     chk(lv(False, 5, [5], [5], 1, 2, "W", "W", True, 0, True)[0] == FAIL, "stand-in: a changed window count is a FAIL")
+    sh, sysm = classify_ldd(["libnss3.so: \tlibnspr4.so => not found", "libxul.so: \tlibnspr4.so => not found", "libxul.so: \tlibgtk-3.so.0 => not found",
+                            "libxul.so: \tlinux-vdso.so.1 (0x00007ffc)", "gmp-clearkey/0.1/libclearkey.so: \tlibxul.so => not found"],
+                           {"libnspr4.so", "libxul.so", "libnss3.so"})
+    chk(sh == ["libnspr4.so", "libxul.so"] and sysm == ["libxul.so needs libgtk-3.so.0"], f"ldd lines: payload libraries are not defects, an unshipped one is: {sh} {sysm}")
+    chk(classify_ldd([], {"a"}) == ([], []), "no ldd lines, nothing to report")
     chk(welcome_title(["", None, "Welcome to OpenBook \u2014 OpenBook"]) == "Welcome to OpenBook \u2014 OpenBook", "the first-run page is recognised by its title")
     chk(welcome_title(["OpenBook", "Problem loading page"]) is None and welcome_title([]) is None, "other titles are not the first-run page")
     chk(parse_click("640,380") == (640, 380) and parse_click(" 12 40 ") == (12, 40), "click coordinates parse")
