@@ -2061,3 +2061,50 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   session; a shipped `/etc/apparmor.d` file would need its own allowlist decision). Whether the
   proxy manager's toolbar button is visible by default on a first run, and the exact first-run copy
   (the block-until-chosen work changes it), are first-run questions for a built browser.
+
+## ADR-0062 — The component gate runs its root-only Python gate through sudo, as CI does (2026-12-12)
+
+- **Context.** `build/scripts/release-gate.sh` is the only producer of the `component-gates`
+  evidence row, and that row is one of the ten mandatory promotion gates (it also requires the
+  row's `source_revision` to equal the candidate's and the tree to be clean). The first
+  end-to-end run of it as an ordinary user with passwordless sudo, on the PR #89 integration
+  (61183a4), wrote `component-gates=FAIL` with exactly one failing row:
+  `tests/install-upgrade/test_rehearse_update.py (exit 77 SKIP is not a pass)`, whose log is
+  `SKIP: needs root for namespaces`. CI never saw it because `ci.yml` and `release.yml` run
+  that suite through `sudo -E env "PATH=$PATH"` and `test_deb_build.py` as the runner user, in
+  separate steps. The gate loop ran every gate under the invoking uid, so an ordinary user could
+  never get a PASS row, whoever ran it, and `tests/README.md` already documents the other uid
+  as failing too (root: `test_deb_build.py` exits 77, `test_evidence_manifest_guard.py` counts
+  different checks).
+- **Decision: the script gives that one gate the privilege CI gives it.** A new `gate_prefix`
+  returns the command prefix for a gate. For `test_rehearse_update.py`, when the invoking user is
+  not root and `sudo -n true` succeeds, it is `sudo -n -E env "PATH=$PATH"
+  PYTHONDONTWRITEBYTECODE=1`: the CI step's form, non-interactive, plus no root-owned bytecode left
+  in the checkout. Every other gate, and root, run unchanged. When passwordless sudo is not
+  available the prefix is empty and the gate exits 77 exactly as before, which the unchanged
+  rule still counts as a FAIL: nothing is skipped, excused, downgraded to BLOCKED or weakened,
+  and the gates themselves are untouched. The supported context is therefore the one CI and
+  `tests/README.md` already name: an ordinary user with passwordless sudo.
+- **Alternatives rejected.** (1) Make `test_rehearse_update.py` escalate itself: it moves
+  privilege handling into a gate's assertions, changes what the gate asserts, and leaves the
+  script and CI running it in different contexts. (2) Document "run it twice, once per uid, and
+  merge the rows": the row is one document from one run, and stitching two runs by hand is the
+  failure a machine-produced row exists to prevent. (3) Treat exit 77 as BLOCKED when the
+  privilege is missing: a gate that did not run is not a pass, and BLOCKED would let a candidate
+  be reasoned about as if the gate were merely pending. (4) Also support root, by dropping
+  `test_deb_build.py` to uid 65534 with `setpriv`: it fixes one of root's two failures but not
+  `test_evidence_manifest_guard.py`, whose committed row records the ordinary-user check count
+  (a protected evidence record, which `tests/README.md` leaves to the owner), so a root run
+  would still not pass and the support claim would be false.
+- **Test.** `tests/release/test_release_gate_privilege.py` (22 checks, no root or sudo needed)
+  drives the script's internal `--privilege-plan GATE` entry point with `id` and `sudo` shadowed
+  on a private PATH: a user with passwordless sudo escalates only that gate and probes sudo
+  once; no sudo and a password-wanting sudo leave the prefix empty; root never touches sudo;
+  the loop applies the prefix; exit 77 is still a FAIL; the form matches the CI step. Five
+  mutations of the prefix logic and two of the loop are each caught (an equivalent mutant,
+  removing the `command -v sudo` guard in front of `sudo -n true`, was dropped: a missing sudo
+  fails the probe anyway). It is fixture evidence about the wiring only.
+- **Scope.** Release tooling, its test and two documentation paragraphs: no file that is packaged
+  changed, so no artifact built before this commit is affected. The evidence row of a candidate
+  must still be produced from a commit that contains this change, because the row binds to the
+  commit the script ran on.

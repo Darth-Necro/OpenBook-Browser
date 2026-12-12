@@ -26,6 +26,12 @@ build/scripts/release-gate.sh --clean
 build/scripts/candidate-acceptance.sh --candidate <path-to-installed-root>
 ```
 
+Run command 1 as an ordinary user with passwordless sudo (a CI runner, a developer machine): one
+of its Python gates, `test_rehearse_update.py`, needs real root, and the script runs that one gate
+through `sudo -n`, as CI does (ADR-0062). Without passwordless sudo that gate exits 77, which is a
+FAIL. Started as root, the gate fails two suites that depend on the invoking uid (see the root
+caveat in `tests/README.md`).
+
 Command 1 exits `COMPONENT GATES: PASS | FAIL | INCOMPLETE`. `INCOMPLETE` and every `BLOCKED`
 line are **non-green**: the script exits nonzero, because a gate that could not run has told you
 nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, never a pass.
