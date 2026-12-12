@@ -60,6 +60,7 @@ jobs:
   scope:
     name: Shipping scope (release/scope-manifest.json)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
@@ -80,6 +81,7 @@ jobs:
   python-gates:
     name: Privacy / leak / packaging / repro gates (Python)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # A gate that cannot run because a tool is missing must FAIL, never print SKIP
       # and exit 0 (review CI-04).
@@ -185,6 +187,7 @@ jobs:
     name: Extension (${{ matrix.ext }})
     needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -210,6 +213,7 @@ jobs:
     # so these regressions are enforced even when the npm registry is unavailable
     # and cannot be satisfied by deleting a test (a failing assertion fails CI).
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -226,6 +230,7 @@ jobs:
   pin-currency:
     name: Upstream pin is the CURRENT Firefox stable (network)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -266,6 +271,7 @@ jobs:
     # unset secret fails the run on purpose.
     if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_patch_apply_smoke == 'true') || github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -40,6 +40,7 @@ jobs:
   verify-version:
     name: Tag ↔ VERSION ↔ CHANGELOG consistency (fail hard)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,6 +105,7 @@ jobs:
     name: Upstream pin is the CURRENT stable, checked now (fail hard)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,6 +132,7 @@ jobs:
     name: Shipping scope (release/scope-manifest.json)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       extensions: ${{ steps.read.outputs.extensions }}
     steps:
@@ -151,6 +154,7 @@ jobs:
     name: Privacy / leak / packaging / repro gates
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       # A gate that cannot run because a tool is missing must FAIL here, never print
       # SKIP and exit 0 (review CI-04).
@@ -218,6 +222,7 @@ jobs:
     name: Extension (${{ matrix.ext }})
     needs: scope
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -240,6 +245,7 @@ jobs:
     name: Extension logic (deps-free node:test)
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,6 +267,7 @@ jobs:
     # .github/workflows/experimental.yml.
     needs: [scope, python-gates, extension-tests, node-logic-tests, scheduled-pin-check-fresh, pin-currency]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       # R3-12: the hash of SHA256SUMS travels through the job-output channel, NOT
       # inside the artifact, so publish can detect an artifact that was
@@ -332,6 +339,7 @@ jobs:
     needs: [verify-version, assemble]
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # Approval gate: configure required reviewers on the `release` environment.
     environment: release
     permissions:
@@ -472,6 +480,7 @@ jobs:
     # discovers a dead schedule HERE, loudly, instead of never.
     needs: verify-version
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
