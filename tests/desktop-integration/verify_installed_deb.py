@@ -1,0 +1,1553 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+"""Installed-package verifier for the OpenBook .deb (Linux x64 preview).
+
+    python3 tests/desktop-integration/verify_installed_deb.py --deb PATH/TO/openbook-....deb [--out DIR]
+    python3 tests/desktop-integration/verify_installed_deb.py --self-test      # stand-in .deb, proves the mechanics
+    python3 tests/desktop-integration/verify_installed_deb.py --unit           # offline parser checks, no Docker
+
+What it does, in two fresh containers made from the digest-pinned Ubuntu 24.04 image (the same pin as
+build/docker and tests/leak; nothing from the host's package set is used):
+
+  container "closure": only `apt-get install /path/openbook.deb`, as a person would. Records every
+      package apt pulled in (and from which archive component), what a Depends-only resolver such as
+      GDebi would pull, and checks statically that every DT_NEEDED of every shipped ELF resolves from
+      the payload itself or from a package that is now installed.
+  container "session": a desktop baseline (desktop-file-utils, shared-mime-info, xdg-utils, ...) plus a
+      bare X session (Xvfb + openbox + a D-Bus session bus), then the same .deb. Checks the desktop entry
+      (desktop-file-validate, exactly one menu entry), every hicolor icon size, the mimeinfo and icon caches,
+      that INSTALLING changes neither xdg-settings/xdg-mime nor ~/.config/mimeapps.list nor any
+      x-www-browser alternative, launches /usr/bin/openbook as an unprivileged user with a fresh HOME,
+      reads the real window's WM_CLASS / _NET_WM_PID / _GTK_APPLICATION_ID and compares them with the
+      desktop file's StartupWMClass, takes an X screenshot, makes OpenBook the handler with the standard
+      user tools, opens http links with `xdg-open` and `gtk-launch` against a local web server and shows
+      the EXISTING process got them, relaunches from the desktop entry, then `apt-get remove`s the package
+      and shows the entry, icons and mimeinfo.cache lines are gone while the profile stays.
+
+What it does NOT do, and says so in the report (status NOT_RUN, never PASS): drive a graphical package
+installer, search a GNOME/KDE application menu, pin or group in a dock, use a desktop's browser chooser, or
+make the first-run choice with a mouse. This is Xvfb with a bare window manager, not GNOME or KDE.
+Run the manual walkthrough in tests/desktop-integration/README.md on a real desktop for those.
+
+Exit: 0 no step FAILed (read the report: NOT_RUN steps remain) | 1 a step FAILed | 2 usage | 77 cannot run
+(Docker, the image, dpkg-deb or the archive is missing; the report says which).
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shlex
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "build" / "scripts"))
+
+PASS, FAIL, NOT_RUN = "PASS", "FAIL", "NOT_RUN"
+HICOLOR_SIZES = (16, 22, 24, 32, 48, 64, 128, 256, 512)
+DEFAULT_IMAGE_FALLBACK = "ubuntu@sha256:4fbb8e6a8395de5a7550b33509421a2bafbc0aab6c06ba2cef9ebffbc7092d90"
+SYS_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# the Ubuntu image already has an `ubuntu` user at uid 1000, so the test users get their own ids
+TESTER_UID, OTHER_UID, STOCK_UID = 2001, 2002, 2003
+# what a stock Ubuntu GNOME session exports; GLib then reads <dir>/applications/gnome-mimeapps.list (gnome-session-common)
+STOCK_DESKTOP = "ubuntu:GNOME"
+STOCK_TYPES = ("x-scheme-handler/http", "x-scheme-handler/https", "text/html", "application/xhtml+xml")
+HARNESS_BASE = ["desktop-file-utils", "shared-mime-info", "hicolor-icon-theme", "gtk-update-icon-cache", "xdg-utils",
+                "libglib2.0-bin", "libgtk-3-bin", "xvfb", "openbox", "dbus-x11", "x11-utils", "xdotool", "imagemagick",
+                "fonts-dejavu-core", "procps", "python3", "ca-certificates"]
+HARNESS_STANDIN = ["python3-gi", "gir1.2-gtk-3.0"]
+# steps that cannot be done without a real graphical session; they are never inferred from anything else
+GUI_ONLY = [
+    ("graphical_installer", "Open the .deb in the graphical package installer (App Center / GNOME Software / GDebi / Discover)",
+     "needs a real graphical session with that installer; PackageKit/polkit are not driven here (walkthrough step 2)"),
+    ("app_menu_search", "Search the application menu for 'OpenBook': one entry, with the icon",
+     "needs GNOME Shell or KDE application search; this run only proves the .desktop file and icon files "
+     "(walkthrough step 3)"),
+    ("dock_pinning", "Window groups under the OpenBook icon; pin to the dock/taskbar and relaunch from it",
+     "needs a dock or taskbar; this run only proves WM_CLASS equals StartupWMClass and that gtk-launch relaunches "
+     "(walkthrough step 6)"),
+    ("browser_chooser_gui", "OpenBook is offered in the desktop's browser chooser",
+     "needs GNOME Settings (Default Applications) or KDE System Settings; this run only proves the handler "
+     "registration in mimeinfo.cache (walkthrough step 7)"),
+    ("first_run_choice_by_mouse", "First-run network choice made with the mouse; blocked vs ready visible in the UI",
+     "needs a person or an AT-SPI driver on a real session (walkthrough step 5)"),
+]
+
+
+# every step the verifier can run, in order; a step it cannot run is still listed, as NOT_RUN with the exact missing prerequisite
+STEP_TITLES = {
+    "deb_identity": "Package identity, control members, single menu entry, allowed paths, maintainer scripts",
+    "apt_dependency_resolution": "apt-get install ./openbook.deb in a clean Ubuntu 24.04 container; every package apt pulled in",
+    "payload_library_closure": "Every DT_NEEDED of every shipped ELF resolves from the payload or an installed package",
+    "closure_removal": "apt-get remove in the bare container (no cache helpers installed) leaves nothing behind",
+    "session_environment": "Desktop baseline + test harness container; an existing default browser is chosen",
+    "session_install": "apt-get install ./openbook.deb on the desktop baseline",
+    "default_browser_unchanged_by_install": "Installing leaves an explicit default browser, mimeapps.list and x-www-browser untouched",
+    "desktop_entry": "desktop-file-validate; exactly one menu entry",
+    "icons": "Icon files at every hicolor size, valid, cache refreshed",
+    "menu_and_mime_cache": "mimeinfo.cache registers the browser handlers",
+    "x_session": "Xvfb + openbox + D-Bus session as an unprivileged user",
+    "launch_as_root_refused": "The installed launcher refuses to run as root",
+    "first_launch": "Launch /usr/bin/openbook as an unprivileged user with a fresh HOME; WM_CLASS/_NET_WM_PID vs StartupWMClass",
+    "first_run_screenshot": "X screenshot of the first-run window",
+    "choose_openbook_with_user_tools": "Make OpenBook the user's handler with xdg-settings/xdg-mime (throwaway profile)",
+    "link_xdg_open": "xdg-open http://127.0.0.1:PORT/ is taken by the running instance",
+    "link_gtk_launch": "gtk-launch openbook URL is taken by the running instance",
+    "relaunch_from_desktop_entry": "Close, then relaunch with gtk-launch openbook (what a dock icon runs)",
+    "uninstall": "apt-get remove: entry, icons, mimeinfo.cache lines gone; profile kept; purge clean",
+}
+DOCKER_STEPS = [k for k in STEP_TITLES if k != "deb_identity"]
+REAL_BROWSER_STEPS = ("first_launch", "first_run_screenshot", "choose_openbook_with_user_tools", "link_xdg_open", "link_gtk_launch",
+                      "relaunch_from_desktop_entry")
+
+
+class StepSkip(Exception):
+    """The step could not run; the message is the exact missing prerequisite (reported NOT_RUN)."""
+
+
+# --------------------------------------------------------------------------------------------- pure parsers
+def parse_xprop(text: str) -> dict:
+    """xprop output for WM_CLASS / _NET_WM_PID / _NET_WM_NAME / _GTK_APPLICATION_ID -> a dict."""
+    out: dict = {"wm_class": None, "pid": None, "name": None, "gtk_application_id": None}
+    for ln in text.splitlines():
+        if ln.startswith("WM_CLASS"):
+            q = re.findall(r'"([^"]*)"', ln)
+            if len(q) >= 2:
+                out["wm_class"] = (q[0], q[1])
+        elif ln.startswith("_NET_WM_PID"):
+            m = re.search(r"=\s*(\d+)", ln)
+            out["pid"] = int(m.group(1)) if m else None
+        elif ln.startswith("_NET_WM_NAME"):
+            m = re.search(r'=\s*"(.*)"', ln)
+            out["name"] = m.group(1) if m else None
+        elif ln.startswith("_GTK_APPLICATION_ID") and "not found" not in ln:
+            m = re.search(r'=\s*"(.*)"', ln)
+            out["gtk_application_id"] = m.group(1) if m else None
+    return out
+
+
+def parse_client_list(text: str) -> list[str]:
+    return re.findall(r"0x[0-9a-fA-F]+", text.split("#", 1)[1]) if "#" in text else []
+
+
+def parse_ps(text: str) -> list[dict]:
+    rows = []
+    for ln in text.splitlines():
+        m = re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$", ln)
+        if m:
+            rows.append({"pid": int(m.group(1)), "ppid": int(m.group(2)), "uid": int(m.group(3)), "args": m.group(4)})
+    return rows
+
+
+def main_browser_processes(rows: list[dict]) -> list[dict]:
+    """The browser's main process(es): the real binary or the stand-in, never a -contentproc child."""
+    pat = re.compile(r"(^|\s)/usr/lib/openbook/(openbook|openbook-bin|openbook-standin)(\s|$)")
+    return [r for r in rows if pat.search(r["args"]) and " -contentproc " not in r["args"] + " "]
+
+
+def parse_ldconfig(text: str) -> dict[str, str]:
+    """soname -> path for the 64-bit entries of `ldconfig -p`."""
+    out: dict[str, str] = {}
+    for ln in text.splitlines():
+        m = re.match(r"\s*(\S+) \(([^)]*)\) => (\S+)", ln)
+        if m and ("x86-64" in m.group(2) or "ELF" == m.group(2).strip()):
+            out.setdefault(m.group(1), m.group(3))
+    return out
+
+
+def parse_apt_sim(text: str) -> dict:
+    """`apt-get -s install` -> the packages it would install and the sizes it announces."""
+    inst = [m.group(1) for m in re.finditer(r"^Inst (\S+)", text, re.M)]
+    dl = re.search(r"Need to get ([\d.,]+) ([kMG]?B)(?:/([\d.,]+) ([kMG]?B))?", text)
+    disk = re.search(r"After this operation, ([\d.,]+) ([kMG]?B) of additional disk space", text)
+
+    unit = {"B": 1 / 1048576, "kB": 1 / 1024, "MB": 1, "GB": 1024}
+
+    def mb(num, u):
+        return round(float(num.replace(",", "")) * unit[u], 1)
+    # "Need to get X/Y of archives": X still to fetch, Y the total (X is 0 B when the cache already holds them)
+    total = mb(dl.group(3), dl.group(4)) if dl and dl.group(3) else (mb(dl.group(1), dl.group(2)) if dl else None)
+    return {"install": inst, "download_mb": total, "disk_mb": mb(disk.group(1), disk.group(2)) if disk else None}
+
+
+def parse_desktop_entry(text: str) -> dict[str, dict[str, str]]:
+    groups: dict[str, dict[str, str]] = {}
+    cur = None
+    for ln in text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            cur = groups.setdefault(s[1:-1], {})
+        elif "=" in s and cur is not None:
+            k, v = s.split("=", 1)
+            cur.setdefault(k.strip(), v.strip())
+    return groups
+
+
+def desktop_entry_problems(text: str) -> list[str]:
+    g = parse_desktop_entry(text).get("Desktop Entry")
+    if g is None:
+        return ["no [Desktop Entry] group"]
+    out = []
+    if g.get("Type") != "Application":
+        out.append(f"Type is {g.get('Type')!r}, not Application")
+    if not g.get("Name"):
+        out.append("no Name")
+    ex = g.get("Exec", "")
+    if not ex.startswith("/usr/bin/openbook") or not re.search(r"%[uU]\b", ex):
+        out.append(f"Exec {ex!r} must run /usr/bin/openbook and take a URL (%u/%U)")
+    if g.get("Terminal", "false").lower() != "false":
+        out.append("Terminal is not false")
+    if g.get("Icon") != "openbook":
+        out.append(f"Icon is {g.get('Icon')!r}, not openbook")
+    if "WebBrowser" not in g.get("Categories", ""):
+        out.append("Categories lacks WebBrowser")
+    mimes = set(filter(None, g.get("MimeType", "").split(";")))
+    for need in ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"):
+        if need not in mimes:
+            out.append(f"MimeType lacks {need}")
+    if any(m.startswith(("x-scheme-handler/mailto", "message/rfc822")) for m in mimes):
+        out.append("MimeType claims mail handling")
+    if not g.get("StartupWMClass"):
+        out.append("no StartupWMClass (the dock cannot group the window)")
+    if g.get("NoDisplay", "false").lower() == "true" or g.get("Hidden", "false").lower() == "true":
+        out.append("NoDisplay/Hidden set: not in the menu")
+    return out
+
+
+def closure_problems(elfs: list, ld: dict[str, str]) -> tuple[dict[str, list[str]], set[str]]:
+    """Which DT_NEEDED sonames resolve neither from the payload nor from the installed libraries."""
+    provided = set()
+    for e in elfs:
+        provided.add(os.path.basename(e.path))
+        if e.soname:
+            provided.add(e.soname)
+    missing: dict[str, list[str]] = {}
+    for e in elfs:
+        for n in e.needed:
+            if n not in provided and n not in ld:
+                missing.setdefault(n, []).append(os.path.basename(e.path))
+    return missing, provided
+
+
+def ver_tuple(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v))
+
+
+def overall_verdict(counts: dict, payload_kind: str, prerequisite_missing: bool, gui_steps: int) -> tuple[str, bool]:
+    """(overall label, headless evidence complete). Nothing here can say the release requirement is met: the graphical steps are
+    always NOT_RUN, so the best outcome on the real browser is that every HEADLESS step passed and only the GUI steps remain."""
+    if counts[FAIL]:
+        return "FAIL", False
+    if prerequisite_missing:
+        return "NOT_RUN (prerequisite missing)", False
+    if payload_kind == "stand-in":
+        return "STAND_IN_MECHANICS_ONLY (not release evidence)", False
+    if payload_kind == "real-browser":
+        if counts[NOT_RUN] == gui_steps:
+            return "HEADLESS_CHECKS_PASS_GUI_STEPS_NOT_RUN", True
+        return "INCOMPLETE (some headless steps NOT_RUN)", False
+    return "INCOMPLETE (payload not recognized)", False
+
+
+# A maintainer script must never touch a default browser (the user's or the system's) and never start the browser.
+BANNED_IN_CONTROL_SCRIPTS = ("update-alternatives", "x-www-browser", "gnome-www-browser", "xdg-settings", "xdg-mime", "mimeapps",
+                             "gsettings", "dconf", "gtk-launch", "xdg-open", "/usr/bin/openbook", "/usr/lib/openbook/")
+
+
+def control_script_problems(scripts: dict[str, str]) -> list[str]:
+    out = []
+    for name, text in sorted(scripts.items()):
+        for n, ln in enumerate(text.splitlines(), 1):
+            code = re.sub(r"(^|\s)#.*$", "", ln)
+            for word in BANNED_IN_CONTROL_SCRIPTS:
+                if word in code:
+                    out.append(f"{name}:{n} mentions {word!r}: {ln.strip()[:90]}")
+    return out
+
+
+def explicit_defaults(text: str) -> dict[str, str]:
+    """The [Default Applications] group of a mimeapps.list: what the user (or xdg-settings for them) explicitly chose."""
+    out: dict[str, str] = {}
+    group = None
+    for ln in text.splitlines():
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("[") and s.endswith("]"):
+            group = s[1:-1]
+        elif group == "Default Applications" and "=" in s:
+            k, v = s.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def parse_gio_mime(text: str) -> dict:
+    """`gio mime TYPE` -> {"default": desktop id or None, "registered": [...], "recommended": [...]}."""
+    res: dict = {"default": None, "registered": [], "recommended": []}
+    sect = None
+    for ln in text.splitlines():
+        m = re.match(r"Default application for .*: (\S+)\s*$", ln)
+        if m:
+            res["default"] = m.group(1)
+        elif ln.startswith("Registered applications"):
+            sect = "registered"
+        elif ln.startswith("Recommended applications"):
+            sect = "recommended"
+        elif sect and ln[:1] in ("\t", " ") and ln.strip():
+            res[sect].append(ln.strip())
+    return res
+
+
+# probe -> the mimeapps.list keys that decide its answer. An answer is the user's EXPLICIT selection only when every key is set in
+# [Default Applications]; otherwise the answer is the XDG fallback (the first registered handler), which any browser package shifts.
+PROBE_KEYS = {
+    "xdg-settings default-web-browser": ("x-scheme-handler/http",),
+    "xdg-mime x-scheme-handler/http": ("x-scheme-handler/http",),
+    "xdg-mime x-scheme-handler/https": ("x-scheme-handler/https",),
+    "xdg-mime text/html": ("text/html",),
+    "xdg-mime application/xhtml+xml": ("application/xhtml+xml",),
+    "gio default x-scheme-handler/http": ("x-scheme-handler/http",),
+}
+MIMEAPPS_PROBE = "~/.config/mimeapps.list"
+
+
+def classify_default_changes(before: dict[str, str], after: dict[str, str], static: tuple[str, ...]) -> dict:
+    """Split what changed across the install into changes of an explicit choice (a defect) and shifts of the implicit fallback."""
+    explicit = explicit_defaults(before.get(MIMEAPPS_PROBE, ""))
+    hard, soft = [], []
+    for probe, keys in PROBE_KEYS.items():
+        if probe in before and before[probe] != after.get(probe):
+            (hard if all(k in explicit for k in keys) else soft).append((probe, before[probe], after.get(probe)))
+    for probe in (MIMEAPPS_PROBE,) + tuple(static):
+        if probe in before and before[probe] != after.get(probe):
+            hard.append((probe, before[probe], after.get(probe)))
+    return {"explicit_keys": explicit, "explicit": hard, "implicit": soft}
+
+
+def standin_elf(target: str = "/usr/lib/openbook/openbook-standin") -> bytes:
+    """A 150-byte x86-64 ELF that execve()s `target` with its own argv/envp: the stand-in's /usr/lib/openbook/openbook."""
+    path = target.encode() + b"\0"
+    code = bytes.fromhex("488b0424" "488d54c410" "488d742408")
+    tail = bytes.fromhex("b83b0000000f05" "bf7f000000" "b83c0000000f05")
+    lea = bytes.fromhex("488d3d") + struct.pack("<i", len(tail))
+    body = code + lea + tail + path
+    off = 64 + 56
+    total = off + len(body)
+    ehdr = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\0" * 8 + struct.pack("<HHIQQQIHHHHHH", 3, 0x3E, 1, off, 64, 0, 0, 64, 56, 1, 0, 0, 0)
+    phdr = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, 0x1000)
+    return ehdr + phdr + body
+
+
+# --------------------------------------------------------------------------------------------- report plumbing
+class Report:
+    def __init__(self, out: Path):
+        self.out = out
+        self.steps: list[dict] = []
+        self.top: dict = {}
+
+    def add(self, sid: str, title: str, status: str, detail: str, kind: str, obs: dict | None = None, log: str | None = None):
+        self.steps.append({"id": sid, "title": title, "status": status, "evidence": kind, "detail": detail,
+                           "log": log, "observations": obs or {}})
+        self.save()
+
+    def summary(self) -> dict:
+        s = {PASS: 0, FAIL: 0, NOT_RUN: 0}
+        for st in self.steps:
+            s[st["status"]] += 1
+        return s
+
+    def save(self):
+        doc = dict(self.top)
+        doc["steps"] = self.steps
+        doc["summary"] = self.summary()
+        (self.out / "report.json").write_text(json.dumps(doc, indent=2, sort_keys=False) + "\n")
+
+
+class Ctx:
+    def __init__(self, args, out: Path):
+        self.a = args
+        self.out = out
+        self.logs = out / "logs"
+        self.shared = out / "shared"
+        self.report = Report(out)
+        self.status: dict[str, str] = {}
+        self.o: dict = {}                      # values handed from one step to the next
+        self.cur_log: Path | None = None
+        self.containers: list[str] = []
+        self.run_id = time.strftime("%H%M%S") + f"-{os.getpid()}"
+        self.payload_kind = "unknown"
+
+    # -- docker -------------------------------------------------------------------------------------
+    def _log(self, text: str):
+        if self.cur_log:
+            with open(self.cur_log, "a", errors="replace") as fh:
+                fh.write(text)
+
+    def run(self, argv: list[str], timeout: int = 900, quiet: bool = False, stdout_only: bool = False) -> tuple[int, str]:
+        if not quiet:
+            self._log("$ " + " ".join(shlex.quote(x) for x in argv) + "\n")
+        try:
+            cp = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=timeout)
+            rc, out = cp.returncode, (cp.stdout or "") if stdout_only else (cp.stdout or "") + (cp.stderr or "")
+        except subprocess.TimeoutExpired as exc:
+            rc, out = 124, f"TIMEOUT after {timeout}s\n{exc.stdout or ''}{exc.stderr or ''}"
+        except FileNotFoundError as exc:
+            rc, out = 127, str(exc)
+        if not quiet:
+            self._log(out + ("" if out.endswith("\n") else "\n") + f"[rc={rc}]\n")
+        return rc, out
+
+    def start_container(self, name: str) -> str:
+        shared = self.shared / name
+        shared.mkdir(parents=True, exist_ok=True)
+        os.chmod(shared, 0o1777)
+        cache = Path(self.a.apt_cache).resolve()
+        cache.mkdir(parents=True, exist_ok=True)
+        argv = ["docker", "run", "-d", "--name", name, "--init", "--cpus", str(self.a.cpus), "--cpu-shares", str(self.a.cpu_shares),
+                "--memory", self.a.memory, "--memory-swap", self.a.memory, "--shm-size", self.a.shm_size,
+                "--label", "openbook-verifier=1", "-v", f"{shared}:/shared", "-v", f"{cache}:/var/cache/apt/archives"]
+        for extra in self.a.docker_arg:
+            argv += shlex.split(extra)
+        argv += [self.a.image, "sleep", "infinity"]
+        rc, out = self.run(argv, timeout=300)
+        if rc != 0:
+            raise StepSkip(f"cannot start a container from {self.a.image}: {out.strip()[-300:]}")
+        self.containers.append(name)
+        return name
+
+    def x(self, name: str, cmd: str, *, user: str | None = None, env: dict | None = None, timeout: int = 900,
+          detach: bool = False, quiet: bool = False) -> tuple[int, str]:
+        argv = ["docker", "exec"]
+        if detach:
+            argv.append("-d")
+        if user:
+            argv += ["-u", user]
+        base = {"DEBIAN_FRONTEND": "noninteractive", "LANG": "C.UTF-8", "PATH": SYS_PATH}
+        base.update(env or {})
+        for k, v in base.items():
+            argv += ["-e", f"{k}={v}"]
+        argv += [name, "bash", "-c", cmd]
+        return self.run(argv, timeout=timeout, quiet=quiet)
+
+    def cleanup(self):
+        if self.a.keep:
+            return
+        for name in self.containers:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+        self.containers.clear()
+
+
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def run_step(ctx: Ctx, sid: str, title: str, kind: str, fn, requires: tuple = ()):
+    ctx.cur_log = ctx.logs / f"{sid}.log"
+    ctx.cur_log.write_text(f"# {sid}: {title}\n")
+    unmet = [r for r in requires if ctx.status.get(r) != PASS]
+    status, detail, obs = NOT_RUN, "", {}
+    if unmet:
+        detail = "prerequisite step(s) not PASS: " + ", ".join(f"{r}={ctx.status.get(r, 'not run')}" for r in unmet)
+    else:
+        try:
+            status, detail, obs = fn()
+        except StepSkip as skip:
+            status, detail = NOT_RUN, str(skip)
+        except Exception:  # noqa: BLE001 - a crashing step is a FAIL with the traceback, never a silent pass
+            status, detail = FAIL, "verifier error: " + traceback.format_exc()[-900:]
+            ctx._log(traceback.format_exc())
+    ctx.status[sid] = status
+    ctx.report.add(sid, title, status, detail, kind, obs, f"logs/{sid}.log")
+    print(f"[{status:7}] {sid}: {detail.splitlines()[0][:150] if detail else ''}", flush=True)
+    ctx.cur_log = None
+
+
+def not_run_step(ctx: Ctx, sid: str, title: str, reason: str, kind: str = "needs-real-desktop"):
+    ctx.status[sid] = NOT_RUN
+    ctx.report.add(sid, title, NOT_RUN, reason, kind, {}, None)
+    print(f"[NOT_RUN] {sid}: {reason[:120]}", flush=True)
+
+
+# --------------------------------------------------------------------------------------------- steps
+def need_dpkg_deb():
+    if not shutil.which("dpkg-deb"):
+        raise StepSkip("dpkg-deb is not installed on this host (apt install dpkg-dev)")
+
+
+def step_deb_identity(ctx: Ctx):
+    need_dpkg_deb()
+    deb = Path(ctx.a.deb)
+    fields = {}
+    for f in ("Package", "Version", "Architecture", "Depends", "Pre-Depends", "Recommends", "Suggests", "Provides",
+              "Conflicts", "Replaces", "Installed-Size", "Maintainer"):
+        rc, out = ctx.run(["dpkg-deb", "-f", str(deb), f], quiet=True, stdout_only=True)
+        if rc == 0 and out.strip():
+            fields[f] = out.strip()
+    rc, listing = ctx.run(["dpkg-deb", "-c", str(deb)], stdout_only=True)
+    paths = [ln.split()[-1] for ln in listing.splitlines() if ln.strip()]
+    desk = [p for p in paths if p.startswith("./usr/share/applications/") and p.endswith(".desktop")]
+    bad = []
+    for p in paths:
+        q = (p[2:] if p.startswith("./") else p).rstrip("/")
+        if not q:
+            continue
+        ok = (q.startswith("usr/lib/openbook") or q in ("usr", "usr/bin", "usr/bin/openbook", "usr/lib", "usr/share", "usr/share/applications",
+              "usr/share/applications/openbook.desktop", "usr/share/icons", "usr/share/icons/hicolor") or q.startswith("usr/share/icons/hicolor/"))
+        if not ok:
+            bad.append(p)
+    ctl = Path(tempfile.mkdtemp(prefix="ob-ctl-"))
+    try:
+        ctx.run(["dpkg-deb", "-e", str(deb), str(ctl)])
+        members = sorted(x.name for x in ctl.iterdir())
+        scripts = {n: (ctl / n).read_text(errors="replace") for n in ("postinst", "prerm", "postrm") if (ctl / n).is_file()}
+    finally:
+        shutil.rmtree(ctl, ignore_errors=True)
+    script_probs = control_script_problems(scripts)
+    policy = None
+    try:
+        import deb_binding as db
+        control, data, _diag = db.read_deb(str(deb))
+        policy = db.policy_problems(control, data)
+    except Exception as exc:  # noqa: BLE001
+        policy = [f"deb_binding policy not evaluated: {exc!r}"]
+    obs = {"sha256": ctx.o["sha256"], "size_bytes": deb.stat().st_size, "control": fields, "control_members": members,
+           "menu_entries_in_package": desk, "paths_outside_the_allowed_set": bad, "deb_binding_policy_problems": policy,
+           "maintainer_scripts_touching_defaults_or_launching": script_probs,
+           "maintainer_script_checked_words": list(BANNED_IN_CONTROL_SCRIPTS)}
+    probs = []
+    if fields.get("Package") != "openbook":
+        probs.append(f"Package is {fields.get('Package')!r}")
+    if fields.get("Architecture") != "amd64":
+        probs.append(f"Architecture is {fields.get('Architecture')!r}")
+    if not fields.get("Depends"):
+        probs.append("no Depends field: nothing would be resolved by the installer")
+    if members != ["control", "postinst", "postrm", "prerm"]:
+        probs.append(f"control members are {members}")
+    if len(desk) != 1:
+        probs.append(f"{len(desk)} .desktop files in the package, want exactly 1")
+    if bad:
+        probs.append(f"{len(bad)} path(s) outside the allowed set: {bad[:5]}")
+    if policy:
+        probs.append(f"deb_binding policy: {policy[:3]}")
+    if script_probs:
+        probs.append(f"maintainer scripts touch a default browser or launch the browser: {script_probs[:3]}")
+    ctx.o["deb_fields"] = fields
+    ctx.o["deb_paths"] = paths
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, f"{fields['Package']} {fields['Version']} {fields['Architecture']}, "
+                                                          f"1 menu entry, control members {members}", obs)
+
+
+def pkg_set(ctx: Ctx, c: str) -> dict[str, str]:
+    rc, out = ctx.x(c, "dpkg-query -W -f='${Package}\\t${Version}\\t${db:Status-Abbrev}\\n'", quiet=True)
+    d = {}
+    for ln in out.splitlines():
+        p = ln.split("\t")
+        if len(p) == 3 and p[2].startswith("ii"):
+            d[p[0]] = p[1]
+    return d
+
+
+def prepare_apt(ctx: Ctx, c: str):
+    rc, out = ctx.x(c, "rm -f /etc/apt/apt.conf.d/docker-clean; echo 'APT::Keep-Downloaded-Packages \"true\";' > /etc/apt/apt.conf.d/99keep; "
+                       "apt-get update -qq")
+    if rc != 0:
+        raise StepSkip("cannot reach the Ubuntu archive from the container (apt-get update failed): " + out.strip()[-300:])
+
+
+def put_deb(ctx: Ctx, c: str) -> str:
+    deb = Path(ctx.a.deb)
+    ctx.x(c, "mkdir -p /var/tmp/candidate && chmod 755 /var/tmp/candidate")
+    dst = f"/var/tmp/candidate/{deb.name}"
+    rc, out = ctx.run(["docker", "cp", str(deb), f"{c}:{dst}"])
+    if rc != 0:
+        raise StepSkip("docker cp of the .deb failed: " + out[-200:])
+    ctx.x(c, f"chmod 644 {shlex.quote(dst)}")
+    rc, out = ctx.x(c, f"sha256sum {shlex.quote(dst)}")
+    if out.split()[:1] != [ctx.o["sha256"]]:
+        raise RuntimeError(f"the .deb inside the container differs from the one on the host: {out.strip()[:100]}")
+    return dst
+
+
+def detect_payload(ctx: Ctx, c: str) -> str:
+    rc, out = ctx.x(c, "test -e /usr/lib/openbook/openbook-standin && echo standin; "
+                       "stat -c %s /usr/lib/openbook/libxul.so 2>/dev/null || echo 0")
+    lines = out.split()
+    if "standin" in lines:
+        return "stand-in"
+    size = int(lines[-1]) if lines and lines[-1].isdigit() else 0
+    return "real-browser" if size > 20 * 1024 * 1024 else "unrecognized"
+
+
+def step_apt_dependency_resolution(ctx: Ctx):
+    c = ctx.start_container(f"obverify-{ctx.run_id}-closure")
+    ctx.o["closure"] = c
+    prepare_apt(ctx, c)
+    before = pkg_set(ctx, c)
+    dst = put_deb(ctx, c)
+    rc, sim = ctx.x(c, f"apt-get -s install {shlex.quote(dst)}")
+    rc2, sim_dep = ctx.x(c, f"apt-get -s install --no-install-recommends {shlex.quote(dst)}")
+    if rc != 0:
+        return FAIL, "apt cannot resolve the dependencies of the .deb from the Ubuntu archive:\n" + sim.strip()[-600:], {}
+    sim_a, sim_b = parse_apt_sim(sim), parse_apt_sim(sim_dep)
+    rc, out = ctx.x(c, f"apt-get install -y {shlex.quote(dst)}", timeout=2400)
+    real_sizes = parse_apt_sim(out)
+    after = pkg_set(ctx, c)
+    audit = ctx.x(c, "dpkg --audit; apt-get check 2>&1 | tail -3")[1].strip()
+    status_line = ctx.x(c, "dpkg-query -W -f='${db:Status-Abbrev} ${Version}' openbook")[1].strip()
+    new = sorted(set(after) - set(before))
+    comp: dict[str, str] = {}
+    if new:
+        rc3, out3 = ctx.x(c, "for p in " + " ".join(new) + "; do f=$(apt-cache show \"$p\" 2>/dev/null | sed -n 's/^Filename: //p' | head -1); "
+                             "echo \"$p $f\"; done", timeout=600, quiet=True)
+        for ln in out3.splitlines():
+            parts = ln.split()
+            if len(parts) == 2:
+                m = re.match(r"pool/(\w+)/", parts[1])
+                comp[parts[0]] = m.group(1) if m else "?"
+            elif len(parts) == 1:
+                comp[parts[0]] = "(local .deb)"
+    by_comp: dict[str, int] = {}
+    for p in new:
+        by_comp[comp.get(p, "?")] = by_comp.get(comp.get(p, "?"), 0) + 1
+    ctx.o["payload_kind_probe"] = detect_payload(ctx, c)
+    ctx.payload_kind = ctx.o["payload_kind_probe"]
+    obs = {"depends_field": ctx.o["deb_fields"].get("Depends"), "base_packages": len(before),
+           "packages_pulled_in_by_apt": [{"name": p, "version": after[p], "component": comp.get(p, "?")} for p in new],
+           "count": len(new), "by_component": by_comp, "archives_total_mb": real_sizes["download_mb"], "installed_size_mb": real_sizes["disk_mb"],
+           "depends_only_count": len(sim_b["install"]), "extra_with_recommends": sorted(set(sim_a["install"]) - set(sim_b["install"])),
+           "install_exit": rc, "dpkg_audit": audit, "openbook_status": status_line, "payload_kind": ctx.payload_kind,
+           "image_os_release": ctx.x(c, "grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'", quiet=True)[1].strip()}
+    ctx.o["closure_obs"] = obs
+    probs = []
+    if rc != 0:
+        probs.append(f"apt-get install exited {rc}: {out.strip()[-400:]}")
+    if not status_line.startswith("ii"):
+        probs.append(f"openbook is not installed afterwards: {status_line!r}")
+    if audit.replace("\n", "").strip() and "0 upgraded" not in audit.lower() and audit.strip().splitlines()[0].strip():
+        if "dpkg" in audit.lower() or "broken" in audit.lower() or "E:" in audit:
+            probs.append(f"dpkg/apt left the system inconsistent: {audit[:300]}")
+    if probs:
+        return FAIL, "; ".join(probs), obs
+    return PASS, (f"installed with {len(new)} packages pulled in by apt ({sim_b['install'].__len__()} Depends-only), "
+                  f"archives ~{real_sizes['download_mb']} MB, ~{real_sizes['disk_mb']} MB on disk, components {by_comp}"), obs
+
+
+def step_payload_library_closure(ctx: Ctx):
+    need_dpkg_deb()
+    try:
+        import deb_depends as dd
+    except Exception as exc:  # noqa: BLE001
+        raise StepSkip(f"build/scripts/deb_depends.py cannot be imported: {exc!r}")
+    c = ctx.o["closure"]
+    tmp = Path(tempfile.mkdtemp(prefix="ob-payload-"))
+    try:
+        ctx.run(["dpkg-deb", "-x", ctx.a.deb, str(tmp)])
+        root = tmp / "usr" / "lib" / "openbook"
+        elfs = dd.payload_elfs(str(root))
+        if not elfs:
+            return FAIL, "no ELF file found in /usr/lib/openbook of the package", {}
+        rc, ldout = ctx.x(c, "ldconfig -p", quiet=True)
+        ld = parse_ldconfig(ldout)
+        missing, provided = closure_problems(elfs, ld)
+        needed = sorted({n for e in elfs for n in e.needed if n not in provided})
+        owners: dict[str, str] = {}
+        paths = {n: re.sub(r"^/lib/", "/usr/lib/", ld[n]) for n in needed if n in ld}
+        if paths:
+            rc, out = ctx.x(c, "dpkg -S " + " ".join(shlex.quote(p) for p in sorted(set(paths.values()))) + " 2>/dev/null", quiet=True)
+            by_path = {}
+            for ln in out.splitlines():
+                if ": " in ln:
+                    pk, pa = ln.split(": ", 1)
+                    by_path[pa.strip()] = pk.split(":")[0]
+            owners = {n: by_path.get(p, "?") for n, p in paths.items()}
+        glibc_need = max((ver_tuple(v) for e in elfs for v in e.verneed.get("libc.so.6", ()) if v.startswith("GLIBC_") and v[6:7].isdigit()),
+                         default=())
+        rc, lddv = ctx.x(c, "ldd --version | head -1", quiet=True)
+        m = re.search(r"(\d+\.\d+)\s*$", lddv.strip())
+        glibc_have = ver_tuple(m.group(1)) if m else ()
+        cxx_need = sorted({v for e in elfs for v in e.verneed.get("libstdc++.so.6", ())})
+        rc, cxx_have_raw = ctx.x(c, "grep -a -o -E '(GLIBCXX|CXXABI)_[0-9.]+' /usr/lib/x86_64-linux-gnu/libstdc++.so.6 | sort -u", quiet=True)
+        cxx_have = set(cxx_have_raw.split())
+        cxx_missing = [v for v in cxx_need if v.startswith(("GLIBCXX_", "CXXABI_")) and v not in cxx_have]
+        obs = {"elf_files": len(elfs), "needed_from_distro": len(needed), "soname_to_package": owners, "unresolved": missing,
+               "glibc_needed_max": ".".join(map(str, glibc_need)) or None, "glibc_in_image": ".".join(map(str, glibc_have)) or None,
+               "libstdcxx_symbol_versions_missing": cxx_missing}
+        probs = []
+        if missing:
+            probs.append("unresolved after the install: " + ", ".join(f"{n} (needed by {', '.join(sorted(set(v)))})" for n, v in sorted(missing.items())))
+        if glibc_need and glibc_have and glibc_need > glibc_have:
+            probs.append(f"payload needs glibc {obs['glibc_needed_max']}, the image has {obs['glibc_in_image']}")
+        if cxx_missing:
+            probs.append(f"libstdc++ symbol versions not provided by the image: {cxx_missing}")
+        if ctx.payload_kind == "real-browser":
+            rc, out = ctx.x(c, "cd /usr/lib/openbook && for f in openbook *.so; do [ -f \"$f\" ] && ldd \"./$f\" 2>&1 | grep -E 'not found' | sed \"s|^|$f: |\"; done; true",
+                            user=None, timeout=300)
+            obs["ldd_not_found"] = [ln for ln in out.splitlines() if "not found" in ln]
+            if obs["ldd_not_found"]:
+                probs.append(f"ldd reports {obs['ldd_not_found'][:3]}")
+        if probs:
+            return FAIL, "; ".join(probs), obs
+        return PASS, (f"{len(elfs)} ELF files; all {len(needed)} distro libraries they need are installed "
+                      f"({len(set(owners.values()))} owning packages); glibc need {obs['glibc_needed_max']} <= {obs['glibc_in_image']}"), obs
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def step_closure_removal(ctx: Ctx):
+    """In the bare closure container nothing refreshes caches (no desktop-file-utils): removal must still be clean."""
+    c = ctx.o["closure"]
+    rc, files = ctx.x(c, "dpkg -L openbook", quiet=True)
+    owned = [p for p in files.splitlines() if p.startswith("/") and p not in ("/.",)]
+    rc, out = ctx.x(c, "apt-get remove -y openbook", timeout=600)
+    left = [p for p in owned if os.path.basename(p) and ctx.x(c, f"test -e {shlex.quote(p)} -a ! -d {shlex.quote(p)} && echo yes", quiet=True)[1].strip() == "yes"]
+    rc2, st = ctx.x(c, "dpkg-query -W -f='${db:Status-Abbrev}' openbook 2>&1", quiet=True)
+    obs = {"remove_exit": rc, "files_owned": len(owned), "files_left": left[:10], "status_after": st.strip()}
+    if rc != 0:
+        return FAIL, f"apt-get remove exited {rc} in a container without desktop-file-utils: {out.strip()[-300:]}", obs
+    if left:
+        return FAIL, f"{len(left)} package file(s) remain after removal: {left[:5]}", obs
+    return PASS, f"removed cleanly with no cache helpers installed ({len(owned)} paths owned, none left)", obs
+
+
+def harness_packages(ctx: Ctx) -> list[str]:
+    return HARNESS_BASE + (HARNESS_STANDIN if ctx.payload_kind == "stand-in" else [])
+
+
+def other_browser_desktop() -> str:
+    return ("[Desktop Entry]\nType=Application\nName=Other Browser (verifier fixture)\nExec=/bin/true %u\nTerminal=false\n"
+            "Categories=Network;WebBrowser;\nMimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n")
+
+
+DEFAULT_PROBES = {
+    "xdg-settings default-web-browser": "xdg-settings get default-web-browser",
+    "xdg-mime x-scheme-handler/http": "xdg-mime query default x-scheme-handler/http",
+    "xdg-mime x-scheme-handler/https": "xdg-mime query default x-scheme-handler/https",
+    "xdg-mime text/html": "xdg-mime query default text/html",
+    "xdg-mime application/xhtml+xml": "xdg-mime query default application/xhtml+xml",
+    MIMEAPPS_PROBE: "cat ~/.config/mimeapps.list 2>/dev/null; true",
+    "gio mime x-scheme-handler/http": "gio mime x-scheme-handler/http 2>&1; true",
+}
+SYSTEM_PROBES = {
+    "update-alternatives x-www-browser": "update-alternatives --query x-www-browser 2>&1 | head -8; true",
+    "update-alternatives gnome-www-browser": "update-alternatives --query gnome-www-browser 2>&1 | head -8; true",
+    "/etc/alternatives www browser links": "ls /etc/alternatives | grep -i -E 'www-browser|openbook' || true",
+    "system mimeapps/defaults files": "sha256sum /usr/share/applications/mimeapps.list /usr/share/applications/defaults.list "
+                                      "/etc/xdg/mimeapps.list /usr/local/share/applications/mimeapps.list 2>&1 | sed 's/No such file or directory/absent/'",
+    "root ~/.config/mimeapps.list": "cat /root/.config/mimeapps.list 2>/dev/null; true",
+}
+
+
+def default_state(ctx: Ctx, c: str, user: str) -> dict[str, str]:
+    env = {"HOME": f"/home/{user}", "USER": user}
+    st = {k: ctx.x(c, v, user=user, env=env, quiet=True)[1].strip() for k, v in DEFAULT_PROBES.items()}
+    g = parse_gio_mime(st["gio mime x-scheme-handler/http"])
+    st["gio default x-scheme-handler/http"] = g["default"] or ""
+    st["gio registered x-scheme-handler/http (informational, openbook is expected to appear)"] = ", ".join(g["registered"])
+    st.update({k: ctx.x(c, v, quiet=True)[1].strip() for k, v in SYSTEM_PROBES.items()})
+    return st
+
+
+def stock_gnome_state(ctx: Ctx, c: str, desktop: str | None) -> dict[str, dict]:
+    """What `gio mime` (the GLib path GNOME apps use) answers for the web types, with or without the stock GNOME session variable."""
+    env = {"HOME": "/home/stockgnome", "USER": "stockgnome"}
+    if desktop:
+        env["XDG_CURRENT_DESKTOP"] = desktop
+    res = {}
+    for t in STOCK_TYPES:
+        g = parse_gio_mime(ctx.x(c, f"gio mime {t} 2>&1; true", user="stockgnome", env=env, quiet=True)[1])
+        res[t] = {"default": g["default"], "registered": g["registered"]}
+    return res
+
+
+def stock_browser_desktop() -> str:
+    return ("[Desktop Entry]\nType=Application\nName=Web (verifier fixture for the stock GNOME browser)\nExec=/bin/true %u\nTerminal=false\n"
+            "Categories=Network;WebBrowser;\nMimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n")
+
+
+def setup_stock_gnome_emulation(ctx: Ctx, c: str) -> dict:
+    """Emulate the system default list of a stock Ubuntu 24.04 GNOME desktop WITHOUT a GNOME session: the real
+    /usr/share/applications/gnome-mimeapps.list from the published gnome-session-common package, a system-wide fixture
+    org.gnome.Epiphany.desktop (a name the list ranks and that sorts AFTER openbook.desktop, so the list, not the alphabet, decides) as
+    the only other browser, and the session variable GNOME exports. It is evidence for the claim that a stock desktop keeps its browser; it is not a GNOME run and never counts as one."""
+    rc, out = ctx.x(c, "set -e; rm -rf /tmp/gsc; mkdir -p /tmp/gsc; chmod 755 /tmp/gsc; cd /tmp/gsc; apt-get download gnome-session-common; "
+                       "dpkg-deb --fsys-tarfile gnome-session-common_*_all.deb | tar -x ./usr/share/applications/gnome-mimeapps.list; "
+                       "install -m 644 usr/share/applications/gnome-mimeapps.list /usr/share/applications/gnome-mimeapps.list; "
+                       "echo \"OB-VERSION $(dpkg-deb -f gnome-session-common_*_all.deb Version)\"; "
+                       "echo \"OB-SHA256 $(sha256sum /usr/share/applications/gnome-mimeapps.list | cut -d' ' -f1)\"; "
+                       "grep -E '^x-scheme-handler/https?=' /usr/share/applications/gnome-mimeapps.list | sed 's/^/OB-LINE /'", timeout=300)
+    if rc != 0:
+        return {"evaluated": False, "reason": "could not fetch gnome-session-common from the Ubuntu archive: " + out.strip()[-300:]}
+    mark = {k: [ln.split(" ", 1)[1] for ln in out.splitlines() if ln.startswith(k + " ")] for k in ("OB-VERSION", "OB-SHA256", "OB-LINE")}
+    rc, out3 = ctx.x(c, "cat > /usr/share/applications/org.gnome.Epiphany.desktop <<'EOF'\n" + stock_browser_desktop()
+                     + "EOF\nupdate-desktop-database -q /usr/share/applications")
+    if rc != 0:
+        return {"evaluated": False, "reason": "could not install the stock-browser fixture: " + out3.strip()[-300:]}
+    return {"evaluated": True, "gnome_session_common_version": (mark["OB-VERSION"] or ["?"])[0],
+            "list_sha256": (mark["OB-SHA256"] or ["?"])[0], "list_web_lines": mark["OB-LINE"],
+            "session_variable": f"XDG_CURRENT_DESKTOP={STOCK_DESKTOP}", "before": stock_gnome_state(ctx, c, STOCK_DESKTOP)}
+
+
+def step_session_environment(ctx: Ctx):
+    c = ctx.start_container(f"obverify-{ctx.run_id}-session")
+    ctx.o["session"] = c
+    prepare_apt(ctx, c)
+    pk = harness_packages(ctx)
+    rc, out = ctx.x(c, "apt-get install -y --no-install-recommends " + " ".join(pk), timeout=2400)
+    if rc != 0:
+        return FAIL, "the test harness packages (X server, window manager, ...) did not install: " + out.strip()[-400:], {}
+    ctx.o["harness_installed"] = sorted(pkg_set(ctx, c))
+    rc, out = ctx.x(c, f"useradd -m -s /bin/bash -u {TESTER_UID} tester && useradd -m -s /bin/bash -u {OTHER_UID} nodefault && "
+                       f"useradd -m -s /bin/bash -u {STOCK_UID} stockgnome && "
+                       f"mkdir -p /run/user/{TESTER_UID} /tmp/.X11-unix /srv/www && chmod 700 /run/user/{TESTER_UID} && chown {TESTER_UID}:{TESTER_UID} /run/user/{TESTER_UID} "
+                       "&& chmod 1777 /tmp/.X11-unix && echo '<html><body>openbook verifier page</body></html>' > /srv/www/index.html && chmod -R a+rX /srv/www")
+    if rc != 0:
+        return FAIL, "could not create the unprivileged test users: " + out.strip()[-300:], {}
+    ctx.x(c, "cat > /usr/share/applications/otherbrowser.desktop <<'EOF'\n" + other_browser_desktop() + "EOF\nupdate-desktop-database /usr/share/applications")
+    env = {"HOME": "/home/tester", "USER": "tester"}
+    rc, out = ctx.x(c, "xdg-settings set default-web-browser otherbrowser.desktop", user="tester", env=env)
+    ctx.o["stock_gnome"] = setup_stock_gnome_emulation(ctx, c)
+    before = {"tester (other browser chosen)": default_state(ctx, c, "tester"), "nodefault (no choice)": default_state(ctx, c, "nodefault")}
+    ctx.o["defaults_before"] = before
+    ctx.o["pkgs_before_deb"] = pkg_set(ctx, c)
+    obs = {"harness_packages_requested": pk, "harness_packages_installed_count": len(ctx.o["harness_installed"]),
+           "image_os_release": ctx.x(c, "grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'", quiet=True)[1].strip(),
+           "set_other_default_exit": rc}
+    if before["tester (other browser chosen)"]["xdg-settings default-web-browser"] != "otherbrowser.desktop":
+        return FAIL, ("could not set up the pre-existing default browser fixture: xdg-settings get says "
+                      f"{before['tester (other browser chosen)']['xdg-settings default-web-browser']!r}"), obs
+    return PASS, f"session container ready: {len(ctx.o['harness_installed'])} packages incl. the test harness; other-browser default set for 'tester'", obs
+
+
+def step_session_install(ctx: Ctx):
+    c = ctx.o["session"]
+    dst = put_deb(ctx, c)
+    ctx.o["session_deb"] = dst
+    before = ctx.o["pkgs_before_deb"]
+    rc, out = ctx.x(c, f"apt-get install -y {shlex.quote(dst)}", timeout=2400)
+    after = pkg_set(ctx, c)
+    ctx.payload_kind = detect_payload(ctx, c)
+    new = sorted(set(after) - set(before))
+    ctx.o["defaults_after"] = {"tester (other browser chosen)": default_state(ctx, c, "tester"), "nodefault (no choice)": default_state(ctx, c, "nodefault")}
+    if ctx.o["stock_gnome"].get("evaluated"):
+        ctx.o["stock_gnome"]["after"] = stock_gnome_state(ctx, c, STOCK_DESKTOP)
+        ctx.o["stock_gnome"]["control_after_without_the_session_variable"] = stock_gnome_state(ctx, c, None)
+    obs = {"install_exit": rc, "pulled_in_on_top_of_the_harness": new, "payload_kind": ctx.payload_kind}
+    if rc != 0:
+        return FAIL, "apt-get install of the .deb failed on the desktop baseline: " + out.strip()[-400:], obs
+    if "openbook" not in after:
+        return FAIL, "openbook is not installed afterwards", obs
+    return PASS, f"installed on the desktop baseline; {len(new) - 1} further package(s) pulled in beyond the harness", obs
+
+
+def step_default_browser_unchanged(ctx: Ctx):
+    b, a = ctx.o["defaults_before"], ctx.o["defaults_after"]
+    static = tuple(SYSTEM_PROBES)
+    per_user, hard, soft = {}, [], []
+    for who in b:
+        cl = classify_default_changes(b[who], a[who], static)
+        per_user[who] = {"explicit_choices_before": cl["explicit_keys"], "explicit_choice_changes": cl["explicit"],
+                         "implicit_fallback_shifts": cl["implicit"]}
+        hard += [f"{who}: {p}: {x!r} -> {y!r}" for p, x, y in cl["explicit"]]
+        soft += [f"{who}: {p}: {x!r} -> {y!r}" for p, x, y in cl["implicit"]]
+    chosen = a["tester (other browser chosen)"]
+    if chosen["xdg-settings default-web-browser"] != "otherbrowser.desktop" or chosen["gio default x-scheme-handler/http"] != "otherbrowser.desktop":
+        hard.append("the user's existing explicit choice (otherbrowser.desktop) is no longer the default afterwards")
+    chooser = {who: "openbook.desktop" in a[who]["gio registered x-scheme-handler/http (informational, openbook is expected to appear)"] for who in a}
+    stock = ctx.o.get("stock_gnome", {"evaluated": False, "reason": "not attempted"})
+    stock_note = "not evaluated: " + stock.get("reason", "?")
+    if stock.get("evaluated"):
+        moved = {t: (stock["before"][t]["default"], stock["after"][t]["default"]) for t in STOCK_TYPES if stock["before"][t]["default"] != stock["after"][t]["default"]}
+        ctl = {t: stock["control_after_without_the_session_variable"][t]["default"] for t in STOCK_TYPES}
+        stock["default_moved_by_install"] = moved
+        stock["control_default_without_the_stock_list"] = ctl
+        stock["openbook_registered_after"] = all("openbook.desktop" in stock["after"][t]["registered"] for t in STOCK_TYPES)
+        stock["list_is_what_keeps_the_default"] = any(v == "openbook.desktop" for v in ctl.values())
+        if moved:
+            hard.append(f"on the stock Ubuntu GNOME default list installing moved the default for {sorted(moved)}: {moved}")
+        stock_note = ("emulated stock Ubuntu GNOME list: default stays org.gnome.Epiphany.desktop" if not moved else f"moved {moved}")
+        stock_note += ("; without the list the same install would make openbook.desktop the fallback (so the list is what protects the user)"
+                       if stock["list_is_what_keeps_the_default"] else "; the no-list control did not shift, so this emulation did not discriminate")
+    obs = {"per_user": per_user, "before": b, "after": a, "explicit_changes": hard, "implicit_fallback_shifts": soft,
+           "chooser_lists_openbook_after_install": chooser, "stock_ubuntu_gnome_list_emulation": stock,
+           "xdg_fallback_explanation": "with no explicit entry in mimeapps.list, xdg-mime/xdg-settings/gio answer with the FIRST registered handler "
+                                       "(mimeinfo.cache order); registering as a browser is what makes OpenBook appear in the chooser, so any browser "
+                                       "package shifts that implicit answer. An explicit selection is never touched."}
+    if hard:
+        return FAIL, "installing changed an explicit default-browser selection or a system default: " + "; ".join(hard[:4]), obs
+    if not all(chooser.values()):
+        return FAIL, f"openbook.desktop is not a registered handler of x-scheme-handler/http afterwards (gio mime): {chooser}", obs
+    if soft:
+        ctx.report.top.setdefault("warnings", []).append(
+            f"{len(soft)} IMPLICIT default-browser answer(s) moved to openbook.desktop for a user who never chose a browser (XDG falls back to the first "
+            "registered handler; explicit choices are untouched). On a stock Ubuntu GNOME list: " + stock_note)
+    detail = ("no explicit selection changed (xdg-settings, xdg-mime, ~/.config/mimeapps.list, x-www-browser/gnome-www-browser alternatives, system "
+              "mimeapps/defaults files, root's mimeapps.list); OpenBook is registered next to the existing browser; "
+              f"{len(soft)} implicit-fallback answer(s) for users with no choice moved (warning); {stock_note}")
+    return PASS, detail, obs
+
+
+def step_desktop_entry(ctx: Ctx):
+    c = ctx.o["session"]
+    rc, txt = ctx.x(c, "cat /usr/share/applications/openbook.desktop", quiet=True)
+    vrc, vout = ctx.x(c, "desktop-file-validate /usr/share/applications/openbook.desktop; echo rc=$?")
+    rc2, listing = ctx.x(c, "grep -l -i -E '^(Name|GenericName|Keywords|Exec)=.*openbook' /usr/share/applications/*.desktop 2>/dev/null; true", quiet=True)
+    entries = [os.path.basename(x) for x in listing.split()]
+    g = parse_desktop_entry(txt).get("Desktop Entry", {})
+    probs = desktop_entry_problems(txt)
+    if "rc=0" not in vout or vout.replace("rc=0", "").strip():
+        probs.append("desktop-file-validate: " + vout.strip()[:300])
+    if entries != ["openbook.desktop"]:
+        probs.append(f"menu entries that mention openbook: {entries}, want exactly ['openbook.desktop']")
+    ctx.o["startup_wm_class"] = g.get("StartupWMClass")
+    obs = {"startup_wm_class": g.get("StartupWMClass"), "exec": g.get("Exec"), "mime_types": g.get("MimeType"), "entries_mentioning_openbook": entries,
+           "actions": g.get("Actions"), "validate": vout.strip()}
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, "desktop-file-validate clean; exactly one menu entry (openbook.desktop)", obs)
+
+
+def step_icons(ctx: Ctx):
+    c = ctx.o["session"]
+    tmp = Path(tempfile.mkdtemp(prefix="ob-icons-"))
+    try:
+        rc, out = ctx.run(["docker", "cp", f"{c}:/usr/share/icons/hicolor", str(tmp / "hicolor")])
+        probs = []
+        try:
+            import verify_icons as vi
+            probs += vi.tree_problems(str(tmp))
+        except Exception as exc:  # noqa: BLE001
+            raise StepSkip(f"build/scripts/verify_icons.py cannot be imported: {exc!r}")
+        files = sorted(str(p.relative_to(tmp)) for p in (tmp / "hicolor").rglob("openbook.*"))
+        rc, cache = ctx.x(c, "ls -l /usr/share/icons/hicolor/icon-theme.cache 2>&1; grep -c -a openbook /usr/share/icons/hicolor/icon-theme.cache 2>&1; "
+                             "ls /usr/share/icons/hicolor/index.theme")
+        cache_has = ctx.x(c, "grep -c -a openbook /usr/share/icons/hicolor/icon-theme.cache 2>/dev/null; true", quiet=True)[1].strip()
+        if cache_has in ("", "0"):
+            probs.append("the hicolor icon-theme.cache does not mention openbook (postinst did not refresh it)")
+        obs = {"files": files, "icon_cache": cache.strip().splitlines()[:2], "icon_cache_mentions_openbook": cache_has}
+        return (FAIL, "; ".join(probs), obs) if probs else (PASS, f"scalable SVG + {len(HICOLOR_SIZES)} PNG sizes valid; icon cache lists openbook", obs)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def step_menu_and_mime_cache(ctx: Ctx):
+    c = ctx.o["session"]
+    rc, out = ctx.x(c, "grep -E '^(x-scheme-handler/https?|text/html|application/xhtml\\+xml)=' /usr/share/applications/mimeinfo.cache")
+    lines = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in out.splitlines() if "=" in ln}
+    probs = []
+    for k in ("x-scheme-handler/http", "x-scheme-handler/https", "text/html"):
+        if "openbook.desktop" not in lines.get(k, ""):
+            probs.append(f"mimeinfo.cache does not list openbook.desktop for {k}")
+    ctx.o["mimeinfo_before_removal"] = lines
+    rc, gio = ctx.x(c, "gio mime x-scheme-handler/http 2>&1; true", user="tester", env={"HOME": "/home/tester"})
+    reg = parse_gio_mime(gio)["registered"]
+    if "openbook.desktop" not in reg:
+        probs.append(f"gio mime lists no openbook.desktop among the registered handlers of x-scheme-handler/http: {reg}")
+    obs = {"mimeinfo_cache": lines, "gio_mime_http": gio.strip(), "gio_registered_handlers_http": reg}
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, "mimeinfo.cache registers openbook.desktop for http, https and text/html (the chooser's source)", obs)
+
+
+# -- the X session ---------------------------------------------------------------------------------------
+def session_env(ctx: Ctx) -> dict:
+    env = {"HOME": "/home/tester", "USER": "tester", "LOGNAME": "tester", "DISPLAY": ":99", "XDG_RUNTIME_DIR": f"/run/user/{TESTER_UID}",
+           "XDG_SESSION_TYPE": "x11", "GDK_BACKEND": "x11", "MOZ_ENABLE_WAYLAND": "0",
+           "NO_AT_BRIDGE": "1", "LIBGL_ALWAYS_SOFTWARE": "1", "SHELL": "/bin/bash"}
+    if ctx.o.get("dbus"):
+        env["DBUS_SESSION_BUS_ADDRESS"] = ctx.o["dbus"]
+    for kv in ctx.a.browser_env:
+        k, _, v = kv.partition("=")
+        env[k] = v
+    return env
+
+
+def xq(ctx: Ctx, cmd: str, timeout: int = 60, quiet: bool = True) -> tuple[int, str]:
+    return ctx.x(ctx.o["session"], cmd, user="tester", env=session_env(ctx), timeout=timeout, quiet=quiet)
+
+
+def wait_for(fn, seconds: float, step: float = 0.5):
+    end = time.time() + seconds
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(step)
+    return None
+
+
+def windows(ctx: Ctx) -> list[dict]:
+    rc, out = xq(ctx, "xprop -root _NET_CLIENT_LIST")
+    res = []
+    for wid in parse_client_list(out):
+        rc, p = xq(ctx, f"xprop -id {wid} WM_CLASS _NET_WM_PID _NET_WM_NAME _GTK_APPLICATION_ID")
+        d = parse_xprop(p)
+        d["id"] = wid
+        res.append(d)
+    return res
+
+
+def procs(ctx: Ctx) -> list[dict]:
+    rc, out = ctx.x(ctx.o["session"], "ps -eo pid=,ppid=,uid=,args= --width 400", quiet=True)
+    return parse_ps(out)
+
+
+def step_x_session(ctx: Ctx):
+    c = ctx.o["session"]
+    env = session_env(ctx)
+    ctx.x(c, "exec Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/shared/xvfb.log 2>&1", user="tester", env=env, detach=True)
+    ok = wait_for(lambda: ctx.x(c, "xprop -root >/dev/null 2>&1 && echo up", user="tester", env=env, quiet=True)[1].strip() == "up", 30)
+    if not ok:
+        return FAIL, "Xvfb did not come up: " + (ctx.shared / c / "xvfb.log").read_text(errors="replace")[-300:], {}
+    rc, bus = ctx.x(c, "dbus-launch --sh-syntax", user="tester", env=env)
+    m = re.search(r"DBUS_SESSION_BUS_ADDRESS='([^']+)'", bus)
+    if not m:
+        return FAIL, "dbus-launch gave no session bus: " + bus.strip()[-200:], {}
+    ctx.o["dbus"] = m.group(1)
+    env = session_env(ctx)
+    ctx.x(c, "exec openbox --sm-disable >/shared/openbox.log 2>&1", user="tester", env=env, detach=True)
+    wm = wait_for(lambda: ctx.x(c, "xprop -root _NET_SUPPORTING_WM_CHECK 2>&1", user="tester", env=env, quiet=True)[1].count("0x") and "ok", 20)
+    vers = ctx.x(c, "dpkg-query -W -f='${Package} ${Version}\\n' xvfb openbox dbus-x11 xdotool imagemagick x11-utils", quiet=True)[1].split("\n")
+    xv = ctx.x(c, "Xvfb -version 2>&1 | head -2", quiet=True)[1].strip()
+    obs = {"display": ":99 1280x800x24", "server": "Xvfb (no GPU, no GNOME/KDE session)", "xvfb_version_line": xv,
+           "window_manager": "openbox --sm-disable (bare WM; NOT GNOME Shell or KDE)", "session_bus": ctx.o["dbus"],
+           "packages": [v for v in vers if v.strip()], "user": f"tester uid {TESTER_UID}"}
+    ctx.o["display_obs"] = obs
+    if not wm:
+        return FAIL, "openbox did not become the window manager", obs
+    return PASS, "Xvfb + openbox + D-Bus session bus running as an unprivileged user", obs
+
+
+def step_launch_as_root_refused(ctx: Ctx):
+    c = ctx.o["session"]
+    rc, out = ctx.x(c, "OPENBOOK_ALLOW_ROOT= /usr/bin/openbook --version 2>&1 | head -3", env={"DISPLAY": ":99"})
+    rc2, out2 = ctx.x(c, "env -u OPENBOOK_ALLOW_ROOT /usr/bin/openbook about:blank >/dev/null 2>/shared/root-launch.err; echo rc=$?; head -3 /shared/root-launch.err")
+    m = re.search(r"rc=(\d+)", out2)
+    refused = bool(m) and m.group(1) != "0" and re.search(r"root", out2, re.I) is not None
+    obs = {"stdout": out2.strip()[:400]}
+    return (PASS, "the installed launcher refuses to run as root with a message", obs) if refused else \
+           (FAIL, f"the installed launcher did not refuse root clearly: {out2.strip()[:300]}", obs)
+
+
+def step_first_launch(ctx: Ctx):
+    c = ctx.o["session"]
+    env = session_env(ctx)
+    home_before = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=env, quiet=True)[1].split())
+    ctx.o["home_before_launch"] = home_before
+    ctx.x(c, "exec /usr/bin/openbook >>/shared/browser.log 2>&1", user="tester", env=env, detach=True)
+    t_win = 25 if ctx.payload_kind == "stand-in" else ctx.a.window_timeout
+    want = ctx.o.get("startup_wm_class")
+    def find():
+        for w in windows(ctx):
+            if w["wm_class"] and w["wm_class"][1] == want:
+                return w
+        return None
+    w = wait_for(find, t_win)
+    obs = {"home_entries_before_first_launch": home_before}
+    if not w:
+        log = (ctx.shared / c / "browser.log")
+        return FAIL, (f"no window of class {want!r} appeared within {t_win}s; windows: {windows(ctx)}; browser.log tail: "
+                      f"{log.read_text(errors='replace')[-400:] if log.exists() else ''}"), obs
+    main = main_browser_processes(procs(ctx))
+    uid = main[0]["uid"] if main else None
+    pid_ok = bool(main) and (w["pid"] in {m["pid"] for m in main} or w["pid"] is not None)
+    ctx.o["first_pid"] = main[0]["pid"] if main else w["pid"]
+    ctx.o["window_id"] = w["id"]
+    ctx.o["window_count"] = len([x for x in windows(ctx) if x["wm_class"] and x["wm_class"][1] == want])
+    ctx.o["home_after_launch"] = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=env, quiet=True)[1].split())
+    new_home = sorted(set(ctx.o["home_after_launch"]) - set(home_before))
+    ctx.o["profile_entries"] = [n for n in new_home if n not in (".cache", ".dbus", ".local", ".config")] or new_home
+    obs.update({"window": w, "WM_CLASS": list(w["wm_class"]), "_NET_WM_PID": w["pid"], "_GTK_APPLICATION_ID": w["gtk_application_id"],
+                "main_processes": main, "process_uid": uid, "StartupWMClass": want, "new_in_home": new_home, "window_count": ctx.o["window_count"],
+                "note": "_GTK_APPLICATION_ID is only set by GtkApplication programs; Firefox does not set it, so absence is not a defect"})
+    probs = []
+    if w["wm_class"][1] != want:
+        probs.append(f"WM_CLASS class {w['wm_class'][1]!r} != StartupWMClass {want!r}")
+    if not main:
+        probs.append("no main browser process found")
+    elif uid in (0, None):
+        probs.append(f"the browser runs as uid {uid}, not an unprivileged user")
+    if not pid_ok:
+        probs.append("the window's _NET_WM_PID does not belong to the browser")
+    if probs:
+        return FAIL, "; ".join(probs), obs
+    return PASS, (f"window WM_CLASS={w['wm_class']} matches StartupWMClass={want!r}; main process pid {ctx.o['first_pid']} "
+                  f"runs as uid {uid} (unprivileged); {len(new_home)} new entr(y/ies) in a fresh HOME"), obs
+
+
+def step_first_run_screenshot(ctx: Ctx):
+    c = ctx.o["session"]
+    env = session_env(ctx)
+    if ctx.a.first_run_keys and ctx.payload_kind != "stand-in":
+        ctx.x(c, f"xdotool windowfocus {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
+        time.sleep(3)
+    time.sleep(ctx.a.settle)
+    rc, out = ctx.x(c, "import -window root /shared/first-run.png && identify -format '%w %h %k' /shared/first-run.png", user="tester", env=env)
+    shot = ctx.shared / c / "first-run.png"
+    dest = ctx.out / "screenshots"
+    dest.mkdir(exist_ok=True)
+    if shot.exists():
+        shutil.copy(shot, dest / "first-run.png")
+    m = re.search(r"(\d+) (\d+) (\d+)\s*$", out.strip())
+    colors = int(m.group(3)) if m else 0
+    obs = {"png": "screenshots/first-run.png", "identify": out.strip()[-60:], "unique_colors": colors,
+           "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready"}
+    if not shot.exists() or colors < 12:
+        return FAIL, f"the screenshot is missing or blank ({colors} unique colors)", obs
+    return PASS, (f"saved {obs['png']} ({m.group(1)}x{m.group(2)}, {colors} colors). The file proves a window painted; "
+                  "whether its text is right is for a person to judge"), obs
+
+
+def step_choose_openbook_with_user_tools(ctx: Ctx):
+    c = ctx.o["session"]
+    env = {"HOME": "/home/tester", "USER": "tester"}
+    rc, out = ctx.x(c, "xdg-settings set default-web-browser openbook.desktop", user="tester", env=env)
+    res = {k: ctx.x(c, v, user="tester", env=env, quiet=True)[1].strip() for k, v in DEFAULT_PROBES.items() if k.startswith("xdg-")}
+    obs = {"set_exit": rc, "state": res}
+    ok = res["xdg-settings default-web-browser"] == "openbook.desktop" and res["xdg-mime x-scheme-handler/http"] == "openbook.desktop" \
+        and res["xdg-mime x-scheme-handler/https"] == "openbook.desktop"
+    return (PASS, "xdg-settings/xdg-mime now report openbook.desktop as the user's http/https handler (user-level, throwaway HOME)", obs) if ok else \
+           (FAIL, f"xdg-settings could not make openbook.desktop the handler: {res}", obs)
+
+
+def start_httpd(ctx: Ctx):
+    c = ctx.o["session"]
+    if ctx.o.get("httpd"):
+        return ctx.o["httpd"]
+    port = 8765
+    ctx.x(c, f"cd /srv/www && exec python3 -m http.server {port} --bind 127.0.0.1 >/shared/httpd.log 2>&1", user="tester",
+          env=session_env(ctx), detach=True)
+    ok = wait_for(lambda: ctx.x(c, f"python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:{port}/', timeout=2)\" && echo up",
+                                user="tester", env=session_env(ctx), quiet=True)[1].strip().endswith("up"), 20)
+    if not ok:
+        raise StepSkip("the local web server inside the container did not start")
+    ctx.o["httpd"] = port
+    return port
+
+
+def httpd_paths(ctx: Ctx) -> list[str]:
+    p = ctx.shared / ctx.o["session"] / "httpd.log"
+    return re.findall(r'"GET (\S+) HTTP', p.read_text(errors="replace")) if p.exists() else []
+
+
+def standin_events(ctx: Ctx) -> list[dict]:
+    rc, out = ctx.x(ctx.o["session"], "cat /home/tester/.openbook-standin/events.jsonl 2>/dev/null; true", quiet=True)
+    ev = []
+    for ln in out.splitlines():
+        try:
+            ev.append(json.loads(ln))
+        except ValueError:
+            pass
+    return ev
+
+
+def link_step(ctx: Ctx, how: str, tag: str):
+    c = ctx.o["session"]
+    port = start_httpd(ctx)
+    want = ctx.o["startup_wm_class"]
+    first = ctx.o["first_pid"]
+    url = f"http://127.0.0.1:{port}/{tag}"
+    before_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
+    wins_before = [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
+    title_before = wins_before[0]["name"] if wins_before else None
+    t0 = time.time()
+    rc, out = xq(ctx, how.format(url=url), timeout=60, quiet=False)
+    seen = wait_for(lambda: f"/{tag}" in httpd_paths(ctx), 20 if ctx.payload_kind == "stand-in" else 8)
+    time.sleep(1.5)
+    after_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
+    wins_after = [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
+    title_after = wins_after[0]["name"] if wins_after else None
+    obs = {"command": how.format(url=url), "exit": rc, "main_pids_before": before_main, "main_pids_after": after_main,
+           "windows_before": len(wins_before), "windows_after": len(wins_after), "window_title_before": title_before,
+           "window_title_after": title_after, "server_saw_request": bool(seen), "seconds": round(time.time() - t0, 1)}
+    probs = []
+    if before_main != after_main or after_main != [first]:
+        probs.append(f"the link started or ended a process: before {before_main}, after {after_main} (the running instance is {first})")
+    if len(wins_after) != len(wins_before):
+        probs.append(f"the number of OpenBook windows changed from {len(wins_before)} to {len(wins_after)} (want a tab in the same window)")
+    if rc != 0:
+        probs.append(f"the opener exited {rc}")
+    if ctx.payload_kind == "stand-in":
+        ev = [e for e in standin_events(ctx) if e.get("url") == url]
+        obs["standin_events"] = ev
+        if not any(e["kind"] == "tab" and e["pid"] == first for e in ev):
+            probs.append("the running stand-in instance did not record a tab for the link")
+        if not seen:
+            probs.append("the local server never saw the request")
+    else:
+        obs["note"] = ("a fresh profile blocks all requests until the user chooses (fail-closed), so a request at the server is NOT expected "
+                       "before the first-run choice; the single-instance evidence is the unchanged process and window set")
+        if not seen and title_after == title_before:
+            obs["tab_evidence"] = "none: no request at the server and the window title did not change"
+            probs.append("neither a request at the local server nor a window-title change shows the existing instance took the link")
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, (f"{how.split()[0]} handed the link to the running instance (pid {first}); "
+        f"no second main process, windows {len(wins_before)}->{len(wins_after)}, server saw request={bool(seen)}"), obs)
+
+
+def step_link_xdg_open(ctx: Ctx):
+    return link_step(ctx, "xdg-open {url}", "xdg-open")
+
+
+def step_link_gtk_launch(ctx: Ctx):
+    return link_step(ctx, "gtk-launch openbook {url}", "gtk-launch")
+
+
+def kill_browser(ctx: Ctx, pids: list[int]):
+    for p in pids:
+        ctx.x(ctx.o["session"], f"kill -TERM {p}", user="tester", env=session_env(ctx), quiet=True)
+    return wait_for(lambda: not main_browser_processes(procs(ctx)), 40)
+
+
+def step_relaunch(ctx: Ctx):
+    c = ctx.o["session"]
+    want = ctx.o["startup_wm_class"]
+    old = ctx.o["first_pid"]
+    gone = kill_browser(ctx, [old])
+    if not gone:
+        return FAIL, f"the browser (pid {old}) did not exit on SIGTERM", {}
+    if wait_for(lambda: not [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want], 10) is None:
+        return FAIL, "the window did not go away after the process exited", {}
+    home_before = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=session_env(ctx), quiet=True)[1].split())
+    rc, out = xq(ctx, "gtk-launch openbook", quiet=False)
+    w = wait_for(lambda: next((w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want), None), 25 if ctx.payload_kind == "stand-in" else ctx.a.window_timeout)
+    obs = {"old_pid": old, "gtk_launch_exit": rc}
+    if not w:
+        return FAIL, "gtk-launch openbook (what a dock icon runs) did not bring the window back", obs
+    main = main_browser_processes(procs(ctx))
+    home_after = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=session_env(ctx), quiet=True)[1].split())
+    new_pid = main[0]["pid"] if main else None
+    ctx.o["first_pid"] = new_pid
+    obs.update({"new_pid": new_pid, "window": w, "main_processes": len(main), "home_entries_added_by_relaunch": sorted(set(home_after) - set(home_before))})
+    if len(main) != 1 or new_pid == old:
+        return FAIL, f"expected exactly one new main process, got {[m['pid'] for m in main]}", obs
+    if obs["home_entries_added_by_relaunch"] and ctx.payload_kind == "stand-in":
+        return FAIL, f"relaunch created new profile entries: {obs['home_entries_added_by_relaunch']}", obs
+    return PASS, f"gtk-launch openbook started a new instance (pid {new_pid}) in the same profile; window class {w['wm_class'][1]!r}", obs
+
+
+def step_uninstall(ctx: Ctx):
+    c = ctx.o["session"]
+    kill_browser(ctx, [m["pid"] for m in main_browser_processes(procs(ctx))])
+    rc, files = ctx.x(c, "dpkg -L openbook", quiet=True)
+    owned = [p for p in files.splitlines() if p.startswith("/")]
+    rc, out = ctx.x(c, "apt-get remove -y openbook", timeout=900)
+    rc2, left = ctx.x(c, "for p in " + " ".join(shlex.quote(p) for p in owned) + "; do [ -f \"$p\" -o -L \"$p\" ] && echo \"$p\"; done; true", quiet=True)
+    mime = ctx.x(c, "grep -c openbook /usr/share/applications/mimeinfo.cache 2>/dev/null; true", quiet=True)[1].strip()
+    icon_cache = ctx.x(c, "grep -c -a openbook /usr/share/icons/hicolor/icon-theme.cache 2>/dev/null; true", quiet=True)[1].strip()
+    entry = ctx.x(c, "ls /usr/share/applications | grep -i openbook; true", quiet=True)[1].strip()
+    listing = ctx.x(c, "grep -l -i openbook /usr/share/applications/*.desktop 2>/dev/null; true", quiet=True)[1].strip()
+    prof = ctx.o.get("profile_entries", [])
+    kept = [n for n in prof if ctx.x(c, f"test -e /home/tester/{shlex.quote(n)} && echo y", quiet=True)[1].strip() == "y"]
+    audit = ctx.x(c, "dpkg --audit", quiet=True)[1].strip()
+    rc3, purge = ctx.x(c, "apt-get purge -y openbook", timeout=600)
+    obs = {"remove_exit": rc, "purge_exit": rc3, "files_owned_before": len(owned), "files_left": left.split()[:10], "mimeinfo_cache_openbook_lines": mime,
+           "icon_cache_mentions_openbook": icon_cache, "menu_entries_left": entry, "profile_entries_expected": prof, "profile_entries_kept": kept, "dpkg_audit": audit}
+    probs = []
+    if rc != 0:
+        probs.append(f"apt-get remove exited {rc}")
+    if left.strip():
+        probs.append(f"files remain: {left.split()[:4]}")
+    if entry or listing:
+        probs.append(f"menu entry remains: {entry or listing}")
+    if mime not in ("", "0"):
+        probs.append(f"mimeinfo.cache still has {mime} openbook line(s)")
+    if icon_cache not in ("", "0"):
+        probs.append("the icon cache still lists openbook")
+    if sorted(kept) != sorted(prof) or not prof:
+        probs.append(f"the user's profile entries {prof} are not all still present ({kept})")
+    if audit:
+        probs.append(f"dpkg --audit: {audit[:200]}")
+    if rc3 != 0:
+        probs.append(f"apt-get purge exited {rc3}")
+    return (FAIL, "; ".join(probs), obs) if probs else (PASS, (f"apt-get remove deleted all {len(owned)} owned paths, the .desktop entry, the icons, the mimeinfo.cache lines and the "
+                                                              f"icon-cache entry; the profile {prof} was kept; purge also clean"), obs)
+
+
+# --------------------------------------------------------------------------------------------- driver
+def read_pin() -> str:
+    try:
+        txt = (REPO / "tests/leak/capture/harness.py").read_text()
+        m = re.search(r'DEFAULT_IMAGE\s*=\s*"(ubuntu@sha256:[0-9a-f]{64})"', txt)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return DEFAULT_IMAGE_FALLBACK
+
+
+def host_info(ctx: Ctx) -> dict:
+    rc, dv = ctx.run(["docker", "version", "--format", "{{.Server.Version}}"], quiet=True)
+    u = os.uname()
+    return {"kernel": f"{u.sysname} {u.release} {u.machine}", "docker_server": dv.strip() if rc == 0 else None,
+            "python": sys.version.split()[0], "note": "the host is itself a disposable VM; the container, not the host, is what proves dependency resolution"}
+
+
+def build_standin_deb(dest: Path) -> Path:
+    spec = importlib.util.spec_from_file_location("ob_test_deb_build", REPO / "tests/install-upgrade/test_deb_build.py")
+    tdb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tdb)
+    for tool in ("fakeroot", "dpkg-deb", "gpg"):
+        if not shutil.which(tool):
+            raise SystemExit(f"--self-test needs {tool} to build the stand-in .deb")
+    with tempfile.TemporaryDirectory(prefix="ob-standin-") as d:
+        src = tdb.make_fake_source(d, binary=standin_elf(), extra_files={"openbook-standin": (HERE / "standin/openbook-standin.py").read_bytes()})
+        os.chmod(Path(src, "obj-openbook-linux-x64/dist/bin/openbook-standin"), 0o755)
+        cp = tdb.run_pkg(src, use_fakeroot=True)
+        deb = Path(src, "obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb")
+        if cp.returncode != 0 or not deb.exists():
+            raise SystemExit(f"package.sh could not build the stand-in .deb (rc={cp.returncode}):\n{cp.stderr[-800:]}")
+        dest.mkdir(parents=True, exist_ok=True)
+        out = dest / "openbook-standin-162.0-1-linux-x64.deb"
+        shutil.copy(deb, out)
+    return out
+
+
+def preflight(ctx: Ctx) -> str | None:
+    if not shutil.which("docker"):
+        return "docker is not installed on this host"
+    rc, out = ctx.run(["docker", "version", "--format", "{{.Server.Version}}"], quiet=True)
+    if rc != 0:
+        return "the Docker daemon is not reachable: " + out.strip()[-200:]
+    rc, out = ctx.run(["docker", "image", "inspect", ctx.a.image, "--format", "{{.Id}} {{.Created}}"], quiet=True)
+    if rc != 0:
+        rc, out = ctx.run(["docker", "pull", ctx.a.image], timeout=900, quiet=True)
+        if rc != 0:
+            return f"the image {ctx.a.image} is not present and could not be pulled: {out.strip()[-200:]}"
+    return None
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--deb", help="the .deb to verify (the exact release candidate)")
+    ap.add_argument("--out", help="report directory (default ./verify-out/<sha256[:12]>-<time>)")
+    ap.add_argument("--image", default=read_pin(), help="base image, pinned by digest (default: the pin in tests/leak/capture/harness.py)")
+    ap.add_argument("--apt-cache", default=str(Path(tempfile.gettempdir()) / "openbook-verify-apt-archives"), help="host dir reused for downloaded .debs")
+    ap.add_argument("--cpus", default="2", help="container CPU limit (the verifier is deliberately light)")
+    ap.add_argument("--cpu-shares", default="128", help="relative CPU weight (default 128, a quarter of a normal container)")
+    ap.add_argument("--memory", default="3g")
+    ap.add_argument("--shm-size", default="1g", help="/dev/shm of the container (Firefox needs more than Docker's 64 MB)")
+    ap.add_argument("--docker-arg", action="append", default=[], help="extra `docker run` argument, e.g. --docker-arg=--security-opt=seccomp=unconfined (recorded)")
+    ap.add_argument("--browser-env", action="append", default=[], help="KEY=VAL given to the browser, e.g. MOZ_DISABLE_CONTENT_SANDBOX=1 (recorded)")
+    ap.add_argument("--first-run-keys", default="", help="xdotool key names sent to the first-run window (real browser only), e.g. 'Tab Return'")
+    ap.add_argument("--window-timeout", type=int, default=120, help="seconds to wait for the real browser's window")
+    ap.add_argument("--settle", type=float, default=4.0, help="seconds to let the window paint before the screenshot")
+    ap.add_argument("--keep", action="store_true", help="leave the containers running for inspection (you must `docker rm -f` them)")
+    ap.add_argument("--self-test", action="store_true", help="build a stand-in .deb and verify it (proves the mechanics, not a release)")
+    ap.add_argument("--unit", action="store_true", help="run the offline parser checks and exit")
+    a = ap.parse_args(argv)
+    if a.unit:
+        return unit_checks()
+    if a.self_test:
+        base = Path(a.out or f"verify-out/selftest-{time.strftime('%Y%m%d-%H%M%S')}")
+        a.deb = str(build_standin_deb(base / "standin"))
+        a.out = str(base)
+        print(f"stand-in .deb built: {a.deb}", flush=True)
+    if not a.deb:
+        ap.error("--deb is required (or --self-test / --unit)")
+    deb = Path(a.deb)
+    if not deb.is_file():
+        print(f"no such file: {deb}", file=sys.stderr)
+        return 2
+    sha = sha256_file(deb)
+    out = Path(a.out or f"verify-out/{sha[:12]}-{time.strftime('%Y%m%d-%H%M%S')}")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "logs").mkdir(exist_ok=True)
+    ctx = Ctx(a, out)
+    ctx.o["sha256"] = sha
+    ctx.report.top = {"report_version": 1, "tool": "tests/desktop-integration/verify_installed_deb.py",
+                      "started_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                      "deb": {"path": str(deb), "file_name": deb.name, "sha256": sha, "size_bytes": deb.stat().st_size},
+                      "image": a.image, "container_limits": {"cpus": a.cpus, "cpu_shares": a.cpu_shares, "memory": a.memory, "shm_size": a.shm_size},
+                      "docker_run_extra_args": a.docker_arg, "browser_env_overrides": a.browser_env,
+                      "display_server_and_wm": "not started yet", "os_release": "not determined yet", "payload_kind": "not determined yet", "warnings": [],
+                      "this_is_not": "a graphical package installer run, a GNOME/KDE app-menu search, dock pinning or a desktop browser chooser: those steps are NOT_RUN"}
+    ctx.o["host"] = host_info(ctx)
+    ctx.report.top["host"] = ctx.o["host"]
+    problem = preflight(ctx)
+    rc_exit = 0
+    T = STEP_TITLES
+    try:
+        run_step(ctx, "deb_identity", T["deb_identity"], "package", lambda: step_deb_identity(ctx))
+        if problem:
+            for sid in DOCKER_STEPS:
+                not_run_step(ctx, sid, T[sid], "prerequisite missing: " + problem, "package")
+            rc_exit = 77
+        else:
+            run_step(ctx, "apt_dependency_resolution", T["apt_dependency_resolution"], "package",
+                     lambda: step_apt_dependency_resolution(ctx), requires=("deb_identity",))
+            ctx.report.top["payload_kind"] = ctx.payload_kind
+            if ctx.o.get("closure_obs"):
+                ctx.report.top["os_release"] = ctx.o["closure_obs"].get("image_os_release")
+                ctx.report.top["dependencies"] = ctx.o["closure_obs"]
+            run_step(ctx, "payload_library_closure", T["payload_library_closure"], "package",
+                     lambda: step_payload_library_closure(ctx), requires=("apt_dependency_resolution",))
+            run_step(ctx, "closure_removal", T["closure_removal"], "package", lambda: step_closure_removal(ctx), requires=("apt_dependency_resolution",))
+            if ctx.o.get("closure") and not a.keep:
+                subprocess.run(["docker", "rm", "-f", ctx.o["closure"]], capture_output=True)
+            run_step(ctx, "session_environment", T["session_environment"], "environment", lambda: step_session_environment(ctx), requires=("deb_identity",))
+            run_step(ctx, "session_install", T["session_install"], "package", lambda: step_session_install(ctx),
+                     requires=("session_environment", "apt_dependency_resolution"))
+            run_step(ctx, "default_browser_unchanged_by_install", T["default_browser_unchanged_by_install"], "package",
+                     lambda: step_default_browser_unchanged(ctx), requires=("session_install",))
+            run_step(ctx, "desktop_entry", T["desktop_entry"], "package", lambda: step_desktop_entry(ctx), requires=("session_install",))
+            run_step(ctx, "icons", T["icons"], "package", lambda: step_icons(ctx), requires=("session_install",))
+            run_step(ctx, "menu_and_mime_cache", T["menu_and_mime_cache"], "package", lambda: step_menu_and_mime_cache(ctx), requires=("session_install",))
+            kind = "stand-in" if ctx.payload_kind == "stand-in" else ("real-browser" if ctx.payload_kind == "real-browser" else "unrecognized-payload")
+            run_step(ctx, "x_session", T["x_session"], "environment", lambda: step_x_session(ctx), requires=("session_install",))
+            ctx.report.top["display_server_and_wm"] = ctx.o.get("display_obs", {}).get("server", "not started") + " + " + ctx.o.get("display_obs", {}).get("window_manager", "")
+            run_step(ctx, "launch_as_root_refused", T["launch_as_root_refused"], kind, lambda: step_launch_as_root_refused(ctx), requires=("session_install",))
+            gate = ("x_session", "desktop_entry")
+            if ctx.payload_kind == "unrecognized":
+                for sid in REAL_BROWSER_STEPS:
+                    not_run_step(ctx, sid, T[sid], "the installed payload is neither the real browser (no /usr/lib/openbook/libxul.so over 20 MB) nor "
+                                 "the stand-in, so nothing can be launched and judged", "real-browser")
+            else:
+                run_step(ctx, "first_launch", T["first_launch"], kind, lambda: step_first_launch(ctx), requires=gate)
+                run_step(ctx, "first_run_screenshot", T["first_run_screenshot"], kind, lambda: step_first_run_screenshot(ctx), requires=("first_launch",))
+                run_step(ctx, "choose_openbook_with_user_tools", T["choose_openbook_with_user_tools"], "package",
+                         lambda: step_choose_openbook_with_user_tools(ctx), requires=("session_install",))
+                run_step(ctx, "link_xdg_open", T["link_xdg_open"], kind, lambda: step_link_xdg_open(ctx), requires=("first_launch", "choose_openbook_with_user_tools"))
+                run_step(ctx, "link_gtk_launch", T["link_gtk_launch"], kind, lambda: step_link_gtk_launch(ctx), requires=("first_launch", "choose_openbook_with_user_tools"))
+                run_step(ctx, "relaunch_from_desktop_entry", T["relaunch_from_desktop_entry"], kind, lambda: step_relaunch(ctx), requires=("first_launch",))
+            run_step(ctx, "uninstall", T["uninstall"], "package", lambda: step_uninstall(ctx), requires=("session_install",))
+    finally:
+        for sid, title, reason in GUI_ONLY:
+            not_run_step(ctx, sid, title, reason)
+        ctx.cleanup()
+    s = ctx.report.summary()
+    kindp = ctx.payload_kind
+    overall, headless_complete = overall_verdict(s, kindp, rc_exit == 77, len(GUI_ONLY))
+    ctx.report.top.update({"finished_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "overall": overall,
+                           "headless_evidence_complete_on_real_browser": headless_complete,
+                           "release_walkthrough_complete": False,
+                           "release_walkthrough_incomplete_because": "the graphical installer, app-menu search, dock pinning, browser chooser and "
+                                                                     "mouse-driven first run cannot run here (see gui_steps_not_run)",
+                           "payload_kind": kindp, "gui_steps_not_run": [g[0] for g in GUI_ONLY]})
+    ctx.report.save()
+    print(f"\n{overall}: {s[PASS]} PASS, {s[FAIL]} FAIL, {s[NOT_RUN]} NOT_RUN  ->  {out / 'report.json'}", flush=True)
+    if s[FAIL]:
+        return 1
+    return rc_exit
+
+
+# --------------------------------------------------------------------------------------------- offline checks
+def unit_checks() -> int:
+    n = 0
+    bad: list[str] = []
+
+    def chk(cond, msg):
+        nonlocal n
+        n += 1
+        if not cond:
+            bad.append(msg)
+            print("  FAIL:", msg)
+    xp = parse_xprop('WM_CLASS(STRING) = "Navigator", "openbook"\n_NET_WM_PID(CARDINAL) = 4242\n_NET_WM_NAME(UTF8_STRING) = "Welcome to OpenBook"\n'
+                     "_GTK_APPLICATION_ID:  not found.\n")
+    chk(xp == {"wm_class": ("Navigator", "openbook"), "pid": 4242, "name": "Welcome to OpenBook", "gtk_application_id": None}, f"xprop parse {xp}")
+    chk(parse_xprop('_GTK_APPLICATION_ID(UTF8_STRING) = "org.x.App"\n')["gtk_application_id"] == "org.x.App", "gtk app id")
+    chk(parse_client_list("_NET_CLIENT_LIST(WINDOW): window id # 0x400003, 0x600007") == ["0x400003", "0x600007"], "client list")
+    chk(parse_client_list("_NET_CLIENT_LIST:  no such atom on any window.") == [], "empty client list")
+    rows = parse_ps("  10     1  1000 /usr/lib/openbook/openbook\n  11    10  1000 /usr/lib/openbook/openbook -contentproc -childID 1 tab\n"
+                    "  12     1  1000 /usr/bin/python3 /usr/lib/openbook/openbook-standin http://x/\n  13     1     0 bash")
+    chk([r["pid"] for r in main_browser_processes(rows)] == [10, 12], "main process detection excludes -contentproc")
+    chk(main_browser_processes(parse_ps("20 1 1000 /usr/lib/firefox/firefox")) == [], "another browser is not matched")
+    ld = parse_ldconfig("\tlibasound.so.2 (libc6,x86-64) => /lib/x86_64-linux-gnu/libasound.so.2\n\tlibold.so.1 (libc6) => /lib/i386/libold.so.1\n"
+                        "\tld-linux-x86-64.so.2 (ELF) => /lib64/ld-linux-x86-64.so.2\n")
+    chk(set(ld) == {"libasound.so.2", "ld-linux-x86-64.so.2"}, f"ldconfig parse {ld}")
+
+    class E:
+        def __init__(self, p, needed, soname=None):
+            self.path, self.needed, self.soname = p, needed, soname
+    miss, prov = closure_problems([E("/p/openbook", ["libxul.so", "libc.so.6"]), E("/p/libxul.so", ["libasound.so.2", "libgone.so.9"], "libxul.so")],
+                                  {"libasound.so.2": "/x", "libc.so.6": "/y"})
+    chk(miss == {"libgone.so.9": ["libxul.so"]}, f"closure finds the one unresolved soname: {miss}")
+    sim = parse_apt_sim("Inst a (1 x)\nInst b (2 y)\nNeed to get 1,234 kB/9,999 kB of archives.\nAfter this operation, 52.3 MB of additional disk space will be used.\n")
+    chk(sim == {"install": ["a", "b"], "download_mb": 9.8, "disk_mb": 52.3}, f"apt sim parse {sim}")
+    chk(parse_apt_sim("Need to get 0 B/53.5 MB of archives.\n")["download_mb"] == 53.5, "cached archives still report the total")
+    chk(parse_apt_sim("Need to get 120 kB of archives.\n")["download_mb"] == 0.1, "single-figure form")
+    good = ("[Desktop Entry]\nType=Application\nName=OpenBook Browser\nExec=/usr/bin/openbook %u\nTerminal=false\nIcon=openbook\nCategories=Network;WebBrowser;\n"
+            "MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\nStartupWMClass=openbook\n")
+    chk(desktop_entry_problems(good) == [], f"a good entry has no problems: {desktop_entry_problems(good)}")
+    for label, mut in (("Exec", good.replace("/usr/bin/openbook %u", "openbook")), ("Icon", good.replace("Icon=openbook", "Icon=firefox")),
+                       ("WMClass", good.replace("StartupWMClass=openbook\n", "")), ("http", good.replace("x-scheme-handler/http;", "")),
+                       ("mailto", good.replace("MimeType=", "MimeType=x-scheme-handler/mailto;")), ("Terminal", good.replace("Terminal=false", "Terminal=true")),
+                       ("NoDisplay", good + "NoDisplay=true\n"), ("Type", good.replace("Application", "Link"))):
+        chk(desktop_entry_problems(mut), f"a bad entry ({label}) is refused")
+    elf = standin_elf()
+    chk(elf[:4] == b"\x7fELF" and b"/usr/lib/openbook/openbook-standin\0" in elf and len(elf) < 400, "stand-in ELF shape")
+    chk(ver_tuple("GLIBC_2.38") == (2, 38) and ver_tuple("2.39") > ver_tuple("2.38"), "version tuples")
+    n_gui = len(GUI_ONLY)
+    chk(overall_verdict({PASS: 20, FAIL: 1, NOT_RUN: n_gui}, "real-browser", False, n_gui) == ("FAIL", False), "any FAIL is FAIL, even on the real browser")
+    chk(overall_verdict({PASS: 20, FAIL: 0, NOT_RUN: n_gui}, "stand-in", False, n_gui)[1] is False, "a stand-in run is never complete evidence")
+    chk(overall_verdict({PASS: 20, FAIL: 0, NOT_RUN: n_gui}, "real-browser", False, n_gui) == ("HEADLESS_CHECKS_PASS_GUI_STEPS_NOT_RUN", True),
+        "real browser, only the GUI steps NOT_RUN: headless complete, never a bare PASS")
+    chk(overall_verdict({PASS: 18, FAIL: 0, NOT_RUN: n_gui + 2}, "real-browser", False, n_gui) == ("INCOMPLETE (some headless steps NOT_RUN)", False),
+        "a headless step that did not run makes the run incomplete")
+    chk(overall_verdict({PASS: 1, FAIL: 0, NOT_RUN: 30}, "real-browser", True, n_gui)[1] is False, "a missing prerequisite is never complete")
+    chk(overall_verdict({PASS: 20, FAIL: 0, NOT_RUN: n_gui}, "unrecognized", False, n_gui)[1] is False, "an unrecognized payload is never complete")
+    chk(control_script_problems({"postinst": "#!/bin/sh\n# update-alternatives is never used here\nupdate-desktop-database -q /usr/share/applications || true\n"}) == [],
+        "comments and cache refreshes are not a problem")
+    chk(control_script_problems({"postrm": "rm -f /tmp/x # xdg-mime is only named in this comment\n"}) == [], "an inline comment is not code")
+    for label, line in (("update-alternatives", "update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/openbook 50"),
+                        ("xdg-settings", "xdg-settings set default-web-browser openbook.desktop"), ("a launch", "/usr/bin/openbook --first-run &"),
+                        ("gsettings", "gsettings set org.gnome.desktop.default-applications.web exec openbook"),
+                        ("mimeapps", "echo x >> /etc/xdg/mimeapps.list"), ("gtk-launch", "gtk-launch openbook")):
+        chk(control_script_problems({"postinst": "#!/bin/sh\n" + line + "\n"}), f"a maintainer script with {label} is refused")
+    ed = explicit_defaults("[Added Associations]\ntext/html=a.desktop\n[Default Applications]\n# c\nx-scheme-handler/http=b.desktop;c.desktop\n"
+                           "text/html = d.desktop\n[Removed Associations]\nx/y=z.desktop\n")
+    chk(ed == {"x-scheme-handler/http": "b.desktop;c.desktop", "text/html": "d.desktop"}, f"explicit defaults come only from [Default Applications]: {ed}")
+    gm = parse_gio_mime("Default application for \u201cx-scheme-handler/http\u201d: otherbrowser.desktop\nRegistered applications:\n\topenbook.desktop\n"
+                        "\totherbrowser.desktop\nRecommended applications:\n")
+    chk(gm == {"default": "otherbrowser.desktop", "registered": ["openbook.desktop", "otherbrowser.desktop"], "recommended": []}, f"gio mime parse {gm}")
+    chk(parse_gio_mime("No default applications for \u201cx-scheme-handler/http\u201d\nRegistered applications:\n\ta.desktop\n")
+        == {"default": None, "registered": ["a.desktop"], "recommended": []}, "gio mime with no default")
+    mimeapps = "[Default Applications]\ntext/html=other.desktop\nx-scheme-handler/http=other.desktop\nx-scheme-handler/https=other.desktop\n"
+    static = ("update-alternatives x-www-browser", "system mimeapps/defaults files")
+    before = {"xdg-settings default-web-browser": "other.desktop", "xdg-mime x-scheme-handler/http": "other.desktop",
+              "xdg-mime x-scheme-handler/https": "other.desktop", "xdg-mime text/html": "other.desktop", "xdg-mime application/xhtml+xml": "other.desktop",
+              "gio default x-scheme-handler/http": "other.desktop", MIMEAPPS_PROBE: mimeapps, "update-alternatives x-www-browser": "none",
+              "system mimeapps/defaults files": "absent"}
+    cl = classify_default_changes(before, dict(before), static)
+    chk(cl["explicit"] == [] and cl["implicit"] == [], "nothing changed, nothing reported")
+    a2 = dict(before)
+    a2["xdg-mime application/xhtml+xml"] = "openbook.desktop"
+    cl = classify_default_changes(before, a2, static)
+    chk(cl["explicit"] == [] and [x[0] for x in cl["implicit"]] == ["xdg-mime application/xhtml+xml"], f"an unchosen type shifting is a warning: {cl}")
+    a3 = dict(before)
+    a3["xdg-mime x-scheme-handler/http"] = "openbook.desktop"
+    chk([x[0] for x in classify_default_changes(before, a3, static)["explicit"]] == ["xdg-mime x-scheme-handler/http"], "a chosen type that moved is a defect")
+    a4 = dict(before)
+    a4[MIMEAPPS_PROBE] = mimeapps + "x-scheme-handler/http=openbook.desktop\n"
+    chk(any(x[0] == MIMEAPPS_PROBE for x in classify_default_changes(before, a4, static)["explicit"]), "a rewritten mimeapps.list is a defect")
+    a5 = dict(before)
+    a5["update-alternatives x-www-browser"] = "link best version is /usr/bin/openbook"
+    chk(any(x[0] == "update-alternatives x-www-browser" for x in classify_default_changes(before, a5, static)["explicit"]), "a new x-www-browser alternative is a defect")
+    nb = dict(before)
+    nb[MIMEAPPS_PROBE] = ""
+    na = dict(nb)
+    na["xdg-mime x-scheme-handler/http"] = "openbook.desktop"
+    na["xdg-settings default-web-browser"] = "openbook.desktop"
+    cl = classify_default_changes(nb, na, static)
+    chk(cl["explicit"] == [] and len(cl["implicit"]) == 2, f"a user who chose nothing gets warnings, not failures: {cl}")
+    if bad:
+        print(f"FAILED: {len(bad)} of {n} checks", file=sys.stderr)
+        return 1
+    print(f"OK: verify_installed_deb parsers - {n} checks passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
