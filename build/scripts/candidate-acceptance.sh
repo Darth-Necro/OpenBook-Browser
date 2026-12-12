@@ -323,20 +323,66 @@ PYN
 fi
 
 # 4. It starts, as an ordinary user, and stays up.
+#
+#    WHO RUNS WHAT (ADR-0059 and ADR-0057 both hold, whoever starts this command).
+#    The launch and probe gates are "starts as an ordinary user". The extension
+#    harnesses of section 8 need root (nsenter into the watched namespace); the
+#    browser they drive runs in a container as an unprivileged uid.
+#      started as an ordinary user: the browser gates run as that user, and each
+#        harness is run through `sudo -n` when passwordless sudo exists (a hosted
+#        runner has it). Without it the harness reports "root on the host" and its
+#        row is BLOCKED.
+#      started as root: each harness runs as root, and the browser gates drop to an
+#        unprivileged uid (setpriv; OPENBOOK_ACCEPTANCE_UID, default 65534). When
+#        privileges cannot be dropped the browser gates are BLOCKED. They are never
+#        run as root and recorded as an ordinary-user launch.
 # ---------------------------------------------------------------------------
+AS_UNPRIV=() AS_ROOT=() UNPRIV_BLOCK="" LAUNCH_AS="uid $(id -u)"
+RUN_DIR="$WORK/run"; mkdir -p "$RUN_DIR"
+if [[ "$(id -u)" -eq 0 ]]; then
+  UNPRIV_UID="${OPENBOOK_ACCEPTANCE_UID:-65534}"
+  SETPRIV="${OPENBOOK_ACCEPTANCE_SETPRIV:-setpriv}"
+  if [[ ! "$UNPRIV_UID" =~ ^[1-9][0-9]*$ ]]; then
+    UNPRIV_BLOCK="OPENBOOK_ACCEPTANCE_UID=$UNPRIV_UID is not an unprivileged numeric uid; the browser gates will not run as root"
+  elif ! command -v "$SETPRIV" >/dev/null 2>&1; then
+    UNPRIV_BLOCK="started as root and setpriv (util-linux) is not available to drop privileges; a launch as root is not 'an ordinary user'"
+  else
+    chown -R "$UNPRIV_UID:$UNPRIV_UID" "$RUN_DIR" && chmod 0711 "$WORK" \
+      || UNPRIV_BLOCK="could not hand $RUN_DIR to uid $UNPRIV_UID; the browser gates will not run as root"
+    AS_UNPRIV=("$SETPRIV" --reuid "$UNPRIV_UID" --regid "$UNPRIV_UID" --clear-groups
+               env "HOME=$RUN_DIR" "TMPDIR=$RUN_DIR" PYTHONDONTWRITEBYTECODE=1)
+    LAUNCH_AS="uid $UNPRIV_UID (dropped from root with setpriv)"
+  fi
+elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+  OB_ENV=(); while IFS= read -r _v; do OB_ENV+=("$_v=${!_v}"); done < <(compgen -e | grep '^OPENBOOK_' || true)
+  AS_ROOT=(sudo -n -H env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 ${OB_ENV[@]+"${OB_ENV[@]}"})
+fi
+if [[ -z "$UNPRIV_BLOCK" && ${#AS_UNPRIV[@]} -gt 0 ]]; then
+  # Every file the browser gates read must be readable by that uid, or the gate
+  # would fail for a reason that has nothing to do with the candidate.
+  for _f in "$INSTALL_ROOT/openbook" "$REPO_ROOT/tests/acceptance/marionette_probe.py" "$REPO_ROOT/tests/acceptance/expect-preview.json"; do
+    if ! "${AS_UNPRIV[@]}" test -r "$_f"; then
+      UNPRIV_BLOCK="uid $UNPRIV_UID cannot read $_f; run from a world-readable checkout and extraction directory, or set OPENBOOK_ACCEPTANCE_UID"
+      break
+    fi
+  done
+fi
+[[ -z "$UNPRIV_BLOCK" ]] || echo "$UNPRIV_BLOCK" >> "$LOGS/launch.log"
 BIN="$INSTALL_ROOT/openbook"
-if [[ -x "$BIN" ]]; then
-  PROFILE="$WORK/profile"; mkdir -p "$PROFILE"
-  ( "$BIN" -headless -no-remote -profile "$PROFILE" about:blank >"$LOGS/launch.log" 2>&1 & echo $! > "$WORK/pid" )
+if [[ -x "$BIN" && -n "$UNPRIV_BLOCK" ]]; then
+  record installed-candidate-launch BLOCKED installed-candidate 77 "$LOGS/launch.log" "$UNPRIV_BLOCK"
+elif [[ -x "$BIN" ]]; then
+  PROFILE="$RUN_DIR/profile"; mkdir -p "$PROFILE"; [[ ${#AS_UNPRIV[@]} -eq 0 ]] || chown "$UNPRIV_UID:$UNPRIV_UID" "$PROFILE"
+  ( ${AS_UNPRIV[@]+"${AS_UNPRIV[@]}"} "$BIN" -headless -no-remote -profile "$PROFILE" about:blank >"$LOGS/launch.log" 2>&1 & echo $! > "$WORK/pid" )
   BP="$(cat "$WORK/pid")"
   alive=1
   for _ in $(seq 1 30); do sleep 1; kill -0 "$BP" 2>/dev/null || { alive=0; break; }; done
   if [[ "$alive" -eq 1 ]] && [[ -f "$PROFILE/prefs.js" || -d "$PROFILE/cache2" || -f "$PROFILE/extensions.json" ]]; then
     record installed-candidate-launch PASS installed-candidate 0 "$LOGS/launch.log" \
-      "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written)"
+      "<install>/openbook -headless -profile <tmp> about:blank (alive 30s, profile written; started as $LAUNCH_AS)"
   else
     record installed-candidate-launch FAIL installed-candidate 1 "$LOGS/launch.log" \
-      "<install>/openbook -headless -profile <tmp> about:blank"
+      "<install>/openbook -headless -profile <tmp> about:blank (started as $LAUNCH_AS)"
   fi
   kill "$BP" 2>/dev/null; wait "$BP" 2>/dev/null
 else
@@ -350,15 +396,20 @@ fi
 # ---------------------------------------------------------------------------
 PROBE="$REPO_ROOT/tests/acceptance/marionette_probe.py"
 EXPECT="$REPO_ROOT/tests/acceptance/expect-preview.json"
-if [[ -x "$BIN" && -f "$PROBE" && -f "$EXPECT" ]]; then
-  python3 "$PROBE" --binary "$BIN" --expect "$EXPECT" \
-    --json "$LOGS/probe.json" >"$LOGS/probe.log" 2>&1
+if [[ -x "$BIN" && -f "$PROBE" && -f "$EXPECT" && -n "$UNPRIV_BLOCK" ]]; then
+  record runtime-hardening-effective BLOCKED installed-candidate 77 "$LOGS/launch.log" "$UNPRIV_BLOCK"
+  record installed-extension-activation BLOCKED installed-candidate 77 "$LOGS/launch.log" "$UNPRIV_BLOCK"
+elif [[ -x "$BIN" && -f "$PROBE" && -f "$EXPECT" ]]; then
+  PROBE_JSON="$LOGS/probe.json"; [[ ${#AS_UNPRIV[@]} -eq 0 ]] || PROBE_JSON="$RUN_DIR/probe.json"
+  ${AS_UNPRIV[@]+"${AS_UNPRIV[@]}"} python3 "$PROBE" --binary "$BIN" --expect "$EXPECT" \
+    --json "$PROBE_JSON" >"$LOGS/probe.log" 2>&1
   rc=$?
+  [[ "$PROBE_JSON" == "$LOGS/probe.json" || ! -f "$PROBE_JSON" ]] || cp -- "$PROBE_JSON" "$LOGS/probe.json"
   case "$rc" in
     0) record runtime-hardening-effective PASS installed-candidate 0 "$LOGS/probe.log" \
-         "marionette_probe.py --binary <install>/openbook --expect expect-preview.json"
+         "marionette_probe.py --binary <install>/openbook --expect expect-preview.json (started as $LAUNCH_AS)"
        record installed-extension-activation PASS installed-candidate 0 "$LOGS/probe.json" \
-         "marionette_probe.py (addons_enabled expectations)" ;;
+         "marionette_probe.py (addons_enabled expectations; started as $LAUNCH_AS)" ;;
     3) record runtime-hardening-effective BLOCKED installed-candidate 3 "$LOGS/probe.log" \
          "marionette_probe.py (Marionette did not answer)"
        record installed-extension-activation BLOCKED installed-candidate 3 "$LOGS/probe.log" \
@@ -562,8 +613,12 @@ for gid in $EXT_GATES; do
     continue
   fi
   gout="$WORK/ext/$gid"; mkdir -p "$gout"
-  python3 "$harness" --binary "$BIN" --out "$gout" --candidate-sha256 "$CAND_SHA" >"$glog" 2>&1
+  ${AS_ROOT[@]+"${AS_ROOT[@]}"} python3 "$harness" --binary "$BIN" --out "$gout" --candidate-sha256 "$CAND_SHA" >"$glog" 2>&1
   rc=$?
+  # The harness ran as root through sudo: hand what it wrote back, so this user can
+  # read, copy and remove it (a failed hand-back surfaces as the copy failing below).
+  # shellcheck disable=SC2024  # the log is the invoking user's own; only chown needs root
+  [[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown -R "$(id -u):$(id -g)" "$gout" >>"$glog" 2>&1
   # KEEP what the harness produced (captures, fixture logs, verdict). A result whose
   # evidence cannot be retained is not auditable, so a failed copy can never be PASS.
   ext_kept=1

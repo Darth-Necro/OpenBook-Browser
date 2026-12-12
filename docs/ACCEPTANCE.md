@@ -47,6 +47,17 @@ without a harness or a browser binary, the row is BLOCKED and names the prerequi
 Neither has been run against a candidate built from the current tree: both rows in
 `release/evidence-manifest.json` are NOT_RUN.
 
+Who runs what (ADR-0060). The launch and probe gates are "starts as an ordinary user"; the
+two harnesses need root. Both hold whoever starts the command. Started as an ordinary user
+(the hosted runner), the browser gates run as that user and each harness is run through
+`sudo -n` when passwordless sudo exists, its evidence handed back to the invoking user;
+without sudo nothing is escalated and the harness reports the missing root. Started as
+root, each harness runs as root and the browser gates drop to uid 65534 (`setpriv`;
+`OPENBOOK_ACCEPTANCE_UID` overrides the uid, `OPENBOOK_ACCEPTANCE_SETPRIV` the tool). If
+privileges cannot be dropped those rows are BLOCKED; a root launch is never recorded as an
+ordinary-user launch. Each browser row records the uid it started as. The checkout and the
+extraction directory must be readable by that uid, or the rows are BLOCKED saying so.
+
 Each run keeps its logs, captures and verdicts in its own directory,
 `<archive>.acceptance-logs/<UTC>-<sha12>/` beside the report, and never removes an
 earlier run's. Rows name their log relative to the report, and the report records

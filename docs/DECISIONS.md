@@ -1945,3 +1945,46 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   on the container host; its Docker checks and `--configure` were not exercised there.
 - **Status.** Written, not run. Every runner-specific step is unverified until the
   owner starts the workflow after merge.
+
+## ADR-0060 — Combining the port PRs for the first Linux x64 developer-preview candidate; two defects found in doing so (2026-12-12)
+
+- **Context.** Three pre-existing PRs were replaced by port PRs opened from `main` (15af35f) in
+  parallel and meant to merge in ADR order: #88 (ADR-0057, replaces #75), #87 (ADR-0058,
+  replaces #81) and #86 (ADR-0059, replaces #83, which was stacked on both). Nothing had
+  exercised them together, and a release candidate is one tree.
+- **Decision: integrate without rewriting.** This branch merges the three port branches in
+  ADR order as real merges, so every port commit is kept as its author wrote it and each PR's
+  review stays valid. The only textual conflicts were the append-only logs
+  (`docs/DECISIONS.md`, `docs/ACCEPTANCE.md`); both sides were kept in ADR order. Merging this
+  branch is the integrated, built and exercised combination of those PRs, not a competing
+  implementation of them. Nothing from #75, #81 or #83, or from an earlier hand merge of
+  them, is carried.
+- **Defect 1: `sign.sh` wrote a `.sha256` sidecar into the sealed tree.** `sign.sh --artifact
+  <objdir>/dist/bin/openbook-build-provenance.json` signed the attestation and also wrote
+  `openbook-build-provenance.json.sha256` beside it. The attestation lives in the tree the
+  package seal covers, and the seal's exclusions exempt only the attestation and its
+  `.asc`/`.sig`. `build_provenance.py --verify --root` then reported "UNEXPECTED member not
+  covered by the attestation: openbook-build-provenance.json.sha256" (exit 6) and
+  `package.sh` would refuse the tree, so no candidate could be packaged from the documented
+  chain (reproduced on a synthetic sealed tree). Nothing reads that sidecar. `sign.sh` now
+  writes only the detached signature for the attestation and keeps the relative-name sidecar
+  for archives. Rejected: widening the seal's exclusions (it would weaken what the seal
+  covers), moving the sidecar out of the tree, and having `package.sh` delete members.
+  `tests/release/test_sign_attestation_sidecar.py` fails when the guard line is removed.
+- **Defect 2: ADR-0057 and ADR-0059 compose to a hosted run that cannot pass two gates.**
+  ADR-0059 pins the hosted workflow to the ordinary runner user (the launch gate is "starts
+  as an ordinary user", and `test_hosted_acceptance.py` rejects `sudo` there). ADR-0057's
+  harnesses need root for `nsenter`, so on that workflow `proxy-live-leak-capture` and
+  `ai-provider-integration` are BLOCKED for the missing root on every run. Each ADR is right
+  alone. The workflow is unchanged; `candidate-acceptance.sh` now serves both whoever starts
+  it (see `docs/ACCEPTANCE.md`, "Who runs what"): as an ordinary user it runs each harness
+  through `sudo -n` when passwordless sudo exists and hands the evidence back; as root it
+  runs the harnesses as root and drops the browser gates to an unprivileged uid with
+  `setpriv`, BLOCKED rather than a root launch when it cannot. Each browser row records the
+  uid it started as. `tests/release/test_acceptance_privilege.py` observes the command line of
+  every gate in each mode and kills four mutations of the wiring. It is fixture evidence
+  about the wiring; the uid a real candidate started as is in that run's report.
+- **Not changed.** The mandatory gates, their pass rules, the privacy defaults, the promotion
+  requirements and the scope manifest. The structural blockers recorded in ADR-0047 (the
+  egress observer's unautomated scenarios) and `tests/README.md` (`component-gates` under one
+  uid, the signed-update predecessor) remain owner decisions and are not worked around.
