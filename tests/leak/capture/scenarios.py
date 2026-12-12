@@ -7,6 +7,16 @@ to be DRIVEN (click a control, fail a proxy mid-session, consent to a provider)
 need automation the harness does not have, and are listed as explicitly NOT RUN
 with the prerequisite rather than quietly omitted — an unlisted scenario reads as
 a scenario that passed.
+
+Since ADR-0058 ("block until chosen") a launch-only scenario observes a browser
+on which no connection mode was ever chosen: the start-up block is in place and
+the expected capture holds NO browser flow - any packet off the machine is a
+failure. Each such scenario therefore declares "mode": "unconfigured", which the
+observer stamps on its flows (release/egress-policy.json blocked_until_chosen).
+That is a stronger statement about the default state and a weaker one about
+normal browsing: the background services the policy allows AFTER "Start
+Browsing" (Remote Settings, DoH) are no longer exercised by these scenarios.
+Observing them needs the browser driven through the welcome page, listed below.
 """
 from __future__ import annotations
 
@@ -113,6 +123,7 @@ BROWSER_SCENARIOS = [
                 "about, and the one where onboarding/experiment/telemetry traffic would appear"),
         "seconds": 90,
         "launches": 1,
+        "mode": "unconfigured",
         "command": _launch("first-launch-idle", 60),
     },
     {
@@ -122,6 +133,7 @@ BROWSER_SCENARIOS = [
                 "appear on the second launch, not the first"),
         "seconds": 130,
         "launches": 2,
+        "mode": "unconfigured",
         "command": _launch("returning-profile", 45, launches=2),
     },
     {
@@ -131,6 +143,7 @@ BROWSER_SCENARIOS = [
                 "pages load, so an about:blank launch cannot see them"),
         "seconds": 90,
         "launches": 1,
+        "mode": "unconfigured",
         "command": _launch("newtab-and-preferences", 60, urls=("about:newtab", "about:preferences")),
     },
     {
@@ -140,6 +153,7 @@ BROWSER_SCENARIOS = [
                 "not be able to override them, and no provider endpoint may be contacted"),
         "seconds": 90,
         "launches": 1,
+        "mode": "unconfigured",
         "command": _launch("ai-disabled-default", 45, ai_check=True, urls=("about:addons",)),
     },
 ]
@@ -158,8 +172,16 @@ AUTOMATION_GATED = [
     {"id": "webrtc-leak",
      "why": "WebRTC must not reveal a non-proxied address",
      "needs": "a page that starts a peer connection, and a STUN endpoint to observe"},
+    {"id": "normal-mode-background-egress",
+     "why": ("after 'Start Browsing', only the allowed background services and DoH may be "
+             "contacted; launch-only scenarios no longer reach this state (ADR-0058)"),
+     "needs": "Marionette-driven click on the welcome page's Start Browsing"},
+    {"id": "startup-window-with-url",
+     "why": ("a profile that chose normal browsing, launched with a URL: nothing may leave before "
+             "the extension lifts the start-up block, and nothing to the OS resolver ever (ADR-0058)"),
+     "needs": "a profile carried through 'Start Browsing' first, then relaunched with a URL"},
     {"id": "resolver-fallback",
-     "why": "a DoH outage must fall back only to the exact configured resolver",
+     "why": "a DoH outage must produce NO plaintext DNS at all (DoH only; ADR-0049, ADR-0058)",
      "needs": "a controllable DNS failure inside the namespace"},
     {"id": "extension-restart-crash",
      "why": "routing must stay closed while the proxy extension is restarting",
