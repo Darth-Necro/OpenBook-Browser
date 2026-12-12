@@ -1978,12 +1978,26 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `ai-provider-integration` are BLOCKED for the missing root on every run. Each ADR is right
   alone. The workflow is unchanged; `candidate-acceptance.sh` now serves both whoever starts
   it (see `docs/ACCEPTANCE.md`, "Who runs what"): as an ordinary user it runs each harness
-  through `sudo -n` when passwordless sudo exists and hands the evidence back; as root it
-  runs the harnesses as root and drops the browser gates to an unprivileged uid with
-  `setpriv`, BLOCKED rather than a root launch when it cannot. Each browser row records the
-  uid it started as. `tests/release/test_acceptance_privilege.py` observes the command line of
-  every gate in each mode and kills four mutations of the wiring. It is fixture evidence
-  about the wiring; the uid a real candidate started as is in that run's report.
+  through `sudo -n` when `OPENBOOK_ACCEPTANCE_SUDO=1` is set, passwordless sudo works, and
+  hands the evidence back; as root it runs the harnesses as root and drops the browser gates
+  to an unprivileged uid with `setpriv`, BLOCKED rather than a root launch when it cannot.
+  Each browser row records the uid it started as. `tests/release/test_acceptance_privilege.py`
+  observes the command line of every gate in each mode and kills five mutations of the wiring.
+  It is fixture evidence about the wiring; the uid a real candidate started as is in that
+  run's report.
+- **Escalation is opt-in, not automatic (found by the first CI run of the integration).** The
+  first version of this wiring escalated whenever `sudo -n true` succeeded. The CI python-gates
+  job runs as a user with passwordless sudo, so the stub-driven tests of the extension
+  harnesses (`test_acceptance_extension_gates.py`) ran their stubs through `sudo`, whose
+  environment reset dropped the test's control variable; 17 of 50 checks failed because the
+  stubs defaulted to PASS. That is also the wrong default for a release script: a host that
+  merely has a warm sudo timestamp or a passwordless rule would be taken to root unasked.
+  Rejected: making only the tests hermetic (the script would still escalate silently),
+  forwarding the whole environment through `sudo` (widens what root inherits), and testing
+  for a harness-specific flag name. Escalation now happens only when the caller sets
+  `OPENBOOK_ACCEPTANCE_SUDO=1`; the hosted workflow sets it (and `test_hosted_acceptance.py`
+  fails when it does not), and `test_acceptance_privilege.py` covers the CI case (sudo
+  available, not asked for: no `sudo` call at all) and a mutation that removes the opt-in.
 - **Not changed.** The mandatory gates, their pass rules, the privacy defaults, the promotion
   requirements and the scope manifest. The structural blockers recorded in ADR-0047 (the
   egress observer's unautomated scenarios) and `tests/README.md` (`component-gates` under one

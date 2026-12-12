@@ -384,10 +384,18 @@ jobs:
 
       - name: Installed-candidate acceptance (build/scripts/candidate-acceptance.sh)
         timeout-minutes: 60
+        env:
+          # The extension harnesses (ADR-0057) enter the watched namespace with
+          # nsenter and need root. The command itself stays the ordinary runner
+          # user (ADR-0059): with this set it takes root for those harnesses only,
+          # through its own non-interactive step, and says so on their rows
+          # (ADR-0060). Unset, the harnesses report the missing root and are BLOCKED.
+          OPENBOOK_ACCEPTANCE_SUDO: "1"
         run: |
           echo "STAGE=running candidate acceptance" >> "$GITHUB_ENV"
-          # As the runner user: the launch gate is "starts as an ordinary user",
-          # and the egress observer gets its namespace from Docker, not from root.
+          # As the runner user: the launch gate is "starts as an ordinary user".
+          # The root the extension harnesses need is taken by the command for
+          # those harnesses only; the egress observer gets its namespace from Docker.
           rc=0
           build/scripts/candidate-acceptance.sh \
             --candidate "$CANDIDATE" \

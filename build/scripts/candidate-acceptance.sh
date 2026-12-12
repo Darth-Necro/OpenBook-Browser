@@ -328,16 +328,17 @@ fi
 #    The launch and probe gates are "starts as an ordinary user". The extension
 #    harnesses of section 8 need root (nsenter into the watched namespace); the
 #    browser they drive runs in a container as an unprivileged uid.
-#      started as an ordinary user: the browser gates run as that user, and each
-#        harness is run through `sudo -n` when passwordless sudo exists (a hosted
-#        runner has it). Without it the harness reports "root on the host" and its
-#        row is BLOCKED.
+#      started as an ordinary user: the browser gates run as that user. Each harness
+#        runs through `sudo -n` ONLY when OPENBOOK_ACCEPTANCE_SUDO=1 is set (the
+#        hosted workflow sets it) and passwordless sudo works: root is never taken
+#        silently, because a warm sudo timestamp would otherwise be enough. Without
+#        it the harness reports "root on the host" and its row is BLOCKED.
 #      started as root: each harness runs as root, and the browser gates drop to an
 #        unprivileged uid (setpriv; OPENBOOK_ACCEPTANCE_UID, default 65534). When
 #        privileges cannot be dropped the browser gates are BLOCKED. They are never
 #        run as root and recorded as an ordinary-user launch.
 # ---------------------------------------------------------------------------
-AS_UNPRIV=() AS_ROOT=() UNPRIV_BLOCK="" LAUNCH_AS="uid $(id -u)"
+AS_UNPRIV=() AS_ROOT=() AS_ROOT_NOTE="" UNPRIV_BLOCK="" LAUNCH_AS="uid $(id -u)"
 RUN_DIR="$WORK/run"; mkdir -p "$RUN_DIR"
 if [[ "$(id -u)" -eq 0 ]]; then
   UNPRIV_UID="${OPENBOOK_ACCEPTANCE_UID:-65534}"
@@ -353,9 +354,10 @@ if [[ "$(id -u)" -eq 0 ]]; then
                env "HOME=$RUN_DIR" "TMPDIR=$RUN_DIR" PYTHONDONTWRITEBYTECODE=1)
     LAUNCH_AS="uid $UNPRIV_UID (dropped from root with setpriv)"
   fi
-elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+elif [[ "${OPENBOOK_ACCEPTANCE_SUDO:-}" == "1" ]] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
   OB_ENV=(); while IFS= read -r _v; do OB_ENV+=("$_v=${!_v}"); done < <(compgen -e | grep '^OPENBOOK_' || true)
   AS_ROOT=(sudo -n -H env "PATH=$PATH" PYTHONDONTWRITEBYTECODE=1 ${OB_ENV[@]+"${OB_ENV[@]}"})
+  AS_ROOT_NOTE="; run as root through sudo -n"
 fi
 if [[ -z "$UNPRIV_BLOCK" && ${#AS_UNPRIV[@]} -gt 0 ]]; then
   # Every file the browser gates read must be readable by that uid, or the gate
@@ -688,7 +690,7 @@ PYV
             "$hname exited 0 but its own documents do not establish a PASS for this candidate: $why"
         else
           record "$gid" PASS installed-candidate 0 "$glog" \
-            "$hname --binary <install>/openbook (every sub-check PASS; captures and verdict kept under $gid-evidence/)"
+            "$hname --binary <install>/openbook (every sub-check PASS; captures and verdict kept under $gid-evidence/$AS_ROOT_NOTE)"
         fi ;;
     77) record "$gid" BLOCKED installed-candidate 77 "$glog" "$hname could not run or complete: $why" ;;
     *)  record "$gid" FAIL installed-candidate "$rc" "$glog" \

@@ -219,6 +219,10 @@ def problems(raw: str, pins: set) -> list:
             out.append(f"acceptance: candidate-acceptance.sh must be called with {arg}")
     if re.search(r"sudo[^\n]*candidate-acceptance\.sh", c):
         out.append("acceptance: must run as the ordinary runner user, not under sudo")
+    step = c[c.find("Installed-candidate acceptance (build/scripts/candidate-acceptance.sh)"):].split("\n      - name:", 1)[0]
+    if 'OPENBOOK_ACCEPTANCE_SUDO: "1"' not in step.split("run:")[0]:
+        out.append('acceptance: the step must set OPENBOOK_ACCEPTANCE_SUDO: "1", or the extension harnesses '
+                   "(which need root) are BLOCKED on every run (ADR-0060)")
 
     # -- the key ------------------------------------------------------------
     if "DISPOSABLE" not in c or "NOT PROMOTABLE" not in c:
@@ -317,6 +321,7 @@ def test_workflow() -> None:
     mutated("acceptance without the package seal", rep('            --package-seal "${CANDIDATE}.packageseal.json" \\\n', ""), "--package-seal")
     mutated("acceptance without the approved key", rep('            --approved-key "$OPENBOOK_PROVENANCE_PUBKEY" \\\n', ""), "--approved-key")
     mutated("acceptance as root", rep("          build/scripts/candidate-acceptance.sh \\\n", "          sudo -H build/scripts/candidate-acceptance.sh \\\n"), "sudo")
+    mutated("acceptance without the root the extension harnesses need", rep('          OPENBOOK_ACCEPTANCE_SUDO: "1"\n', ""), "OPENBOOK_ACCEPTANCE_SUDO")
     mutated("a summary that does not say NOT PROMOTABLE", lambda t: t.replace("NOT PROMOTABLE", "not for release"), "NOT PROMOTABLE")
     mutated("a signing key from elsewhere", rep('echo "OPENBOOK_GPG_KEY_ID=$fpr"', 'echo "OPENBOOK_GPG_KEY_ID=$RELEASE_KEY"'), "key:")
     mutated("an imported signing key", rep('echo "STAGE=generating the disposable signing key"', 'gpg --batch --import "$HOME/release.key"; echo "STAGE=generating the disposable signing key"'), "imported")
