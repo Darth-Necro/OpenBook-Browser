@@ -70,12 +70,12 @@ Measured on the head of this branch, as root, with the CI packages installed (`f
   - `test_release_gate_evidence.py`: 1 of 19 checks. `an all-PASS run whose revision/dirtiness cannot be determined is BLOCKED, not PASS` gets PASS. On an export of `origin/main`, the same test fails a different check (`all-pass with exit 0 is PASS`), so its result depends on where it runs.
   - `test_evidence_manifest_guard.py`: 1 of 16 checks. In the export, the two gates above exit 1, so the committed PASS rows for `build-provenance-trust` and `desktop-and-launcher` are stale.
   - `test_desktop_and_launcher.py`: 2 of 34 checks. As root, the test runs the launcher as `nobody` through `setpriv`. The export directory is 0700, so `nobody` cannot reach the launcher, and it exits 126 (`Permission denied`).
-  - `test_deb_build.py`: exit 77 as root (39 checks ran, 1 skipped). CI runs it without `sudo` (`ci.yml:143`), as a non-root user. Run that way on an export of `HEAD`, it passes (41 checks).
+  - `test_deb_build.py`: exit 77 as root (39 checks ran, 1 skipped). CI runs it without `sudo` (`ci.yml:145`), as a non-root user. Run that way on an export of `HEAD`, it passes (41 checks).
 - The working-tree run as root has two FAILs, both caused by running as root:
   - `test_deb_build.py`, as above.
   - `test_evidence_manifest_guard.py`: the committed row for `desktop-and-launcher` records 43 checks. An ordinary user gets 43 (`OK: desktop entry + launcher arg-safety — 43 checks passed.`). Root gets 35, because `main()` runs different functions for each uid (`tests/desktop-integration/test_desktop_and_launcher.py:487-506`).
 
-CI does not call `release-gate.sh`; it runs each suite directly. For CI parity, run the `.deb` and desktop suites as an ordinary user, and run `test_rehearse_update.py` under `sudo`, as `ci.yml` does at line 146. Set `OPENBOOK_REQUIRE_TOOLS=1` as CI does (`ci.yml:84-86`). Each `--clean` FAIL is an owner decision: fixing one changes a gate, a test, or a protected evidence record.
+CI does not call `release-gate.sh`; it runs each suite directly. For CI parity, run the `.deb` and desktop suites as an ordinary user, and run `test_rehearse_update.py` under `sudo`, as `ci.yml` does at line 148. Set `OPENBOOK_REQUIRE_TOOLS=1` as CI does (`ci.yml:86-88`). Each `--clean` FAIL is an owner decision: fixing one changes a gate, a test, or a protected evidence record.
 
 ## Tier 2: installed-browser acceptance
 
