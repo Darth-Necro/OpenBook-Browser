@@ -95,11 +95,16 @@ always false: the graphical walkthrough is a separate record on a real desktop. 
 
 With the real browser, remember:
 
-- A fresh profile blocks every request until the first-run choice is made (fail closed), so the local server sees
-  the link's request only after that choice. The verifier then reports the single-instance evidence it can get without a
-  click (no second main process, same window set, a changed window title) and says that no request was expected. To make
-  the choice by keyboard, pass `--first-run-keys 'Tab Return'` (xdotool key names, sent to the first window); the screenshot
-  is taken afterwards.
+- A fresh profile blocks every request until the first-run choice is made (fail closed), so the local server sees the link's
+  request only after that choice. Before it, the verifier looks for what it can see without a click: the single running process
+  is unchanged (a short-lived second client that hands the URL over and exits is waited for), the window title changed or a new
+  window opened, and it saves `screenshots/link-xdg-open.png` / `link-gtk-launch.png`. If it sees none of those it reports the
+  step `NOT_RUN` (not PASS, not FAIL) and says so. To make the choice by keyboard, pass `--first-run-keys 'Tab Return'`
+  (xdotool key names, sent to the activated first window); the first-run screenshot is taken afterwards, and it is retaken until
+  it has content and stops changing (`--screenshot-timeout`, default 60 s) because a real browser paints late.
+- Where the profile went is found by comparing directory listings of HOME before and after the first launch (the top-most
+  new directories, wherever they are), not by assuming a new top-level entry; the uninstall step checks those directories
+  survive `apt-get remove` and `purge`.
 - Docker's default seccomp/AppArmor profiles can stop the content sandbox from starting. If the browser does not start,
   rerun with `--docker-arg=--security-opt=seccomp=unconfined` and/or `--browser-env MOZ_DISABLE_CONTENT_SANDBOX=1`; both
   are written into the report as deviations. A sandbox that cannot start is a finding, not something to hide.

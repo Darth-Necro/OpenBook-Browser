@@ -152,9 +152,18 @@ def parse_ps(text: str) -> list[dict]:
 
 
 def main_browser_processes(rows: list[dict]) -> list[dict]:
-    """The browser's main process(es): the real binary or the stand-in, never a -contentproc child."""
+    """The browser's main process(es): the real binary or the stand-in, never a -contentproc child and never a fork of the main
+    process that still carries its argv (helpers such as the graphics probe); a second INSTANCE has a parent outside the browser."""
     pat = re.compile(r"(^|\s)/usr/lib/openbook/(openbook|openbook-bin|openbook-standin)(\s|$)")
-    return [r for r in rows if pat.search(r["args"]) and " -contentproc " not in r["args"] + " "]
+    hits = [r for r in rows if pat.search(r["args"]) and " -contentproc " not in r["args"] + " "]
+    pids = {r["pid"] for r in hits}
+    return [r for r in hits if r["ppid"] not in pids]
+
+
+def top_new_dirs(before: list[str], after: list[str]) -> list[str]:
+    """Directories that exist now and did not before, without their own new subdirectories: where a program put its data."""
+    new = set(after) - set(before)
+    return sorted(d for d in new if (os.path.dirname(d) or ".") not in new)
 
 
 def parse_ldconfig(text: str) -> dict[str, str]:
@@ -261,6 +270,31 @@ def overall_verdict(counts: dict, payload_kind: str, prerequisite_missing: bool,
             return "HEADLESS_CHECKS_PASS_GUI_STEPS_NOT_RUN", True
         return "INCOMPLETE (some headless steps NOT_RUN)", False
     return "INCOMPLETE (payload not recognized)", False
+
+
+def link_verdict(real: bool, first: int, before_main: list[int], after_main: list[int], wins_before: int, wins_after: int,
+                 title_before, title_after, server_saw: bool, opener_rc: int, tab_recorded: bool = False) -> tuple[str, list[str], list[str]]:
+    """(status, problems, notes) for 'the running instance took the link'. A second main process or a vanished window is a FAIL; PASS needs
+    positive evidence that the link was taken (a request at the local server, a changed title or a new window; for the stand-in also its own
+    record of a tab). A fresh real profile blocks requests until the first-run choice, so without any evidence the answer is NOT_RUN."""
+    probs, notes = [], []
+    if before_main != after_main or after_main != [first]:
+        probs.append(f"the link started or ended a process: before {before_main}, after {after_main} (the running instance is {first})")
+    if wins_after < wins_before or (not real and wins_after != wins_before):
+        probs.append(f"the number of OpenBook windows changed from {wins_before} to {wins_after}")
+    elif wins_after > wins_before:
+        notes.append("the running instance opened the link in a NEW WINDOW, not a tab; same process, so still its own handling")
+    if opener_rc != 0:
+        probs.append(f"the opener exited {opener_rc}")
+    if not real:
+        if not tab_recorded:
+            probs.append("the running stand-in instance did not record a tab for the link")
+        if not server_saw:
+            probs.append("the local server never saw the request")
+    if probs:
+        return FAIL, probs, notes
+    took = server_saw or title_after != title_before or wins_after > wins_before
+    return (PASS if took else NOT_RUN), [], notes
 
 
 # A maintainer script must never touch a default browser (the user's or the system's) and never start the browser.
@@ -1005,6 +1039,23 @@ def procs(ctx: Ctx) -> list[dict]:
     return parse_ps(out)
 
 
+def home_dirs(ctx: Ctx) -> list[str]:
+    rc, out = ctx.x(ctx.o["session"], "find /home/tester -mindepth 1 -maxdepth 4 -type d -printf '%P\\n' 2>/dev/null | sort", quiet=True)
+    return [ln for ln in out.splitlines() if ln.strip()]
+
+
+def snap(ctx: Ctx, name: str) -> str | None:
+    """Plain X screenshot of the root window into OUT/screenshots/NAME.png (for a person to read); None if it failed."""
+    rc, out = ctx.x(ctx.o["session"], f"import -window root /shared/{name}.png", user="tester", env=session_env(ctx), quiet=True)
+    src = ctx.shared / ctx.o["session"] / f"{name}.png"
+    if rc != 0 or not src.exists():
+        return None
+    dest = ctx.out / "screenshots"
+    dest.mkdir(exist_ok=True)
+    shutil.copy(src, dest / f"{name}.png")
+    return f"screenshots/{name}.png"
+
+
 def step_x_session(ctx: Ctx):
     c = ctx.o["session"]
     env = session_env(ctx)
@@ -1046,6 +1097,7 @@ def step_first_launch(ctx: Ctx):
     c = ctx.o["session"]
     env = session_env(ctx)
     home_before = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=env, quiet=True)[1].split())
+    dirs_before = home_dirs(ctx)
     ctx.o["home_before_launch"] = home_before
     ctx.x(c, "exec /usr/bin/openbook >>/shared/browser.log 2>&1", user="tester", env=env, detach=True)
     t_win = 25 if ctx.payload_kind == "stand-in" else ctx.a.window_timeout
@@ -1059,7 +1111,11 @@ def step_first_launch(ctx: Ctx):
     obs = {"home_entries_before_first_launch": home_before}
     if not w:
         log = (ctx.shared / c / "browser.log")
-        return FAIL, (f"no window of class {want!r} appeared within {t_win}s; windows: {windows(ctx)}; browser.log tail: "
+        seen = windows(ctx)
+        obs["windows_seen"] = seen
+        why = (f"windows exist but none has the WM_CLASS class {want!r}: {[x['wm_class'] for x in seen]}" if seen
+               else "no window was mapped at all")
+        return FAIL, (f"no window of class {want!r} appeared within {t_win}s ({why}); browser.log tail: "
                       f"{log.read_text(errors='replace')[-400:] if log.exists() else ''}"), obs
     main = main_browser_processes(procs(ctx))
     uid = main[0]["uid"] if main else None
@@ -1069,9 +1125,11 @@ def step_first_launch(ctx: Ctx):
     ctx.o["window_count"] = len([x for x in windows(ctx) if x["wm_class"] and x["wm_class"][1] == want])
     ctx.o["home_after_launch"] = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=env, quiet=True)[1].split())
     new_home = sorted(set(ctx.o["home_after_launch"]) - set(home_before))
-    ctx.o["profile_entries"] = [n for n in new_home if n not in (".cache", ".dbus", ".local", ".config")] or new_home
+    new_dirs = top_new_dirs(dirs_before, home_dirs(ctx))
+    ctx.o["profile_entries"] = new_dirs
     obs.update({"window": w, "WM_CLASS": list(w["wm_class"]), "_NET_WM_PID": w["pid"], "_GTK_APPLICATION_ID": w["gtk_application_id"],
-                "main_processes": main, "process_uid": uid, "StartupWMClass": want, "new_in_home": new_home, "window_count": ctx.o["window_count"],
+                "main_processes": main, "process_uid": uid, "StartupWMClass": want, "new_in_home": new_home, "new_directories_in_home": new_dirs,
+                "window_count": ctx.o["window_count"],
                 "note": "_GTK_APPLICATION_ID is only set by GtkApplication programs; Firefox does not set it, so absence is not a defect"})
     probs = []
     if w["wm_class"][1] != want:
@@ -1085,30 +1143,45 @@ def step_first_launch(ctx: Ctx):
     if probs:
         return FAIL, "; ".join(probs), obs
     return PASS, (f"window WM_CLASS={w['wm_class']} matches StartupWMClass={want!r}; main process pid {ctx.o['first_pid']} "
-                  f"runs as uid {uid} (unprivileged); {len(new_home)} new entr(y/ies) in a fresh HOME"), obs
+                  f"runs as uid {uid} (unprivileged); it created {new_dirs[:4]} in a fresh HOME"), obs
 
 
 def step_first_run_screenshot(ctx: Ctx):
     c = ctx.o["session"]
     env = session_env(ctx)
     if ctx.a.first_run_keys and ctx.payload_kind != "stand-in":
-        ctx.x(c, f"xdotool windowfocus {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
+        ctx.x(c, f"timeout 20 xdotool windowactivate {ctx.o['window_id']} key --clearmodifiers {ctx.a.first_run_keys}", user="tester", env=env)
         time.sleep(3)
     time.sleep(ctx.a.settle)
-    rc, out = ctx.x(c, "import -window root /shared/first-run.png && identify -format '%w %h %k' /shared/first-run.png", user="tester", env=env)
+    # a real browser paints late: capture until the picture has content and two captures in a row are identical
+    deadline = time.time() + (8 if ctx.payload_kind == "stand-in" else ctx.a.screenshot_timeout)
+    prev_hash, info, attempts, stable = None, None, 0, False
+    while True:
+        attempts += 1
+        rc, out = ctx.x(c, "import -window root /shared/first-run.png && identify -format '%w %h %k\\n' /shared/first-run.png && "
+                           "sha256sum /shared/first-run.png", user="tester", env=env, quiet=True)
+        m = re.search(r"(\d+) (\d+) (\d+)\s*\n([0-9a-f]{64})", out)
+        info = (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) if m else None
+        if info and info[2] >= 12 and prev_hash == info[3]:
+            stable = True
+            break
+        prev_hash = info[3] if info else None
+        if time.time() >= deadline:
+            break
+        time.sleep(3)
     shot = ctx.shared / c / "first-run.png"
     dest = ctx.out / "screenshots"
     dest.mkdir(exist_ok=True)
     if shot.exists():
         shutil.copy(shot, dest / "first-run.png")
-    m = re.search(r"(\d+) (\d+) (\d+)\s*$", out.strip())
-    colors = int(m.group(3)) if m else 0
-    obs = {"png": "screenshots/first-run.png", "identify": out.strip()[-60:], "unique_colors": colors,
+    colors = info[2] if info else 0
+    obs = {"png": "screenshots/first-run.png", "size": f"{info[0]}x{info[1]}" if info else None, "unique_colors": colors, "captures": attempts,
+           "stable_between_the_last_two_captures": stable,
            "how_to_read": "open the PNG: it must show the first-run window; a person must judge that it explains the choice and whether browsing is blocked or ready"}
     if not shot.exists() or colors < 12:
-        return FAIL, f"the screenshot is missing or blank ({colors} unique colors)", obs
-    return PASS, (f"saved {obs['png']} ({m.group(1)}x{m.group(2)}, {colors} colors). The file proves a window painted; "
-                  "whether its text is right is for a person to judge"), obs
+        return FAIL, f"the screenshot is missing or blank ({colors} unique colors after {attempts} captures)", obs
+    return PASS, (f"saved {obs['png']} ({obs['size']}, {colors} colors, {'stable' if stable else 'still changing'} after {attempts} captures). "
+                  "The file proves a window painted; whether its text is right is for a person to judge"), obs
 
 
 def step_choose_openbook_with_user_tools(ctx: Ctx):
@@ -1159,42 +1232,45 @@ def link_step(ctx: Ctx, how: str, tag: str):
     port = start_httpd(ctx)
     want = ctx.o["startup_wm_class"]
     first = ctx.o["first_pid"]
+    real = ctx.payload_kind != "stand-in"
     url = f"http://127.0.0.1:{port}/{tag}"
     before_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
     wins_before = [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
     title_before = wins_before[0]["name"] if wins_before else None
     t0 = time.time()
     rc, out = xq(ctx, how.format(url=url), timeout=60, quiet=False)
-    seen = wait_for(lambda: f"/{tag}" in httpd_paths(ctx), 20 if ctx.payload_kind == "stand-in" else 8)
-    time.sleep(1.5)
+    seen = wait_for(lambda: f"/{tag}" in httpd_paths(ctx), 8 if real else 20)
+    # a remote call starts a short-lived client process that hands the URL over and exits: give it time, then require ONE main process
+    wait_for(lambda: sorted(m["pid"] for m in main_browser_processes(procs(ctx))) == [first], 15)
+    time.sleep(1.0)
     after_main = sorted(m["pid"] for m in main_browser_processes(procs(ctx)))
     wins_after = [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want]
     title_after = wins_after[0]["name"] if wins_after else None
+    shot = snap(ctx, f"link-{tag}")
     obs = {"command": how.format(url=url), "exit": rc, "main_pids_before": before_main, "main_pids_after": after_main,
            "windows_before": len(wins_before), "windows_after": len(wins_after), "window_title_before": title_before,
-           "window_title_after": title_after, "server_saw_request": bool(seen), "seconds": round(time.time() - t0, 1)}
-    probs = []
-    if before_main != after_main or after_main != [first]:
-        probs.append(f"the link started or ended a process: before {before_main}, after {after_main} (the running instance is {first})")
-    if len(wins_after) != len(wins_before):
-        probs.append(f"the number of OpenBook windows changed from {len(wins_before)} to {len(wins_after)} (want a tab in the same window)")
-    if rc != 0:
-        probs.append(f"the opener exited {rc}")
-    if ctx.payload_kind == "stand-in":
+           "window_title_after": title_after, "server_saw_request": bool(seen), "seconds": round(time.time() - t0, 1), "screenshot_after": shot}
+    tab_recorded = False
+    if not real:
         ev = [e for e in standin_events(ctx) if e.get("url") == url]
         obs["standin_events"] = ev
-        if not any(e["kind"] == "tab" and e["pid"] == first for e in ev):
-            probs.append("the running stand-in instance did not record a tab for the link")
-        if not seen:
-            probs.append("the local server never saw the request")
+        tab_recorded = any(e["kind"] == "tab" and e["pid"] == first for e in ev)
     else:
         obs["note"] = ("a fresh profile blocks all requests until the user chooses (fail-closed), so a request at the server is NOT expected "
-                       "before the first-run choice; the single-instance evidence is the unchanged process and window set")
-        if not seen and title_after == title_before:
-            obs["tab_evidence"] = "none: no request at the server and the window title did not change"
-            probs.append("neither a request at the local server nor a window-title change shows the existing instance took the link")
-    return (FAIL, "; ".join(probs), obs) if probs else (PASS, (f"{how.split()[0]} handed the link to the running instance (pid {first}); "
-        f"no second main process, windows {len(wins_before)}->{len(wins_after)}, server saw request={bool(seen)}"), obs)
+                       "before the first-run choice; the single-instance evidence is the unchanged process and a changed window title or a new window")
+    status, probs, notes = link_verdict(real, first, before_main, after_main, len(wins_before), len(wins_after), title_before, title_after,
+                                        bool(seen), rc, tab_recorded)
+    if notes:
+        obs["new_window"] = "; ".join(notes)
+    if status == FAIL:
+        return FAIL, "; ".join(probs), obs
+    if status == NOT_RUN:
+        obs["tab_evidence"] = "none: no request at the server, the window title and the window count are unchanged"
+        return NOT_RUN, (f"{how.split()[0]} left the single running process alone (pid {first}), but nothing shows that it took the link: no request at the "
+                         "local server (expected before the first-run choice), no title change, no new window. Look at " + (shot or "the screenshot")
+                         + ", or rerun with --first-run-keys so the first-run choice is made and the request can reach the server"), obs
+    return PASS, (f"{how.split()[0]} handed the link to the running instance (pid {first}); "
+                  f"no second main process, windows {len(wins_before)}->{len(wins_after)}, server saw request={bool(seen)}"), obs
 
 
 def step_link_xdg_open(ctx: Ctx):
@@ -1220,17 +1296,17 @@ def step_relaunch(ctx: Ctx):
         return FAIL, f"the browser (pid {old}) did not exit on SIGTERM", {}
     if wait_for(lambda: not [w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want], 10) is None:
         return FAIL, "the window did not go away after the process exited", {}
-    home_before = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=session_env(ctx), quiet=True)[1].split())
+    dirs_before = home_dirs(ctx)
     rc, out = xq(ctx, "gtk-launch openbook", quiet=False)
     w = wait_for(lambda: next((w for w in windows(ctx) if w["wm_class"] and w["wm_class"][1] == want), None), 25 if ctx.payload_kind == "stand-in" else ctx.a.window_timeout)
     obs = {"old_pid": old, "gtk_launch_exit": rc}
     if not w:
         return FAIL, "gtk-launch openbook (what a dock icon runs) did not bring the window back", obs
     main = main_browser_processes(procs(ctx))
-    home_after = sorted(ctx.x(c, "ls -A /home/tester", user="tester", env=session_env(ctx), quiet=True)[1].split())
+    added = top_new_dirs(dirs_before, home_dirs(ctx))
     new_pid = main[0]["pid"] if main else None
     ctx.o["first_pid"] = new_pid
-    obs.update({"new_pid": new_pid, "window": w, "main_processes": len(main), "home_entries_added_by_relaunch": sorted(set(home_after) - set(home_before))})
+    obs.update({"new_pid": new_pid, "window": w, "main_processes": len(main), "home_entries_added_by_relaunch": added})
     if len(main) != 1 or new_pid == old:
         return FAIL, f"expected exactly one new main process, got {[m['pid'] for m in main]}", obs
     if obs["home_entries_added_by_relaunch"] and ctx.payload_kind == "stand-in":
@@ -1344,6 +1420,7 @@ def main(argv=None) -> int:
     ap.add_argument("--first-run-keys", default="", help="xdotool key names sent to the first-run window (real browser only), e.g. 'Tab Return'")
     ap.add_argument("--window-timeout", type=int, default=120, help="seconds to wait for the real browser's window")
     ap.add_argument("--settle", type=float, default=4.0, help="seconds to let the window paint before the screenshot")
+    ap.add_argument("--screenshot-timeout", type=int, default=60, help="seconds to keep capturing until the first-run window has content and stops changing (real browser)")
     ap.add_argument("--keep", action="store_true", help="leave the containers running for inspection (you must `docker rm -f` them)")
     ap.add_argument("--self-test", action="store_true", help="build a stand-in .deb and verify it (proves the mechanics, not a release)")
     ap.add_argument("--unit", action="store_true", help="run the offline parser checks and exit")
@@ -1464,6 +1541,12 @@ def unit_checks() -> int:
                     "  12     1  1000 /usr/bin/python3 /usr/lib/openbook/openbook-standin http://x/\n  13     1     0 bash")
     chk([r["pid"] for r in main_browser_processes(rows)] == [10, 12], "main process detection excludes -contentproc")
     chk(main_browser_processes(parse_ps("20 1 1000 /usr/lib/firefox/firefox")) == [], "another browser is not matched")
+    forked = parse_ps("10 1 1000 /usr/lib/openbook/openbook\n11 10 1000 /usr/lib/openbook/openbook\n12 1 1000 /usr/lib/openbook/openbook http://x/\n"
+                      "13 12 1000 /usr/lib/openbook/openbook -contentproc -childID 1 tab")
+    chk([r["pid"] for r in main_browser_processes(forked)] == [10, 12], "a fork of the main process is not an instance, a second client with its own parent is")
+    chk(top_new_dirs([".cache", ".config"], [".cache", ".config", ".config/openbook", ".config/openbook/profiles", ".openbook", ".openbook/x"])
+        == [".config/openbook", ".openbook"], "top-most new directories, wherever the profile went")
+    chk(top_new_dirs([], []) == [] and top_new_dirs(["a"], ["a"]) == [], "no new directories")
     ld = parse_ldconfig("\tlibasound.so.2 (libc6,x86-64) => /lib/x86_64-linux-gnu/libasound.so.2\n\tlibold.so.1 (libc6) => /lib/i386/libold.so.1\n"
                         "\tld-linux-x86-64.so.2 (ELF) => /lib64/ld-linux-x86-64.so.2\n")
     chk(set(ld) == {"libasound.so.2", "ld-linux-x86-64.so.2"}, f"ldconfig parse {ld}")
@@ -1498,6 +1581,19 @@ def unit_checks() -> int:
         "a headless step that did not run makes the run incomplete")
     chk(overall_verdict({PASS: 1, FAIL: 0, NOT_RUN: 30}, "real-browser", True, n_gui)[1] is False, "a missing prerequisite is never complete")
     chk(overall_verdict({PASS: 20, FAIL: 0, NOT_RUN: n_gui}, "unrecognized", False, n_gui)[1] is False, "an unrecognized payload is never complete")
+    lv = link_verdict
+    chk(lv(True, 5, [5], [5], 1, 1, "Welcome", "Welcome", False, 0)[0] == NOT_RUN, "real browser, nothing shows the link was taken: NOT_RUN, not PASS")
+    chk(lv(True, 5, [5], [5], 1, 1, "Welcome", "Problem loading page", False, 0)[0] == PASS, "real browser, the title changed: PASS")
+    chk(lv(True, 5, [5], [5], 1, 1, "Welcome", "Welcome", True, 0)[0] == PASS, "real browser, the server saw the request: PASS")
+    chk(lv(True, 5, [5], [5], 1, 2, "W", "W", False, 0)[0] == PASS, "real browser, the same process opened a new window: PASS")
+    chk(lv(True, 5, [5], [5, 9], 1, 1, "W", "X", True, 0)[0] == FAIL, "a second main process is a FAIL even when the request arrived")
+    chk(lv(True, 5, [5], [9], 1, 1, "W", "X", True, 0)[0] == FAIL, "the running instance having been replaced is a FAIL")
+    chk(lv(True, 5, [5], [5], 2, 1, "W", "X", True, 0)[0] == FAIL, "a window that vanished is a FAIL")
+    chk(lv(True, 5, [5], [5], 1, 1, "W", "X", True, 3)[0] == FAIL, "an opener that failed is a FAIL")
+    chk(lv(False, 5, [5], [5], 1, 1, "W", "W", True, 0, True)[0] == PASS, "stand-in: request seen and tab recorded: PASS")
+    chk(lv(False, 5, [5], [5], 1, 1, "W", "W", False, 0, True)[0] == FAIL, "stand-in: no request at the server is a FAIL")
+    chk(lv(False, 5, [5], [5], 1, 1, "W", "W", True, 0, False)[0] == FAIL, "stand-in: no tab recorded is a FAIL")
+    chk(lv(False, 5, [5], [5], 1, 2, "W", "W", True, 0, True)[0] == FAIL, "stand-in: a changed window count is a FAIL")
     chk(control_script_problems({"postinst": "#!/bin/sh\n# update-alternatives is never used here\nupdate-desktop-database -q /usr/share/applications || true\n"}) == [],
         "comments and cache refreshes are not a problem")
     chk(control_script_problems({"postrm": "rm -f /tmp/x # xdg-mime is only named in this comment\n"}) == [], "an inline comment is not code")
