@@ -1683,3 +1683,97 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+## ADR-0058 — Block until chosen: every launch starts offline at the preference level; DoH-only confirmed (2026-12-12)
+
+- **Context.** Observed on a built Firefox 162.0 candidate (gate `proxy-live-leak-capture`, before
+  this change): (1) a fresh profile launched with a URL made one direct connection to the site and
+  one operating-system resolver query before the proxy extension's blocking listener existed;
+  (2) the DNS-over-HTTPS bootstrap connected straight to `9.9.9.9:443` on every launch, also while
+  the popup showed "Blocked" and with the configured proxy down, because the extension is never
+  asked about that channel. `docs/PROTECTED-MODE.md` already recorded the first as an open gap
+  ("Pre-extension startup window: nothing"); ADR-0034, ADR-0042, ADR-0050 and ADR-0051 harden the
+  extension's own state machine and do not reach either case.
+- **Decision (owner, 2026-12-12).**
+  - **A. Block until chosen.** Ship a locked-down default so all traffic is blocked at the
+    preference level until the user picks a mode on the welcome page; the extension then lifts it;
+    it must hold if the extension fails to load.
+  - **B. Strict DoH, proxy DNS.** No plaintext DNS fallback, ever; with a proxy active, names
+    resolve through the proxy and there is no direct DoH connection. This confirms the DoH-only
+    default that ADR-0049 shipped as "owner confirmation pending" (`network.trr.mode` 3,
+    `DNSOverHTTPS.Fallback: false`); those two settings were already on main and are unchanged
+    here. The "confirmation pending" wording in README, CHANGELOG, `open-claims.md` C2 and
+    `owner-actions.md` B1 (and the doc-consistency check that requires it) is left for the owner to
+    retire.
+- **Mechanism.**
+  - `config/autoconfig/openbook.cfg`: `defaultPref` manual SOCKS5 `127.0.0.1:9` (discard port,
+    nothing listens), `network.proxy.socks5_remote_dns` true, empty `no_proxies_on`; then
+    `clearPref` of every `network.proxy.*` pref a proxy configuration is made of, on every start,
+    so a value left in `prefs.js` (the extension's own "no proxy" from the last session included)
+    cannot open the route before the extension has read its state.
+  - `extensions/proxy-manager/src/baseroute.ts`: moves `browser.proxy.settings` between that block
+    and `proxyType: "none"`, serialized, and counts only the value it reads back.
+  - `background.ts`: there is ONE authority for "direct is authorized". The existing routing
+    decision of the state contract (ADR-0042: live state AND acknowledged state AND the safety
+    latch; route taken from the acknowledged state) is now `stateRoutingDecision()`;
+    `wantedBaseRoute()` is "direct" only when that decision allows traffic with no proxy engaged
+    and the saved state was actually read and is not corrupt or unreadable. `routingDecision()`,
+    which both registered callbacks are answered from, additionally denies while the route read
+    back is not the wanted one. The block is put back before a proxy or kill-switch-on intention
+    is written and lifted only after a normal choice is acknowledged as durable; a pending or
+    failed normal write never asks the browser for the direct route. In proxy mode the block
+    stays as the base and `proxy.onRequest` routes to the user's proxy on top of it. The route is
+    re-read on the 15-second timer.
+  - A lift that cannot be made or read back returns `direct-route-unavailable` (the welcome page
+    stays open with the error); status stays "blocked" with its own popup text. A profile with no
+    choice reads "Blocked until you choose". `getState` carries `baseRoute {wanted, verified,
+    inPlace}`.
+  - `release/egress-policy.json` (schema 3) `blocked_until_chosen`: no flow is allowed in the
+    `unconfigured` and `config-error` modes; the classifier applies it before every allow rule and
+    the launch-only capture scenarios declare mode `unconfigured`.
+- **Why this mechanism** (reasons read in the 162.0 source and observed on the earlier candidate by
+  the branch this was ported from; not re-observed here):
+  - `proxy.onRequest` alone cannot lift a preference-level proxy: Firefox returns the default
+    proxy for an extension's `{type: "direct"}` answer. Hence `proxy.settings`.
+  - The block therefore cannot be `lockPref`: `proxy.settings` writes user values, which a lock
+    makes ineffective, and normal browsing could never be chosen. It is a default, re-applied each
+    start. AutoConfig runs after `prefs.js` is read, so the `clearPref` wins.
+  - `proxy.settings.set()` requires private-window access; `policies.json` already grants it
+    (`private_browsing: true`, ADR-0034). `levelOfControl` read `not_controllable` for the whole
+    setting because `socks_remote_dns` is locked, yet `set()` worked; the code ignores
+    `levelOfControl` and compares the value read back.
+  - The DoH channel honours the preference-level proxy, so with the block as base it has nowhere
+    to connect; no preference the extension cannot reach is needed.
+- **Consequences accepted with the decision.**
+  - The browser is offline until a mode is chosen: a new profile loads nothing and sends nothing,
+    Remote Settings and revocation fetches included. The welcome page is shown on every start with
+    no choice made.
+  - Pages requested at start-up (a link handed over, restored tabs) show a proxy error and are
+    loaded again once the block is lifted.
+  - Proxy settings typed into Firefox's Network Settings are reset at the next start.
+  - With proxy-manager disabled or removed the browser stays offline from the next start, with no
+    explanation shown.
+  - In proxy mode a proxy given by host name cannot be looked up and stays blocked; use an IP
+    address. The options page says so; it does not reject a host name.
+  - If the DoH resolver is unreachable in normal mode, names do not resolve (ADR-0049).
+- **Limits.**
+  - A default, not a lock: `about:config`, or another extension granted the proxy permission and
+    private-window access, can change it within a session; it is reset at the next start and
+    re-read by the extension every 15 seconds, not continuously.
+  - Loopback destinations are not sent to the block
+    (`network.proxy.allow_hijacking_localhost` keeps its default).
+  - The launch-only egress scenarios now expect an empty capture and no longer exercise
+    normal-mode background egress; that and a normal-profile launch with a URL are listed as not
+    run (`tests/leak/capture/scenarios.py`).
+- **Evidence.** Component level only: `nodetests/baseroute*.nodetest.ts` (12 of 14 fail on the
+  previous `background.ts`), `tests/privacy-regression/test_autoconfig_hardening.py` and
+  `test_policy_cfg_agreement.py` (fail on the previous `openbook.cfg`),
+  `tests/leak/test_egress_classifier.py`, `tests/leak/test_egress_observer_logic.py`.
+  **Not observed in a built browser from this tree.** A candidate must show: on a fresh profile
+  launched with a URL, no packet off the machine and no OS-resolver query before or after the
+  extension loads, the welcome page open, and the URL's tab on a proxy error; after *Start
+  Browsing*, `network.proxy.type` 0, the tab reloaded, DoH to the pinned resolver only; after a
+  restart of that profile, `network.proxy.type` 1 until the extension has read its state, then 0,
+  with nothing sent in between; in proxy mode, with the proxy up and with it down, no packet to
+  `9.9.9.9` or `149.112.112.112` and no CONNECT for the resolver at the proxy; with the XPI
+  removed, an offline browser.
