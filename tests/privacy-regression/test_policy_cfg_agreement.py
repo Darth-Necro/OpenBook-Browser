@@ -55,6 +55,24 @@ def test_pocket_agree() -> None:
         "pref (Pocket was retired upstream), so the call is a silent no-op")
 
 
+def test_proxy_manager_may_lift_the_startup_block() -> None:
+    """ADR-0058. browser.proxy.settings.set() refuses an extension that is not
+    allowed in private windows (ext-proxy.js). Without this grant proxy-manager
+    could never lift the cfg's start-up block and normal browsing would be
+    impossible. The block itself must be shipped and must not be locked (a lock
+    makes proxy.settings ineffective)."""
+    ext = POLICIES.get("ExtensionSettings", {}).get("proxy-manager@openbook.browser", {})
+    assert ext.get("private_browsing") is True, (
+        "policies.json must grant proxy-manager private_browsing: true")
+    assert cfg_sets("network.proxy.type", "1"), "cfg must ship the start-up block (network.proxy.type 1)"
+    assert cfg_sets("network.proxy.socks_port", "9"), "the start-up block must point at the discard port"
+    assert not re.search(r'lockPref\(\s*"network\.proxy\.(type|socks|socks_port)"', CFG), (
+        "the start-up block must not be locked")
+    # Strict DoH (owner decision, same ADR): no plaintext fallback on either layer.
+    assert POLICIES.get("DNSOverHTTPS", {}).get("Fallback") is False
+    assert cfg_sets("network.trr.mode", "3") and not cfg_sets("network.trr.mode", "2")
+
+
 def test_firefox_accounts_agree() -> None:
     """The FxA kill switch must be real on BOTH layers. openbook.cfg locked
     `identity.fxa.enabled`, which is not a Firefox pref name — so only the

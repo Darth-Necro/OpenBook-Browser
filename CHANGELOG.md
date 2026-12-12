@@ -31,6 +31,14 @@ Behaviour changes since the re-pin, all source and component-test level unless s
   identity-keyed certification, WebRTC enforcement no longer livelocks (observed in the
   real browser), a clean build plus `npm run verify-dist` so stale compiled output cannot
   be packaged (the cause of a lost kill switch after restart in the candidate).
+- **Block until chosen (ADR-0058, owner decision).** Every launch starts with all traffic
+  pointed at a dead loopback proxy (`openbook.cfg`), so nothing is sent before the proxy
+  manager has loaded or if it never loads. The proxy manager lifts it only for an explicit
+  normal-browsing choice; in proxy mode it stays, so DNS-over-HTTPS has no direct route.
+  User-visible: offline until a mode is chosen; start-up pages show a proxy error, then load;
+  Firefox's own proxy settings reset each start; the browser stays offline with the proxy
+  manager disabled or removed; a proxy must be an IP address. A default, not a lock.
+  Component-tested; not yet observed on a built browser.
 - **AI sidebar.** Settings schema v3, one owner for credential identity and ordering,
   every provider needs an explicit acknowledgement (provider location is not verified),
   fail-closed on unreadable storage, legacy consent is never carried over.

@@ -332,6 +332,26 @@ def main() -> int:
     check(cp.returncode == 77 and "BLOCKED" in (cp.stdout + cp.stderr),
           f"a bare .deb is BLOCKED (77), not 'observed' (rc={cp.returncode})")
 
+    # --- ADR-0058: a launch-only scenario runs a profile on which nothing was
+    # chosen, so a flow the policy allows in normal browsing FAILS there.
+    rs = [frame_hex(tls_frame("34.1.2.3", "firefox.settings.services.mozilla.com"))]
+    with tempfile.TemporaryDirectory(prefix="ob-logic-") as td:
+        info = run_capture(Path(td), {}, [{"frames": rs, "stdout": OK_OUT}])
+        policy = json.loads((ROOT / "release" / "egress-policy.json").read_text())
+        plain = observer.judge_scenario(info, {"id": "first-launch-idle", "launches": 1}, policy)
+        check(plain["verdict"] == "PASS" and plain["observed_flows"] == 1,
+              f"(control) Remote Settings is allowed for a scenario that declares no mode ({plain['verdict']})")
+        chosen = observer.judge_scenario(info, {"id": "first-launch-idle", "launches": 1, "mode": "unconfigured"}, policy)
+        check(chosen["verdict"] == "FAIL" and len(chosen["prohibited_or_unattributed"]) == 1
+              and chosen["prohibited_or_unattributed"][0]["verdict"] == "prohibited",
+              f"ADR-0058: the same flow on a profile that has not chosen a mode FAILS ({chosen['verdict']})")
+    sys.path.insert(0, str(HERE / "capture"))
+    import scenarios as _scn
+    check(all(s.get("mode") == "unconfigured" for s in _scn.BROWSER_SCENARIOS),
+          "ADR-0058: every launch-only browser scenario declares mode 'unconfigured' (no flow is allowed)")
+    check({"normal-mode-background-egress", "startup-window-with-url"} <= {s["id"] for s in _scn.AUTOMATION_GATED},
+          "ADR-0058: the normal-mode scenarios launch-only runs no longer reach are listed as NOT RUN")
+
     scenario_checks()
     print(f"\n{checks} checks, {len(failures)} failures")
     return 1 if failures else 0

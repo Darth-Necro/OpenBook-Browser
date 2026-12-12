@@ -89,8 +89,10 @@ four** controls it is theater:
 The leak suite (`tests/leak/`) is a model-and-fixture check (`failclosed_sim.py` still tests a model defined in the test); it is not evidence about an installed browser, where live leak capture (`proxy-live-leak-capture`) is NOT_RUN. IPv6 disabling is only a user-changeable default (`defaultPref`).
 
 **Extension-lifetime boundary.** The fail-closed gate is a WebExtension (`docs/PROTECTED-MODE.md`).
-The threat model makes **no claim** about: traffic before the extension has loaded; traffic after it
-is disabled or removed (the user is not warned); private windows, until
+Before the extension has loaded, and after it is disabled or removed, the only cover is the
+pref-level start-up block (ADR-0058): an unlocked default that code already running in the profile
+can change, not yet observed on a built browser; the user is not told why the browser is offline.
+The threat model makes **no claim** about: private windows, until
 `browser.extension.isAllowedIncognitoAccess()`, observed behavior and captured traffic all agree
 (a manifest `incognito` key alone, present or absent, proves neither protection nor failure);
 and traffic from non-browser or system processes, which this feature never touched. Items outside

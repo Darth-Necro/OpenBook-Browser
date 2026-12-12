@@ -60,8 +60,11 @@ A release is blocked if any of these is not satisfied:
    fallback. The leak suite (`tests/leak/`) is a model-and-fixture check: `failclosed_sim.py` still
    tests a model defined in the test, so a green suite is not proof about the extension or the browser.
    Live leak capture in an installed browser (`proxy-live-leak-capture`) is NOT_RUN. The browser-local gate is a
-   WebExtension and carries **no** claim before it loads, after it is disabled or removed, in private
-   windows until proven, or for non-browser / system traffic (`docs/PROTECTED-MODE.md`).
+   WebExtension and carries **no** claim in private windows until proven, or for non-browser / system
+   traffic. Before it loads, and after it is disabled or removed, the only cover is the pref-level
+   start-up block (ADR-0058: every launch starts with all traffic pointed at a dead loopback proxy,
+   lifted by the extension only for an explicit normal-browsing choice). That block is an unlocked
+   default, component-tested, and not yet observed on a built browser (`docs/PROTECTED-MODE.md`).
 4. **Cryptographic erasure.** "Erase" invalidates keys (instantaneous crypto-erasure); deletion or
    overwrite is never relied upon (NIST SP 800-88).
 5. **Hardware-enforced lockout where available.** TPM 2.0 / Secure Enclave enforces the attempt
