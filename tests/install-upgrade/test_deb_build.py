@@ -756,6 +756,39 @@ def test_deb_refuses_a_rasterizer_that_writes_bad_images() -> None:
             check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(), f"no .deb for {label}")
 
 
+
+def test_installed_launcher_names_itself_to_gecko_and_stays_verbatim() -> None:
+    # The launcher the .deb ships (extracted from the package) hands Gecko the path the desktop
+    # entry runs, so "is OpenBook the default browser" and "Make default" use openbook.desktop
+    # instead of writing a second hidden entry; and it still passes arguments untouched.
+    if not _need_build_tools():
+        return
+    deb = _default_deb()
+    if deb is None:
+        return
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["dpkg-deb", "-x", str(deb), d], check=True, capture_output=True)
+        launcher = Path(d, "usr/bin/openbook")
+        check(launcher.read_bytes() == (ROOT / "packaging/linux/openbook-launcher.sh").read_bytes(), "/usr/bin/openbook is the repository launcher, byte for byte")
+        fake = Path(d, "fake-openbook")
+        fake.write_text('#!/bin/bash\nprintf "%s\\0" "$@" > "$OB_OUT"\nprintf "%s" "${MOZ_APP_LAUNCHER-<unset>}" > "$OB_OUT.launcher"\n')
+        fake.chmod(0o755)
+        args = ["https://example.com/a?b=1&c=2", "-new-tab", "weird 'quoted' \"arg\" $HOME `id`", "/tmp/x y.html"]
+        for label, extra, want in (("default", {}, "/usr/bin/openbook"), ("an existing value wins", {"MOZ_APP_LAUNCHER": "/opt/x/openbook"}, "/opt/x/openbook")):
+            out = Path(d, "out-" + label.split()[0])
+            env = {k: v for k, v in os.environ.items() if k != "MOZ_APP_LAUNCHER"}
+            env.update({"OPENBOOK_BIN_OVERRIDE": str(fake), "OB_OUT": str(out), **extra})
+            if os.geteuid() == 0:
+                env["OPENBOOK_ALLOW_ROOT"] = "1"
+            cp = subprocess.run(["bash", str(launcher), *args], env=env, capture_output=True, text=True)
+            check(cp.returncode == 0, f"[{label}] launcher runs the fake browser: rc={cp.returncode} {cp.stderr[-200:]}")
+            got = [a.decode() for a in out.read_bytes().split(b"\0")[:-1]] if out.exists() else None
+            check(got == args, f"[{label}] arguments are passed verbatim: {got}")
+            check(Path(str(out) + ".launcher").read_text() == want, f"[{label}] MOZ_APP_LAUNCHER is {want!r}: {Path(str(out) + '.launcher').read_text() if Path(str(out) + '.launcher').exists() else None}")
+        check(Path(d, "usr/share/applications/openbook.desktop").read_text().count("Exec=/usr/bin/openbook ") == 3,
+              "every Exec line of the desktop entry runs /usr/bin/openbook, the path MOZ_APP_LAUNCHER names")
+
+
 def _deb_contents(deb: Path) -> list[str]:
     return subprocess.run(["dpkg-deb", "--contents", str(deb)], capture_output=True, text=True).stdout.splitlines()
 
