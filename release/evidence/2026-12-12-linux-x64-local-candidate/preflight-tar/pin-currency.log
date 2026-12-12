@@ -1,0 +1,4 @@
+mfsa-track.sh: pinned Firefox version: 162.0 (from build/scripts/fetch-verify-upstream.sh)
+mfsa-track.sh: pin-currency gate: https://product-details.mozilla.org/1.0/firefox_versions.json
+mfsa-track.sh: LATEST_FIREFOX_VERSION = 162.0
+mfsa-track.sh: PASS: the pin (162.0) IS the current Firefox stable.

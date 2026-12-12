@@ -1,0 +1,2 @@
+whatif promote --dry-run start 2026-12-12T05:56:08Z
+whatif promote --dry-run end 2026-12-12T05:56:12Z rc=1

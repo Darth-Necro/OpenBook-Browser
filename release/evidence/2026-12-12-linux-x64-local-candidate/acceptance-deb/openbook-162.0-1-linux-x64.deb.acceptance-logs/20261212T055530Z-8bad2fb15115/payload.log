@@ -1,0 +1,39 @@
+verify_payload: OK — /home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook: real ELF x86-64 OpenBook payload, Gecko runtime present, identity + scope verified
+descriptor binds this exact artifact to an authenticated build attestation
+the build attestation is of this version and upstream, and is release-grade
+deb_binding: note: application.ini: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: browser/chrome/icons/default/default128.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: browser/chrome/icons/default/default16.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: browser/chrome/icons/default/default32.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: browser/chrome/icons/default/default48.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: browser/chrome/icons/default/default64.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: defaults/pref/channel-prefs.js: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: dependentlibs.list: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: fonts/TwemojiMozilla.ttf: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal
+deb_binding: note: gfxtest: stripped/rewritten by the packager; build-id d2ffd6badcfccaeb matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: gmp-clearkey/0.1/libclearkey.so: stripped/rewritten by the packager; build-id 6a03e9d378bc0e6a matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libfreeblpriv3.so: stripped/rewritten by the packager; build-id dfec285e18259d17 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libgkcodecs.so: stripped/rewritten by the packager; build-id 06432705feda9fb8 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: liblgpllibs.so: stripped/rewritten by the packager; build-id 6d939e5c61c130cc matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozavcodec.so: stripped/rewritten by the packager; build-id 76ea7a37a95ebb23 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozavutil.so: stripped/rewritten by the packager; build-id d5ae8901dbdb689b matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozgtk.so: stripped/rewritten by the packager; build-id 33e136093b4379d2 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozinference.so: stripped/rewritten by the packager; build-id 376046b047031369 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozsandbox.so: stripped/rewritten by the packager; build-id 8390c2bbab5120d2 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozsqlite3.so: stripped/rewritten by the packager; build-id 0ed6b04d166b9e34 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libmozwayland.so: stripped/rewritten by the packager; build-id b57b078ce6cf3261 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libnspr4.so: stripped/rewritten by the packager; build-id e47865fc11f3e698 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libnss3.so: stripped/rewritten by the packager; build-id 5dbb130c6dd890e6 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libnssutil3.so: stripped/rewritten by the packager; build-id b309cc20ba7f9bcd matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libonnxruntime.so: dereferenced at packaging (sealed symlink -> absolute-build-host); stripped ELF (no build-id on the sealed target); bound by the signed inventory
+deb_binding: note: libplc4.so: stripped/rewritten by the packager; build-id a163b6618b869f20 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libplds4.so: stripped/rewritten by the packager; build-id 866baaf269790211 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libsmime3.so: stripped/rewritten by the packager; build-id 665a853296e166f3 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libsoftokn3.so: stripped/rewritten by the packager; build-id ed4ebc9e71bee6a4 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libssl3.so: stripped/rewritten by the packager; build-id 7263a0fa87f817a6 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: libxul.so: stripped/rewritten by the packager; build-id c96847e53c9d3cf2 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: openbook: stripped/rewritten by the packager; build-id 6563ab6a5137dc0f matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: openbook-bin: dereferenced at packaging (sealed symlink -> absolute-build-host); stripped ELF (build-id matches); bound by the signed inventory
+deb_binding: note: pingsender: stripped/rewritten by the packager; build-id eea6e250f9b1b0f3 matches (diagnostic only; bound by the signed inventory)
+deb_binding: note: dpkg-deb agrees with the strict reader on the control and data tarballs
+deb_binding: OK - the deb matches the signed deb inventory, the signed archive inventory and the attestation

@@ -1,0 +1,1400 @@
+{
+  "contract": "openbook-result-contract/1",
+  "controls": [
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "observer-control-raw",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "positive-control-direct",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "direct-mode-strict-doh",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "positive-control-dns",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "positive-control-webrtc",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "startup-fail-closed",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "proxied-routing",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "connection-loss-fail-closed",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "connection-loss-after-recheck",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "recovery-through-proxy",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "restart-recovery-through-proxy",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "restart-fail-closed",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "dns-no-leak",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "webrtc-no-leak",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "ipv6-policy-and-warning",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 0,
+        "failed": 0,
+        "passed": 0
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "ipv6-no-bypass-on-the-wire",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [],
+      "prerequisite": {
+        "missing": [
+          "IPv6 could not be exercised: the host kernel has no IPv6 (/proc/sys/net/ipv6 is absent). Prerequisite: a host kernel with IPv6 and a Docker daemon that can create an IPv6-enabled internal network, so the subject has a global IPv6 address and an IPv6 origin fixture to (not) reach."
+        ],
+        "reason": "IPv6 could not be exercised: the host kernel has no IPv6 (/proc/sys/net/ipv6 is absent). Prerequisite: a host kernel with IPv6 and a Docker daemon that can create an IPv6-enabled internal network, so the subject has a global IPv6 address and an IPv6 origin fixture to (not) reach."
+      },
+      "reason": "IPv6 could not be exercised: the host kernel has no IPv6 (/proc/sys/net/ipv6 is absent). Prerequisite: a host kernel with IPv6 and a Docker daemon that can create an IPv6-enabled internal network, so the subject has a global IPv6 address and an IPv6 origin fixture to (not) reach.",
+      "required": true,
+      "status": "BLOCKED"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "no-direct-route-bypass",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "shipped-configuration",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/proxy_leak_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "capture-validity",
+      "identity": {
+        "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534"
+      },
+      "log_refs": [
+        {
+          "path": "control/browser.log",
+          "sha256": "410f0ca0708fb6d5da60aaf2fdf4e20e4256000655061858ee87d6ce0b03b332"
+        },
+        {
+          "path": "control/capture.pcap",
+          "sha256": "b085178272b5740bfb007715018b3c122fc55cbfc95a87a3b53a87f13c6cb947"
+        },
+        {
+          "path": "control/collector.log",
+          "sha256": "25e4d8ac7c9f914b5c68e96b0c8cd90b5b48cbe56a22c2ed8b5940604cebccb8"
+        },
+        {
+          "path": "control/facts.json",
+          "sha256": "eabaaea5f4d106defae8507dea960020bedab7b55dad03da429d4c2dec770b7d"
+        },
+        {
+          "path": "control/fixture-events.jsonl",
+          "sha256": "10e262caa99e83141c57ab727222ce1d1deb8da4065afcc70d54924cf53e5cb5"
+        },
+        {
+          "path": "control/throwaway-ca.crt",
+          "sha256": "03ffda0a34f3378fb9cbf8def3a10c5edac9d4db56131890f857c3e9b2e1d982"
+        },
+        {
+          "path": "protected/browser-before-restart.log",
+          "sha256": "40f2966b78e45e6e94219e87b028595e4d54421dd2b19e186e1eb664ec26e0ee"
+        },
+        {
+          "path": "protected/browser.log",
+          "sha256": "d6acb0e20eb3732de34f80987134f9c89639e2d81f3ff21654dee1fe10f3b708"
+        },
+        {
+          "path": "protected/capture.pcap",
+          "sha256": "5049b787cf8e334e8d02560ddb8344188dbf7e239050cf22db8fba4d8016d4c7"
+        },
+        {
+          "path": "protected/collector.log",
+          "sha256": "0f5f986c754dbe843eaa1ca9a5d6f82f5986b28f5a8012bf0a3f22934d3aac99"
+        },
+        {
+          "path": "protected/facts.json",
+          "sha256": "d849f0261ed4c0da518b99ccfc382f92c0d506fe309be6749670fb5d7e62e1c1"
+        },
+        {
+          "path": "protected/fixture-events.jsonl",
+          "sha256": "196f10914ae4e74338c9afee173b61960715ea867fa86097a78b762feedd81e8"
+        },
+        {
+          "path": "protected/throwaway-ca.crt",
+          "sha256": "b2a52b489f63ea0ad728841e61a446b7fdf5b09c1bf1e981aee801f7dfd2ed46"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    }
+  ],
+  "counts": {
+    "blocked": 1,
+    "controls": 19,
+    "executed": 18,
+    "failed": 0,
+    "passed": 18,
+    "skipped": 0
+  },
+  "environment": {
+    "machine": "x86_64",
+    "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "exit_code": 77,
+  "expected_required": [
+    "capture-validity",
+    "shipped-configuration",
+    "observer-control-raw",
+    "positive-control-direct",
+    "direct-mode-strict-doh",
+    "positive-control-dns",
+    "positive-control-webrtc",
+    "startup-fail-closed",
+    "proxied-routing",
+    "connection-loss-fail-closed",
+    "connection-loss-after-recheck",
+    "recovery-through-proxy",
+    "restart-recovery-through-proxy",
+    "restart-fail-closed",
+    "dns-no-leak",
+    "webrtc-no-leak",
+    "ipv6-policy-and-warning",
+    "ipv6-no-bypass-on-the-wire",
+    "no-direct-route-bypass"
+  ],
+  "identity": {
+    "candidate_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534",
+    "gate": "proxy-live-leak-capture"
+  },
+  "status": "BLOCKED"
+}

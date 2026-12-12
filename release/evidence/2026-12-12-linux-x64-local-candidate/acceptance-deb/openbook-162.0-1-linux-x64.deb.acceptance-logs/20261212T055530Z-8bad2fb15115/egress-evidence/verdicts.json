@@ -1,0 +1,32 @@
+{
+  "policy_sha256": "e7f6f236575bed235e6db138f3964fc4c1460dcf3a7b6aee807d9a32d19f9e47",
+  "reason": "collector is blind to: IPv6",
+  "scenarios": {
+    "negative-control": {
+      "blind_to": [
+        "IPv6"
+      ],
+      "capture_codes": [],
+      "capture_inconclusive": [],
+      "capture_problems": [],
+      "evidence": {
+        "capture.pcap": {
+          "path": "negative-control/capture.pcap",
+          "sha256": "e5e7743a314dd4056f81e0bbeae3a42ff5cd1c2f023825d0a9365db38e45324f"
+        },
+        "collector.log": {
+          "path": "negative-control/collector.log",
+          "sha256": "b986b99365c40b20ce807980a13d751ec6ea7dfb072efc5b52019ead7febf6e8"
+        }
+      },
+      "local_flows": 4,
+      "observed_flows": 5,
+      "pcap_bytes": 2034,
+      "verdict": "FAIL",
+      "warnings": [
+        "IPv6 probe not emitted (no v6 default route): only link-local IPv6 decoding was demonstrated"
+      ]
+    }
+  },
+  "verdict": "FAIL"
+}

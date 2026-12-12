@@ -1,0 +1,31 @@
+{
+ "effective_in_running_browser": {
+  "browser.ml.enable": {
+   "type": 128,
+   "locked": true,
+   "hasUserValue": true,
+   "effective": false,
+   "default": false
+  },
+  "browser.ai.control.default": {
+   "type": 32,
+   "locked": true,
+   "hasUserValue": true,
+   "effective": "blocked",
+   "default": "blocked"
+  },
+  "browser.ai.control.sidebarChatbot": {
+   "type": 32,
+   "locked": true,
+   "hasUserValue": true,
+   "effective": "blocked",
+   "default": "blocked"
+  }
+ },
+ "exit": 0,
+ "prefs_js_lines": [
+  "user_pref(\"browser.ai.control.default\", \"available\");",
+  "user_pref(\"browser.ai.control.sidebarChatbot\", \"available\");",
+  "user_pref(\"browser.ml.enable\", true);"
+ ]
+}

@@ -1,0 +1,480 @@
+{
+  "gates": [
+    {
+      "blocked_reasons": [],
+      "candidate_sha256": "8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1",
+      "command": "build/scripts/release-gate.sh",
+      "exit_code": 0,
+      "exported_tree_sha256": null,
+      "generated_by": "release-gate.sh",
+      "id": "component-gates",
+      "kind": "fixture-integration",
+      "results": [
+        {
+          "exit_code": 0,
+          "log_sha256": "f04d43318e7da701f57f36683a7bb16ab55ef71748307ff9e227bee51b91276b",
+          "name": "gate-deps npm ci",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "name": "tests/phase0/test_phase0_structure.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "176e3a5052d216ef9dce0378564eb3d4af6725b40f58b9f5e0abfa0ad3ce34ae",
+          "name": "tests/privacy-regression/test_autoconfig_hardening.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "78ca0c3290d8deedfbd4f78f672fb7b8173e850208f841e8dcc4a30600bb7f48",
+          "name": "tests/privacy-regression/test_autoconfig_js.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "aa3ca07a859e4d9cc9b8a0a4a43cf1810f3ab58ead17b5f4f74f9ac42f68a80b",
+          "name": "tests/privacy-regression/test_branding_assets.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1e293bc160d1d4d5a6881e911bbd85ae0f896da08b49af657d9abee6db8afdd8",
+          "name": "tests/privacy-regression/test_build_failclosed.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "3e134047986d25773978c5ff71c0b142dde599e97633318720274dcd8d94bd08",
+          "name": "tests/privacy-regression/test_mozconfig_branding.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "3dda4e421f2b2010b7227ccc83663afe4e99553ca36db29b8b6f24bd6a40693f",
+          "name": "tests/privacy-regression/test_no_telemetry_endpoints.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "2e6ed1ffc10b871008d1813d94f5c93227fefd41d1612a5abca7af0dd14785ad",
+          "name": "tests/privacy-regression/test_policies_json.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "6bdc1ed22893532e92f86f5109de11a6ebc25e7f8f7a5d65910d33cec5824a47",
+          "name": "tests/privacy-regression/test_policy_cfg_agreement.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "c8bb27cf6c67e197c50c7b2b5348d8d9cee793df100148275d78621d8955bf3d",
+          "name": "tests/phase1/test_phase1_config.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "7f40282b5d4988856c290fcc287010fa29fe54aa15053872cbbd6c5c0ec29f02",
+          "name": "tests/release/test_acceptance_extension_gates.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "0cb160be27d324eb6e4a7a03a925e05f6bb98f5a320f1efc6188e68b10173808",
+          "name": "tests/release/test_acceptance_privilege.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "8de664e9f6a5dec45fe7a7f4ba8c2b9829d466639f4bddc2b4ee7421bb341888",
+          "name": "tests/release/test_apply_patches.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "d824bea800c0a9228263e8870649b30532420e4905a0592887c32caa96a74d39",
+          "name": "tests/release/test_build_provenance.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "6043e0063a3d02e360e7467bf3462776edf6a7a6e10412b455c0fa087d328a62",
+          "name": "tests/release/test_candidate_acceptance.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "9cf4e96a4b4a36645685af72e9a8387d6143e77b6e589a3a8b61695ea35de4d2",
+          "name": "tests/release/test_candidate_acceptance_exit.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "fcbd75a03d635d6b68d33d192896c8ffe7968e05acccdee6ae15e3b7f4a5a6dd",
+          "name": "tests/release/test_ci_workflows.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "dfa15d3986e3628bc619ebbdd6f6964d58e3164906c62bf57711d6d7ed1efff8",
+          "name": "tests/release/test_deb_control_scripts.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "8bd6eec4db8151781939e8ed4d35eaec372f8bff940204c1bb801781dd5d69d2",
+          "name": "tests/release/test_deb_listing.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "d5e85c580617475859093dd09ddaf6a4ceebf6e2645c175e61328e0858e5d6dc",
+          "name": "tests/release/test_doc_consistency.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "94583e3f6b55f7a8809ea12a381b8faeda2ae947778a8013210e8e710c883b32",
+          "name": "tests/release/test_evidence_manifest_guard.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "9b41f52fabdae9a5a360933e868c93218f1dcf8161a792801d5998d744fb6cc4",
+          "name": "tests/release/test_extension_gate_verdicts.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "03797c7dbced19ae51a7b63ad178441917cd011564f820ff495c890d3c9b8432",
+          "name": "tests/release/test_fetch_verify_record.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "6aed5577444c3a2034e7b2d4fe76a23c962a3c2add78c12ce3909eece00755df",
+          "name": "tests/release/test_fetch_verify_upstream.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "461346f0de7b1cf43b1e5cfe49117fcc6f02ddab1c4007c404a7e36c84066a3a",
+          "name": "tests/release/test_gate_manifest.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "cba5ef500d816efb49da0aefde952ccf0830277621e95dbc02cad5f5229301b5",
+          "name": "tests/release/test_hosted_acceptance.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "8051c3ffcd111804f87a1efd9f33b47e67566c6929d438eb77a502bab1828176",
+          "name": "tests/release/test_install_claims.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "01411c52e18aa18df172278e3427c868837f50ce1428ce8863e526639b934f4d",
+          "name": "tests/release/test_installed_deb_verifier.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "eeb96a9f3938a9bcd0b8be1e44bb4cac190e87f84cc5c4c11b5d5e1b219fb657",
+          "name": "tests/release/test_leak_scenarios.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "445870e93f2747bdd646abf76eaa647e2f854a5947ef662d13e610b8ae852d1b",
+          "name": "tests/release/test_ledger.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "cabbf8e2671fed55a044660b6d4f7b40b888ebdcaa23fd884e9f9a1d1f819810",
+          "name": "tests/release/test_mfsa_track.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1f11de6075b621784b68d05de2dc82335551384f082d9767eeff0fb535feb24b",
+          "name": "tests/release/test_package_binding.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "378fb509bd9f5c56084dbfe339e1165e6ba0c81dd943166542a42d39535f4e90",
+          "name": "tests/release/test_package_identity.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "23f7717e37b721b58d857567b737e46ebb2d0a76d6b6b167e11a303cdf1108ab",
+          "name": "tests/release/test_patch_scope.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1bf4eb397d12fdc6c8a1b6353908fe8390d3db2bf42749552577be8fb2cf8cd6",
+          "name": "tests/release/test_pin_signer.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "b78d12e0caa38c8cb8331bb14f493e60ef96bee74692284cae998dee53581754",
+          "name": "tests/release/test_private_window_coverage.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "30a127398f9d04231920a9dfaf7e23a510c652d8e66abd5a0a99bf4098df66c2",
+          "name": "tests/release/test_promote_handoff.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1acce90ec9aa100678e01e6f422805489ea7fb16f8a6f99e873eb8913c56361c",
+          "name": "tests/release/test_promotion.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "7d24c74569df3aaf1abec30f1cd1a3083d694d901eb6e4045e11165e85118743",
+          "name": "tests/release/test_real_archive_shape.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "7233c332074c2d34172e624b58e9ea6b51a94a1dbbc531150d8d414b7d738211",
+          "name": "tests/release/test_release_gate_behavior.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "d4a0cdc371cb552f83d2133c32edbf9e5464f30de585f9ac98bca08935805000",
+          "name": "tests/release/test_release_gate_evidence.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "2969675a3e51e44bcf177a87e3552d8610339973b1887a33b03bb2a499842940",
+          "name": "tests/release/test_release_gate_privilege.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "be2e6584fad1de9edc5ea1b89508b06727a3026c65bfd9256894652a0a136f8f",
+          "name": "tests/release/test_release_layer.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "c003354646ed7474c83d34ec0d5c5d21a1c3d79dc01f215d179f809832f3b869",
+          "name": "tests/release/test_scope_manifest.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "7b8de9f701f2bc38d5f88aac674ae09eb4df3553ae9e1fe04de83f942fb854ef",
+          "name": "tests/release/test_sign_attestation_sidecar.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "fd1fdf47c674d5d525f67948d8559191a7b2281509790f92a3819c7db0ce200f",
+          "name": "tests/release/test_source_chain.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "75dc1f3142e8ca18481cb65c11b51d7d71e5f6c82c98b06624a5a6a8011c906a",
+          "name": "tests/release/test_verify_permissions.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "094decd3b0494a888dde1d5d5aa2bdfba9cf3549d98b39c4a224b82c679fd2f2",
+          "name": "tests/release/test_workflow_hardening.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "4bf93f0f6b65c8153c7f940ba1385bb800b513c87c8b82cc6e05d0d613420039",
+          "name": "tests/desktop-integration/test_desktop_and_launcher.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "16123fc54b4e38220c967fe2508736d1657d0eb607820688cb2e1045be3e2696",
+          "name": "tests/install-upgrade/test_deb_build.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "61f0ec75cc7f2c4155b0f5ac2c931c32c418e19cbbd4e94dc17fb10305a2e253",
+          "name": "tests/install-upgrade/test_component_assembly.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "5f17194a0ec98166e748f87f4feb1fbd8acc0d999488a35eb62034c3f5439663",
+          "name": "tests/install-upgrade/test_apt_repo.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "9f5f3a9dd230defef5bf0a54f18bc277b5bdf236e74de03c0c3244eb61fdb9a0",
+          "name": "tests/install-upgrade/test_rehearse_update.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "66baaba4c1113b4587d92ed4881e47389d9a0eba35681792d02ea1c8885a1c0b",
+          "name": "tests/install-upgrade/test_ext_dist_fresh.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "fa48b5dfb7bd7fd8cd929145006a98405dacf632bbeb0c78c4dc89619d47c63c",
+          "name": "tests/leak/test_egress_classifier.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "43bf43504422c37ffea76f779686d154c6552a50a235b1cb2140805041b9ad95",
+          "name": "tests/leak/failclosed_sim.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "ec2374800f8b6e4d11747e1a680b6410b06e97fd732a8de5ddf8ad23060e8067",
+          "name": "tests/leak/leak_assertions.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "99c2bb66da47c4854a2b128786954283879633eb209b9f2b1eae955ba762f605",
+          "name": "tests/leak/test_leak_assertions_values.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1b6ec6dc885c7b07a9e4889989c5f787e676e8f36ecc43f77401bc0d0697ea9e",
+          "name": "tests/leak/test_capture_parser.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "1316f2621a2dd4aee3fa4065c03008eae984f57c2b48b07ebb466fcaead00012",
+          "name": "tests/leak/test_egress_observer_logic.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "fd9dfcd4030899f4c1832a449720352bdb6432709a5ecb6541fa446a12c59159",
+          "name": "tests/leak/test_capture_validity.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "549196b35833002da093c4c7de92d757d36c5e52129464202fa510f43908dcee",
+          "name": "tests/leak/test_detector_mutations.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "9ab831cbd0925194c2dac139e63e06ea7f615d2098dc7ae6bc3471630ff31223",
+          "name": "tests/leak/test_first_run_scaffold.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "0576bb924bc9bb6c7d090527a73c258e99a4c9c5ea3ea153da74aa56691da8f9",
+          "name": "tests/leak/test_capture_hardening.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "87fc4ed0a80544920eda02843f24efe665d487f586a55e4a11f2029be301ef7e",
+          "name": "tests/acceptance/test_expectations_are_real_prefs.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "649dd5775afd478f10db13527643f92c1071d86e3706a38de112e6fe1a2e9035",
+          "name": "tests/acceptance/test_marionette_probe.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "4e9971dbcd7eedd51289dcacdc7ee50274e712b7dc0b5fd9661acde081420abc",
+          "name": "tests/acceptance/test_marionette_probe_mutations.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "ffd115915fc75a848f11f9e96275a97247cf450d81f93233ff8667829896776a",
+          "name": "tests/acceptance/test_private_window_plan.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "e7d3b8b632b06cdf68498b8a2ddb51ba12aeeb3558777e3c7be55efd710fc0c2",
+          "name": "tests/repro/test_repro_diff.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "81221a7829bdcf33939bf4a0c3ce6004514e5af4cf4dd24bec4d2c044c7f9078",
+          "name": "tests/repro/test_docker_base_pinned.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "592aafec5526481465f1d20aa8296a8e7029513ddf8b4f69ac62c27b8da2d949",
+          "name": "tests/repro/test_repro_build.py",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "a165186ac99300d32fc005e17bc1e4dc586c7ac2f5a2b1baac5977e4a73e35a2",
+          "name": "node:test regressions",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": null,
+          "name": "shell syntax",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "293e30d9fe03e582800448a9988a6b400d96a9ff786531a927fc2b20b4758832",
+          "name": "extensions/proxy-manager npm ci+build+test",
+          "status": "PASS"
+        },
+        {
+          "exit_code": 0,
+          "log_sha256": "bba82822b82a1c86bd85e19f2d5adb328c98f2d553e0a03c10f9abd63df717a6",
+          "name": "extensions/ai-sidebar npm ci+build+test",
+          "status": "PASS"
+        }
+      ],
+      "source_kind": "git-checkout",
+      "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d",
+      "source_tree_dirty": false,
+      "status": "PASS"
+    }
+  ],
+  "generated_utc": "2026-12-12T05:54:57Z",
+  "manifest_kind": "openbook-evidence-manifest",
+  "schema_version": 1,
+  "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d"
+}

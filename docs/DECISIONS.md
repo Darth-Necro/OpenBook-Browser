@@ -2371,3 +2371,76 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   in ADR-0068, lacks the field and is refused. The revision must equal the one the artifact was built from, so the
   build that is to be promoted has to be made at a commit that includes this change; evidence from a later commit
   cannot be attached to an earlier build.
+
+## ADR-0068 — Local Linux x64 candidate: what was built, what the gates said, and what stays open (2026-12-12)
+
+- **Context.** The task was the first Linux x64 developer-preview candidate that passes the repository's mandatory
+  gates, with evidence tied to the exact artifact, or an exact statement of what prevents it. One local candidate
+  was built from commit b73937c with the repository's own chain (fetch and verify, apply patches, `build.sh` in
+  release mode, `sign.sh`, `package.sh`), signed with a disposable key, and taken through component gates,
+  installed-browser acceptance for both artifacts, a scripted install of the `.deb` in a clean Ubuntu 24.04
+  container, and the promotion dry run. A first build (commit 61183a4) was discarded: it shipped the AI sidebar
+  open at first start (ADR-0063).
+- **Decision.** Record the run, with logs and hashes and without binaries, packet captures, profiles or keys, in
+  `release/evidence/2026-12-12-linux-x64-local-candidate/`. Its README is the index. The result is **BLOCKED**:
+  the promotion dry run REFUSED both artifacts, the build used a disposable key and can never be promoted, and no
+  mandatory gate was weakened, skipped or overridden to change that. Candidate: tar.xz SHA-256 `4969416f8d2f...`,
+  `.deb` SHA-256 `8bad2fb15115...` (full values in the README). Per artifact, nine acceptance gates: six PASS
+  (release-permissions-invariant, package-identity-and-seal, installed-candidate-launch, runtime-hardening-effective,
+  installed-extension-activation, ai-provider-integration), `independent-egress-capture` FAIL, `signed-update-n-to-n1`
+  and `proxy-live-leak-capture` BLOCKED; the tenth, `component-gates`, PASS for both hashes. The scripted `.deb`
+  walkthrough: 23 PASS, 0 FAIL, 5 NOT_RUN (graphical installer, application-menu search, dock pinning, browser
+  chooser GUI, first-run choice by mouse), so the desktop requirement stays open and the one claimed desktop stays
+  "target, not yet verified".
+- **Causes, from the logs.** (1) `independent-egress-capture`: the observer's negative control reports "collector is
+  blind to: IPv6" because the build host's kernel has no IPv6 (`ipv6.disable=1`, no `/proc/sys/net/ipv6`); no launch
+  scenario is reached. Separately, eight scenarios are NOT_RUN by design and a partial run is BLOCKED (ADR-0047,
+  ADR-0059), so the gate cannot reach PASS on any host until they are automated; the normal-mode ones depend on
+  settings whose confirmation is still pending with the owner (DoH-only mode, add-on update checks).
+  (2) `proxy-live-leak-capture`: eighteen sub-checks PASS; the one BLOCKED sub-check is
+  `ipv6-no-bypass-on-the-wire`, for the same kernel reason. (3) `signed-update-n-to-n1`: needs a previously
+  published signed build and the release key. (4) The promotion dry run's fourth refusal, a missing top-level
+  `source_revision` in the component-gates document, was a defect and is fixed (ADR-0067); it cannot be fixed in
+  these artifacts.
+- **Findings this run, each a separate ADR or fix.** Gate privilege (ADR-0060, ADR-0062); AI sidebar open at start
+  (ADR-0063); proxy button not on the toolbar (ADR-0064); capture completeness and loopback frames (ADR-0065); launch
+  scenarios that could not pass, from the SIGTERM stop and the `prefs.js` judgement (ADR-0066); the evidence document
+  that promotion could not accept (ADR-0067); and the packaging order below.
+- **Packaging order.** Every `package.sh` run re-runs `mach package`, removes the previous archive and its package
+  seal, and re-seals the new archive (`certify_archive`, `package.sh`). The `--format deb` run certifies the archive
+  it stages from, writes the tar.xz-format descriptor to a temporary path and deletes it. `mach package` does not
+  reproduce its output: on the first build the archive's SHA-256 was `cd53b629...` after the `--format tar.xz` run
+  (the descriptor recorded exactly that) and `9a0daca2...` after the following `--format deb` run, with the
+  descriptor untouched. Promotion compares the descriptor's `content_sha256` with the candidate
+  (`promote_candidate.py`), so the order in `docs/RELEASE-CHECKLIST.md` (tar.xz, then deb) produced a pair that
+  promotion would refuse. This candidate was built deb first and its tar.xz descriptor written afterwards with the
+  arguments `certify_archive` uses. `docs/RELEASE-CHECKLIST.md` now says so, with the command.
+- **Alternatives rejected.** (1) Rebuild at the tip so that the evidence carries the ADR-0067 field: it changes no
+  gate result, costs a 53-minute compile and a new evidence cycle, and the artifact would still be a disposable-key
+  build that cannot be promoted; the build that will be promoted is made by a maintainer or by the hosted workflow at a
+  commit that already contains the fix. (2) Edit the evidence by hand until the dry run is clean: hand-edited evidence
+  is what the source-revision rule exists to refuse; the labelled `preflight-*-whatif` directories show the
+  effect of the field without claiming it as evidence. (3) Fix the wordmark, the blank link tab or the loopback comment
+  now: each lives in a shipped file, would need a rebuild to be observed, and a change that is not observed is not a
+  fix. They are recorded as known issues. (4) Make `package.sh --format deb` keep the tar.xz descriptor it already
+  computes: the right repair, but the tar.xz branch also runs the archive-level permissions check before it writes
+  one, so the deb branch would have to repeat it, and that touches the release packager and its tests; recorded as a
+  follow-up instead of being slipped into this change.
+- **Known issues in the candidate (not fixed here).** The wordmark on the New Tab page is white on near-white
+  (`branding/openbook/content/about-wordmark.svg` and `firefox-wordmark.svg` hard-code `fill="#ffffff"`; upstream uses
+  `context-fill`; a one-attribute change per file, to be observed on the next build). A link opened from another
+  application before the first-run choice shows a blank tab without an explanation. The toolbar button has no state
+  badge. `pingsender`, `libonnxruntime.so` and `libmozinference.so` still ship. The comment at
+  `config/autoconfig/openbook.cfg:314-316` and ADR-0058 say loopback is not blocked before the choice; that holds for
+  the preference layer alone, while the proxy manager's blocking listener (`background.ts`, `onBeforeRequest`,
+  `<all_urls>`) cancels loopback too, which the scripted walkthrough observed. `README.md`, `CHANGELOG.md` and
+  `docs/INSTALL.md` state what was seen and what was not.
+- **Test.** No new executable check in this change. The README's claims are checked by `CHECKSUMS.sha256` over the
+  record and by the documents' own guards: `tests/release/test_doc_consistency.py` (every path a document names exists),
+  `test_install_claims.py` (the install claims stay "not yet verified" while no graphical PASS exists),
+  `test_evidence_manifest_guard.py` and `test_gate_manifest.py`. The shipped inputs between the build commit and the
+  branch tip are unchanged: the paths that differ are under `tests/`, `docs/`, `release/evidence/`, `README.md`, `CHANGELOG.md` and
+  `release/README.md`, and `build/scripts/release-gate.sh` and `promote_candidate.py`, none of which is in either package.
+- **Scope and limits.** The artifacts exist only on the build host and are not committed; they are identified by
+  hash. The dry run signed nothing and no release key was used. The five NOT_RUN walkthrough steps need a real
+  GNOME session. The record shows a failing release, which is its purpose.

@@ -1,0 +1,10 @@
+{
+  "checked_at": "2026-12-12T05:55:34Z",
+  "index_sha256": "8499d90a59a1b19eb99ee1d15b100cdca29e4f093d42c4ac93636aae71904ef2",
+  "latest": "162.0",
+  "manifest_kind": "openbook-pin-currency",
+  "pin": "162.0",
+  "schema": 1,
+  "source": "https://product-details.mozilla.org/1.0/firefox_versions.json",
+  "status": "PASS"
+}

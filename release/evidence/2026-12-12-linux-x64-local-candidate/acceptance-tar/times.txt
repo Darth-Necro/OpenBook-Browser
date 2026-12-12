@@ -1,0 +1,3 @@
+acceptance(tar) start 2026-12-12T05:43:52Z
+acceptance(tar) end   2026-12-12T05:49:30Z rc=1
+ACCEPTANCE-EXIT rc=1

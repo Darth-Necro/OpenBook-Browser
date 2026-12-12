@@ -1,0 +1,12 @@
+{"client": "172.18.0.2", "kind": "origin-connection", "port": 35131, "ts": 1797054289.599}
+{"bytes": 15, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": false, "ts": 1797054292.604}
+{"client": "172.18.0.2", "kind": "origin-connection", "port": 42301, "ts": 1797054295.424}
+{"client": "172.18.0.2", "host": "172.18.0.1:42301", "kind": "origin-request", "method": "GET", "path": "/", "port": 42301, "ts": 1797054295.429}
+{"client": "172.18.0.2", "kind": "origin-connection", "port": 42301, "ts": 1797054295.474}
+{"client": "172.18.0.2", "host": "172.18.0.1:42301", "kind": "origin-request", "method": "GET", "path": "/favicon.ico", "port": 42301, "ts": 1797054295.477}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054310.565}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054310.666}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054310.866}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054311.267}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054312.067}
+{"bytes": 20, "client": "172.18.0.2", "kind": "stun-datagram", "stun_binding": true, "ts": 1797054313.667}

@@ -1,0 +1,453 @@
+source_chain: upstream and patch records are consistent
+SOURCE_DATE_EPOCH not set; defaulting to HEAD commit time: 1797049106
+Building target linux-x64 with MOZCONFIG=/home/user/ob-final2/repo/build/mozconfig/mozconfig.linux-x64.
+Creating local state directory: /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a
+Creating the 'mach' site at /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/mach
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+Using Python 3.13.18 environment at: /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/mach
+  × No solution found when resolving dependencies:
+  ╰─▶ Because you require pyyaml==6.0.3 and pyyaml==6.0.4, we can conclude
+      that your requirements are unsatisfiable.
+
+Could not install pyyaml, so faster native loading is disabled. Continuing.
+Creating the 'build' site at /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/build
+ 0:01.04 W AI agent detected. Terminal output limited to warnings and errors.
+ 0:01.04 W Full output: /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/.mozbuild/logs/build/build_log_20261212_043319.log
+Streaming resource usage profile to: /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/.mozbuild/logs/build/profile_log_20261212_043319.json
+ 0:16.30 W Adding make options from /home/user/ob-final2/repo/build/mozconfig/mozconfig.linux-x64
+    MOZ_PARALLEL_BUILD=4
+    MOZ_OBJDIR=/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64
+    OBJDIR=/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64
+    FOUND_MOZCONFIG=/home/user/ob-final2/repo/build/mozconfig/mozconfig.linux-x64
+    export FOUND_MOZCONFIG
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+
+[... 0 lines omitted ...]
+
+Creating local state directory: /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a
+Creating the 'mach' site at /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/mach
+warning: The `UV_NATIVE_TLS` environment variable is deprecated and will be removed in a future release. Use `UV_SYSTEM_CERTS` instead.
+Using Python 3.13.18 environment at: /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/mach
+  × No solution found when resolving dependencies:
+  ╰─▶ Because you require pyyaml==6.0.3 and pyyaml==6.0.4, we can conclude
+      that your requirements are unsatisfiable.
+
+Could not install pyyaml, so faster native loading is disabled. Continuing.
+Creating the 'build' site at /home/user/ob-mozbuild/srcdirs/firefox-162.0-3868bebc5c0a/_virtualenvs/build
+ 0:01.04 W AI agent detected. Terminal output limited to warnings and errors.
+ 0:01.04 W Full output: /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/.mozbuild/logs/build/build_log_20261212_043319.log
+Streaming resource usage profile to: /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/.mozbuild/logs/build/profile_log_20261212_043319.json
+ 0:16.30 W Adding make options from /home/user/ob-final2/repo/build/mozconfig/mozconfig.linux-x64
+    MOZ_PARALLEL_BUILD=4
+    MOZ_OBJDIR=/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64
+    OBJDIR=/home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64
+    FOUND_MOZCONFIG=/home/user/ob-final2/repo/build/mozconfig/mozconfig.linux-x64
+    export FOUND_MOZCONFIG
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 4:34.41 W warning: swgl@0.1.0: clang++: warning: overriding '-ffast-math' option with '-ffp-contract=off' [-Woverriding-option]
+ 4:45.51 W warning: mozglue-static@0.1.0: Inherited flag "-fembed-bitcode=all" is not supported by the currently used CC
+ 7:07.45 W 1 warning generated.
+ 7:10.31 W 6 warnings generated.
+ 7:10.70 W 2 warnings generated.
+ 7:11.75 W 3 warnings generated.
+ 7:13.37 W 3 warnings generated.
+ 7:13.50 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr0.c:11:
+ 7:13.50 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr0.c:20:
+ 7:13.50 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr0.c:29:
+ 7:13.51 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr0.c:74:
+ 7:13.54 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr0.c:137:
+ 7:13.93 W 9 warnings generated.
+ 7:13.97 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr1.c:11:
+ 7:13.99 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr1.c:65:
+ 7:14.32 W 5 warnings generated.
+ 7:14.36 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr2.c:2:
+ 7:14.39 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr2.c:38:
+ 7:14.39 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr2.c:47:
+ 7:14.41 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr2.c:65:
+ 7:14.42 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/config/external/nspr/pr/Unified_c_external_nspr_pr2.c:74:
+ 7:14.97 W 4 warnings generated.
+ 7:15.05 W 50 warnings generated.
+ 7:15.87 W 1 warning generated.
+ 7:16.87 W 2 warnings generated.
+ 7:20.82 W 1 warning generated.
+ 7:21.89 W 2 warnings generated.
+ 7:25.23 W 7 warnings generated.
+ 7:25.53 W 1 warning generated.
+ 8:09.50 W 2 warnings generated.
+ 9:35.34 W 1 warning generated.
+ 9:47.32 W 1 warning generated.
+ 9:47.58 W 1 warning generated.
+ 9:49.80 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/media/libopus/Unified_c_media_libopus1.c:29:
+ 9:50.28 W 1 warning generated.
+ 9:51.46 W 2 warnings generated.
+ 9:57.30 W 1 warning generated.
+ 9:57.44 W 4 warnings generated.
+10:00.74 W 4 warnings generated.
+10:01.79 W 1 warning generated.
+10:07.00 W 1 warning generated.
+10:19.10 W 2 warnings generated.
+10:44.96 W 1 warning generated.
+10:53.03 W 1 warning generated.
+10:53.84 W 9 warnings generated.
+11:07.89 W 4 warnings generated.
+11:14.93 W 1 warning generated.
+22:50.35 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/jsapi/Unified_cpp_media_webrtc_jsapi0.cpp:74:
+22:50.47 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/jsapi/Unified_cpp_media_webrtc_jsapi0.cpp:92:
+22:59.87 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/jsapi/Unified_cpp_media_webrtc_jsapi1.cpp:11:
+22:59.87 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/jsapi/Unified_cpp_media_webrtc_jsapi1.cpp:11:
+23:12.42 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/libwebrtcglue/Unified_cpp_libwebrtcglue0.cpp:83:
+23:16.41 W 2 warnings generated.
+23:20.33 W 2 warnings generated.
+23:23.02 W 1 warning generated.
+23:31.30 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/Unified_cpp_dom_media_webrtc0.cpp:47:
+23:31.31 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dom/media/webrtc/Unified_cpp_dom_media_webrtc0.cpp:47:
+23:44.59 W 2 warnings generated.
+30:05.29 W 1 warning generated.
+38:34.82 W 1 warning generated.
+38:36.54 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/media/libnestegg/src/Unified_c_media_libnestegg_src0.c:2:
+38:36.88 W 1 warning generated.
+38:36.95 W 1 warning generated.
+38:37.84 W 15 warnings generated.
+42:26.60 W 1 warning generated.
+42:34.10 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:34.12 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/angle/translator_gn/Unified_cpp_angle_translator_gn1.cpp:101:
+42:40.13 W 7 warnings generated.
+42:45.57 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/api/transport/network_control_gn/Unified_cpp_network_control_gn0.cpp:2:
+42:45.74 W 1 warning generated.
+42:54.45 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/call/adaptation/resource_adaptation_gn/Unified_cpp_source_adaptation_gn0.cpp:65:
+42:54.87 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/audio/audio_gn/Unified_cpp_audio_audio_gn0.cpp:20:
+42:55.21 W 1 warning generated.
+42:56.88 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/call/call_gn/Unified_cpp_call_call_gn0.cpp:2:
+42:58.03 W 1 warning generated.
+42:58.47 W 2 warnings generated.
+42:58.71 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/call/rtp_receiver_gn/Unified_cpp_rtp_receiver_gn0.cpp:2:
+42:59.32 W 1 warning generated.
+43:01.30 W /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/common_audio/common_audio_gn/Unified_cpp_common_audio_gn0.cpp:110:10: warning: the current #pragma pack alignment value is modified in the included file [-Wpragma-pack]
+43:01.30 W   110 | #include "../../../../../third_party/libwebrtc/common_audio/wav_header.cc"
+43:01.30 W       |          ^
+43:01.30 W /home/user/ob-final2/upstream/firefox-162.0/third_party/libwebrtc/common_audio/wav_header.cc:94:9: note: previous '#pragma pack' directive that modifies alignment is here
+43:01.30 W    94 | #pragma pack(2)
+43:01.30 W       |         ^
+43:02.24 W 1 warning generated.
+43:36.13 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/modules/rtp_rtcp/rtp_rtcp_format_gn/Unified_cpp_rtp_rtcp_format_gn2.cpp:56:
+43:37.05 W 1 warning generated.
+43:50.83 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/modules/video_coding/video_coding_gn/Unified_cpp_video_coding_gn0.cpp:38:
+43:52.95 W 1 warning generated.
+43:54.61 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/modules/video_coding/webrtc_vp9_gn/Unified_cpp_webrtc_vp9_gn0.cpp:11:
+43:56.75 W 1 warning generated.
+44:10.00 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/system_wrappers/metrics_gn/Unified_cpp_metrics_gn0.cpp:2:
+44:10.20 W 1 warning generated.
+44:18.65 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/video/video_stream_encoder_impl_gn/Unified_cpp_ream_encoder_impl_gn0.cpp:65:
+44:18.83 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/video/video_gn/Unified_cpp_video_video_gn0.cpp:38:
+44:19.13 W 2 warnings generated.
+44:19.33 W In file included from /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/third_party/libwebrtc/video/video_gn/Unified_cpp_video_video_gn0.cpp:119:
+44:23.70 W 1 warning generated.
+44:25.32 W 3 warnings generated.
+45:30.07 W 1 warning generated.
+45:35.20 W 1 warning generated.
+45:41.23 W 4 warnings generated.
+45:49.75 W 1 warning generated.
+45:56.13 W 1 warning generated.
+48:34.29 W 1 warning generated.
+48:58.10 W 1 warning generated.
+49:13.17 W 1 warning generated.
+49:13.62 W 1 warning generated.
+49:37.84 W 3 warnings generated.
+49:38.12 W 2 warnings generated.
+49:40.54 W 1 warning generated.
+49:41.25 W 1 warning generated.
+52:09.79 W 198 compiler warnings present.
+52:09.88 W Overall system resources - Wall time: 3129s; CPU: 99%; Read bytes: 3033554944; Write bytes: 15037931520; Read time: 14808; Write time: 204648
+52:09.88 W (suppressed 188 warnings in third-party code)
+52:09.88 W (suppressed 2 warnings in accessible/atk)
+52:09.88 W (suppressed 1 warnings in browser/components/shell)
+52:09.88 W (suppressed 1 warnings in dom/media/webrtc)
+52:09.88 W (suppressed 4 warnings in dom/media/webrtc/jsapi)
+52:09.88 W (suppressed 1 warnings in dom/media/webrtc/libwebrtcglue)
+52:09.88 W warning: obj-openbook-linux-x64/third_party/libwebrtc/common_audio/common_audio_gn/Unified_cpp_common_audio_gn0.cpp:110:10 [-Wpragma-pack] the current #pragma pack alignment value is modified in the included file
+52:09.88 W Notification center failed: Install notify-send (usually part of the libnotify package) to get a notification when the build finishes.
+install-config.sh: installed /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/defaults/pref/autoconfig.js (0444)
+install-config.sh: installed /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/openbook.cfg (0444)
+install-config.sh: installed /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/distribution/policies.json (0444)
+install-config.sh: OpenBook AutoConfig + policies installed into /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin
+npm warn deprecated glob@10.5.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+npm warn deprecated glob@10.5.0: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
+staged first-party extension: browser/extensions/proxy-manager@openbook.browser.xpi
+staged first-party extension: browser/extensions/ai-sidebar@openbook.browser.xpi
+build_provenance: wrote /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/openbook-build-provenance.json (8 artifacts; SIGN IT with build/scripts/sign.sh before packaging)
+OpenBook build attestation written: /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin/openbook-build-provenance.json — SIGN IT (build/scripts/sign.sh) before packaging.
+OpenBook build complete for linux-x64: branding staged; AutoConfig + policies installed into /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/bin.

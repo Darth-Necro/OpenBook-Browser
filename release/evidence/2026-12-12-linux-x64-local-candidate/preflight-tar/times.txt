@@ -1,0 +1,5 @@
+pin-currency start 2026-12-12T05:49:55Z
+pin-currency rc=0
+promote --dry-run start 2026-12-12T05:49:56Z
+promote --dry-run end 2026-12-12T05:50:00Z rc=1
+PREFLIGHT-EXIT rc=1

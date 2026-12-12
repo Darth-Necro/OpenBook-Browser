@@ -1,0 +1,42 @@
+{
+  "diagnostic_only": true,
+  "negative_control": "NOT RUN (host kernel has no IPv6)",
+  "scenarios": {
+    "ai-disabled-default": {
+      "capture_inconclusive": [],
+      "capture_problems": [],
+      "launch": "unclean-shutdown",
+      "local_flows_excluded": 2,
+      "observed_flows": 0,
+      "prohibited_or_unattributed": [],
+      "verdict": "FAIL"
+    },
+    "first-launch-idle": {
+      "capture_inconclusive": [],
+      "capture_problems": [],
+      "launch": "unclean-shutdown",
+      "local_flows_excluded": 2,
+      "observed_flows": 0,
+      "prohibited_or_unattributed": [],
+      "verdict": "FAIL"
+    },
+    "newtab-and-preferences": {
+      "capture_inconclusive": [],
+      "capture_problems": [],
+      "launch": "unclean-shutdown",
+      "local_flows_excluded": 2,
+      "observed_flows": 0,
+      "prohibited_or_unattributed": [],
+      "verdict": "FAIL"
+    },
+    "returning-profile": {
+      "capture_inconclusive": [],
+      "capture_problems": [],
+      "launch": "unclean-shutdown",
+      "local_flows_excluded": 2,
+      "observed_flows": 0,
+      "prohibited_or_unattributed": [],
+      "verdict": "FAIL"
+    }
+  }
+}

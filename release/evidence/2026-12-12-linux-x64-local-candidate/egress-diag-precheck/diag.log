@@ -1,0 +1,5 @@
+diag first-launch-idle: FAIL flows=0 local=2 launch=unclean-shutdown
+diag returning-profile: FAIL flows=0 local=2 launch=unclean-shutdown
+diag newtab-and-preferences: FAIL flows=0 local=2 launch=unclean-shutdown
+diag ai-disabled-default: FAIL flows=0 local=2 launch=unclean-shutdown
+diag done

@@ -1,0 +1,3 @@
+profile-dir=/tmp/tmp.ClXvT9BARH
+ai-effective launch 1: browser.ml.enable=false:true;browser.ai.control.default=blocked:true;browser.ai.control.sidebarChatbot=blocked:true
+SCENARIO-OK ai-disabled-default launches=1 profile=/tmp/tmp.ClXvT9BARH

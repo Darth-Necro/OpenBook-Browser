@@ -1,0 +1,82 @@
+{
+  "archive": "openbook-162.0.en-US.linux-x86_64.tar.xz",
+  "binary_target": {
+    "application_ini_version": "162.0",
+    "expected_arch": "linux-x86_64",
+    "gecko_runtime_sha256": "d1cfc62034628c18957986dc32e7df0c50dd58b37c6747c2edcbd951b8fb0777",
+    "openbook_sha256": "94de85362dcd1974ebd0c257ea937746e3cba0749e0790adde197e7849f5d1aa"
+  },
+  "build_provenance": {
+    "attestation_sha256": "3e6474d0ba72bb07e6306f33338c088ca0953afe1c33911e17c506d0d6278a1e",
+    "authenticated_signature": true,
+    "diagnostics": [
+      "application.ini: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "browser/chrome/icons/default/default128.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "browser/chrome/icons/default/default16.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "browser/chrome/icons/default/default32.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "browser/chrome/icons/default/default48.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "browser/chrome/icons/default/default64.png: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "defaults/pref/channel-prefs.js: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "dependentlibs.list: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "fonts/TwemojiMozilla.ttf: dereferenced at packaging (sealed symlink -> absolute-build-host); bytes equal the resolved target recorded in the seal",
+      "gfxtest: stripped/rewritten by the packager; build-id d2ffd6badcfccaeb matches (diagnostic only; bound by the signed inventory)",
+      "gmp-clearkey/0.1/libclearkey.so: stripped/rewritten by the packager; build-id 6a03e9d378bc0e6a matches (diagnostic only; bound by the signed inventory)",
+      "libfreeblpriv3.so: stripped/rewritten by the packager; build-id dfec285e18259d17 matches (diagnostic only; bound by the signed inventory)",
+      "libgkcodecs.so: stripped/rewritten by the packager; build-id 06432705feda9fb8 matches (diagnostic only; bound by the signed inventory)",
+      "liblgpllibs.so: stripped/rewritten by the packager; build-id 6d939e5c61c130cc matches (diagnostic only; bound by the signed inventory)",
+      "libmozavcodec.so: stripped/rewritten by the packager; build-id 76ea7a37a95ebb23 matches (diagnostic only; bound by the signed inventory)",
+      "libmozavutil.so: stripped/rewritten by the packager; build-id d5ae8901dbdb689b matches (diagnostic only; bound by the signed inventory)",
+      "libmozgtk.so: stripped/rewritten by the packager; build-id 33e136093b4379d2 matches (diagnostic only; bound by the signed inventory)",
+      "libmozinference.so: stripped/rewritten by the packager; build-id 376046b047031369 matches (diagnostic only; bound by the signed inventory)",
+      "libmozsandbox.so: stripped/rewritten by the packager; build-id 8390c2bbab5120d2 matches (diagnostic only; bound by the signed inventory)",
+      "libmozsqlite3.so: stripped/rewritten by the packager; build-id 0ed6b04d166b9e34 matches (diagnostic only; bound by the signed inventory)",
+      "libmozwayland.so: stripped/rewritten by the packager; build-id b57b078ce6cf3261 matches (diagnostic only; bound by the signed inventory)",
+      "libnspr4.so: stripped/rewritten by the packager; build-id e47865fc11f3e698 matches (diagnostic only; bound by the signed inventory)",
+      "libnss3.so: stripped/rewritten by the packager; build-id 5dbb130c6dd890e6 matches (diagnostic only; bound by the signed inventory)",
+      "libnssutil3.so: stripped/rewritten by the packager; build-id b309cc20ba7f9bcd matches (diagnostic only; bound by the signed inventory)",
+      "libonnxruntime.so: dereferenced at packaging (sealed symlink -> absolute-build-host); stripped ELF (no build-id on the sealed target); bound by the signed inventory",
+      "libplc4.so: stripped/rewritten by the packager; build-id a163b6618b869f20 matches (diagnostic only; bound by the signed inventory)",
+      "libplds4.so: stripped/rewritten by the packager; build-id 866baaf269790211 matches (diagnostic only; bound by the signed inventory)",
+      "libsmime3.so: stripped/rewritten by the packager; build-id 665a853296e166f3 matches (diagnostic only; bound by the signed inventory)",
+      "libsoftokn3.so: stripped/rewritten by the packager; build-id ed4ebc9e71bee6a4 matches (diagnostic only; bound by the signed inventory)",
+      "libssl3.so: stripped/rewritten by the packager; build-id 7263a0fa87f817a6 matches (diagnostic only; bound by the signed inventory)",
+      "libxul.so: stripped/rewritten by the packager; build-id c96847e53c9d3cf2 matches (diagnostic only; bound by the signed inventory)",
+      "openbook: stripped/rewritten by the packager; build-id 6563ab6a5137dc0f matches (diagnostic only; bound by the signed inventory)",
+      "openbook-bin: dereferenced at packaging (sealed symlink -> absolute-build-host); stripped ELF (build-id matches); bound by the signed inventory",
+      "pingsender: stripped/rewritten by the packager; build-id eea6e250f9b1b0f3 matches (diagnostic only; bound by the signed inventory)"
+    ],
+    "hash_bound": true,
+    "member_count": 56,
+    "package_inventory_bound": true,
+    "package_inventory_sha256": "d71430663cfdd8e33d132921c8b7d6653e8f136ecb4ea28e6e35cf18c2314bb9",
+    "package_inventory_signature": "pin-signer: pinned: signing-key C0911FB9A2F526C23874C8E9C6465627D5176166",
+    "package_sealed": true,
+    "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d",
+    "verified": true
+  },
+  "classification": "release",
+  "content_sha256": "4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534",
+  "dev_only": false,
+  "entry_count": 56,
+  "format": "tar.xz",
+  "generated_by": "package_manifest.py",
+  "manifest_kind": "openbook-package-manifest",
+  "required_files_present": [
+    "distribution/policies.json",
+    "openbook.cfg"
+  ],
+  "schema_version": 1,
+  "scope_manifest": {
+    "id": "linux-x64-preview",
+    "path": "scope-manifest.json",
+    "sha256": "bddaa26214ed8ea57063fd6a391de3be0777c1301600d6a909d2b2d98eca2356"
+  },
+  "source_revision": "b73937cb46c3463f404b9d395f42f03163eec26d",
+  "target": "linux-x64",
+  "upstream": {
+    "product": "firefox",
+    "source_digest": null,
+    "version": "162.0"
+  },
+  "version": "162.0-1"
+}

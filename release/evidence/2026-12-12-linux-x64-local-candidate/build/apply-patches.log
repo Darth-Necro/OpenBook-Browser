@@ -1,0 +1,15 @@
+source_chain: /home/user/ob-final2/upstream/firefox-162.0 is the verified extraction (0bb384338d03…)
+Applying /home/user/ob-final2/repo/patches/branding/0002-neutral-default-bookmarks-and-start.patch
+patching file browser/base/content/default-bookmarks.html
+Applying /home/user/ob-final2/repo/patches/branding/0003-app-vendor-openbook.patch
+patching file browser/moz.configure
+Applying /home/user/ob-final2/repo/patches/privacy/0001-remove-default-telemetry-endpoints.patch
+patching file modules/libpref/init/all.js
+patching file browser/app/profile/firefox.js
+Applying /home/user/ob-final2/repo/patches/features/0002-package-openbook-hardening-layer.patch
+patching file browser/installer/package-manifest.in
+Applied 4 patches.
+stage-branding.sh: staging /home/user/ob-final2/repo/branding/openbook -> /home/user/ob-final2/upstream/firefox-162.0/browser/branding/openbook
+generate-icons.sh: firefox branding rasters written into /home/user/ob-final2/upstream/firefox-162.0/browser/branding/openbook
+stage-branding.sh: staged and verified 28 branding files
+source_chain: wrote /home/user/ob-final2/upstream/firefox-162.0.patch-record.json (4 patches, tree 61f2f4bbddac…)

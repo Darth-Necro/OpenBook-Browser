@@ -1,0 +1,2 @@
+openbook: refusing to launch as root (set OPENBOOK_ALLOW_ROOT=1 to override).
+openbook: ordinary browsing does not require administrator privileges.
