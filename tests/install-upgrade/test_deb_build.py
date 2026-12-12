@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "build" / "scripts"))
 import build_provenance as bp  # noqa: E402
+import deb_depends as dd  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 import chain_fixture  # noqa: E402
 HAVE_GPG = shutil.which("gpg") is not None
@@ -61,6 +62,85 @@ def _valid_elf(e_type: int = 3, e_entry: int = 0x1000) -> bytes:
 
 
 ELF_X86_64 = _valid_elf()
+
+
+def _elf_hash(name: str) -> int:
+    h = 0
+    for c in name.encode():
+        h = ((h << 4) + c) & 0xFFFFFFFF
+        g = h & 0xF0000000
+        if g:
+            h ^= g >> 24
+        h &= ~g & 0xFFFFFFFF
+    return h
+
+
+def _dyn_elf(needed=(), verneed=None, soname=None, e_type: int = 3, e_entry: int = 0x1000) -> bytes:
+    """A structurally valid ELF64 x86-64 image WITH a PT_LOAD and a PT_DYNAMIC segment:
+    DT_NEEDED entries, an optional DT_SONAME and DT_VERNEED symbol-version needs, laid out
+    the way a linker lays them out. This is what the packager reads to DERIVE the .deb
+    Depends (build/scripts/deb_depends.py); `_valid_elf` has no dynamic section at all."""
+    verneed = verneed or {}
+    tab = bytearray(b"\0")
+    offs: dict[str, int] = {}
+
+    def S(s: str) -> int:
+        if s not in offs:
+            offs[s] = len(tab)
+            tab.extend(s.encode() + b"\0")
+        return offs[s]
+
+    dyn = [(1, S(n)) for n in needed]                                  # DT_NEEDED
+    if soname:
+        dyn.append((14, S(soname)))                                    # DT_SONAME
+    vn = bytearray()
+    libs = list(verneed.items())
+    for i, (lib, versions) in enumerate(libs):
+        nxt = 0 if i == len(libs) - 1 else 16 + 16 * len(versions)
+        vn += struct.pack("<HHIII", 1, len(versions), S(lib), 16, nxt)
+        for j, v in enumerate(versions):
+            vn += struct.pack("<IHHII", _elf_hash(v), 0, 2 + j, S(v), 0 if j == len(versions) - 1 else 16)
+    n_dyn = len(dyn) + 2 + (2 if verneed else 0) + 1
+    dyn_off = 64 + 2 * 56
+    str_off = dyn_off + 16 * n_dyn
+    vn_off = (str_off + len(tab) + 7) & ~7
+    total = vn_off + len(vn)
+    dyn += [(5, str_off), (10, len(tab))]                              # DT_STRTAB, DT_STRSZ (vaddr == file offset)
+    if verneed:
+        dyn += [(0x6FFFFFFE, vn_off), (0x6FFFFFFF, len(libs))]         # DT_VERNEED, DT_VERNEEDNUM
+    dyn.append((0, 0))
+    e_ident = b"\x7fELF" + bytes([2, 1, 1, 0]) + b"\x00" * 8
+    hdr = e_ident + struct.pack("<HHIQQQIHHHHHH", e_type, 0x3E, 1, e_entry, 64, 0, 0, 64, 56, 2, 0, 0, 0)
+    ph = struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total, total, 0x1000)                      # PT_LOAD
+    ph += struct.pack("<IIQQQQQQ", 2, 6, dyn_off, dyn_off, dyn_off, 16 * n_dyn, 16 * n_dyn, 8)  # PT_DYNAMIC
+    body = b"".join(struct.pack("<qQ", t, v) for t, v in dyn) + bytes(tab)
+    return hdr + ph + body + b"\x00" * (vn_off - str_off - len(tab)) + bytes(vn)
+
+
+# A fake payload shaped like the real one: the launcher binary links the C++ runtime, libxul.so
+# links the GTK/X11/ALSA/D-Bus stack, and the private libraries it ships (libnspr4.so, libmozgtk.so)
+# are provided by the payload itself, so they must NOT turn into package dependencies.
+_GLIBC_NEEDS = {"libc.so.6": ("GLIBC_2.2.5", "GLIBC_2.17", "GLIBC_PRIVATE")}
+OPENBOOK_ELF = _dyn_elf(
+    needed=("libstdc++.so.6", "libgcc_s.so.1", "libm.so.6", "libc.so.6"),
+    verneed={**_GLIBC_NEEDS, "libstdc++.so.6": ("GLIBCXX_3.4", "GLIBCXX_3.4.21", "CXXABI_1.3")})
+LIBXUL_NEEDED = ("libnspr4.so", "libmozgtk.so", "libgtk-3.so.0", "libgdk-3.so.0", "libX11.so.6", "libX11-xcb.so.1",
+                 "libxcb.so.1", "libXext.so.6", "libasound.so.2", "libdbus-1.so.3", "libglib-2.0.so.0",
+                 "libgobject-2.0.so.0", "libgio-2.0.so.0", "libpango-1.0.so.0", "libpangocairo-1.0.so.0",
+                 "libcairo.so.2", "libgdk_pixbuf-2.0.so.0", "libfreetype.so.6", "libfontconfig.so.1",
+                 "libstdc++.so.6", "libgcc_s.so.1", "libm.so.6", "libdl.so.2", "libpthread.so.0", "libc.so.6")
+LIBXUL_ELF = _dyn_elf(
+    needed=LIBXUL_NEEDED,
+    verneed={"libc.so.6": ("GLIBC_2.2.5", "GLIBC_2.34", "GLIBC_2.38"),
+             "libstdc++.so.6": ("GLIBCXX_3.4.19", "GLIBCXX_3.4.32", "CXXABI_1.3.13")})
+LIBNSPR4_ELF = _dyn_elf(needed=("libc.so.6",), soname="libnspr4.so", verneed={"libc.so.6": ("GLIBC_2.2.5",)})
+LIBMOZGTK_ELF = _dyn_elf(needed=("libgtk-3.so.0", "libc.so.6"), soname="libmozgtk.so")
+# What the fixture payload needs from the distribution, derived by hand from the lists above.
+FIXTURE_DEPENDS = (
+    "libasound2t64 | libasound2, libc6 (>= 2.38), libcairo2, libdbus-1-3, libfontconfig1, libfreetype6, "
+    "libgcc-s1, libgdk-pixbuf-2.0-0 | libgdk-pixbuf2.0-0, libglib2.0-0t64 | libglib2.0-0, "
+    "libgtk-3-0t64 | libgtk-3-0, libpango-1.0-0, libpangocairo-1.0-0, libstdc++6 (>= 13.1), libx11-6, "
+    "libx11-xcb1, libxcb1, libxext6")
 APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
 # The real AutoConfig loader — ACTIVE statements, not a comment (OBT4-02).
@@ -86,7 +166,7 @@ def _make_xpi(addon_id: str) -> bytes:
     return buf.getvalue()
 
 
-def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
+def make_fake_source(d: str, *, binary=OPENBOOK_ELF, libxul=True, app_ini=APP_INI,
                      cfg=HARDENED_CFG, policies=HARDENED_POLICIES,
                      include_exts=True, extra_files=None, real_shape_links=False,
                      ship_escaping_link=False) -> str:
@@ -107,7 +187,11 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
         ob.write_bytes(binary)
         os.chmod(ob, 0o755)
     if libxul:
-        Path(distbin, "libxul.so").write_bytes(ELF_X86_64)  # real ELF shared object
+        # libxul=True: the real-shaped Gecko runtime; bytes: a caller-chosen one (e.g. an unreviewed library need)
+        Path(distbin, "libxul.so").write_bytes(LIBXUL_ELF if libxul is True else libxul)
+        # the private libraries libxul links, shipped beside it, like the real payload
+        Path(distbin, "libnspr4.so").write_bytes(LIBNSPR4_ELF)
+        Path(distbin, "libmozgtk.so").write_bytes(LIBMOZGTK_ELF)
     if include_exts:
         for addon in INCLUDED_XPIS:
             # The APPLICATION add-on scope from the scope manifest
@@ -128,7 +212,8 @@ def make_fake_source(d: str, *, binary=ELF_X86_64, libxul=True, app_ini=APP_INI,
         # a library under ~/.mozbuild, channel-prefs.js), and a relative link escapes the root.
         host = os.path.join(d, "buildhost")
         os.makedirs(host, exist_ok=True)
-        Path(host, "libonnxruntime.so").write_bytes(ELF_X86_64)
+        Path(host, "libonnxruntime.so").write_bytes(_dyn_elf(needed=("libc.so.6", "libm.so.6"), soname="libonnxruntime.so",
+                                                              verneed={"libc.so.6": ("GLIBC_2.2.5",)}))
         Path(host, "channel-prefs.js").write_bytes(b'pref("app.update.channel", "release");\n')
         Path(host, "dependentlibs.list").write_bytes(b"libxul.so\n")
         os.symlink(os.path.join(host, "libonnxruntime.so"), os.path.join(distbin, "libonnxruntime.so"))
@@ -241,6 +326,145 @@ def test_deb_build_under_fakeroot() -> None:
             m = json.loads(man.read_text())
             check(m.get("format") == "deb" and len(m.get("content_sha256", "")) == 64,
                   "deb manifest must record format + content hash")
+
+
+def _deb_field(deb: Path, field: str) -> str:
+    return subprocess.run(["dpkg-deb", "--show", f"--showformat=${{{field}}}", str(deb)],
+                          capture_output=True, text=True).stdout.strip()
+
+
+def test_deb_depends_are_derived_from_the_payload() -> None:
+    # The control Depends used to be a hand-written six-entry list that left out libasound2 and
+    # libx11-xcb1 (libxul.so links both) and named libdbus-glib-1-2 and fontconfig, which nothing
+    # needs. In a clean Ubuntu 24.04 that installs a browser that dies at load time, and a person
+    # using a graphical installer cannot repair it. Now it is read from the staged ELF files.
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        skip_tool("fakeroot/dpkg-deb unavailable"); return
+    with tempfile.TemporaryDirectory() as d:
+        src = make_fake_source(d)
+        cp = run_pkg(src, use_fakeroot=True)
+        check(cp.returncode == 0, f"deb build for the Depends check must succeed: {cp.stderr[-400:]}")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        if not deb.exists():
+            check(False, "the .deb must be produced for the Depends check"); return
+        dep = _deb_field(deb, "Depends")
+        check(dep == FIXTURE_DEPENDS, f"Depends must be exactly what the payload needs:\n  got      {dep}\n  expected {FIXTURE_DEPENDS}")
+        entries = [e.strip() for e in dep.split(",")]
+        check("libasound2t64 | libasound2" in entries, "libasound.so.2 (libxul.so) is a dependency, named so Ubuntu 24.04's t64 package AND older releases resolve")
+        check("libx11-xcb1" in entries, "libX11-xcb.so.1 (libxul.so) is a dependency")
+        check("libgtk-3-0t64 | libgtk-3-0" in entries, "the GTK stack is named with its t64 alternative")
+        check(not any(e.startswith(("libdbus-glib", "fontconfig")) for e in entries),
+              "nothing pulls libdbus-glib-1-2 or fontconfig: no ELF file needs them")
+        check(not any(e.startswith(("libnspr4", "libmozgtk")) for e in entries),
+              "libraries the payload ships itself are not dependencies")
+        check(any(e.startswith("libc6 (>= ") for e in entries) and any(e.startswith("libstdc++6 (>= ") for e in entries),
+              "libc6 and libstdc++6 carry the minimum versions the payload's symbol versions require")
+        check(("Depends: " + FIXTURE_DEPENDS) in subprocess.run(
+            ["dpkg-deb", "--field", str(deb), "Package", "Depends"], capture_output=True, text=True).stdout.splitlines(),
+              "dpkg-deb --field reads the same single-line Depends back")
+
+
+def test_deb_refuses_a_library_need_nobody_reviewed() -> None:
+    # A soname that is not in the reviewed table must stop the build (exit 6), not be dropped:
+    # dropping it would ship a package whose browser fails to start on the user's machine.
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        skip_tool("fakeroot/dpkg-deb unavailable"); return
+    mystery = _dyn_elf(needed=LIBXUL_NEEDED + ("libmystery.so.9",),
+                       verneed={"libc.so.6": ("GLIBC_2.2.5",), "libstdc++.so.6": ("GLIBCXX_3.4",)})
+    with tempfile.TemporaryDirectory() as d:
+        src = make_fake_source(d, libxul=mystery)
+        cp = run_pkg(src, use_fakeroot=True)
+        check(cp.returncode == 6, f"an unreviewed library need must exit 6, got rc={cp.returncode}\n{cp.stderr[-400:]}")
+        check("libmystery.so.9" in cp.stderr and "deb_depends" in cp.stderr, "the refusal names the library and the table to extend")
+        check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(),
+              "no .deb is produced when Depends cannot be derived")
+
+
+def _write_tree(root: str, files: dict[str, bytes]) -> str:
+    for rel, data in files.items():
+        p = Path(root, rel); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data)
+    return root
+
+
+def test_deb_depends_deriver_unit() -> None:
+    with tempfile.TemporaryDirectory() as d:
+        # the fixture payload as a whole
+        r = dd.derive(_write_tree(os.path.join(d, "a"), {"openbook": OPENBOOK_ELF, "libxul.so": LIBXUL_ELF,
+                                                         "libnspr4.so": LIBNSPR4_ELF, "libmozgtk.so": LIBMOZGTK_ELF}))
+        check(not r.errors and ", ".join(r.depends) == FIXTURE_DEPENDS, f"fixture payload derives the hand-computed list: {r.errors} {r.depends}")
+        # a library is provided by its DT_SONAME even when the file has another name
+        r = dd.derive(_write_tree(os.path.join(d, "b"), {
+            "openbook": _dyn_elf(needed=("libc.so.6", "libbar.so.2"), verneed={"libc.so.6": ("GLIBC_2.2.5",)}),
+            "libfoo.so.1": _dyn_elf(needed=("libc.so.6",), soname="libbar.so.2")}))
+        check(not r.errors and r.depends == ["libc6 (>= 2.2.5)"], f"a needed soname the payload provides is not a package: {r.errors} {r.depends}")
+        # unreviewed soname: refused, and the message says where to add it
+        r = dd.derive(_write_tree(os.path.join(d, "c"), {"openbook": _dyn_elf(needed=("libc.so.6", "libwat.so.3"))}))
+        check(len(r.errors) == 1 and "libwat.so.3" in r.errors[0] and "deb_depends.py" in r.errors[0], f"unreviewed soname refused: {r.errors}")
+        # glibc / libstdc++ bounds are the maximum over every file and every version node
+        r = dd.derive(_write_tree(os.path.join(d, "e"), {
+            "openbook": _dyn_elf(needed=("libc.so.6", "libstdc++.so.6"), verneed={
+                "libc.so.6": ("GLIBC_2.2.5", "GLIBC_2.31", "GLIBC_PRIVATE"), "libstdc++.so.6": ("GLIBCXX_3.4.19", "CXXABI_1.3.13")}),
+            "libx.so": _dyn_elf(needed=("libc.so.6",), soname="libx.so", verneed={"libc.so.6": ("GLIBC_2.9", "GLIBC_2.38")})}))
+        check(r.depends == ["libc6 (>= 2.38)", "libstdc++6 (>= 11)"], f"bounds are the maxima (GLIBC_PRIVATE ignored): {r.depends}")
+        # a libstdc++ version node the table does not know is refused rather than guessed
+        r = dd.derive(_write_tree(os.path.join(d, "f"), {"openbook": _dyn_elf(
+            needed=("libc.so.6", "libstdc++.so.6"), verneed={"libstdc++.so.6": ("GLIBCXX_3.4.99",)})}))
+        check(any("GLIBCXX_3.4.99" in e for e in r.errors), f"unknown libstdc++ node refused: {r.errors}")
+        # glibc symbol versions requested from a NON-glibc library are not glibc bounds
+        r = dd.derive(_write_tree(os.path.join(d, "g"), {"openbook": _dyn_elf(
+            needed=("libc.so.6", "libm.so.6"), verneed={"libc.so.6": ("GLIBC_2.5",), "libglib-2.0.so.0": ("GLIBC_2.99",)})}))
+        check("libc6 (>= 2.5)" in r.depends, f"only glibc's own sonames set the libc6 bound: {r.depends}")
+        # static executables, text files and symlinks (never followed out of the root) contribute nothing
+        outside = os.path.join(d, "outside"); Path(outside).write_bytes(_dyn_elf(needed=("libc.so.6", "libevil.so.1")))
+        t = _write_tree(os.path.join(d, "h"), {"openbook": _dyn_elf(needed=("libc.so.6",)), "static": ELF_X86_64, "README": b"hello\n"})
+        os.symlink(outside, os.path.join(t, "escape"))
+        r = dd.derive(t)
+        check(not r.errors and r.depends == ["libc6"], f"static ELF, text and symlinks ignored: {r.errors} {r.depends}")
+        # nothing to derive from, or no glibc at all: refused
+        check(dd.derive(_write_tree(os.path.join(d, "i"), {"README": b"x"})).errors, "a tree without any ELF file is refused")
+        check(dd.derive(_write_tree(os.path.join(d, "j"), {"openbook": ELF_X86_64})).errors, "a payload that does not link glibc is refused")
+        # corrupt images are refused (exit 6 through main), never half-read
+        bad = _dyn_elf(needed=("libc.so.6", "libstdc++.so.6"), verneed={"libc.so.6": ("GLIBC_2.2.5",)})
+        for label, blob in (("truncated file", bad[:200]),
+                            ("string offset past the table", bad[:176] + struct.pack("<qQ", 1, 0xFFFFFF) + bad[192:])):
+            t = _write_tree(os.path.join(d, "k-" + label.split()[0]), {"openbook": blob})
+            cp = subprocess.run([sys.executable, "-I", str(ROOT / "build" / "scripts" / "deb_depends.py"), "--root", t],
+                                capture_output=True, text=True)
+            check(cp.returncode == 6 and not cp.stdout, f"corrupt ELF ({label}) is refused with exit 6 and prints no Depends: rc={cp.returncode} {cp.stderr[-200:]}")
+
+
+# The external libraries Mozilla's own firefox-162.0 linux-x86_64 build links (readelf -d over every
+# ELF file of the official .deb payload), and the Depends of that same .deb (names only).
+MOZILLA_162_SONAMES = (
+    "libasound.so.2", "libatk-1.0.so.0", "libcairo-gobject.so.2", "libcairo.so.2", "libdbus-1.so.3",
+    "libfontconfig.so.1", "libfreetype.so.6", "libgcc_s.so.1", "libgdk-3.so.0", "libgdk_pixbuf-2.0.so.0",
+    "libgio-2.0.so.0", "libglib-2.0.so.0", "libgobject-2.0.so.0", "libgtk-3.so.0", "libpango-1.0.so.0",
+    "libpangocairo-1.0.so.0", "libstdc++.so.6", "libX11-xcb.so.1", "libX11.so.6", "libxcb-shm.so.0", "libxcb.so.1",
+    "libXcomposite.so.1", "libXcursor.so.1", "libXdamage.so.1", "libXext.so.6", "libXfixes.so.3", "libXi.so.6",
+    "libXrandr.so.2", "libXrender.so.1", "libc.so.6", "libm.so.6", "libdl.so.2", "libpthread.so.0", "librt.so.1",
+    "libresolv.so.2", "ld-linux-x86-64.so.2")
+MOZILLA_162_CONTROL = {
+    "libasound2", "libatk1.0-0", "libc6", "libcairo-gobject2", "libcairo2", "libdbus-1-3", "libfontconfig1", "libfreetype6",
+    "libgcc1", "libgdk-pixbuf2.0-0", "libglib2.0-0", "libgtk-3-0", "libpango-1.0-0", "libpangocairo-1.0-0", "libstdc++6",
+    "libx11-6", "libx11-xcb1", "libxcb-shm0", "libxcb1", "libxcomposite1", "libxcursor1", "libxdamage1", "libxext6",
+    "libxfixes3", "libxi6", "libxrandr2", "libxrender1"}
+
+
+def test_deb_depends_table_matches_the_vendor_list_for_firefox_162() -> None:
+    # The reviewed table must give, for the libraries Mozilla's own Firefox 162 build links, the same
+    # packages Mozilla's own .deb depends on, modulo the renames since it was written: libgcc1 ->
+    # libgcc-s1, libgdk-pixbuf2.0-0 -> libgdk-pixbuf-2.0-0, and the 64-bit time_t "t64" packages of
+    # Ubuntu 24.04 / Debian 13 (which only Provide the old name). A hand-checked cross-reference.
+    with tempfile.TemporaryDirectory() as d:
+        r = dd.derive(_write_tree(d, {"libxul.so": _dyn_elf(needed=MOZILLA_162_SONAMES)}))
+        check(not r.errors, f"every library Firefox 162 links is in the reviewed table: {r.errors}")
+        produced = {a.strip() for dep in r.depends for a in dep.split(" (")[0].split("|")}
+        renames = {"libgcc1": {"libgcc-s1"}, "libgdk-pixbuf2.0-0": {"libgdk-pixbuf-2.0-0"}}
+        for name in sorted(MOZILLA_162_CONTROL):
+            acceptable = {name, name + "t64"} | renames.get(name, set())
+            check(acceptable & produced, f"Mozilla's Depends names {name}: the table must produce it or its renamed successor ({sorted(produced)})")
+        known = set().union(*({n, n + "t64"} | renames.get(n, set()) for n in MOZILLA_162_CONTROL))
+        check(produced <= known, f"the table adds nothing Mozilla's own list lacks for these libraries: {sorted(produced - known)}")
 
 
 def _deb_contents(deb: Path) -> list[str]:

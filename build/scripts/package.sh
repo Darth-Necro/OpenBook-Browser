@@ -473,6 +473,16 @@ case "$FORMAT" in
       echo "$PROG: WARNING: no SVG rasterizer — shipping scalable SVG only (PNG sizes NOT RUN). Install librsvg2-bin for the full set." >&2
     fi
 
+    # Depends is DERIVED from the staged payload (the DT_NEEDED sonames and the glibc/libstdc++
+    # symbol versions of every ELF file that ships), the way dpkg-shlibdeps does it, never
+    # hand-written: a person installing from a graphical installer cannot repair a library the
+    # list forgot, and the old six-entry list forgot libasound2 and libx11-xcb1 (libxul.so
+    # needs both). A library that is not in the reviewed table stops the build (exit 6).
+    DEB_DEPENDS="$(python3 -I "$REPO_ROOT/build/scripts/deb_depends.py" --root "$INSTALL_ROOT" --explain)" \
+      || die 6 "could not derive the .deb Depends from the staged payload (see deb_depends.py above)"
+    [[ -n "$DEB_DEPENDS" && "$DEB_DEPENDS" != *$'\n'* ]] || die 6 "deb_depends.py produced an unusable Depends value"
+    echo "$PROG: Depends: $DEB_DEPENDS"
+
     # DEBIAN metadata.
     cat > "$BUILDROOT/DEBIAN/control" <<CONTROL
 Package: openbook
@@ -481,7 +491,7 @@ Architecture: $_DEB_ARCH
 Maintainer: OpenBook <security@openbook.browser>
 Section: web
 Priority: optional
-Depends: libgtk-3-0, libdbus-glib-1-2, libx11-6, libxcb1, libxext6, fontconfig
+Depends: $DEB_DEPENDS
 Description: OpenBook Browser (privacy-hardened Firefox fork)
  Privacy-hardened, telemetry-free web browser built on Firefox $UPSTREAM_VERSION.
  Ships hardened AutoConfig + enterprise policy, the fail-closed proxy manager,
