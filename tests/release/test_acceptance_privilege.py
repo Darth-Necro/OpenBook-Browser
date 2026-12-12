@@ -153,6 +153,7 @@ def case_root(r: Run) -> dict:
         "launch_dropped": bool(r.lines("setpriv --reuid 65534 --regid 65534 --clear-groups env HOME=", "/openbook -headless -no-remote -profile")),
         "probe_dropped": bool(r.lines("setpriv --reuid 65534", "python3", "marionette_probe.py --binary")),
         "harness_not_dropped": not r.lines("setpriv", "_gate.py"),
+        "observer_not_dropped": not r.lines("setpriv", "netns_egress_observer.py"),
         "no_sudo": not [c for c in r.calls if c.startswith("sudo ")],
         "started": bool(r.lines("openbook started:")),
     }
@@ -165,6 +166,10 @@ def case_user_sudo(r: Run) -> dict:
         "harness_escalated": all(r.lines("sudo -n -H env PATH=", "python3", ext.HARNESS[g], "--binary") for g in GATES),
         "env_passed": all(r.lines("sudo -n -H env PATH=", "OPENBOOK_REQUIRE_TOOLS=1", ext.HARNESS[g]) for g in GATES),
         "handed_back": all(r.lines(f"sudo -n chown -R {r.uid}:{r.gid}", f"/ext/{g}") for g in GATES),
+        # ADR-0069: the egress observer's driven scenarios enter the watched namespace, so it takes root too
+        "observer_escalated": bool(r.lines("sudo -n -H env PATH=", "env OPENBOOK_BIN=", "netns_egress_observer.py", "--out")),
+        "observer_env_passed": bool(r.lines("sudo -n -H env PATH=", "OPENBOOK_REQUIRE_TOOLS=1", "env OPENBOOK_BIN=")),
+        "observer_handed_back": bool(r.lines(f"sudo -n chown -R {r.uid}:{r.gid}", "/egress")),
         "started": bool(r.lines("openbook started:")),
     }
 
@@ -186,6 +191,7 @@ def main() -> int:
         check(got["probe_dropped"], "the runtime probe runs through setpriv --reuid 65534")
         check(got["started"], "the (logging) browser was in fact started")
         check(got["harness_not_dropped"], "the extension harnesses are NOT dropped: they keep root (nsenter)")
+        check(got["observer_not_dropped"], "the egress observer (its driven scenarios need nsenter) is NOT dropped either")
         check(got["no_sudo"], "started as root, sudo is not used at all")
         launch = r.rows.get("installed-candidate-launch", {})
         check("uid 65534 (dropped from root with setpriv)" in launch.get("command", ""),
@@ -228,6 +234,9 @@ def main() -> int:
         check(all("run as root through sudo -n" in r.rows.get(g, {}).get("command", "") for g in GATES),
               "the harness rows say they were run as root through sudo -n")
         check(got["handed_back"], "the evidence each harness wrote is handed back to the invoking user")
+        check(got["observer_escalated"], "ADR-0069: the egress observer runs through `sudo -n -H env PATH=... env OPENBOOK_BIN=... python3 <observer>`")
+        check(got["observer_env_passed"], "OPENBOOK_* variables reach the escalated observer")
+        check(got["observer_handed_back"], "the egress evidence the observer wrote is handed back to the invoking user")
         launch = r.rows.get("installed-candidate-launch", {})
         check(f"uid {r.uid}" in launch.get("command", ""), f"the launch row records the invoking uid ({launch.get('command')!r})")
         check(all(r.rows.get(g, {}).get("status") == "PASS" for g in GATES), "both extension gates reach PASS")
@@ -265,10 +274,21 @@ def main() -> int:
                 extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
         check(not case_user_sudo(r)["harness_escalated"], "mutation: a harness that is not escalated is detected")
         mut_repo = base.mini_repo(td / "mut-handback")
-        mutate(mut_repo, '[[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown', '[[ ${#AS_ROOT[@]} -eq 0 ]] || true # sudo -n chown')
+        mutate(mut_repo, '[[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown -R "$(id -u):$(id -g)" "$gout"',
+               '[[ ${#AS_ROOT[@]} -eq 0 ]] || true # sudo -n chown -R "$(id -u):$(id -g)" "$gout"')
         r = Run(td, "mut-handback-run", euid="user", sudo=True, repo=mut_repo,
                 extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
         check(not case_user_sudo(r)["handed_back"], "mutation: evidence that is not handed back is detected")
+        mut_repo = base.mini_repo(td / "mut-observer")
+        mutate(mut_repo, '  ${AS_ROOT[@]+"${AS_ROOT[@]}"} env OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS"',
+               '  env OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS"')
+        r = Run(td, "mut-observer-run", euid="user", sudo=True, repo=mut_repo, extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
+        check(not case_user_sudo(r)["observer_escalated"], "mutation: an observer that is not escalated (its driven scenarios would be BLOCKED) is detected")
+        mut_repo = base.mini_repo(td / "mut-observer-handback")
+        mutate(mut_repo, '[[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown -R "$(id -u):$(id -g)" "$WORK/egress"',
+               '[[ ${#AS_ROOT[@]} -eq 0 ]] || true # sudo -n chown "$WORK/egress"')
+        r = Run(td, "mut-observer-handback-run", euid="user", sudo=True, repo=mut_repo, extra_env={"OPENBOOK_ACCEPTANCE_SUDO": "1"})
+        check(not case_user_sudo(r)["observer_handed_back"], "mutation: egress evidence that is not handed back is detected")
     finally:
         shutil.rmtree(td, ignore_errors=True)
 

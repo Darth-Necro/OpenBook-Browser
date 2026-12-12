@@ -292,7 +292,7 @@ def test_workflow() -> None:
     mutated("a larger runner", rep("runs-on: ubuntu-24.04", "runs-on: ubuntu-24.04-16core"), "STANDARD")
     mutated("a self-hosted runner", rep("runs-on: ubuntu-24.04", "runs-on: [self-hosted, linux]"), "STANDARD")
     mutated("tools allowed to be missing", rep('      OPENBOOK_REQUIRE_TOOLS: "1"\n', ""), "OPENBOOK_REQUIRE_TOOLS")
-    mutated("a step allowed to fail", rep("        timeout-minutes: 60\n", "        timeout-minutes: 60\n        continue-on-error: true\n"), "continue-on-error")
+    mutated("a step allowed to fail", rep("        timeout-minutes: 90\n", "        timeout-minutes: 90\n        continue-on-error: true\n"), "continue-on-error")
     mutated("a swallowed exit status", rep('| tee "$WORK/logs/package.log"', '| tee "$WORK/logs/package.log" || true'), "swallow")
     mutated("a release created", rep('echo "STAGE=after acceptance"', 'gh release create v0 "$CANDIDATE"; echo "STAGE=after acceptance"'), "publish:")
     mutated("promotion attempted", rep('echo "STAGE=after acceptance"', 'build/scripts/promote.sh --candidate "$CANDIDATE"; echo "STAGE=after acceptance"'), "publish:")

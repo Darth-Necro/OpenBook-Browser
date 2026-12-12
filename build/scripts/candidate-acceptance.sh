@@ -441,8 +441,16 @@ PYX
 }
 egress_kept=1
 if [[ -x "$BIN" ]]; then
-  OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS" --out "$WORK/egress" >"$LOGS/egress.log" 2>&1
+  # The driven scenarios (ADR-0069) operate the browser in a watched network namespace
+  # and need root on the host (nsenter, the namespace's default route), like the other
+  # privileged harnesses below; started as root this already is root. With neither root
+  # nor passwordless sudo the observer lists them as required-and-not-run, which blocks
+  # this row, and says why. It is never skipped quietly.
+  ${AS_ROOT[@]+"${AS_ROOT[@]}"} env OPENBOOK_BIN="$INSTALL_ROOT" python3 "$OBS" --out "$WORK/egress" >"$LOGS/egress.log" 2>&1
   rc=$?
+  # The observer ran as root through sudo: hand what it wrote back (see the harnesses below).
+  # shellcheck disable=SC2024  # the log is the invoking user's own; only chown needs root
+  [[ ${#AS_ROOT[@]} -eq 0 ]] || sudo -n chown -R "$(id -u):$(id -g)" "$WORK/egress" >>"$LOGS/egress.log" 2>&1
   # KEEP the capture. $WORK is removed on exit, and the policy requires the
   # capture to be stored with the artifact hash: a PASS row with nothing behind it
   # cannot be audited. The scenarios the observer did NOT run are recorded on the
