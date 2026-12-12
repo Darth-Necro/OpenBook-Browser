@@ -168,7 +168,22 @@ case "$TARGET" in
     # absolute path in the file would never match on their machine).
     artifact_dir="$(dirname -- "$ARTIFACT")"
     artifact_name="$(basename -- "$ARTIFACT")"
-    if command -v sha256sum >/dev/null 2>&1; then
+    is_attestation=0
+    [[ "$artifact_name" == "openbook-build-provenance.json" ]] && is_attestation=1
+    if [[ "$is_attestation" -eq 1 ]]; then
+      # The build attestation is signed IN PLACE inside the sealed tree
+      # (<objdir>/dist/bin). build_provenance.py --verify rejects every member
+      # the attestation does not cover, and only the attestation itself and its
+      # detached .asc/.sig signature are excluded from the seal
+      # (SEAL_EXCLUSIONS). A .sha256 sidecar written here is therefore an
+      # unexpected member: package.sh then cannot authenticate the very tree it
+      # was asked to package ("UNEXPECTED member not covered by the
+      # attestation: openbook-build-provenance.json.sha256", reproduced by
+      # tests/release/test_sign_attestation_sidecar.py). The detached signature
+      # already binds the attestation's bytes; a checksum sidecar is for the
+      # downloadable archives, which this is not.
+      echo "$PROG: build attestation: detached signature only (no .sha256 sidecar inside the sealed tree)"
+    elif command -v sha256sum >/dev/null 2>&1; then
       echo "$PROG: writing SHA-256 checksum -> ${ARTIFACT}.sha256"
       (cd "$artifact_dir" && sha256sum "$artifact_name" > "${artifact_name}.sha256") \
         || die 6 "sha256sum failed"
@@ -194,7 +209,11 @@ case "$TARGET" in
       [[ "$(sha256sum -- "$ARTIFACT" | awk '{print $1}')" == "$EXPECT_SHA256" ]] \
         || { rm -f "${_sig_out}" "${ARTIFACT}.sha256"; die 6 "artifact changed while it was being signed; signature discarded"; }
     fi
-    echo "$PROG: Linux ${PURPOSE} signing complete (.sha256 + $(basename "${_sig_out}"))."
+    if [[ "$is_attestation" -eq 1 ]]; then
+      echo "$PROG: Linux ${PURPOSE} signing complete ($(basename "${_sig_out}"); no .sha256 sidecar for the build attestation)."
+    else
+      echo "$PROG: Linux ${PURPOSE} signing complete (.sha256 + $(basename "${_sig_out}"))."
+    fi
     echo "$PROG: NOTE: deb/rpm repo signing (Release.gpg / rpm --addsign) is a separate repo-publish step."
     ;;
 
