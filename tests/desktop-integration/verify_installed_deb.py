@@ -1463,9 +1463,28 @@ def step_relaunch(ctx: Ctx):
     return PASS, f"gtk-launch openbook started a new instance (pid {new_pid}) in the same profile; window class {w['wm_class'][1]!r}", obs
 
 
+def snapshot_profile(ctx: Ctx) -> dict:
+    """What the first run left in the throwaway HOME, kept as evidence after the containers are gone: a listing of every file (type, size,
+    time, path) and the small text files that say what was configured. Nothing in it is a secret: the profile is new and the user is a test user."""
+    c = ctx.o["session"]
+    script = ("mkdir -p /shared/profile; "
+              "find /home/tester -mindepth 1 -maxdepth 6 -printf '%y %s %TY-%Tm-%Td_%TH:%TM %P\\n' 2>/dev/null | sort -k4 > /shared/profile-listing.txt; "
+              "find /home/tester -maxdepth 6 -type f \\( -name prefs.js -o -name user.js -o -name extensions.json -o -name handlers.json "
+              "-o -name times.json -o -name compatibility.ini \\) -size -512k 2>/dev/null | while read -r f; do "
+              "cp \"$f\" \"/shared/profile/$(printf %s \"${f#/home/tester/}\" | tr / _ | sed 's/^[.]*//')\"; done; "
+              "chmod -R a+rX /shared/profile /shared/profile-listing.txt; true")
+    ctx.x(c, script, quiet=True)
+    listing = ctx.shared / c / "profile-listing.txt"
+    copied = sorted(p.name for p in (ctx.shared / c / "profile").glob("*")) if (ctx.shared / c / "profile").is_dir() else []
+    return {"listing": f"shared/{c}/profile-listing.txt" if listing.exists() else None,
+            "files": sum(1 for _ in listing.open(errors="replace")) if listing.exists() else 0,
+            "copied": [f"shared/{c}/profile/{n}" for n in copied]}
+
+
 def step_uninstall(ctx: Ctx):
     c = ctx.o["session"]
     kill_browser(ctx, [m["pid"] for m in main_browser_processes(procs(ctx))])
+    profile_snapshot = snapshot_profile(ctx)
     rc, files = ctx.x(c, "dpkg -L openbook", quiet=True)
     owned = [p for p in files.splitlines() if p.startswith("/")]
     rc, out = ctx.x(c, "apt-get remove -y openbook", timeout=900)
@@ -1479,7 +1498,8 @@ def step_uninstall(ctx: Ctx):
     audit = ctx.x(c, "dpkg --audit", quiet=True)[1].strip()
     rc3, purge = ctx.x(c, "apt-get purge -y openbook", timeout=600)
     obs = {"remove_exit": rc, "purge_exit": rc3, "files_owned_before": len(owned), "files_left": left[:10], "mimeinfo_cache_openbook_lines": mime,
-           "icon_cache_mentions_openbook": icon_cache, "menu_entries_left": entry, "profile_entries_expected": prof, "profile_entries_kept": kept, "dpkg_audit": audit}
+           "icon_cache_mentions_openbook": icon_cache, "menu_entries_left": entry, "profile_entries_expected": prof, "profile_entries_kept": kept, "dpkg_audit": audit,
+           "profile_snapshot_before_removal": profile_snapshot}
     probs = []
     if rc != 0:
         probs.append(f"apt-get remove exited {rc}")
@@ -1813,6 +1833,28 @@ def unit_checks() -> int:
     na["xdg-settings default-web-browser"] = "openbook.desktop"
     cl = classify_default_changes(nb, na, static)
     chk(cl["explicit"] == [] and len(cl["implicit"]) == 2, f"a user who chose nothing gets warnings, not failures: {cl}")
+    # the profile snapshot's shell snippet, run against a throwaway tree instead of a container
+    with tempfile.TemporaryDirectory(prefix="ob-snap-") as d:
+        home, shared = Path(d, "home"), Path(d, "shared", "c1")
+        (home / ".mozilla/openbook/p.default").mkdir(parents=True)
+        shared.mkdir(parents=True)
+        (home / ".mozilla/openbook/p.default/prefs.js").write_text('user_pref("a", 1);\n')
+        (home / ".mozilla/openbook/p.default/big.sqlite").write_bytes(b"\0" * 700 * 1024)
+
+        class FakeCtx:
+            shared = Path(d, "shared")
+            o = {"session": "c1"}
+
+            def x(self, c, cmd, **kw):
+                cp = subprocess.run(["bash", "-c", cmd.replace("/home/tester", str(home)).replace("/shared", str(shared))], capture_output=True, text=True)
+                return cp.returncode, cp.stdout + cp.stderr
+        try:
+            snap_res = snapshot_profile(FakeCtx())
+            listing = (shared / "profile-listing.txt").read_text() if (shared / "profile-listing.txt").exists() else ""
+            chk(snap_res["files"] == 5 and ".mozilla/openbook/p.default/big.sqlite" in listing, f"profile listing names every file: {snap_res}")
+            chk(snap_res["copied"] == ["shared/c1/profile/mozilla_openbook_p.default_prefs.js"], f"only the small configuration files are copied: {snap_res['copied']}")
+        except (OSError, KeyError) as exc:
+            chk(False, f"profile snapshot could not run: {exc!r}")
     if bad:
         print(f"FAILED: {len(bad)} of {n} checks", file=sys.stderr)
         return 1
