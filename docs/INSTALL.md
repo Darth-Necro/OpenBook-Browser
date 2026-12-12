@@ -106,11 +106,25 @@ Proxy**. Clicking Start Browsing records your choice; later launches open the
 browser directly. No account, AI key, or proxy subscription is required.
 
 Until you choose, OpenBook blocks every page load (it fails closed on purpose), so a page
-that will not load in a brand-new profile means the choice has not been made yet. If you
-close the welcome tab first, the **OpenBook Proxy** toolbar button's popup shows a status
-line (for example "Blocked (fail-closed)") and a **Use normal browsing (no proxy)** button
-that makes the same choice as Start Browsing. This paragraph is read from the extension's
-source; the first-run window of a built browser has not been observed yet.
+that will not load in a brand-new profile means the choice has not been made yet. A link
+opened from another application before the choice shows as a blank tab with its address in
+the address bar and no explanation on the page; the welcome tab is where the choice is made.
+If you close the welcome tab first, the **OpenBook Proxy** toolbar button's popup shows a
+status line (for example "Blocked (fail-closed)") and a **Use normal browsing (no proxy)**
+button that makes the same choice as Start Browsing.
+
+What has been seen in a built browser: the welcome tab with both buttons, the **OpenBook
+Proxy** button on the toolbar, and the block itself (a link sent from another application
+before the choice reached neither a loopback nor a private-address server, and after the
+choice reached both). That was a 162.0 candidate installed from its `.deb` in an Ubuntu
+24.04 container with a bare window manager, not a GNOME session, and the choice was made
+with keystrokes sent by the test, not with a mouse. The popup's status line was read from the
+running browser by the proxy acceptance gate: "Blocked until you choose — OpenBook stays
+offline until you start normal browsing or set up a proxy" on a fresh profile, "Blocked
+(fail-closed)" after the proxy was lost. The **Use normal browsing (no proxy)** button is read
+from the extension's source and has not been seen. The candidate was built with a disposable
+signing key and cannot be promoted; the record is
+`release/evidence/2026-12-12-linux-x64-local-candidate/`.
 
 ## Default browser
 
@@ -131,8 +145,9 @@ list (`gnome-mimeapps.list`, from `gnome-session-common`) ranks Firefox and GNOM
 for web links, so a desktop that has either keeps it. Both points were checked in a clean
 Ubuntu 24.04 container with `xdg-settings`, `xdg-mime` and `gio` by
 `tests/desktop-integration/verify_installed_deb.py` (the Ubuntu list is emulated from its
-file, not a GNOME session), against a stand-in package only: not on a real desktop and not
-on the release `.deb`.
+file, not a GNOME session). The last full run was against the `.deb` of a local 162.0
+candidate made with a disposable signing key, which cannot be promoted: not on a real
+desktop, and not on a release `.deb`.
 
 ## Updating
 

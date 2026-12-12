@@ -99,8 +99,13 @@ Read `docs/PROTECTED-MODE.md` before relying on the proxy manager. In short:
   the browser stays offline. A proxy must be given as an IP address (a host name cannot be looked
   up while a proxy is expected). This is a default, not a lock: `about:config` or another
   extension with the proxy permission can change it within a session, until the next start.
-  Loopback is not blocked. Implemented and component-tested; **not yet observed on a built
-  browser with this change**.
+  The pref layer alone does not stop loopback (loopback is not sent to the proxy), but while
+  the proxy manager is loaded it cancels every request, loopback included, until you choose.
+  Implemented and component-tested, and seen once in a local 162.0 candidate installed from its
+  `.deb` (a link opened from another application before the choice reached neither a loopback
+  nor a private-address server; after the choice it reached both). That candidate used a
+  disposable signing key and cannot be promoted: **not yet observed on an accepted build**
+  (`release/evidence/2026-12-12-linux-x64-local-candidate/`).
 - **Extension lifetime boundary.** The fail-closed routing gate (kill switch, health probe,
   WebRTC control) is a WebExtension. It makes **no claim** for non-browser / system traffic
   (other applications, the OS, anything outside this browser process). Before the extension has

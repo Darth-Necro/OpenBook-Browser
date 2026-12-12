@@ -4,9 +4,12 @@ Status: **implemented, with runtime acceptance partly BLOCKED.** A real
 OpenBook build has been produced, packaged and observed, so several rows below
 that were once "needs a build" are now narrower: what remains is graphical
 acceptance on a desktop session. That build was made from the previous upstream
-pin. The pin is now Firefox 162.0 and no 162.0 build exists yet, so every
-runtime observation here predates the current pin and must be repeated on a
-162.0 candidate before it is relied on.
+pin, and the runtime observations in the rows below are from it unless a row says
+it was repeated on 162.0. The pin is now Firefox 162.0. One local 162.0 candidate
+has been built, packaged, installed from its `.deb` in a container and driven (a
+disposable-key build that cannot be promoted; record:
+`release/evidence/2026-12-12-linux-x64-local-candidate/`). No accepted 162.0 build
+exists, and no graphical session has been used.
 The user contract is: download → graphical install → click the OpenBook icon →
 browse, with no terminal, no dev tools, and one explicit first-run connection
 choice. This document records what is implemented and unit/gate-tested here, and
@@ -27,7 +30,7 @@ desktop, for Debian, for Windows or for macOS.
 | Desktop entry: `Terminal=false`, launches installed binary, `StartupWMClass=openbook`, http/https/html handlers only (no mailto), New/Private-Window actions | `packaging/linux/openbook.desktop.in` | `tests/desktop-integration/test_desktop_and_launcher.py` |
 | `/usr/bin/openbook` launcher: verbatim arg passing (`exec "$@"`, no eval/shell interpolation), refuses root, fails closed if binary missing, exports `MOZ_APP_LAUNCHER=/usr/bin/openbook` so Firefox's "make default" finds `openbook.desktop` as its own entry (unverified in a built browser) | `packaging/linux/openbook-launcher.sh` | same test — spaces/Unicode/query-strings/local-HTML/injection args pass through with no side effects |
 | Deterministic icon pipeline (hicolor PNG 16, 22, 24, 32, 48, 64, 128, 256, 512 + scalable SVG; ICO/icns where tools exist). A release `.deb` build **fails closed** without a rasterizer (`librsvg2-bin`, inkscape or ImageMagick) and verifies every size; `--dev` may ship the SVG alone and says so | `build/scripts/generate-icons.sh`, `build/scripts/verify_icons.py`, `package.sh` | `test_deb_build.py` (rasterizer removed from `PATH`; a rasterizer that writes bad images is refused; the built `.deb` carries every size and exactly one menu entry) |
-| Installed-package verifier: `apt-get install ./openbook.deb` in a clean Ubuntu 24.04 container, every pulled-in package recorded, `desktop-file-validate`, one menu entry, hicolor sizes, `mimeinfo.cache`, an explicit default browser left untouched, launch as an unprivileged user under Xvfb with a bare window manager (NOT GNOME or KDE), `WM_CLASS` against `StartupWMClass`, link hand-off by `xdg-open` and `gtk-launch`, relaunch, uninstall. Graphical installer, app-menu search, dock pinning, chooser and mouse-driven first run are reported NOT_RUN | `tests/desktop-integration/verify_installed_deb.py` (run by hand, needs Docker) | `--unit` (offline checks, run by `tests/release/test_installed_deb_verifier.py`); one full run on a stand-in package (19 PASS, 0 FAIL, 5 NOT_RUN: mechanics only, not release evidence). **Not yet run on the real release `.deb`.** |
+| Installed-package verifier: `apt-get install ./openbook.deb` in a clean Ubuntu 24.04 container, every pulled-in package recorded, `desktop-file-validate`, one menu entry, hicolor sizes, `mimeinfo.cache`, an explicit default browser left untouched, launch as an unprivileged user under Xvfb with a bare window manager (NOT GNOME or KDE), `WM_CLASS` against `StartupWMClass`, link hand-off by `xdg-open` and `gtk-launch`, relaunch, uninstall. Graphical installer, app-menu search, dock pinning, chooser and mouse-driven first run are reported NOT_RUN | `tests/desktop-integration/verify_installed_deb.py` (run by hand, needs Docker) | `--unit` (offline checks, run by `tests/release/test_installed_deb_verifier.py`); last full run on the `.deb` of a local 162.0 candidate (23 PASS, 0 FAIL, 5 NOT_RUN; a disposable-key build that cannot be promoted, so mechanics only and not release evidence; report in `release/evidence/2026-12-12-linux-x64-local-candidate/deb-verifier/`). **Not yet run on a release `.deb`.** |
 | Versioned connection mode + safe first-run/migration logic | `extensions/proxy-manager/src/statestore.ts`, `enforcement.ts`, `background.ts` | `extensions/proxy-manager/nodetests/*` (22 checks) |
 | Scope exclusion of vault/VPN from the artifact + policies | `release/scope-manifest.json`, `package-components.sh`, `policies.json` | `tests/release/test_scope_manifest.py` |
 

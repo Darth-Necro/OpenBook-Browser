@@ -23,6 +23,15 @@ paths). The first-run egress capture, the installed add-on activation probe, the
 locked-pref probe and the built-browser dead-pref sweep recorded under 156.0-1 below
 have not been repeated on an accepted build and are not carried forward as 162.0 evidence.
 
+A later local candidate (2026-12-12, built with a disposable signing key, so it can never be
+promoted) went through the whole chain: release build, `.deb` packaging, component gates,
+installed-browser acceptance for both the `.tar.xz` and the `.deb`, a scripted install of the
+`.deb` in an Ubuntu 24.04 container, and a promotion dry run. Result: 6 of 9 acceptance gates
+PASS, `independent-egress-capture` FAIL (its negative control needs IPv6, which the build host's
+kernel lacks), `signed-update-n-to-n1` and `proxy-live-leak-capture` BLOCKED; promotion REFUSED.
+Nothing in this release is promotable until those gates pass on a build made from a commit that
+contains ADR-0067. The record, with the hashes, is `release/evidence/2026-12-12-linux-x64-local-candidate/`.
+
 Behaviour changes since the re-pin, all source and component-test level unless stated
 (details: `docs/DECISIONS.md` ADR-0039..0047, `docs/adr-pending/`):
 
@@ -38,7 +47,10 @@ Behaviour changes since the re-pin, all source and component-test level unless s
   User-visible: offline until a mode is chosen; start-up pages show a proxy error, then load;
   Firefox's own proxy settings reset each start; the browser stays offline with the proxy
   manager disabled or removed; a proxy must be an IP address. A default, not a lock.
-  Component-tested; not yet observed on a built browser.
+  Component-tested, and seen once on a local 162.0 candidate that cannot be promoted: a link
+  opened from another application before the choice reached no server, loopback included
+  (the proxy manager cancels it as well as the dead proxy), and reached both after the choice.
+  Not observed on an accepted build.
 - **AI sidebar.** Settings schema v3, one owner for credential identity and ordering,
   every provider needs an explicit acknowledgement (provider location is not verified),
   fail-closed on unreadable storage, legacy consent is never carried over.
@@ -50,6 +62,26 @@ Behaviour changes since the re-pin, all source and component-test level unless s
   attestation, per-connection egress attribution, a partial egress run is BLOCKED, and
   `candidate-acceptance.sh` exits 0 only if every gate PASSED, 1 on FAIL, 77 when only
   BLOCKED.
+- **Install and launch (ADR-0061).** The `.deb` installs one application-menu entry with
+  the OpenBook icon (window class `openbook`, so a running window groups under it), declares
+  the http, https and HTML handlers so a desktop's browser chooser can offer OpenBook, and
+  never selects a default browser; removing the package removes the entry. Checked by script
+  in a clean Ubuntu 24.04 container (Xvfb with a bare window manager, not GNOME): 23 PASS,
+  0 FAIL, 5 NOT_RUN (graphical installer, app-menu search, dock pinning, browser-chooser GUI,
+  mouse-driven first run). Nobody has yet done the install through a graphical package
+  installer on a real desktop, so the one claimed desktop stays "target, not yet verified".
+- **First window (ADR-0063, ADR-0064).** The OpenBook Proxy button sits on the toolbar and
+  the assistant sidebar is closed at install, so a new profile opens on the welcome tab with
+  nothing else in the way. AI stays off until you opt in.
+- **Release gate evidence (ADR-0062, ADR-0067).** `release-gate.sh` runs as an ordinary
+  user with sudo where the update rehearsal needs root, and its evidence document states the
+  source revision at its top level, which promotion requires.
+- **Known issues in the local candidate, not fixed here.** The "OpenBook" wordmark on the New
+  Tab page is white on a near-white background (the two wordmark SVGs hard-code
+  `fill="#ffffff"`; upstream uses `context-fill`). A link opened from another application
+  before the first-run choice shows a blank tab with no explanation. The toolbar button has no
+  state badge. `pingsender`, `libonnxruntime.so` and `libmozinference.so` (upstream
+  components) are still in the package. The details and the evidence are in ADR-0068.
 
 - **Source verification.** `firefox-162.0.source.tar.xz` (822,339,352 bytes, SHA-256
   `a153aa09209517df35a7adf2c74a2b91d10f0a7f39603387e6cd926c3074d635`) was fetched and
