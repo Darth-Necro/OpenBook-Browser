@@ -84,8 +84,9 @@ or publishing anything.
    `dpkg-deb`) and cross-checked against `dpkg-deb --ctrl-tarfile/--fsys-tarfile`, so
    there is no first-wins/last-wins difference between this reader and dpkg. Outside
    `usr/lib/openbook` only a narrow allowlist is accepted: `usr/bin/openbook`, the
-   desktop file and hicolor icons; the only maintainer scripts are `postinst` and
-   `prerm`; `conffiles` and anything such as `etc/cron.d/*` are refused. A swapped
+   desktop file and hicolor icons; the only maintainer scripts are `postinst`,
+   `prerm` and `postrm`; `preinst`, `conffiles`, `triggers` and anything such as
+   `etc/cron.d/*` are refused. A swapped
    `libxul.so`, an extra `libevil.so`, a `DEBIAN/postinst` that was not signed, or an
    `etc/cron.d/evil` fails both `package-identity-and-seal` and
    `release-permissions-invariant` at acceptance and again at promotion.

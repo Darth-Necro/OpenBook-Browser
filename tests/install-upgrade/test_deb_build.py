@@ -25,6 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "build" / "scripts"))
 import build_provenance as bp  # noqa: E402
+import deb_binding as db  # noqa: E402
 import deb_depends as dd  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 import chain_fixture  # noqa: E402
@@ -465,6 +466,103 @@ def test_deb_depends_table_matches_the_vendor_list_for_firefox_162() -> None:
             check(acceptable & produced, f"Mozilla's Depends names {name}: the table must produce it or its renamed successor ({sorted(produced)})")
         known = set().union(*({n, n + "t64"} | renames.get(n, set()) for n in MOZILLA_162_CONTROL))
         check(produced <= known, f"the table adds nothing Mozilla's own list lacks for these libraries: {sorted(produced - known)}")
+
+
+_DEFAULT_DEB: dict[str, Path] = {}
+
+
+def _default_deb() -> Path | None:
+    """The .deb package.sh builds from the default fixture, built once per run and kept until exit."""
+    if "deb" not in _DEFAULT_DEB:
+        import atexit
+        td = tempfile.TemporaryDirectory()
+        atexit.register(td.cleanup)
+        src = make_fake_source(td.name)
+        cp = run_pkg(src, use_fakeroot=True)
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        if cp.returncode != 0 or not deb.exists():
+            check(False, f"the default fixture .deb must build for the maintainer-script checks: {cp.stderr[-300:]}")
+            return None
+        _DEFAULT_DEB["deb"] = deb
+    return _DEFAULT_DEB["deb"]
+
+
+def _run_maint_script(script: Path, args: list[str], stubs: dict[str, int]) -> tuple[int, list[str]]:
+    """Run a maintainer script under /bin/sh with a PATH that holds ONLY recording stubs.
+    `stubs` maps command name -> exit status. Returns (exit status, the calls the stubs saw)."""
+    with tempfile.TemporaryDirectory() as d:
+        bindir = Path(d, "bin"); bindir.mkdir()
+        log = Path(d, "calls.log")
+        for name, rc in stubs.items():
+            stub = bindir / name
+            stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\nexit {rc}\n')
+            stub.chmod(0o755)
+        cp = subprocess.run(["/bin/sh", str(script), *args], env={"PATH": str(bindir), "HOME": d, "LC_ALL": "C"},
+                            capture_output=True, text=True)
+        return cp.returncode, (log.read_text().splitlines() if log.exists() else [])
+
+
+def test_deb_maintainer_scripts_refresh_caches_and_touch_nothing_else() -> None:
+    # Requirement 2 + 4: install must make the app-menu entry appear, uninstall must make it go away,
+    # and neither may launch the browser or change the user's default browser.
+    if not (shutil.which("fakeroot") and shutil.which("dpkg-deb")):
+        skip_tool("fakeroot/dpkg-deb unavailable"); return
+    deb = _default_deb()
+    if deb is None:
+        return
+    control, data, _ = db.read_deb(str(deb))
+    check(sorted(k for k in control if k) == ["control", "postinst", "postrm", "prerm"],
+          f"the control tarball holds exactly control, postinst, postrm, prerm: {sorted(control)}")
+    check(db.policy_problems(control, data) == [], f"the real package passes the deb policy (root-owned, executable scripts): {db.policy_problems(control, data)}")
+    check(not any(m.startswith(("etc", "usr/sbin", "lib")) for m in data), "no etc/, usr/sbin or lib/ member (no conffiles, cron, alternatives, systemd)")
+    with tempfile.TemporaryDirectory() as d:
+        ctl = Path(d, "DEBIAN")
+        subprocess.run(["dpkg-deb", "-e", str(deb), str(ctl)], check=True, capture_output=True)
+        pi, pr, po = (ctl / "postinst"), (ctl / "prerm"), (ctl / "postrm")
+        text = {n: (ctl / n).read_text() if (ctl / n).exists() else "" for n in ("postinst", "prerm", "postrm")}
+        for n, t in text.items():
+            check(subprocess.run(["/bin/sh", "-n", str(ctl / n)], capture_output=True).returncode == 0, f"{n} is valid sh")
+            check(t.startswith("#!/bin/sh\n") and "set -e" in t, f"{n} is a POSIX sh script under set -e")
+            for banned in ("update-alternatives", "x-www-browser", "gnome-www-browser", "www-browser", "xdg-settings", "xdg-mime",
+                           "mimeapps", "gsettings", "gconftool", "$HOME", "~/", "/home", "/root", "rm -", "curl", "wget", "openbook",
+                           "su ", "sudo", "pkexec", "runuser"):
+                check(banned not in t, f"{n} must not mention {banned!r}: it never touches the default browser, a home or the browser")
+        both = {"update-desktop-database": 0, "update-icon-caches": 0, "gtk-update-icon-cache": 0}
+        want = ["update-desktop-database -q /usr/share/applications", "update-icon-caches /usr/share/icons/hicolor"]
+        # install: configure refreshes both caches (Debian's update-icon-caches preferred over the raw tool)
+        rc, calls = _run_maint_script(pi, ["configure"], both)
+        check(rc == 0 and calls == want, f"postinst configure refreshes the desktop database and the hicolor cache: rc={rc} {calls}")
+        rc, calls = _run_maint_script(pi, ["configure", "1.0"], {"update-desktop-database": 0, "gtk-update-icon-cache": 0})
+        check(rc == 0 and calls == ["update-desktop-database -q /usr/share/applications", "gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor"],
+              f"without update-icon-caches it falls back to gtk-update-icon-cache: rc={rc} {calls}")
+        rc, calls = _run_maint_script(pi, ["configure"], {})
+        check(rc == 0 and calls == [], f"a system without any helper (container, chroot) still installs: rc={rc} {calls}")
+        rc, calls = _run_maint_script(pi, ["configure"], {"update-desktop-database": 1, "update-icon-caches": 2})
+        check(rc == 0 and len(calls) == 2, f"a failing helper never fails the install: rc={rc} {calls}")
+        for act in ("abort-upgrade", "abort-remove", "abort-deconfigure", "triggered"):
+            rc, calls = _run_maint_script(pi, [act], both)
+            check(rc == 0 and calls == [], f"postinst {act} does nothing: rc={rc} {calls}")
+        # removal: the same refresh, AFTER the files are gone, so the menu entry and mimeinfo.cache line vanish
+        for act in ("remove", "purge", "disappear"):
+            rc, calls = _run_maint_script(po, [act], both)
+            check(rc == 0 and calls == want, f"postrm {act} refreshes the caches: rc={rc} {calls}")
+        for act in ("upgrade", "failed-upgrade", "abort-install", "abort-upgrade"):
+            rc, calls = _run_maint_script(po, [act, "1.0"], both)
+            check(rc == 0 and calls == [], f"postrm {act} does nothing (the new version's postinst refreshes): rc={rc} {calls}")
+        rc, calls = _run_maint_script(po, ["remove"], {})
+        check(rc == 0 and calls == [], f"postrm without helpers still removes: rc={rc} {calls}")
+        rc, calls = _run_maint_script(po, ["purge"], {"update-desktop-database": 1, "update-icon-caches": 1})
+        check(rc == 0, f"a failing helper never fails the removal: rc={rc}")
+        rc, calls = _run_maint_script(pr, ["remove"], both)
+        check(rc == 0 and calls == [], f"prerm does nothing: rc={rc} {calls}")
+        # with every default-browser / launch command present, none is ever called
+        poison = {**both, **{c: 99 for c in ("update-alternatives", "xdg-settings", "xdg-mime", "gsettings", "openbook", "xdg-open",
+                                             "x-www-browser", "sensible-browser", "firefox", "dbus-send", "su", "sudo", "runuser")}}
+        for script, act in ((pi, "configure"), (po, "remove"), (po, "purge"), (pr, "remove")):
+            rc, calls = _run_maint_script(script, [act], poison)
+            check(rc == 0 and all(c.split()[0] in both for c in calls),
+                  f"{script.name} {act} calls only the cache helpers, never a default-browser or launch command: rc={rc} {calls}")
+
 
 
 def _deb_contents(deb: Path) -> list[str]:

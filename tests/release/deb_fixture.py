@@ -31,6 +31,7 @@ CONTROL = ("Package: openbook\nVersion: 156.0-1\nArchitecture: amd64\nMaintainer
            "Description: fixture\n")
 POSTINST = "#!/bin/sh\nset -e\nexit 0\n"
 PRERM = "#!/bin/sh\nset -e\nexit 0\n"
+POSTRM = "#!/bin/sh\nset -e\nexit 0\n"
 
 
 def detach_sign(path: Path, att: dict) -> None:
@@ -81,8 +82,10 @@ def stage_buildroot(archive: Path, buildroot: Path) -> None:
     (buildroot / "DEBIAN/control").write_text(CONTROL)
     (buildroot / "DEBIAN/postinst").write_text(POSTINST)
     (buildroot / "DEBIAN/prerm").write_text(PRERM)
+    (buildroot / "DEBIAN/postrm").write_text(POSTRM)   # package.sh ships it: the whole chain must accept it
     (buildroot / "DEBIAN/postinst").chmod(0o755)
     (buildroot / "DEBIAN/prerm").chmod(0o755)
+    (buildroot / "DEBIAN/postrm").chmod(0o755)
     for p in [buildroot, *buildroot.rglob("*")]:
         if p.is_dir():
             p.chmod(0o755)

@@ -498,15 +498,29 @@ Description: OpenBook Browser (privacy-hardened Firefox fork)
  and an opt-in, off-by-default AI assistant. Not a VPN; no profile encryption or
  hardware lockout in this preview.
 CONTROL
-    # postinst/prerm: refresh desktop+icon caches; NEVER launch the browser (and
-    # never as root). Guarded so a minimal environment without the helpers is ok.
+    # Maintainer scripts. postinst (after install) and postrm (after removal) refresh the desktop-
+    # entry database and the hicolor icon cache, so the app-menu entry and its icon appear, and
+    # after removal disappear, without logging out. (dpkg triggers of desktop-file-utils already
+    # rebuild mimeinfo.cache on install AND removal where that package is installed; nothing
+    # triggers the icon cache, so postrm does it, as dh_icons would.) The scripts do NOTHING else:
+    # they never start the browser, never act on a user's home (profiles, bookmarks and settings
+    # survive remove and purge), and never change the default browser: no update-alternatives
+    # (x-www-browser/gnome-www-browser are NOT registered, so OpenBook can never win an
+    # "automatic" default), no xdg-settings/xdg-mime, no mimeapps.list. Every helper is guarded so
+    # a minimal system without it (a container, a chroot) is not a failed install.
     cat > "$BUILDROOT/DEBIAN/postinst" <<'POSTINST'
 #!/bin/sh
 set -e
+case "$1" in
+  configure) ;;
+  *) exit 0 ;;
+esac
 if command -v update-desktop-database >/dev/null 2>&1; then
   update-desktop-database -q /usr/share/applications || true
 fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+if command -v update-icon-caches >/dev/null 2>&1; then
+  update-icon-caches /usr/share/icons/hicolor || true
+elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
 fi
 exit 0
@@ -516,7 +530,24 @@ POSTINST
 set -e
 exit 0
 PRERM
-    chmod 0755 "$BUILDROOT/DEBIAN/postinst" "$BUILDROOT/DEBIAN/prerm"
+    cat > "$BUILDROOT/DEBIAN/postrm" <<'POSTRM'
+#!/bin/sh
+set -e
+case "$1" in
+  remove|purge|disappear) ;;
+  *) exit 0 ;;
+esac
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications || true
+fi
+if command -v update-icon-caches >/dev/null 2>&1; then
+  update-icon-caches /usr/share/icons/hicolor || true
+elif command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+fi
+exit 0
+POSTRM
+    chmod 0755 "$BUILDROOT/DEBIAN/postinst" "$BUILDROOT/DEBIAN/prerm" "$BUILDROOT/DEBIAN/postrm"
 
     # Root-own the tree (root or fakeroot). Abort if we cannot — an honest
     # root-owned package requires privilege.
