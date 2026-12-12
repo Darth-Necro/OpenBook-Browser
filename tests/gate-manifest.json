@@ -31,7 +31,8 @@
     "tests/acceptance/test_private_window_plan.py",
     "tests/repro/test_repro_diff.py",
     "tests/repro/test_docker_base_pinned.py",
-    "tests/repro/test_repro_build.py"
+    "tests/repro/test_repro_build.py",
+    "tests/repro/test_path_remapping_config.py"
   ],
   "excluded": [
     {
