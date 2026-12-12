@@ -1683,3 +1683,37 @@ Stream D3. The observer decides flow direction from SYN or subject-address owner
   `release/evidence-manifest.json` takes main's STALE `currency` note; no status changed.
 - **Not done here.** Nothing from this merge was run against a real `mach package` output or
   a real Mozilla fetch; the merged `release.yml` has not executed on a runner.
+
+## Maintenance note — job time bounds, contributor intake, support matrix (2026-12-12)
+
+- **Date:** 2026-12-12
+- **Context:** A port of the parts of an older maintenance branch that `main` still lacked after
+  ADR-0034 to ADR-0055 and the documentation index landed. Unnumbered on purpose: it records operating
+  choices, not an architecture change, and ADR numbers are being allocated by parallel work.
+- **Decisions:**
+  - **Every workflow job sets `timeout-minutes`** (5 to 20 minutes; 45 for the patch-apply smoke job).
+    The default is 360. The values are not measured against hosted runs of the current `main`;
+    `tests/release/test_ci_workflows.py` (AUDIT-l) only requires a bound between 1 and 60. Raise a value
+    if a job is cut off; do not remove it.
+  - **Dependabot schedule and limits are unchanged.** The older branch moved every root to monthly with
+    one open pull request. Dependency-update ownership and cadence is an open owner decision
+    (`docs/remediation/owner-actions.md` B7), so the port only adds a header that says what the file does
+    not track (the Firefox pin, the build toolchain pins, the excluded components).
+  - **The `cargo audit` matrix is unchanged.** The older branch merged it into one job to save a second
+    compile of the scanner. That is a workflow redesign, and `main`'s workflows win.
+  - **A bug-report form and a pull-request template are added; blank issues stay enabled** (`main`'s
+    `.github/ISSUE_TEMPLATE/config.yml` is untouched). The form requires version or commit, platform,
+    install method, expected, observed and a minimal reproduction, and opens with redaction rules.
+    Neither file promises a private vulnerability channel: they point at `docs/SECURITY.md`, which says
+    none is monitored. `tests/release/test_doc_consistency.py` (MAINT-INTAKE) enforces both.
+  - **`docs/SUPPORT-MATRIX.md` is the one new document.** Each positive row names a CI job, a repository
+    test or a recorded observation; everything else is marked unverified. It is registered in
+    `docs/README.md`, and MAINT-INDEX now fails when a file in `docs/` is missing from that index.
+  - **No separate next-milestone or release-notes-draft document.** `docs/remediation/CHECKPOINT.md`
+    ("Next"), `open-claims.md` and `owner-actions.md` already say what is next and what is blocked, and
+    `CHANGELOG.md` is what the release workflow builds notes from. The index and `CONTRIBUTING.md` now
+    point at them instead of adding parallel status text that would drift.
+  - **`CONTRIBUTING.md` corrected against the workflows:** the three `npm ci` installs need the npm
+    registry, `clippy` runs only in the path-filtered experimental workflow, and
+    `build/scripts/release-gate.sh` is named as the command to run before a pull request, with the
+    root and no-history caveats that `tests/README.md` records.

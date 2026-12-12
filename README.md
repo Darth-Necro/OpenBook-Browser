@@ -9,6 +9,33 @@ cryptographically verified upstream Firefox source tarball.
 > audits require real build hosts and hardware and are orchestrated by CI / release engineering —
 > they are not run from a developer's interactive session. See `docs/OpenBook-Browser-Build-Plan.md`.
 
+## Start here
+
+**The one result you can reproduce today** is the component gate run, from a
+clone on Linux x86-64. It checks the OpenBook layer (hardening settings,
+policies, patch scope, packaging logic and the two extensions that ship). It
+says nothing about a running browser, because it builds none.
+
+```bash
+git clone https://github.com/Darth-Necro/OpenBook-Browser.git
+cd OpenBook-Browser
+build/scripts/release-gate.sh
+```
+
+The last line is the verdict: `COMPONENT GATES: PASS`, `FAIL` or `INCOMPLETE`.
+Only `PASS` is green; a `BLOCKED` line means a gate could not run (usually no
+npm registry). Run it as an ordinary user: `tests/README.md` lists the suites
+whose result changes as root or outside a git clone, and `CONTRIBUTING.md` lists
+the tools it needs.
+
+**The first thing to do with the result:** if it is not what the documentation
+says, file it with the bug-report form (`.github/ISSUE_TEMPLATE/bug_report.yml`),
+which asks for the commit, the platform and a minimal reproduction and tells you
+what to redact. To change something, read `CONTRIBUTING.md`. What is checked on
+which platform is in `docs/SUPPORT-MATRIX.md`; what is open before a preview can
+be released is in `docs/remediation/open-claims.md` and
+`docs/remediation/owner-actions.md`.
+
 ## Preview scope (Linux x64 developer preview)
 
 The current shipping target is a **narrowly scoped Linux x64 developer preview**, defined
@@ -172,7 +199,7 @@ extensions/  proxy-manager/ ai-sidebar/ vault-ui/ # first-party WebExtensions; v
 native/      vault-host/ vpn-helper/            # Rust native hosts — both EXCLUDED from the preview
 ci/          sbom, repro-diff, MFSA tracking, pipeline docs
 tests/       acceptance/ privacy-regression/ leak/ release/ install-upgrade/ repro/ phase0/ phase1/
-docs/        Build-Plan, THREAT-MODEL, BUILD, SECURITY, DECISIONS (ADR log)
+docs/        README (index), Build-Plan, THREAT-MODEL, BUILD, SECURITY, DECISIONS (ADR log), SUPPORT-MATRIX
 release/     scope-manifest.json, evidence-manifest.json, mandatory-gates.json
 ```
 
