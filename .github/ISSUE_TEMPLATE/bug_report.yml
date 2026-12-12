@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Bug report
+description: Something in the repository, the build, a package or the browser behaves differently from what the docs or tests say.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Is this a security problem?** If it could put a user at risk — traffic
+        leaving when it should be blocked, a hardening control that can be
+        bypassed, privileged files a user can write, a signing or update
+        weakness — **stop and do not file it here.** Read
+        [`docs/SECURITY.md`](https://github.com/Darth-Necro/OpenBook-Browser/blob/main/docs/SECURITY.md)
+        first. That policy currently says no monitored private reporting channel
+        exists yet; this form does not promise one. Do not post the details of a
+        vulnerability in a public issue either way.
+
+        **Before you paste anything, redact it.** This tracker is public.
+
+        - Never include: passwords or passphrases, AI-provider API keys, proxy
+          credentials, signing or private keys, session cookies or tokens,
+          browsing history, bookmarks, saved logins, or a copy of your profile.
+          Nobody triaging a bug needs these and nobody will ask for them.
+        - Replace before posting: your username and home directory in paths
+          (`/home/<you>/...`), hostnames, your public IP address, proxy
+          endpoints, and any URL you were visiting that you would not want
+          published. `<redacted>` is a perfectly good value.
+        - Logs: paste the smallest excerpt that shows the failure, not the whole
+          file.
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: This is not a security vulnerability (for those, read docs/SECURITY.md; do not post details here).
+          required: true
+        - label: I have removed secrets, credentials, browsing history and personal paths from everything below.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenBook version or commit
+      description: >-
+        For a source checkout: the output of `git rev-parse HEAD` and
+        `cat VERSION`. For an installed build: the version shown in
+        Help > About, or `dpkg -s openbook | grep Version`.
+      placeholder: "commit 0123abc / the content of VERSION"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Package type / install method
+      description: Pick what you were running. Reports against a source checkout (gates, scripts, docs, CI) are welcome.
+      options:
+        - Source checkout — repository gates, scripts, docs or CI (no browser built)
+        - Source checkout — extension loaded temporarily in stock Firefox
+        - Self-built browser — tar.xz
+        - Self-built browser — .deb
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: >-
+        Distribution and release, CPU architecture, and desktop/session type if
+        the bug is visual (`. /etc/os-release; echo "$PRETTY_NAME"; uname -m`).
+        Only Linux x86-64 is in scope for the preview (docs/SUPPORT-MATRIX.md).
+      placeholder: "Ubuntu 24.04, x86_64, GNOME on Wayland"
+    validations:
+      required: true
+  - type: input
+    id: toolchain
+    attributes:
+      label: Toolchain (source-checkout reports)
+      description: "`python3 --version; node --version; npm --version` — and `rustc --version` if the report involves native/."
+      placeholder: "Python 3.12.3, Node v22.11.0, npm 10.9.0"
+    validations:
+      required: false
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      options:
+        - Hardening settings (config/autoconfig, config/policies)
+        - Patch series (patches/)
+        - Proxy manager extension
+        - AI assistant extension
+        - Packaging, install or update (build/scripts, packaging/, .deb, APT)
+        - Release gates / CI (tests/, ci/, .github/)
+        - Branding
+        - Documentation
+        - Experimental — vault-ui / vault-host / vpn-helper (not shipped in the preview)
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened, and where that expectation comes from (a doc, a test name, a script's `--help`).
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+      description: What happened instead. Include the exact error text and exit code.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: >-
+        The shortest sequence of commands or clicks that shows the problem,
+        starting from a clean state (a fresh clone, or a fresh throwaway
+        profile). If it needs a file, say how to create a stand-in for it
+        rather than attaching your own.
+      placeholder: |
+        1. git clone … && cd OpenBook-Browser
+        2. <command>
+        3. <what you see>
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: A suspected cause, a workaround, or how often it happens. Optional.
+    validations:
+      required: false
