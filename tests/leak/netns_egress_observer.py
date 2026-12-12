@@ -237,7 +237,16 @@ def classify_flow(flow: dict, policy: dict) -> str:
     if _host_in(host, prohib.get("example_hosts", [])):
         return "prohibited"
 
-    # 2. In a proxy mode, anything NOT via the proxy is a bypass.
+    # 1b. Block until chosen (ADR-0058): before a connection mode is chosen (and
+    #     with a damaged state) the browser's start-up block is in place and
+    #     NOTHING may leave the machine - not DoH, not a security service, not a
+    #     user navigation.
+    no_egress = {str(m) for m in policy.get("blocked_until_chosen", {}).get("modes", [])}
+    if flow.get("mode", "") in no_egress:
+        return "prohibited"
+
+    # 2. In a proxy mode, anything NOT via the proxy is a bypass - the DoH
+    #    resolver included (names are resolved at the proxy).
     if flow.get("mode", "").startswith("proxy") and not flow.get("via_proxy", False):
         return "prohibited"
 
@@ -372,6 +381,13 @@ def judge_scenario(info: dict, scen: dict, policy: dict) -> dict:
     import harness
 
     j = harness.judge_capture(info)
+    # ADR-0058: a scenario states the connection mode its profile is in. The
+    # launch-only browser scenarios run a profile on which nothing was chosen
+    # ("unconfigured"), where the policy allows no flow at all. A scenario that
+    # declares no mode is judged as before (the capture's default, "normal").
+    if scen.get("mode"):
+        for f in j["flows"]:
+            f["mode"] = scen["mode"]
     verdicts = []
     for f in j["flows"]:
         try:
