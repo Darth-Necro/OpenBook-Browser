@@ -2556,6 +2556,7 @@ def unit_checks() -> int:
     # the button in the Extensions panel and the AI sidebar open at first start. prefs.js is the real lines; the session is the real structure with
     # invented values (a session store holds browsing history, so the repository never holds a captured one)
     old_dir = HERE / "fixtures" / "first-run-profile" / "old-package"
+    old_prefs = old_session = None
     try:
         old_prefs = parse_prefs_js((old_dir / "prefs.js").read_text())
         old_session = json.loads((old_dir / "recovery.json").read_text())
@@ -2581,6 +2582,24 @@ def unit_checks() -> int:
         fixed_session["windows"][0]["sidebar"].update({"command": "", "panelOpen": False})
         fixed_v = first_run_ui_verdict({UI_STATE_PREF: json.dumps(fixed_layout)}, fixed_session, session_has_page(fixed_session))
         chk(fixed_v[0] == PASS and fixed_v[3] == [], f"the same files with the button on the toolbar and the sidebar closed PASS: {fixed_v[:2]}")
+    # what the same browser saved with the two package fixes applied (a development copy of the old package with its two manifests edited)
+    fix_dir = HERE / "fixtures" / "first-run-profile" / "manifest-edits"
+    try:
+        fix_prefs = parse_prefs_js((fix_dir / "prefs.js").read_text())
+        fix_session = json.loads((fix_dir / "recovery.json").read_text())
+    except (OSError, ValueError) as exc:
+        chk(False, f"the first-run profile fixture of the edited manifests could not be read: {exc!r}")
+    else:
+        fix_tb, fix_sb = toolbar_findings(fix_prefs), sidebar_findings(fix_session)
+        chk(fix_tb["state"] == "pass" and fix_tb["area"] == "nav-bar" and fix_tb["nav_bar"].index(PROXY_WIDGET_ID) == fix_tb["nav_bar"].index("unified-extensions-button") - 1,
+            f"manifest-edits layout (real lines): the button is on the toolbar, just before the Extensions button: {fix_tb['why']}")
+        chk(fix_sb["state"] == "closed" and fix_sb["panelOpen"] is False and fix_sb["command"] is None,
+            f"manifest-edits session (real structure): no sidebar panel is open: {fix_sb['why']}")
+        fix_v = first_run_ui_verdict(fix_prefs, fix_session, session_has_page(fix_session))
+        chk(fix_v[0] == PASS and fix_v[3] == [] and "NOT asserted" not in fix_v[1], f"the edited-manifests first run PASSes with nothing left unasserted: {fix_v[:2]}")
+        if old_prefs is not None and old_session is not None:
+            chk(first_run_ui_verdict(fix_prefs, old_session, session_has_page(old_session))[0] == FAIL
+                and first_run_ui_verdict(old_prefs, fix_session, session_has_page(fix_session))[0] == FAIL, "either file of the old package alone is enough to FAIL it")
     # the files as copied out of a running profile
     with tempfile.TemporaryDirectory(prefix="ob-profile-") as d:
         home, shared = Path(d, "home"), Path(d, "shared", "c1")

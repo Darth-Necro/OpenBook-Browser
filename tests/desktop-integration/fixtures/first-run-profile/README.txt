@@ -33,3 +33,16 @@ old-package/
                       fixture has to be synthesized, not captured. The decoder
                       is checked against LZ4 vectors written by the reference
                       implementation instead (see the unit checks).
+
+manifest-edits/
+    What the same browser saved on its first start when the two package fixes
+    were applied: the old package with exactly two files changed, the proxy-manager
+    manifest with browser_action.default_area "navbar" (as f629236 edits it) and
+    the ai-sidebar manifest with sidebar_action.open_at_install false (as 3697539
+    edits it). This was a development copy made for the verifier's author to prove
+    the PASS path against a real browser, NOT a release candidate and not built
+    from the repository; replace these files with those of the rebuilt package once
+    it has been run through the verifier. The OpenBook Proxy button is in nav-bar,
+    the Extensions panel is empty, and no sidebar panel is open.
+      prefs.js        REAL, reduced the same way as in old-package/
+      recovery.json   SYNTHESIZED the same way as in old-package/

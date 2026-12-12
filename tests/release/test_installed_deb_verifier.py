@@ -20,7 +20,9 @@ the release gate (it needs Docker and the Ubuntu archive), so this offline test 
     is NOT_RUN, a button in the Extensions panel or an open sidebar is FAIL), and the fail-closed start is tested before the first-run
     choice with two links, one to loopback and one to the container's private address (the AutoConfig proxy block never applies to
     loopback, so the loopback link tests the extension's webRequest layer and the private one a destination neither layer exempts),
-    each with a control that its server can be reached; either getting through, or either not being shown blocked, fails the step.
+    each with a control that its server can be reached; either getting through, or either not being shown blocked, fails the step;
+  * the first-run profile fixtures its --unit checks read hold no browser session store or capture (the .gitignore keeps those out of
+    the repository: a fixture is synthesized, not captured) and are described by their README.
 
 Run: python3 -I tests/release/test_installed_deb_verifier.py
 """
@@ -221,6 +223,15 @@ def main() -> int:
            "each link has its control (a direct request to the same server) and the two results are combined by block_step_verdict")
     expect("Two layers block before the choice" in readme and "webRequest" in readme and "RFC 1918" in readme,
            "the README explains the two blocking layers and why the test address is private")
+    fixtures = ROOT / "tests/desktop-integration/fixtures"
+    captured = sorted(str(f.relative_to(fixtures)) for f in fixtures.rglob("*") if f.is_file() and f.suffix in (".jsonlz4", ".mozlz4", ".pcap", ".pcapng"))
+    expect(not captured, f"no browser session store or capture among the fixtures (the .gitignore says a fixture is synthesized, not captured): {captured}")
+    profile_fixtures = fixtures / "first-run-profile"
+    fx_readme = (profile_fixtures / "README.txt").read_text(encoding="utf-8") if (profile_fixtures / "README.txt").is_file() else ""
+    fx_dirs = sorted(d.name for d in profile_fixtures.iterdir() if d.is_dir()) if profile_fixtures.is_dir() else []
+    expect(bool(fx_dirs) and all(re.search(rf"^{re.escape(d)}/", fx_readme, re.M) for d in fx_dirs),
+           f"the fixtures README describes every fixture directory {fx_dirs}")
+    expect("SYNTHESIZED" in fx_readme and "REAL" in fx_readme, "the fixtures README says which file is real and which is synthesized")
 
     if FAILS:
         print(f"FAILED: {len(FAILS)} of {N} checks", file=sys.stderr)
