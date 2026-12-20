@@ -513,7 +513,7 @@ def test_generated_widgets_endpoint_blank() -> None:
 
 
 # ===========================================================================
-# Finding P-d: every pref name must exist in the pinned Firefox (162.0).
+# Finding P-d: every pref name must exist in the pinned Firefox (162.0.1).
 #
 # A lockPref() on a pref upstream does not implement is a SILENT NO-OP that
 # reads as protection. known_prefs_162.txt is the committed result of the

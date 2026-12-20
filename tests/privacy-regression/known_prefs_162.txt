@@ -1,4 +1,6 @@
-# OpenBook — preference-name allowlist for the pinned Firefox 162.0 upstream.
+# OpenBook — preference-name allowlist for the pinned Firefox 162 upstream
+# (currently 162.0.1; the file is named for the major version and is not renamed
+# for a point release).
 # SPDX-License-Identifier: MPL-2.0
 #
 # WHAT THIS IS
@@ -23,6 +25,25 @@
 #   A name not declared in a pref file is accepted ONLY if shipped product code
 #   reads or writes it (a runtime-created pref); a name with no product-code
 #   reference anywhere is DEAD and must not appear in openbook.cfg.
+#
+#   SWEEP OF 2026-12-20, Firefox 162.0.1 (SOURCE TREE ONLY; point-release re-pin,
+#   ADR-0070). Run against the signature- and checksum-verified
+#   firefox-162.0.1.source.tar.xz (SHA-256 7fd0dd43adb05edd1bb2b323d5779739fda959b65031ce55d5ddb388a108c76f):
+#     * No name was added or removed; openbook.cfg is unchanged by this re-pin.
+#     * Three of the four oracle files are byte-identical to 162.0's
+#       (StaticPrefList.yaml, firefox.js, PdfJsDefaultPrefs.js). all.js differs
+#       only in two WebRTC blocks (media.peerconnection.sdp.* and
+#       media.peerconnection.allow_old_setParameters*) and trailing whitespace in
+#       a comment; openbook.cfg sets none of those names.
+#     * All 195 names re-checked in the 162.0.1 tree: 172 are declared in an
+#       oracle file, 21 are referenced by product code outside test directories,
+#       and the remaining two are the documented exceptions, both confirmed
+#       present: network.trr.bootstrapAddr (netwerk/dns/TRRService.cpp,
+#       TRR_PREF("bootstrapAddr")) and
+#       browser.newtabpage.activity-stream.feeds.telemetry (ActivityStream.sys.mjs,
+#       `feeds.${config.name}` with a config named "telemetry").
+#   NOT DONE FOR 162.0.1: any check against a BUILT browser. No OpenBook 162.0.1
+#   build exists. The G2a additions below were read from the 162.0 candidate.
 #
 #   SWEEP OF 2026-12-10, Firefox 162.0 (SOURCE TREE ONLY). Run against the
 #   signature- and checksum-verified firefox-162.0.source.tar.xz, with the
