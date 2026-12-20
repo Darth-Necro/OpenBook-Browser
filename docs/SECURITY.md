@@ -91,11 +91,27 @@ preview makes no such claim. The profile is not encrypted at rest.
 - **Dependencies pinned**; lockfiles committed; a **scoped CycloneDX SBOM** is generated per
   release (`ci/sbom.sh`). It inventories the components the preview ships, **not** the complete
   shipped runtime (Gecko); the full-runtime inventory is outstanding.
-- **Reproducible builds — bounded claim.** The build is containerized with pinned toolchains and
-  `SOURCE_DATE_EPOCH`, and hashes are published. What is *demonstrated* today is deterministic
-  **component** repacking (`ci/repro-diff.sh`, `tests/repro/`). An independent full-browser rebuild
-  producing a byte-identical Gecko has **not** been performed; do not read the component gate as
-  that stronger claim.
+- **Reproducible builds — bounded claim, measured 2026-12-20 (ADR-0056).** The build is
+  containerized with pinned toolchains and `SOURCE_DATE_EPOCH`, and hashes are published.
+  - *Extension XPIs:* byte-identical across rebuilds (deterministic component repacking,
+    `ci/repro-diff.sh`, `tests/repro/`).
+  - *Full browser, shipped `tar.xz`:* **repeatable on one host across two build directories;
+    not independently reproduced.** The 162.0.1 point release with the OpenBook layer was built
+    twice, each time from a freshly extracted and patched tree, in two directories of different
+    length on one host with the same toolchain and `SOURCE_DATE_EPOCH`. The two shipped archives
+    are byte-identical (SHA-256
+    `63dc9f08d9f1e200ad6854af9b2615c34071ced23698ad3270855a403e338d9c`): 44 of 44 files, and
+    neither build directory occurs in them. Two changes made the difference to the earlier
+    measurement on the 162.0 candidate source (43 of 44 packaged files, `omni.ja` differing): a
+    source patch stops an upstream generator from printing absolute input paths into
+    `modules/RFPTargetConstants.sys.mjs`, and `package.sh` rewrites the archive with fixed
+    member times, order and compression before it is sealed.
+  - *Limits of that measurement:* one host, one day, same user, same `MOZBUILD_STATE_PATH`
+    (the string `/root/.mozbuild` is in `buildconfig.html` inside `omni.ja`, so it is a declared
+    input, as are `SOURCE_DATE_EPOCH` and the xz version); no second machine, container image,
+    or independent party has rebuilt it; the build attestation (not part of the archive) still
+    differs between the two builds; the `.deb` was not compared. Do not read it as an
+    independent-rebuild guarantee.
 - **Signing keys** live only in HSM / hardware tokens / platform signing services — **never** in the
   repository or CI plaintext. `build/scripts/sign.sh` refuses to run without a key handle and never
   embeds or generates keys. Rotation is documented and keys are per-purpose (GPG repo signing,

@@ -2556,3 +2556,196 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
   it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
   read PASS for an artifact.
+
+## ADR-0056 — Linux build: remap build paths, drop local symbols at link, pin the state path; full-browser reproducibility measured, not achieved (2026-12-11)
+
+- **Origin.** A reproducibility measurement on 2026-12-11: two clean builds of the
+  verified Firefox 162.0 source with the same patches and
+  `SOURCE_DATE_EPOCH=1796937210` in two directories of equal length (`work2`,
+  `work3`). 8,142 of 8,163 `dist/bin` files were identical and 21 differed.
+- **Cause, per file.** Inspection of the surviving tree showed the absolute build
+  directory in every one of the 16 differing ELF files and in three text files:
+  - `libxul.so` (1,071 path strings): 860 Rust panic locations in vendored crates
+    under `third_party/rust` (in-tree crates already compile with relative paths),
+    the rest C/C++ `__FILE__` strings (dav1d, libwebrtc, libjpeg, cairo, Skia,
+    `storage/mozStorageConnection.cpp`, exported headers under the objdir).
+  - `libfreeblpriv3.so`, `libgkcodecs.so`, `libmozavcodec.so`, `libmozavutil.so`,
+    `libmozinference.so`, `libmozsandbox.so`, `libnss3.so`, `libplc4.so`,
+    `libsoftokn3.so`, `libssl3.so`, `openbook`, `openbook-bin`, `pingsender`,
+    `plugin-container`, `xpcshell`: `__FILE__` strings (1 to 141 per file).
+  - `modules/RFPTargetConstants.sys.mjs`: `extract_rfp_targets.py` prints its three
+    absolute input paths into a header comment.
+  - `.lldbinit`: generated from `build/.lldbinit.in`, contains `@topsrcdir@` by design.
+  - `chrome/toolkit/content/global/buildconfig.html`: prints `MOZ_CONFIGURE_OPTIONS`,
+    which includes `MOZBUILD_STATE_PATH=...` only when the variable was set in the
+    environment; one build had it set and the other relied on the default.
+  - `openbook-build-provenance.json`: derived; it hashes the files above and records
+    absolute `dist/bin` symlink targets. Its `.asc` existed in one tree only, presumably
+    because only that tree had been signed (not checked; the second tree is gone).
+- **Decision.**
+  1. `mozconfig.linux-x64`: `ac_add_options --enable-path-remapping`. The option is
+     defined by the pinned source (`build/moz.configure/toolchain.configure`); it adds
+     `-fdebug-prefix-map=` and `-fmacro-prefix-map=` to C/C++ and
+     `--remap-path-prefix=` to Rust for the sysroot, the objdir and the source
+     directory (`/sysroot/`, `/topobjdir/`, `/topsrcdir/`). Hand-written prefix maps in
+     `CFLAGS`/`RUSTFLAGS` were rejected: they would put a builder's directory into the
+     attested mozconfig, and upstream already orders the three maps correctly for an
+     objdir inside the source directory.
+  2. `mozconfig.linux-x64`: `export LDFLAGS="-Wl,--discard-all"`. Found in the first
+     rebuilt pair: NASM (3.02, no prefix-map option) writes the absolute `.asm` path as
+     a local `STT_FILE` symbol, which reached `.strtab` of `libxul.so`,
+     `libgkcodecs.so`, `libmozavcodec.so` and `libmozavutil.so`, and through
+     `--build-id=sha1` changed the 20-byte GNU build ID, which survives stripping at
+     package time. The flag makes the linker drop input-local symbols. Loaded sections
+     and global symbols are unchanged. `--enable-strip` was rejected because it strips
+     after the link, when the build ID has already been computed.
+  3. `build.sh`: always `export MOZBUILD_STATE_PATH="${MOZBUILD_STATE_PATH:-$HOME/.mozbuild}"`
+     so "set" versus "defaulted" is no longer a hidden input to `buildconfig.html`. The
+     value itself stays a declared input: the compiler path under it is printed on the
+     same page.
+  4. `tests/repro/test_path_remapping_config.py` asserts 1 to 3 are present and active.
+- **Measurement.** Host: 4 cores, 15 GB, Ubuntu 24.04.5, clang 22.1.8 and NASM 3.02 from
+  `--enable-bootstrap`, rustc/cargo 1.97.0, `OPENBOOK_BUILD_JOBS=4`,
+  `MOZBUILD_STATE_PATH=/root/.mozbuild`, `SOURCE_DATE_EPOCH=1796937210`. Tree A in
+  `<scratch>/repro/a/firefox-162.0`, tree B in
+  `<scratch>/repro/second-tree-with-a-longer-path/firefox-162.0` (different length on
+  purpose; the original pair had equal-length paths). Compared with
+  `tests/repro/repro_diff.py` over dereferenced copies of `dist/bin`.
+  - *Round 1, decision 1 and 3 only, freshly extracted and patched trees:* 8,155 of
+    8,162 identical, 7 differ (`libxul.so`, `libgkcodecs.so`, `libmozavcodec.so`,
+    `libmozavutil.so`, `RFPTargetConstants.sys.mjs`, `.lldbinit`, provenance).
+    `libxul.so` A `6d57c609...404ef0`, B `ca1adf32...a0aa4b`; `.text`, `.rodata`,
+    `.data`, `.data.rel.ro`, `.dynsym`, `.dynstr` and `.eh_frame` identical in all four
+    libraries; stripped copies differed in exactly 20 bytes (the build ID). Packaged
+    tree: 39 of 44 identical. Wall time A 62 min; B 54 min, then interrupted by the
+    driver shell's time limit and resumed in the same tree for 10 min.
+  - *Round 2, all decisions, both trees reconfigured and rebuilt in place* (C/C++
+    recompiled and every target relinked; in tree A no Rust library was recompiled,
+    tree B was not checked for that; 49 and 50 min): **8,159 of 8,162 identical, 3 differ**. `libxul.so` identical:
+    `98d03cfc611f74f2c06308901fd084c3c662e8d4f86880737141d1087e2a148b`. Packaged tree
+    **43 of 44 identical**; packaged `libxul.so`
+    `1f16f0210fd99f2e1ecd15b13ec2ca71a7cc959ad82fe010c01e25be2fc77b63`; `omni.ja`
+    differs (A `a1aa006c...4c8795`, B `5c598863...cdb142`) and unpacking both shows
+    `modules/RFPTargetConstants.sys.mjs` as its only differing member.
+- **Still different, and why it was left.**
+  - `RFPTargetConstants.sys.mjs` (shipped inside `omni.ja`): needs a source patch to
+    `toolkit/components/resistfingerprinting/extract_rfp_targets.py` so it prints
+    file names instead of absolute paths. That changes the patch series and
+    `patch_set_sha256` of every recorded candidate, so it is an owner decision and is
+    not made here.
+  - `.lldbinit`: upstream developer helper, contains the source directory by design,
+    not in the package manifest.
+  - `openbook-build-provenance.json`: `build_provenance.py` seals absolute symlink
+    targets of `dist/bin` (7,831 entries) and `.lldbinit`. Every other field matched.
+    Out of scope for a mozconfig change.
+- **Not verified.** A second host, a different user or `MOZBUILD_STATE_PATH`, the
+  container images, a round-2 pair built from freshly extracted trees, Windows and
+  macOS mozconfigs (unchanged), `.deb` output, and whether the built browser launches
+  (no acceptance run; the build and `mach package` succeeded, and
+  `package.sh` then stopped as designed because the attestation was unsigned).
+  The full-browser status is therefore **MISMATCH**, reported as such in
+  `docs/SECURITY.md`.
+
+
+### ADR-0056, extended 2026-12-20 — the generated comment is patched and the shipped archive is normalised; one-host, two-directory archive MATCH measured
+
+- **Origin.** The decisions above were measured again on 2026-12-20 on the 162.0.1
+  point release (this branch merged locally onto the re-pin of ADR-0070; not pushed):
+  two builds in two directories, 43 of 44 shipped files identical. Two causes were left.
+  (a) `omni.ja`: its member `modules/RFPTargetConstants.sys.mjs` carried three absolute
+  input paths in a generated comment, the item this ADR had left as an owner decision.
+  (b) The archive itself: `mach package` stamps every tar member with the wall-clock
+  time of the packaging run and writes members in directory-listing order, and
+  `package.sh` shipped that archive unchanged, so even two packaging runs over one
+  build gave two hashes (ADR-0068, "Packaging order").
+- **Decision.**
+  5. `patches/features/0003-rfp-target-constants-path-independent-comment.patch`:
+     `toolkit/components/resistfingerprinting/extract_rfp_targets.py` names its three
+     inputs by file name. Comment only; the exported constants are computed as before.
+     The patched upstream file is byte-identical in the verified 162.0 and 162.0.1
+     source tarballs, and the patch applies to both without fuzz or offset. This is the
+     owner decision named above. The owner has not yet decided it: the patch is
+     proposed here and is accepted only by the owner merging this change. The series
+     has five patches and
+     `patch_set_sha256` changes, so a build from here does not share a patch-set
+     identity with any earlier candidate.
+  6. `build/scripts/normalize_archive.py`, run by `package.sh` on the fresh archive in
+     both the `tar.xz` and the `deb` path, before the §11 permissions check, the package
+     seal and the descriptor read it: member mtime = `SOURCE_DATE_EPOCH`, members in
+     byte order of their names, GNU tar container without pax headers, and one fixed
+     compressor invocation (`xz --format=xz --check=crc64 -6 --threads=1`, with
+     `XZ_OPT` and `XZ_DEFAULTS` removed). Names, types, link targets, modes, numeric
+     owners, `uname`/`gname` and file bytes are copied verbatim and compared with the
+     original before it is replaced. Nothing is repaired: a setuid, group-writable,
+     non-root or duplicate member still reaches the check that refuses it. A file that
+     is not an xz stream, or a member with an extended attribute, stops the run.
+     `repro-build.sh` applies the same rewrite to the archive it compares.
+  7. Which timestamp: the one the bytes were built under. The attestation's
+     `source_date_epoch` wins; a `SOURCE_DATE_EPOCH` in the packaging environment that
+     contradicts it is refused in release mode (exit 6; a warning under `--dev`), as an
+     explicit source revision already is. An attestation without the field leaves the
+     environment's value. A release with neither stops; only `--dev` falls back to the
+     HEAD commit time, the fallback `build.sh` uses.
+  8. Tests: `tests/repro/test_rfp_targets_patch.py` (the patch applied to the unmodified
+     upstream file with the runner's flags; the generator run before and after in two
+     directories) and `tests/release/test_archive_normalization.py` (the tool on
+     synthetic archives, and the real `package.sh` with a fake `mach`: two release runs
+     in two directories ship identical archives; the descriptor and the signed seal bind
+     the normalised file; the epoch rules of 7).
+- **Alternatives rejected.** (1) Re-create the archive with `tar --sort=name --mtime`
+  from an extracted tree: extraction as root or not changes owners and modes, and the
+  result would depend on the GNU tar version as well as on xz. Rewriting the tar stream
+  member by member never touches a filesystem. (2) Patch upstream's packaging makefiles
+  to pass the timestamp: a larger patch in a file that moves between releases, and it
+  would still leave member order and the compressor to the host. (3) Take the timestamp
+  from the packaging environment only: `package.sh` runs in its own process, after
+  `build.sh`, where the variable is normally unset; the attested value is the one the
+  shipped `application.ini` BuildID was derived from. (4) Force owners to 0/0 while
+  rewriting: it would turn a §11 failure into a pass. (5) Exclude the generated comment
+  from the comparison instead of patching it: the comparison excludes nothing, and that
+  stays so.
+- **Measurement (2026-12-20).** Host: 4 cores, 15 GB, kernel 6.18.44, root,
+  `OPENBOOK_BUILD_JOBS=4`, `MOZBUILD_STATE_PATH=/root/.mozbuild` (the default), xz 5.4.5,
+  toolchain from `--enable-bootstrap` as above. Source: the verified 162.0.1 tarball
+  (SHA-256 `7fd0dd43…c76f`), local merge of this branch at 324f12c onto the ADR-0070
+  re-pin (f3cb04d), five patches, `patch_set_sha256` `346babf6…b831`,
+  `SOURCE_DATE_EPOCH` 1797801193 (unset in the environment, so the HEAD commit time,
+  the same commit for both). Each build ran the whole chain from a freshly extracted
+  tree: fetch-verify, `apply-patches.sh`, `build.sh` and `package.sh` in release mode,
+  signed with a disposable key. Tree C in `<scratch>/rC`, tree D in
+  `<scratch>/rD-second-tree-longer-path`, one after the other; 51 and 50 minutes of
+  `build.sh`.
+  - **Archive: MATCH.** Both `openbook-162.0.1.en-US.linux-x86_64.tar.xz` files are
+    86,749,100 bytes with SHA-256
+    `63dc9f08d9f1e200ad6854af9b2615c34071ced23698ad3270855a403e338d9c` (`cmp` equal;
+    `ci/repro-diff.sh` MATCH on the archives and on the extracted trees).
+    44 of 44 shipped files identical, modes and listings identical, every member
+    owned 0/0 with mtime 1797801193. `omni.ja`
+    `e0e6b1c1091c72cb607de7f45d35c62a66ff877cf645da55521553479e441bd1`, `libxul.so`
+    `ed05ba7231b4f4603057a35f727b278f6ff9cd832dd84739085996b9096a8dda` (packaged).
+  - **Paths.** Neither build directory, nor `/tmp/claude-0`, occurs in either shipped
+    tree or in either unpacked `omni.ja`. The header of `RFPTargetConstants.sys.mjs`
+    names three file names.
+  - **Re-pack.** In tree D, a second `package.sh --format tar.xz` run and then a
+    `--format deb` run each re-ran `mach package` and each left an archive with the
+    same SHA-256 `63dc9f08…8d9c`. The `.deb` built (`dd1c27c8…0a4e`); it was built once,
+    so nothing is known about the reproducibility of the `.deb` file itself.
+- **Declared inputs that are in the shipped bytes.** `MOZBUILD_STATE_PATH`: the string
+  `/root/.mozbuild` is in `chrome/toolkit/content/global/buildconfig.html` inside
+  `omni.ja` (decision 3: identical in both builds because both used the same value; a
+  builder with another state path gets another `omni.ja`). `SOURCE_DATE_EPOCH` (BuildID
+  and member mtimes). The xz program (5.4.5 here): another version may compress to
+  other bytes; the uncompressed tar (`9e197ad3…329b` here) does not depend on it. The
+  remapped prefixes `/topsrcdir/`, `/topobjdir/` are constants.
+- **Still different, and left.** `openbook-build-provenance.json` (not shipped in the
+  archive) differs between the two builds, as recorded above: it seals absolute
+  `dist/bin` symlink targets. So the package seal, which names the attestation's hash,
+  and both signatures differ too. `.lldbinit` is not packaged.
+- **Not verified.** A second host, another user or `MOZBUILD_STATE_PATH`, another xz
+  version, the container images, `repro-build.sh` end to end, an independent party,
+  Windows and macOS, whether the built browser launches (no acceptance run on these
+  two builds), and a build of this branch on the 162.0 pin (the patch was applied to
+  the 162.0 tarball's file; no 162.0 build was made with it). `ci/repro-diff.sh` in
+  archive mode still reports only whole-archive hashes. The status is therefore:
+  **one-host, two-directory repeatability of the shipped `tar.xz`: MATCH; independent
+  reproducibility: not demonstrated.**

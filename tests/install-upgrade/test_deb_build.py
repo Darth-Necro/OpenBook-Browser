@@ -249,6 +249,9 @@ def _emit_and_sign(src: str, env: dict) -> None:
                         # release-grade identity (F4 + source chain): package.sh refuses an
                         # attestation that does not identify the source, the builder and the flags
                         **chain_fixture.generate_kwargs(), builder="test-builder",
+                        # build.sh always attests the epoch it built under; package.sh
+                        # stamps the archive the .deb is staged from with it (ADR-0056)
+                        source_date_epoch="1789562946",
                         build_flags=["ac_add_options --disable-telemetry"])
     except bp.ProvenanceError:
         # An intentionally-incomplete negative dist cannot produce an attestation;

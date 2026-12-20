@@ -124,7 +124,11 @@ other platform is built, signed, packaged or advertised.
       Then confirm `sha256sum <archive>` equals `content_sha256` in that descriptor, and
       that the `.deb` was staged after the last archive was made (its signed inventory
       names the seal that is now on disk). Do this before anything is signed or accepted
-      (ADR-0068).
+      (ADR-0068). Since ADR-0056 was extended, `package.sh` rewrites the archive with
+      fixed member times, order and compression; on the one build where it was tried
+      (2026-12-20) a second `--format tar.xz` run and a following `--format deb` run
+      left an archive with the same SHA-256. Whether promotion then accepts the earlier
+      descriptor was not exercised, so this step stays.
 - [ ] **Tar release binds the final archive through ONE signed seal.** `package.sh`
       writes `<archive>.packageseal.json` (the signed package inventory: every member
       of the final archive with type, size, sha256, mode, owner and link target, pinned

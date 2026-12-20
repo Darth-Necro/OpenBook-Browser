@@ -159,6 +159,11 @@ OPENBOOK_BUILD_MODE=release "$REPO_ROOT/build/scripts/build.sh" --source "$SRC" 
 objdir="$SRC/obj-openbook-$TARGET"
 mapfile -t arcs < <(cd "$SRC" && MOZCONFIG="$REPO_ROOT/build/mozconfig/mozconfig.$TARGET" ./mach package >/dev/null 2>&1; ls "$objdir"/dist/*.tar.xz 2>/dev/null)
 (( ${#arcs[@]} == 1 )) || die 1 "expected exactly one mach package archive, found ${#arcs[@]}"
+# The same rewrite package.sh applies to the archive it ships (ADR-0056): member
+# mtimes become the epoch, members are ordered by name, one fixed xz invocation.
+# Without it this archive could never equal a published one.
+python3 -I "$REPO_ROOT/build/scripts/normalize_archive.py" --archive "${arcs[0]}" --mtime "$EPOCH" \
+  || die 1 "could not normalise the packaged archive"
 ARCHIVE="$OUT/$(basename "${arcs[0]}")"
 cp -- "${arcs[0]}" "$ARCHIVE"
 cp -- "$UP/.openbook-verified.json" "$SRC.patch-record.json" "$OUT/"
