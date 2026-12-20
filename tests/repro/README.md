@@ -38,7 +38,7 @@ A build is reproducible when the **same source** + the **same toolchain** + the
    (`build/docker/repro.Dockerfile` — pinned base image digest, pinned Rust/clang/
    Node, pinned `mach` bootstrap). No "latest" anywhere. See `build/docker/README.md`.
 2. **Pinned, verified source.** `build/scripts/fetch-verify-upstream.sh` pins the
-   exact Firefox stable release (**162.0**) and verifies Mozilla's SHA-256
+   exact Firefox stable release (**162.0.1**) and verifies Mozilla's SHA-256
    manifest + detached signature before anything is built. The OpenBook patch
    series is applied deterministically (`apply-patches.sh`, fail-on-conflict).
 3. **`SOURCE_DATE_EPOCH`.** Export a fixed `SOURCE_DATE_EPOCH` (e.g. the upstream

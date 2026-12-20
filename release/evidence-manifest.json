@@ -19,11 +19,11 @@
     "BLOCKED": "could NOT run; the prerequisite is named. Never a pass — build/scripts/promote.sh refuses a BLOCKED mandatory gate exactly as it refuses a FAIL",
     "NOT_RUN": "has not been run against the current pin or candidate; never a pass, refused by promotion exactly like FAIL"
   },
-  "what_changed_this_round": "Historical (Firefox 156.0 candidate, retained for context only): a real 156.0 browser was built, packaged and observed once; three things that looked fine statically were false at runtime (the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, the DisablePocket policy no longer exists). None of that is evidence for the current pin (162.0): every installed-candidate row below is NOT_RUN or BLOCKED for 162.0.",
+  "what_changed_this_round": "Historical (Firefox 156.0 candidate, retained for context only): a real 156.0 browser was built, packaged and observed once; three things that looked fine statically were false at runtime (the first-party extensions never loaded, Safe Browsing was disabled by the browser itself, the DisablePocket policy no longer exists). None of that is evidence for the current pin (162.0.1): every installed-candidate row below is NOT_RUN or BLOCKED for it.",
   "environment": {
     "python": "3.12",
     "node": "22.22.2",
-    "rust": "1.90.0 (the version recorded on the historical 156.0 build; the 162.0 toolchain is recorded by its own attestation)",
+    "rust": "1.90.0 (the version recorded on the historical 156.0 build; a later build's toolchain is recorded by its own attestation)",
     "docker": "available — used for the pinned build image, the packaging run and the egress capture",
     "firefox_build_host": "this machine, via build/docker/build.linux.Dockerfile",
     "signing_keys": "absent — only disposable, ephemeral keys were used; no verified release is reachable here",
@@ -207,7 +207,7 @@
       "command": "python3 tests/release/test_release_layer.py",
       "exit_code": 0,
       "why_it_matters": "VERSION, changelog and workflow agree",
-      "result": "OK: release layer verified (version 162.0-1, 26 checks).",
+      "result": "OK: release layer verified (version 162.0.1-1, 28 checks).",
       "seconds": 0.0
     },
     {
@@ -404,7 +404,7 @@
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "the browser starts as an ordinary user and writes a profile",
       "seconds": null,
-      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated in this manifest for any later pin, and no build of the current pin (162.0.1) exists. Not evidence for the current candidate."
     },
     {
       "id": "runtime-hardening-effective",
@@ -415,7 +415,7 @@
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "the locked prefs are IN FORCE in the running browser, asked of the process rather than read from files",
       "seconds": null,
-      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated in this manifest for any later pin, and no build of the current pin (162.0.1) exists. Not evidence for the current candidate."
     },
     {
       "id": "installed-extension-activation",
@@ -426,7 +426,7 @@
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "the first-party add-ons are ACTIVE, not merely present on disk",
       "seconds": null,
-      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated in this manifest for any later pin, and no build of the current pin (162.0.1) exists. Not evidence for the current candidate."
     },
     {
       "id": "independent-egress-capture",
@@ -437,7 +437,7 @@
       "candidate_sha256": "b8f7f128c3cb8c68b310d62bcb614df027061b26df78f72c5fc85f5d24fe1185",
       "why_it_matters": "what the browser actually sends, observed from outside it, with a negative control and a liveness assertion",
       "seconds": null,
-      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated on the current pin (162.0) because no 162.0 build exists. Not evidence for the current candidate."
+      "result": "Recorded on the Firefox 156.0 candidate (sha256 b8f7f128...); NOT repeated in this manifest for any later pin, and no build of the current pin (162.0.1) exists. Not evidence for the current candidate."
     },
     {
       "id": "signed-update-n-to-n1",
@@ -478,10 +478,10 @@
     "pass": 0,
     "fail": 0,
     "blocked": 1,
-    "blocked_reason": "All installed-candidate evidence is from the 156.0 candidate and was reset to NOT_RUN for the 162.0 pin. signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure — demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone.",
+    "blocked_reason": "All installed-candidate evidence is from the 156.0 candidate and was reset to NOT_RUN at the 162.0 re-pin and stays NOT_RUN for the current pin (162.0.1). signed-update-n-to-n1 needs a previously PUBLISHED signed build to upgrade from. It is not faked, and promotion refuses it exactly as it refuses a failure — demonstrated, not asserted: promote.sh --dry-run against this candidate REFUSES on that gate alone.",
     "not_run": 5
   },
-  "currency": "STALE for the current candidate: this records the Firefox 156.0 candidate at the source revision above. Nothing here is evidence about a 162.0 build, none exists yet, and promote_candidate.py refuses it for any other revision. Regenerate it from candidate-acceptance.sh output against the final release hash (docs/RELEASE-CHECKLIST.md).",
+  "currency": "STALE for the current candidate: this records the Firefox 156.0 candidate at the source revision above. Nothing here is evidence about a build of the current pin (162.0.1): none exists. The one disposable-key candidate built from the previous pin (162.0) is recorded under release/evidence/2026-12-12-linux-x64-local-candidate/ and is not entered in this manifest. promote_candidate.py refuses it for any other revision. Regenerate it from candidate-acceptance.sh output against the final release hash (docs/RELEASE-CHECKLIST.md).",
   "source_revision_note": "Base commit the offline rows below were re-run against (before this manifest edit). The earlier value ec389e42 is not in this repository's history.",
-  "evidence_pin": "162.0 (offline rows re-run); installed-candidate rows are NOT_RUN: no 162.0 build exists"
+  "evidence_pin": "162.0 (the offline rows were last re-run under that pin and are not regenerated for the 162.0.1 re-pin, ADR-0070); installed-candidate rows are NOT_RUN: no build of the current pin (162.0.1) exists"
 }

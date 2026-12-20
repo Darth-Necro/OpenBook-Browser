@@ -43,7 +43,7 @@ FAILURES: list[str] = []
 CHECKS = 0
 SKIPPED: list[str] = []
 
-APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
+APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0.1\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
 
 
@@ -154,7 +154,7 @@ def make_xpi_missing_keys(addon_id: str) -> bytes:
     return buf.getvalue()
 
 
-def write_provenance(path: str, arc: str, *, version="162.0-1", upstream="162.0") -> str:
+def write_provenance(path: str, arc: str, *, version="162.0.1-1", upstream="162.0.1") -> str:
     """Emit a build attestation recording the hashes of the FULL security-relevant
     inventory that IS in `arc` (executable, runtime, app-ini, loader, cfg, policy,
     each XPI) — modelling the honest build that produced the archive. Missing
@@ -266,7 +266,7 @@ def _expect(cond: bool, msg: str) -> None:
 
 
 def build_inert_archive(path: str, *, top="firefox", compression="xz",
-                        app_version="162.0", uid=0, gid=0,
+                        app_version="162.0.1", uid=0, gid=0,
                         include_required=True) -> None:
     def add(tf, name, data=None, mode=0o644, isdir=False):
         ti = tarfile.TarInfo(name)
@@ -285,7 +285,7 @@ def build_inert_archive(path: str, *, top="firefox", compression="xz",
     mode = {"xz": "w:xz", "gzip": "w:gz", "bzip2": "w:bz2"}[compression]
     with tarfile.open(path, mode) as tf:
         add(tf, top, isdir=True)
-        ini = APP_INI.replace(b"162.0", app_version.encode())
+        ini = APP_INI.replace(b"162.0.1", app_version.encode())
         add(tf, f"{top}/application.ini", ini)
         # A positive-control payload carries a valid ELF x86-64 openbook binary
         # and the Gecko runtime. It is NOT a functioning browser (runtime BLOCKED)
@@ -357,7 +357,7 @@ def auth_args(archive: str, prov: str, *, sign_prov: bool = True, sign_seal: boo
 
 
 def run_manifest(archive: str, out: str, *, target="linux-x64",
-                 version="162.0-1", upstream="162.0", release=True,
+                 version="162.0.1-1", upstream="162.0.1", release=True,
                  provenance=True) -> int:
     argv = ["--archive", archive, "--target", target, "--format", "tar.xz",
             "--version", version, "--upstream-version", upstream, "--out", out,
@@ -373,7 +373,7 @@ def run_manifest(archive: str, out: str, *, target="linux-x64",
 # --- identity cases ----------------------------------------------------------
 def test_valid_positive_control() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = run_manifest(arc, out)
@@ -382,9 +382,9 @@ def test_valid_positive_control() -> None:
             m = json.loads(Path(out).read_text())
             _expect(m["content_sha256"] and len(m["content_sha256"]) == 64,
                     "manifest must record a 64-hex content_sha256")
-            _expect(m["binary_target"]["application_ini_version"] == "162.0",
+            _expect(m["binary_target"]["application_ini_version"] == "162.0.1",
                     "manifest must record application.ini version")
-            _expect(m["upstream"]["version"] == "162.0", "manifest upstream version")
+            _expect(m["upstream"]["version"] == "162.0.1", "manifest upstream version")
             _expect(m["classification"] == "release", "release classification")
 
 
@@ -392,7 +392,7 @@ def test_wrong_version() -> None:
     with tempfile.TemporaryDirectory() as d:
         arc = os.path.join(d, "openbook-145.0.2-1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
-        build_inert_archive(arc, app_version="162.0")  # name says 145.0.2
+        build_inert_archive(arc, app_version="162.0.1")  # name says 145.0.2
         rc = run_manifest(arc, out)
         _expect(rc == pm.EXIT_VIOLATION, f"wrong-version name must be REJECTED, got rc={rc}")
         _expect(not os.path.exists(out), "no manifest should be written on rejection")
@@ -400,7 +400,7 @@ def test_wrong_version() -> None:
 
 def test_gzip_with_xz_name() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc, compression="gzip")  # gzip bytes, .tar.xz name
         rc = run_manifest(arc, out)
@@ -409,7 +409,7 @@ def test_gzip_with_xz_name() -> None:
 
 def test_ambiguous_platform_name() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "openbook-162.0.win64.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "openbook-162.0.1.win64.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = run_manifest(arc, out)
@@ -418,7 +418,7 @@ def test_ambiguous_platform_name() -> None:
 
 def test_wrong_binary_metadata() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc, app_version="145.0.2")  # inside says wrong version
         rc = run_manifest(arc, out)
@@ -427,7 +427,7 @@ def test_wrong_binary_metadata() -> None:
 
 def test_missing_application_ini_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         # build without application.ini
         with tarfile.open(arc, "w:xz") as tf:
@@ -446,7 +446,7 @@ def test_invalid_manifest_filename_serializer_safe() -> None:
     # A filename with quotes/newlines does NOT match the exact contract, so it is
     # rejected before any manifest is written (no invalid JSON emitted).
     with tempfile.TemporaryDirectory() as d:
-        nasty = 'evil"\n{"linux-x86_64":162.0}.tar.xz'
+        nasty = 'evil"\n{"linux-x86_64":162.0.1}.tar.xz'
         arc = os.path.join(d, nasty)
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
@@ -465,11 +465,11 @@ def test_scope_manifest_identity_recorded() -> None:
     with tempfile.TemporaryDirectory() as d:
         scope = os.path.join(d, "scope.json")
         Path(scope).write_text(json.dumps({"preview": {"id": "linux-x64-preview"}}))
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--scope-manifest", scope, "--out", out, "--release", "--source-revision", "testrev0000",
                       *auth_args(arc, write_provenance(out + ".prov.json", arc))])
         _expect(rc == 0, f"valid package with scope manifest must PASS, got rc={rc}")
@@ -539,7 +539,7 @@ def _emit_and_sign(src: str):
     VERIFIED release — an unsigned attestation stays developer-only (T5-01)."""
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     prov = os.path.join(distbin, "openbook-build-provenance.json")
-    p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
+    p = bp.generate(distbin, ob_version="162.0.1-1", upstream_version="162.0.1",
                     source_revision="testrev0000",
                     **chain_fixture.generate_kwargs(),
                     builder="test-builder",
@@ -595,15 +595,15 @@ def test_e2e_package_sh_valid() -> None:
         SKIPPED.append("test_e2e_package_sh_valid (gpg unavailable)")
         return
     with tempfile.TemporaryDirectory() as d:
-        src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
+        src = _make_fake_source(d, [("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "xz")])
         cp = _run_package_sh(src)
         _expect(cp.returncode == 0, f"package.sh must succeed on a valid inert build; rc={cp.returncode}\n{cp.stderr}")
         man = os.path.join(src, "obj-openbook-linux-x64", "dist",
-                           "firefox-162.0.en-US.linux-x86_64.manifest.json")
+                           "firefox-162.0.1.en-US.linux-x86_64.manifest.json")
         _expect(os.path.exists(man), "package.sh must write the provenance manifest")
         if os.path.exists(man):
             m = json.loads(Path(man).read_text())
-            _expect(m["version"] == "162.0-1", "manifest carries OpenBook version")
+            _expect(m["version"] == "162.0.1-1", "manifest carries OpenBook version")
             _expect(m["content_sha256"] and len(m["content_sha256"]) == 64, "manifest carries content hash")
             bpv = m.get("build_provenance", {})
             _expect(bpv.get("package_inventory_bound") is True and len(bpv.get("package_inventory_sha256") or "") == 64,
@@ -622,15 +622,15 @@ def test_e2e_package_sh_two_step_seal() -> None:
         SKIPPED.append("test_e2e_package_sh_two_step_seal (gpg unavailable)")
         return
     with tempfile.TemporaryDirectory() as d:
-        src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
+        src = _make_fake_source(d, [("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "xz")])
         cp = _run_package_sh(src, sign_seal=False)
         _expect(cp.returncode == 7,
                 f"package.sh must stop at exit 7 awaiting the signed package seal; rc={cp.returncode}\n{cp.stderr}")
         _expect("seal is not signed" in cp.stderr, "package.sh must say the seal needs signing")
         dist = os.path.join(src, "obj-openbook-linux-x64", "dist")
-        arc = os.path.join(dist, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(dist, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         seal = arc + ".packageseal.json"
-        man = os.path.join(dist, "firefox-162.0.en-US.linux-x86_64.manifest.json")
+        man = os.path.join(dist, "firefox-162.0.1.en-US.linux-x86_64.manifest.json")
         _expect(os.path.exists(seal), "package.sh must write the package seal")
         _expect(not os.path.exists(man), "no release manifest may exist before the seal is signed")
         gh = os.path.join(src, ".gnupg")
@@ -642,13 +642,13 @@ def test_e2e_package_sh_two_step_seal() -> None:
         prov = os.path.join(dist, "bin", "openbook-build-provenance.json")
         r = subprocess.run([sys.executable, "-I", str(ROOT / "build" / "scripts" / "package_manifest.py"),
                             "--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                            "--version", "162.0-1", "--upstream-version", "162.0",
+                            "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                             "--build-provenance", prov, "--package-seal", seal,
                             "--release", "--out", man], capture_output=True, text=True, env=env)
         _expect(r.returncode == 0, f"release manifest must be produced from a signed seal; rc={r.returncode}\n{r.stderr[-1500:]}")
         if os.path.exists(man):
             m = json.loads(Path(man).read_text())
-            _expect(m["version"] == "162.0-1", "manifest carries OpenBook version")
+            _expect(m["version"] == "162.0.1-1", "manifest carries OpenBook version")
             _expect(m["content_sha256"] and len(m["content_sha256"]) == 64, "manifest carries content hash")
             _expect(m["build_provenance"]["verified"] is True and m["build_provenance"]["package_sealed"] is True,
                     "release manifest must record an authenticated, sealed package")
@@ -668,11 +668,11 @@ def test_e2e_package_sh_release_without_inventory_key_refused() -> None:
         SKIPPED.append("test_e2e_package_sh_release_without_inventory_key_refused (gpg unavailable)")
         return
     with tempfile.TemporaryDirectory() as d:
-        src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
+        src = _make_fake_source(d, [("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "xz")])
         cp = _run_package_sh(src, sign_seal=False)
         _expect(cp.returncode != 0 and "inventory" in cp.stderr.lower(),
                 f"release packaging without a key to sign the inventory must be REFUSED, rc={cp.returncode}")
-        man = os.path.join(src, "obj-openbook-linux-x64", "dist", "firefox-162.0.en-US.linux-x86_64.manifest.json")
+        man = os.path.join(src, "obj-openbook-linux-x64", "dist", "firefox-162.0.1.en-US.linux-x86_64.manifest.json")
         _expect(not os.path.exists(man), "no release manifest is written for an unsigned inventory")
 
 
@@ -680,7 +680,7 @@ def test_e2e_package_sh_unsigned_attestation_refused() -> None:
     # T5-01: an UNSIGNED attestation (no approved key) must NOT yield a release —
     # package.sh refuses and points at signing. Do NOT set OPENBOOK_PROVENANCE_PUBKEY.
     with tempfile.TemporaryDirectory() as d:
-        src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz")])
+        src = _make_fake_source(d, [("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "xz")])
         # emit the attestation but do NOT sign / authenticate it
         _emit_and_sign(src)
         env = os.environ.copy()
@@ -696,7 +696,7 @@ def test_e2e_package_sh_unsigned_attestation_refused() -> None:
 
 def test_e2e_package_sh_gzip_renamed_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        src = _make_fake_source(d, [("firefox-162.0.en-US.linux-x86_64.tar.xz", "gzip")])
+        src = _make_fake_source(d, [("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "gzip")])
         cp = _run_package_sh(src)
         _expect(cp.returncode != 0, "package.sh must FAIL on a gzip stream renamed .tar.xz")
 
@@ -704,8 +704,8 @@ def test_e2e_package_sh_gzip_renamed_rejected() -> None:
 def test_e2e_package_sh_ambiguous_output_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
         src = _make_fake_source(d, [
-            ("firefox-162.0.en-US.linux-x86_64.tar.xz", "xz"),
-            ("firefox-162.0.de.linux-x86_64.tar.xz", "xz"),
+            ("firefox-162.0.1.en-US.linux-x86_64.tar.xz", "xz"),
+            ("firefox-162.0.1.de.linux-x86_64.tar.xz", "xz"),
         ])
         cp = _run_package_sh(src)
         _expect(cp.returncode != 0, "package.sh must FAIL on ambiguous (multiple fresh) output")
@@ -716,7 +716,7 @@ def test_required_file_symlink_rejected() -> None:
     # #4: a required file that is a SYMLINK escaping the tree must NOT satisfy
     # the identity gate (type confusion).
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         with tarfile.open(arc, "w:xz") as tf:
             for nm in ["firefox", "firefox/defaults", "firefox/defaults/pref", "firefox/distribution"]:
@@ -736,11 +736,11 @@ def test_required_file_symlink_rejected() -> None:
 
 
 def test_foreign_4th_component_version_rejected() -> None:
-    # #5: name token 162.0.5 must not pass for upstream 162.0.
+    # #5: name token 162.0.1.5 (an extra component) must not pass for upstream 162.0.1.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.5.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.5.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
-        build_inert_archive(arc, app_version="162.0")
+        build_inert_archive(arc, app_version="162.0.1")
         rc = run_manifest(arc, out)
         _expect(rc == pm.EXIT_VIOLATION, f"foreign 4th-component version must be REJECTED, got rc={rc}")
 
@@ -759,11 +759,11 @@ def test_macos_name_with_synonym_accepted() -> None:
     # #7: a legitimate macOS artifact named with 'macos' must NOT be wrongly
     # rejected as a competing marker.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.macos.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.macos.tar.xz")
         out = os.path.join(d, "m.json")
         build_inert_archive(arc)
         rc = pm_main(["--archive", arc, "--target", "macos-universal", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0", "--out", out, "--release", "--source-revision", "testrev0000",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1", "--out", out, "--release", "--source-revision", "testrev0000",
                       *auth_args(arc, write_provenance(out + ".prov.json", arc))])
         _expect(rc == 0, f"macos-universal artifact named 'macos' must PASS, got rc={rc}")
 
@@ -771,7 +771,7 @@ def test_macos_name_with_synonym_accepted() -> None:
 def test_decoy_application_ini_rejected() -> None:
     # #8: a second application.ini with a wrong version must not be picked.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         out = os.path.join(d, "m.json")
         with tarfile.open(arc, "w:xz") as tf:
             for nm in ["firefox", "firefox/defaults", "firefox/defaults/pref", "firefox/distribution", "firefox/browser"]:
@@ -782,7 +782,7 @@ def test_decoy_application_ini_rejected() -> None:
             ai = tarfile.TarInfo("firefox/application.ini"); ai.type = tarfile.REGTYPE
             ai.mode = 0o644; ai.size = len(good); ai.uid = ai.gid = 0; tf.addfile(ai, io.BytesIO(good))
             # decoy application.ini elsewhere, LATER in order, wrong version
-            bad = APP_INI.replace(b"162.0", b"145.0.2")
+            bad = APP_INI.replace(b"162.0.1", b"145.0.2")
             di = tarfile.TarInfo("firefox/browser/application.ini"); di.type = tarfile.REGTYPE
             di.mode = 0o644; di.size = len(bad); di.uid = di.gid = 0; tf.addfile(di, io.BytesIO(bad))
             for r in ["openbook.cfg", "defaults/pref/autoconfig.js", "distribution/policies.json"]:
@@ -801,7 +801,7 @@ def test_multistream_xz_rejected() -> None:
         with tarfile.open(extra, "w:xz") as tf:
             ti = tarfile.TarInfo("firefox/evil"); ti.type = tarfile.REGTYPE; ti.mode = 0o4755
             ti.size = 3; ti.uid = ti.gid = 0; tf.addfile(ti, io.BytesIO(b"ELF"))
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         with open(arc, "wb") as o:
             o.write(open(good, "rb").read()); o.write(open(extra, "rb").read())
         out = os.path.join(d, "m.json")
@@ -843,7 +843,7 @@ def _build_custom(path, *, top="firefox", binary=ELF_X86_64, binary_kind="file",
 
 def _reject_custom(**kw) -> bool:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, **kw)
         return run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION
 
@@ -854,7 +854,7 @@ SCOPE = str(ROOT / "release" / "scope-manifest.json")
 def _run_scoped(arc: str, out: str) -> int:
     prov = write_provenance(out + ".prov.json", arc)
     return pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                    "--version", "162.0-1", "--upstream-version", "162.0",
+                    "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                     "--scope-manifest", SCOPE, "--out", out, "--release",
                     "--source-revision", "testrev0000", "--build-provenance", prov, AUTH_MARK])
 
@@ -864,12 +864,12 @@ def test_g1_source_revision_is_the_attested_one() -> None:
     # 704446c. A revision that disagrees with the attestation is refused; with none given the
     # attested one is recorded (a release no longer needs the caller to repeat it).
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         out = os.path.join(d, "m.json")
         prov = write_provenance(out + ".prov.json", arc)
-        base = ["--archive", arc, "--target", "linux-x64", "--format", "tar.xz", "--version", "162.0-1",
-                "--upstream-version", "162.0", "--scope-manifest", SCOPE, "--out", out, "--release",
+        base = ["--archive", arc, "--target", "linux-x64", "--format", "tar.xz", "--version", "162.0.1-1",
+                "--upstream-version", "162.0.1", "--scope-manifest", SCOPE, "--out", out, "--release",
                 "--build-provenance", prov, AUTH_MARK]
         _expect(pm_main(base + ["--source-revision", "7471e027"]) == pm.EXIT_VIOLATION,
                 "a source revision that differs from the attestation's must be REFUSED")
@@ -899,12 +899,12 @@ def test_t3_binary_missing_exec_bit_rejected() -> None:
 
 
 def test_t3_wrong_app_id_rejected() -> None:
-    wrong = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\nID={dead}\nBuildID=20260904000000\n"
+    wrong = b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0.1\nID={dead}\nBuildID=20260904000000\n"
     _expect(_reject_custom(app_ini=wrong), "wrong application ID must be REJECTED (T3-04)")
 
 
 def test_t3_bad_build_id_rejected() -> None:
-    wrong = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
+    wrong = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0.1\n"
              b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=nonsense\n")
     _expect(_reject_custom(app_ini=wrong), "non-14-digit BuildID must be REJECTED (T3-04)")
 
@@ -921,7 +921,7 @@ def test_t3_openbook_root_accepted() -> None:
     # T3-05: a brand-consistent 'openbook/' root must NOT be mistaken for the
     # 'openbook/openbook' executable.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "openbook-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "openbook-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc, top="openbook")
         rc = run_manifest(arc, os.path.join(d, "m.json"))
         _expect(rc == 0, f"openbook/ root layout must PASS, got rc={rc}")
@@ -929,32 +929,32 @@ def test_t3_openbook_root_accepted() -> None:
 
 def test_t3_wrong_build_suffix_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "openbook-162.0-999.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "openbook-162.0.1-999.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc, top="openbook")
-        rc = run_manifest(arc, os.path.join(d, "m.json"))  # --version 162.0-1
-        _expect(rc == pm.EXIT_VIOLATION, f"OpenBook build 162.0-999 must be REJECTED, got rc={rc}")
+        rc = run_manifest(arc, os.path.join(d, "m.json"))  # --version 162.0.1-1
+        _expect(rc == pm.EXIT_VIOLATION, f"OpenBook build 162.0.1-999 must be REJECTED, got rc={rc}")
 
 
 def test_t3_release_requires_provenance() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         rc = pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release"])  # no --source-revision
         _expect(rc == pm.EXIT_VIOLATION, "release manifest without provenance must be REJECTED (T3-07)")
 
 
 def test_t3_scoped_valid_accepted() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         _expect(_run_scoped(arc, os.path.join(d, "m.json")) == 0, "valid scoped archive must PASS")
 
 
 def test_t3_scoped_invalid_xpi_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[("proxy-manager@openbook.browser", b"not a zip"),
                                  ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
         _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
@@ -963,7 +963,7 @@ def test_t3_scoped_invalid_xpi_rejected() -> None:
 
 def test_t3_scoped_missing_included_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
         _expect(_run_scoped(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
                 "missing included proxy-manager XPI must be REJECTED (T3-08)")
@@ -971,7 +971,7 @@ def test_t3_scoped_missing_included_rejected() -> None:
 
 def test_t3_scoped_excluded_present_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[
             ("proxy-manager@openbook.browser", make_xpi("proxy-manager@openbook.browser")),
             ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser")),
@@ -1009,18 +1009,18 @@ _ID_BUILD = b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\
 
 
 def test_wrong_app_name_rejected() -> None:
-    wrong = b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=162.0\n" + _ID_BUILD
+    wrong = b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=162.0.1\n" + _ID_BUILD
     _expect(_reject_custom(app_ini=wrong), "wrong application Name must be REJECTED")
 
 
 def test_wrong_app_vendor_rejected() -> None:
-    wrong = b"[App]\nVendor=Mozilla\nName=OpenBook\nVersion=162.0\n" + _ID_BUILD
+    wrong = b"[App]\nVendor=Mozilla\nName=OpenBook\nVersion=162.0.1\n" + _ID_BUILD
     _expect(_reject_custom(app_ini=wrong), "wrong application Vendor must be REJECTED")
 
 
 def test_linux_i686_name_rejected() -> None:
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-i686.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-i686.tar.xz")
         build_inert_archive(arc)  # valid payload, but 32-bit-arch NAME for a linux-x64 target
         _expect(run_manifest(arc, os.path.join(d, "m.json")) == pm.EXIT_VIOLATION,
                 "linux-i686 name must be REJECTED for target linux-x64")
@@ -1038,7 +1038,7 @@ def test_obt4_release_requires_build_provenance() -> None:
     # OBT4-01: a release manifest with a source revision but NO build-provenance
     # cannot bind the shipped bytes to a verified build — refuse it.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         rc = run_manifest(arc, os.path.join(d, "m.json"), provenance=False)
         _expect(rc == pm.EXIT_VIOLATION, f"release without --build-provenance must be REJECTED (OBT4-01), got rc={rc}")
@@ -1050,11 +1050,11 @@ def test_obt4_binary_not_matching_provenance_rejected() -> None:
     # names a different launcher must be REJECTED. The binding is the signed
     # post-packaging inventory; the build-id is no longer the gate.
     with tempfile.TemporaryDirectory() as d:
-        honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+        honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
         _build_custom(honest)
         prov = write_provenance(os.path.join(d, "prov.json"), honest)
         inv = make_inventory(honest, prov, os.path.join(d, "inv.json"))
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444))
         rc = _run_with_inv(d, arc, prov, inv)
         _expect(rc == pm.EXIT_VIOLATION, f"binary not matching the signed inventory must be REJECTED (OBT4-01), got rc={rc}")
@@ -1063,7 +1063,7 @@ def test_obt4_binary_not_matching_provenance_rejected() -> None:
 def _run_with_inv(d: str, arc: str, prov: str, inv: str) -> int:
     k = _test_key()
     return pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                    "--version", "162.0-1", "--upstream-version", "162.0",
+                    "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                     "--out", os.path.join(d, "m.json"), "--release",
                     "--source-revision", "testrev0000", "--build-provenance", prov, AUTH_MARK,
                     "--package-inventory", inv, "--approved-key", k["fpr"], "--approved-keyring", k["keyring"]])
@@ -1075,7 +1075,7 @@ def test_obt4_binary_not_matching_attestation_rejected() -> None:
     # the attestation records a different approved launcher (different sha256 AND build-id).
     # Sealing the shipped bytes is not enough: they must also be the attested build.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444))
         prov = write_provenance(os.path.join(d, "prov.json"), arc)  # records shipped bytes...
         # ...then tamper the recorded openbook hash so the shipped binary no longer
@@ -1090,7 +1090,7 @@ def test_obt4_binary_not_matching_attestation_rejected() -> None:
         pj["artifacts"]["openbook"]["gnu_build_id"] = "bb" * 20
         Path(prov).write_text(json.dumps(pj))
         rc = pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release",
                       "--source-revision", "testrev0000", *auth_args(arc, prov)])
         _expect(rc == pm.EXIT_VIOLATION, f"binary not matching build-provenance must be REJECTED (OBT4-01), got rc={rc}")
@@ -1115,7 +1115,7 @@ def _prov_for_unstripped(d: str, arc: str, unstripped: dict) -> str:
 
 def _run_with_prov(d: str, arc: str, prov: str) -> int:
     return pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                    "--version", "162.0-1", "--upstream-version", "162.0",
+                    "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                     "--out", os.path.join(d, "m.json"), "--release",
                     "--source-revision", "testrev0000", *auth_args(arc, prov)])
 
@@ -1126,7 +1126,7 @@ def test_ob602_stripped_binary_is_accepted_by_build_id() -> None:
     # and size both differ, the build-id does not. This must PASS — if it does
     # not, the packager cannot certify a correctly packaged browser at all.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc)  # ships the stripped (no-padding) fixture
         unstripped = {"openbook": _valid_elf(debug_padding=4096),
                       pm.GECKO_RUNTIME_FILE: _valid_elf(debug_padding=8192)}
@@ -1143,11 +1143,11 @@ def test_ob602_shipped_binary_without_build_id_rejected() -> None:
     # A foreign ELF carrying no note at all must not pass by having nothing to
     # compare: it is not what the signed inventory records.
     with tempfile.TemporaryDirectory() as d:
-        honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+        honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
         _build_custom(honest)
         prov = write_provenance(os.path.join(d, "prov.json"), honest)
         inv = make_inventory(honest, prov, os.path.join(d, "inv.json"))
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, binary=_valid_elf(e_type=2, e_entry=0x4444, build_id=None))
         rc = _run_with_inv(d, arc, prov, inv)
         _expect(rc == pm.EXIT_VIOLATION,
@@ -1159,7 +1159,7 @@ def test_ob602_build_id_is_diagnostic_only() -> None:
     # a stripped member no longer blocks packaging by itself (the signed inventory
     # is the binding) but the gap is REPORTED in the manifest diagnostics.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc)
         prov = write_provenance(os.path.join(d, "prov.json"), arc)
         pj = json.loads(Path(prov).read_text())
@@ -1177,11 +1177,11 @@ def test_ob602_libxul_swapped_rejected() -> None:
     # The Gecko runtime is where a swap would actually matter: it is the browser.
     # A libxul that is not the one the signed inventory recorded is refused.
     with tempfile.TemporaryDirectory() as d:
-        honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+        honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
         _build_custom(honest)
         prov = write_provenance(os.path.join(d, "prov.json"), honest)
         inv = make_inventory(honest, prov, os.path.join(d, "inv.json"))
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, libxul_data=_valid_elf(build_id="cd" * 20))
         rc = _run_with_inv(d, arc, prov, inv)
         _expect(rc == pm.EXIT_VIOLATION,
@@ -1215,15 +1215,15 @@ def test_f1_unattested_members_rejected_even_with_matching_seal_and_flag() -> No
         ("an extra defaults/pref/*.js", [("firefox/defaults/pref/zz-evil.js", b'pref("x",1);')]),
     ):
         with tempfile.TemporaryDirectory() as d:
-            honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+            honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
             _build_custom(honest, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
             prov = write_provenance(os.path.join(d, "prov.json"), honest)
-            bad = os.path.join(d, "b", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(bad))
+            bad = os.path.join(d, "b", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(bad))
             _tamper_archive(honest, bad, extra)
             # (a) the packager signed an inventory of the TAMPERED archive: still refused,
             #     because the member is not in the signed build seal either.
             rc = pm_main(["--archive", bad, "--target", "linux-x64", "--format", "tar.xz",
-                          "--version", "162.0-1", "--upstream-version", "162.0",
+                          "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                           "--out", os.path.join(d, "m1.json"), "--release", "--source-revision", "testrev0000",
                           "--build-provenance", prov, AUTH_MARK])
             _expect(rc == pm.EXIT_VIOLATION, f"F1: {label} absent from the build seal must be REJECTED, got rc={rc}")
@@ -1251,13 +1251,13 @@ def test_f1_omni_ja_container_is_validated() -> None:
         ("a zip whose loader differs from the sealed one", _zip_bytes({"defaults/pref/autoconfig.js": b"pref('x',1);"}), False),
     ):
         with tempfile.TemporaryDirectory() as d:
-            honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+            honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
             _build_custom(honest, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
             prov = write_provenance(os.path.join(d, "prov.json"), honest)
-            arc = os.path.join(d, "b", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(arc))
+            arc = os.path.join(d, "b", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(arc))
             _tamper_archive(honest, arc, [("firefox/omni.ja", omni)])
             rc = pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                          "--version", "162.0-1", "--upstream-version", "162.0",
+                          "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                           "--out", os.path.join(d, "m.json"), "--release", "--source-revision", "testrev0000",
                           "--build-provenance", prov, AUTH_MARK])
             _expect((rc == 0) == want_ok, f"F1: omni.ja container check for {label}: rc={rc}")
@@ -1265,7 +1265,7 @@ def test_f1_omni_ja_container_is_validated() -> None:
 
 def test_f1_replaced_member_rejected_and_release_requires_inventory() -> None:
     with tempfile.TemporaryDirectory() as d:
-        honest = os.path.join(d, "h", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
+        honest = os.path.join(d, "h", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(honest))
         _build_custom(honest, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
         prov = write_provenance(os.path.join(d, "prov.json"), honest)
         inv = make_inventory(honest, prov, os.path.join(d, "inv.json"))
@@ -1285,12 +1285,12 @@ def test_f1_replaced_member_rejected_and_release_requires_inventory() -> None:
         sign_file(prov)  # the attestation IS authenticated; only the post-packaging seal is missing
         k = _gpg_key()
         rc = pm_main(["--archive", honest, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m4.json"), "--release", "--source-revision", "testrev0000",
                       "--build-provenance", prov, "--approved-key", k["fpr"], "--approved-keyring", k["ring"]])
         _expect(rc == pm.EXIT_VIOLATION, f"F1: a release with no package inventory must be REJECTED, got rc={rc}")
         # replaced member bytes (same name, different content) against the honest inventory
-        bad = os.path.join(d, "b", "firefox-162.0.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(bad))
+        bad = os.path.join(d, "b", "firefox-162.0.1.en-US.linux-x86_64.tar.xz"); os.makedirs(os.path.dirname(bad))
         _tamper_archive(honest, bad, [], replace={"firefox/distribution/policies.json": HARDENED_POLICIES + b" "})
         rc = _run_with_inv(d, bad, prov, inv)
         _expect(rc == pm.EXIT_VIOLATION, f"F1: a replaced member must be REJECTED, got rc={rc}")
@@ -1300,12 +1300,12 @@ def test_bare_provenance_verified_flag_is_gone() -> None:
     # Main ADR-0035: any caller could pass --provenance-verified. The manifest tool authenticates
     # the attestation and the seal itself; the flag must not exist (argparse refuses it, rc 2).
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         prov = write_provenance(os.path.join(d, "prov.json"), arc)
         try:
             rc = pm.main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                          "--version", "162.0-1", "--upstream-version", "162.0",
+                          "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                           "--out", os.path.join(d, "m.json"), "--release", "--source-revision", "testrev0000",
                           "--build-provenance", prov, "--provenance-verified"])
         except SystemExit as e:
@@ -1318,11 +1318,11 @@ def test_t5_release_requires_authenticated_attestation() -> None:
     # T5-01: hash-binding alone (an UNSIGNED attestation, no signature)
     # must NOT yield a release manifest — an unsigned record is developer-only.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         build_inert_archive(arc)
         prov = write_provenance(os.path.join(d, "prov.json"), arc)
         rc = pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release",
                       "--source-revision", "testrev0000", "--build-provenance", prov])  # no seal, no signature
         _expect(rc == pm.EXIT_VIOLATION, f"release with an UNAUTHENTICATED attestation must be REJECTED (T5-01), got rc={rc}")
@@ -1345,7 +1345,7 @@ def test_obt4_comment_only_loader_rejected() -> None:
 def test_obt4_xpi_missing_mandatory_keys_rejected() -> None:
     # OBT4-02: an XPI with the right id but missing name/version is not valid.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[
             ("proxy-manager@openbook.browser", make_xpi_missing_keys("proxy-manager@openbook.browser")),
             ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
@@ -1356,7 +1356,7 @@ def test_obt4_xpi_missing_mandatory_keys_rejected() -> None:
 def test_obt4_manifest_only_xpi_rejected() -> None:
     # OBT4-02: a ZIP with only manifest.json (no code) is not a functioning ext.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[
             ("proxy-manager@openbook.browser", make_manifest_only_xpi("proxy-manager@openbook.browser")),
             ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
@@ -1368,7 +1368,7 @@ def test_obt4_included_xpi_wrong_location_rejected() -> None:
     # OBT4-04: a required XPI moved out of the canonical app-scope dir (e.g. into
     # unused-xpis/) must NOT satisfy scope.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, ext_dir="unused-xpis", xpis=[
             ("proxy-manager@openbook.browser", make_xpi("proxy-manager@openbook.browser")),
             ("ai-sidebar@openbook.browser", make_xpi("ai-sidebar@openbook.browser"))])
@@ -1379,7 +1379,7 @@ def test_obt4_included_xpi_wrong_location_rejected() -> None:
 def test_obt4_banned_native_in_tar_rejected() -> None:
     # OBT4-04: an EXCLUDED native-host artifact anywhere in the tar must be rejected.
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         with tarfile.open(arc, "w:xz") as tf:
             def add(name, data=b"x", mode=0o644, isdir=False):
                 ti = tarfile.TarInfo(name); ti.uid = ti.gid = 0
@@ -1416,7 +1416,7 @@ def _seal_release(d: str, arc: str, *, prov_edit=None, **auth_kw) -> int:
     if prov_edit:
         pj = json.loads(Path(prov).read_text()); prov_edit(pj); Path(prov).write_text(json.dumps(pj))
     return pm_main(["--archive", arc, "--target", "linux-x64", "--format", "tar.xz",
-                    "--version", "162.0-1", "--upstream-version", "162.0",
+                    "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                     "--out", os.path.join(d, "m.json"), "--release",
                     *auth_args(arc, prov, **auth_kw)])
 
@@ -1424,10 +1424,10 @@ def _seal_release(d: str, arc: str, *, prov_edit=None, **auth_kw) -> int:
 def _repacked(d: str, *, extra=(), binary=ELF_X86_64, libxul=ELF_X86_64) -> tuple[str, str]:
     """(honest archive, tampered archive): the tamper keeps every attested
     identity (same GNU build-id) but changes bytes or adds members."""
-    good = os.path.join(d, "good", "firefox-162.0.en-US.linux-x86_64.tar.xz")
+    good = os.path.join(d, "good", "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
     os.makedirs(os.path.dirname(good))
     _build_custom(good, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
-    bad = os.path.join(d, "bad", "firefox-162.0.en-US.linux-x86_64.tar.xz")
+    bad = os.path.join(d, "bad", "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
     os.makedirs(os.path.dirname(bad))
     _build_custom(bad, binary=binary, libxul_data=libxul, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
     if extra:
@@ -1458,7 +1458,7 @@ def test_seal_same_build_id_different_bytes_rejected() -> None:
         _expect(bp.elf_build_id(ELF_X86_64 + b"\x90" * 64) == bp.elf_build_id(ELF_X86_64),
                 "fixture sanity: the tampered binary keeps the attested build-id")
         rc = pm_main(["--archive", bad, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release", *args])
         _expect(rc == pm.EXIT_VIOLATION, f"same-build-id repack must be REJECTED by the package seal, got rc={rc}")
 
@@ -1475,7 +1475,7 @@ def test_seal_extra_members_rejected() -> None:
             prov = write_provenance(os.path.join(d, "prov.json"), good)
             args = auth_args(good, prov)
             rc = pm_main(["--archive", bad, "--target", "linux-x64", "--format", "tar.xz",
-                          "--version", "162.0-1", "--upstream-version", "162.0",
+                          "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                           "--out", os.path.join(d, "m.json"), "--release", *args])
             _expect(rc == pm.EXIT_VIOLATION, f"extra member {name} must be REJECTED by the package seal, got rc={rc}")
 
@@ -1497,7 +1497,7 @@ def test_seal_pinned_to_other_attestation_rejected() -> None:
         pj = json.loads(Path(prov).read_text()); pj["source_revision"] = "otherrev000"; Path(prov).write_text(json.dumps(pj))
         sign_file(prov)  # a validly signed but DIFFERENT attestation than the seal was cut from
         rc = pm_main(["--archive", good, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release", *args])
         _expect(rc == pm.EXIT_VIOLATION, f"a seal cut from a different attestation must be REJECTED, got rc={rc}")
 
@@ -1507,7 +1507,7 @@ def test_seal_source_revision_contradiction_rejected() -> None:
         good, _ = _repacked(d)
         prov = write_provenance(os.path.join(d, "prov.json"), good)
         rc = pm_main(["--archive", good, "--target", "linux-x64", "--format", "tar.xz",
-                      "--version", "162.0-1", "--upstream-version", "162.0",
+                      "--version", "162.0.1-1", "--upstream-version", "162.0.1",
                       "--out", os.path.join(d, "m.json"), "--release",
                       "--source-revision", "deadbeef0000", *auth_args(good, prov)])
         _expect(rc == pm.EXIT_VIOLATION, f"--source-revision contradicting the attestation must be REJECTED, got rc={rc}")
@@ -1527,13 +1527,13 @@ def test_xpi_wrong_gecko_id_rejected() -> None:
     # its file name and the scope manifest promise must never ship as that add-on.
     for victim in INCLUDED_ADDONS:
         with tempfile.TemporaryDirectory() as d:
-            arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+            arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
             _build_custom(arc, xpis=[(a, make_xpi("evil@example.invalid" if a == victim else a))
                                      for a in INCLUDED_ADDONS])
             rc = _run_scoped(arc, os.path.join(d, "m.json"))
             _expect(rc == pm.EXIT_VIOLATION, f"{victim}.xpi declaring a foreign gecko id must be REJECTED, got rc={rc}")
     with tempfile.TemporaryDirectory() as d:
-        arc = os.path.join(d, "firefox-162.0.en-US.linux-x86_64.tar.xz")
+        arc = os.path.join(d, "firefox-162.0.1.en-US.linux-x86_64.tar.xz")
         _build_custom(arc, xpis=[(a, make_xpi(a)) for a in INCLUDED_ADDONS])
         _expect(_run_scoped(arc, os.path.join(d, "m.json")) == 0, "control: correct gecko ids must PASS the same scoped release")
 

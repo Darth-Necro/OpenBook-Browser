@@ -48,7 +48,7 @@ expectations and exits 3: a dump is not a verification.
      "default_bools": {"privacy.resistFingerprinting": true},
      "addons_enabled": ["proxy-manager@openbook.browser"],
      "policies_active": ["DisableTelemetry"],
-     "appinfo": {"version": "162.0"}}
+     "appinfo": {"version": "162.0.1"}}
 
 `locked_*` requires BOTH the effective value AND prefIsLocked()==true.
 `default_*` requires the effective value but explicitly tolerates an unlocked

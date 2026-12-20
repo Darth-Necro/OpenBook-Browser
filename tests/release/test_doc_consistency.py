@@ -99,6 +99,13 @@ OUT_OF_SCOPE_MARKERS = (
 )
 
 
+# The pin superseded by a POINT release (see the PIN section). Matches "162.0" but
+# not "162.0.1", "162.0-1" style versions of a later pin, or "1162.0".
+SUPERSEDED_POINT_PIN = "162.0"
+SUPERSEDED_POINT_RE = re.compile(r"(?<![\d.])162\.0(?!\.?\d)")
+SUPERSEDED_POINT_MARKERS = ("candidate", "previous pin")
+
+
 def path_like_tokens(text: str) -> set[str]:
     """Backticked tokens that name a file/dir in this repository."""
     out: set[str] = set()
@@ -145,6 +152,21 @@ def main() -> int:
                 line = text[: text.index(stale)].count("\n") + 1
                 check("OB6-16-DOC-PIN", False,
                       f"{rel}:{line}: names the superseded pin {stale}; the pin is {pin}")
+        # 162.0 was superseded by a point release (162.0.1, ADR-0070), so it cannot go
+        # on the substring list above: "162.0" is a prefix of the current pin. It is
+        # also the upstream of the only candidate this repository has built and
+        # recorded (release/evidence/2026-12-12-linux-x64-local-candidate/), and the
+        # docs must keep saying which upstream that candidate was. So a line may name
+        # 162.0 only if the same line says it is the candidate or the previous pin;
+        # a bare "the pinned version (162.0)" or ".../firefox-162.0" is a stale pin.
+        if pin != SUPERSEDED_POINT_PIN:
+            for n, ln in enumerate(text.splitlines(), 1):
+                if SUPERSEDED_POINT_RE.search(ln) and not any(
+                        mk in ln.lower() for mk in SUPERSEDED_POINT_MARKERS):
+                    check("OB6-16-DOC-PIN", False,
+                          f"{rel}:{n}: names the superseded pin {SUPERSEDED_POINT_PIN} without "
+                          f"saying it is the candidate's upstream or the previous pin; "
+                          f"the pin is {pin}")
 
         # The VERSION string itself must not be quoted stale either.
         for m in re.finditer(r"\b(\d{3}\.\d+(?:\.\d+)?)-(\d+)\b", text):
@@ -219,7 +241,7 @@ def main() -> int:
     forbidden = [
         # Understating is dishonest too: the live first-run capture HAS been run
         # against a built candidate (the 156.0 one; five connections, all security
-        # services, with a negative control). It has not been re-run on the 162.0 pin, and the
+        # services, with a negative control). It has not been re-run on a later pin, and the
         # docs must say that too — but "never automated" is still wrong. "Not yet automated in CI" now reads as "never done".
         ("README.md", "not yet automated in CI",
          "stale: the live capture runs via build/scripts/candidate-acceptance.sh "

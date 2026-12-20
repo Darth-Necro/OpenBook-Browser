@@ -49,7 +49,7 @@ def check(cond: bool, msg: str) -> None:
 
 
 def make_tree(root: Path) -> Path:
-    t = root / "firefox-162.0"
+    t = root / "firefox-162.0.1"
     (t / "browser" / "branding").mkdir(parents=True)
     (t / "browser" / "branding" / "branding-common.mozbuild").write_text("")
     (t / "a.txt").write_text("alpha\n")
@@ -67,10 +67,10 @@ def upstream_record_for(tree: Path, work: Path, **over) -> dict:
     arch.write_bytes(b"the archive"); sums.write_text("s"); asc.write_text("a")
     st.write_text(f"[GNUPG:] VALIDSIG {'8' * 40} 2026-01-01 1 0 4 0 22 8 01 {sc.MOZILLA_RELEASE_KEY_FPR}\n")
     rec = sc.build_upstream_record(
-        version="162.0", archive_name="firefox-162.0.source.tar.xz", archive_path=str(arch),
+        version="162.0.1", archive_name="firefox-162.0.1.source.tar.xz", archive_path=str(arch),
         sums_path=str(sums), sums_asc_path=str(asc), status_text=st.read_text(),
         accepted_pins=[sc.MOZILLA_RELEASE_KEY_FPR], pin_overridden=False,
-        extracted_tree=str(tree), tree_name="firefox-162.0")
+        extracted_tree=str(tree), tree_name="firefox-162.0.1")
     rec.update(over)
     return rec
 
@@ -128,7 +128,7 @@ def apply_tests(tmp: Path) -> None:
     w, t, rec = prep("w1")
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
     check(cp.returncode == 0, f"a verified tree is patched (rc={cp.returncode}: {cp.stderr[-300:]})")
-    pr = json.loads((w / "firefox-162.0.patch-record.json").read_text())
+    pr = json.loads((w / "firefox-162.0.1.patch-record.json").read_text())
     check([p["path"] for p in pr["applied"]] == ["features/0001-a.patch", "features/0002-b.patch"],
           "the record lists the patches in the order they were applied")
     import hashlib
@@ -145,7 +145,7 @@ def apply_tests(tmp: Path) -> None:
     w, t, rec = prep("w2")
     (proot / "SERIES").write_text("features/0002-b.patch\nfeatures/0001-a.patch\n")
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
-    pr2 = json.loads((w / "firefox-162.0.patch-record.json").read_text())
+    pr2 = json.loads((w / "firefox-162.0.1.patch-record.json").read_text())
     check(cp.returncode == 0 and pr2["applied"][0]["path"] == "features/0002-b.patch",
           "a reversed SERIES is recorded as applied (order is evidence)")
     check(pr2["applied_sha256"] != pr["applied_sha256"], "the applied-sequence hash changes with the order")
@@ -156,14 +156,14 @@ def apply_tests(tmp: Path) -> None:
     (t / "browser" / "planted.cpp").write_text("evil();\n")
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
     check(cp.returncode == 6 and (t / "a.txt").read_text() == "alpha\n"
-          and not (w / "firefox-162.0.patch-record.json").exists(),
+          and not (w / "firefox-162.0.1.patch-record.json").exists(),
           f"a tree that is not the verified extraction is refused before patching (rc={cp.returncode})")
     check("not the verified extraction" in cp.stderr, "the refusal says why")
 
     # no record: development run allowed, loudly, and not linkable
     w = tmp / "w4"; w.mkdir(); t = make_tree(w)
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
-    pr4 = json.loads((w / "firefox-162.0.patch-record.json").read_text()) if cp.returncode == 0 else {}
+    pr4 = json.loads((w / "firefox-162.0.1.patch-record.json").read_text()) if cp.returncode == 0 else {}
     check(cp.returncode == 0 and pr4.get("upstream_record_sha256") is None and "DEVELOPMENT" in cp.stderr,
           "without a record a development run proceeds, warns, and the patch record names no upstream record")
     w = tmp / "w5"; w.mkdir(); t = make_tree(w)
@@ -183,13 +183,13 @@ def r311_apply_tests(tmp: Path) -> None:
     (proot / "SERIES").write_text("features/0001-a.patch\nfeatures/0002-empty.patch\n")
     w = tmp / "ew"; w.mkdir(); t = make_tree(w)
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
-    check(cp.returncode != 0 and not (w / "firefox-162.0.patch-record.json").exists() and "no hunks" in cp.stderr,
+    check(cp.returncode != 0 and not (w / "firefox-162.0.1.patch-record.json").exists() and "no hunks" in cp.stderr,
           f"an EMPTY patch is refused and no patch record is written (rc={cp.returncode})")
     # a comment-only file is not a patch either
     (proot / "features" / "0002-empty.patch").write_text("# nothing here\n")
     w = tmp / "ew2"; w.mkdir(); t = make_tree(w)
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot)], capture_output=True, text=True, env=env)
-    check(cp.returncode != 0 and not (w / "firefox-162.0.patch-record.json").exists(), "a hunk-less non-empty file is refused too")
+    check(cp.returncode != 0 and not (w / "firefox-162.0.1.patch-record.json").exists(), "a hunk-less non-empty file is refused too")
 
     # M32: the receipt must hash the bytes that were APPLIED. A patch(1) shim rewrites the
     # ORIGINAL file the moment it runs; hashing the original after the fact would differ.
@@ -204,7 +204,7 @@ def r311_apply_tests(tmp: Path) -> None:
     w = tmp / "mw"; w.mkdir(); t = make_tree(w)
     cp = subprocess.run([str(APPLY), "--source", str(t), "--patch-root", str(proot2)], capture_output=True, text=True,
                         env={**env, "PATH": f"{shim}:{env['PATH']}"})
-    pr = json.loads((w / "firefox-162.0.patch-record.json").read_text()) if cp.returncode == 0 else {}
+    pr = json.loads((w / "firefox-162.0.1.patch-record.json").read_text()) if cp.returncode == 0 else {}
     check(cp.returncode == 0 and pr.get("applied", [{}])[0].get("sha256") == hashlib.sha256(orig_bytes).hexdigest(),
           f"the receipt is the hash of the bytes that were applied, not of the file after the apply (rc={cp.returncode})")
 
@@ -253,7 +253,7 @@ def build_tests(tmp: Path) -> None:
     check((w / "mach-ran").exists(), "an env digest that AGREES with the record is accepted (case-insensitive)")
 
     w, t = prep("b5")
-    (w / "firefox-162.0.patch-record.json").unlink()
+    (w / "firefox-162.0.1.patch-record.json").unlink()
     (w / ".openbook-verified.json").unlink()
     cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
     check(cp.returncode == 4 and not (w / "mach-ran").exists(), f"release mode refuses a tree with no records (rc={cp.returncode})")
@@ -270,7 +270,7 @@ def build_tests(tmp: Path) -> None:
     os.chmod(t / "mach", 0o755)
     # re-record so the tree before the build is the (new) recorded one
     pre = subprocess.run(["python3", "-I", str(ROOT / "build/scripts/source_chain.py"), "tree-hash", "--root", str(t)], capture_output=True, text=True).stdout.strip()
-    prp = w / "firefox-162.0.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
+    prp = w / "firefox-162.0.1.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
     cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
     check((w / "mach-ran").exists() and cp.returncode == 4 and "changed during the build" in cp.stderr,
           f"release mode refuses a build that changed the verified source tree (rc={cp.returncode}: {cp.stderr[-200:]})")
@@ -278,7 +278,7 @@ def build_tests(tmp: Path) -> None:
     (t / "mach").write_text(f"#!/bin/sh\necho ran > '{w}/mach-ran'\nmkdir -p __pycache__; echo x > __pycache__/m.pyc\nexit 0\n")
     os.chmod(t / "mach", 0o755)
     pre = subprocess.run(["python3", "-I", str(ROOT / "build/scripts/source_chain.py"), "tree-hash", "--root", str(t)], capture_output=True, text=True).stdout.strip()
-    prp = w / "firefox-162.0.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
+    prp = w / "firefox-162.0.1.patch-record.json"; pr = json.loads(prp.read_text()); pr["tree_after_sha256"] = pre; prp.write_text(json.dumps(pr))
     cp = run(w, t, e={"OPENBOOK_BUILD_MODE": "release"})
     check("changed during the build" not in cp.stderr, "bytecode written by mach does not count as drift")
 
@@ -301,7 +301,7 @@ def chain_error_tests() -> None:
         (dist / "defaults" / "pref" / "autoconfig.js").write_text("//y\n")
         (dist / "distribution" / "policies.json").write_text("{}")
         kw = chain_fixture.generate_kwargs()
-        good = bp.generate(str(dist), ob_version="162.0-1", upstream_version="162.0", source_revision="b" * 40,
+        good = bp.generate(str(dist), ob_version="162.0.1-1", upstream_version="162.0.1", source_revision="b" * 40,
                            builder="b", build_flags=["x"], build_id="20260916172247", **kw)
         check(bp.release_grade_errors(good) == [], f"positive control: a consistent chain is release-grade "
                                                  f"({bp.release_grade_errors(good)})")
@@ -366,12 +366,12 @@ def chain_error_tests() -> None:
 
         # explicit digest vs the record
         try:
-            bp.generate(str(dist), ob_version="162.0-1", upstream_version="162.0", source_revision="b" * 40,
+            bp.generate(str(dist), ob_version="162.0.1-1", upstream_version="162.0.1", source_revision="b" * 40,
                         upstream_source_sha256="f" * 64, **kw)
             check(False, "generate() refuses an explicit digest that contradicts the record")
         except bp.ProvenanceError as e:
             check("disagrees" in str(e), "generate() refuses an explicit digest that contradicts the record")
-        p = bp.generate(str(dist), ob_version="162.0-1", upstream_version="162.0", source_revision="b" * 40,
+        p = bp.generate(str(dist), ob_version="162.0.1-1", upstream_version="162.0.1", source_revision="b" * 40,
                         upstream_source_sha256="", **kw)
         check(p["upstream"]["source_sha256"] == kw["upstream_record"]["archive_sha256"],
               "with a record the attestation digest comes from the record, not the caller")

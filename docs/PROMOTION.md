@@ -18,11 +18,11 @@ a `FAIL`.
 
 ```sh
 build/scripts/promote.sh \
-  --candidate  dist/openbook-162.0-1-linux-x64.deb \
-  --descriptor dist/openbook-162.0-1-linux-x64.manifest.json \
+  --candidate  dist/openbook-162.0.1-1-linux-x64.deb \
+  --descriptor dist/openbook-162.0.1-1-linux-x64.manifest.json \
   --provenance dist/openbook-build-provenance.json \
   --package-inventory dist/<archive>.tar.xz.packageseal.json \
-  --deb-inventory     dist/openbook-162.0-1-linux-x64.deb-inventory.json \
+  --deb-inventory     dist/openbook-162.0.1-1-linux-x64.deb-inventory.json \
   --evidence   component-gates.json --evidence candidate.acceptance.json \
   --pin-currency pin-currency.json \
   --approved-keyring /path/to/approved-release-keys.gpg \
@@ -199,5 +199,5 @@ Rules this encodes:
 
 Not covered: a compromised build or packaging host that also holds the attestation
 key, a single maintainer who holds every key, and anything the signed JSON merely
-states about a browser that this repository has not observed (no Firefox 162.0
+states about a browser that this repository has not observed (no Firefox 162.0.1
 build was available when this was written).

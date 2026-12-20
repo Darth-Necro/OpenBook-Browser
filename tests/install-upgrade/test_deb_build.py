@@ -144,7 +144,7 @@ FIXTURE_DEPENDS = (
     "libgcc-s1, libgdk-pixbuf-2.0-0 | libgdk-pixbuf2.0-0, libglib2.0-0t64 | libglib2.0-0, "
     "libgtk-3-0t64 | libgtk-3-0, libpango-1.0-0, libpangocairo-1.0-0, libstdc++6 (>= 13.1), libx11-6, "
     "libx11-xcb1, libxcb1, libxext6")
-APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\n"
+APP_INI = (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0.1\n"
            b"ID={ec8030f7-c20a-464f-9b0e-13a3a9e97384}\nBuildID=20260904000000\n")
 # The real AutoConfig loader — ACTIVE statements, not a comment (OBT4-02).
 REAL_LOADER = (b'pref("general.config.filename", "openbook.cfg");\n'
@@ -232,7 +232,7 @@ def make_fake_source(d: str, *, binary=OPENBOOK_ELF, libxul=True, app_ini=APP_IN
         "#!/usr/bin/env bash\nset -e\n"
         'd="$(cd "$(dirname "$0")" && pwd)/obj-openbook-linux-x64/dist"\n'
         f'tar --owner=0 --group=0 --numeric-owner -hcJ {exclude_rapl}--exclude="openbook-build-provenance.json*" '
-        '--transform "s,^bin,openbook," -C "$d" -f "$d/openbook-162.0.en-US.linux-x86_64.tar.xz" bin\n')
+        '--transform "s,^bin,openbook," -C "$d" -f "$d/openbook-162.0.1.en-US.linux-x86_64.tar.xz" bin\n')
     os.chmod(mach, os.stat(mach).st_mode | stat.S_IXUSR)
     return src
 
@@ -244,7 +244,7 @@ def _emit_and_sign(src: str, env: dict) -> None:
     distbin = os.path.join(src, "obj-openbook-linux-x64", "dist", "bin")
     prov = os.path.join(distbin, "openbook-build-provenance.json")
     try:
-        p = bp.generate(distbin, ob_version="162.0-1", upstream_version="162.0",
+        p = bp.generate(distbin, ob_version="162.0.1-1", upstream_version="162.0.1",
                         source_revision="testrev0000",
                         # release-grade identity (F4 + source chain): package.sh refuses an
                         # attestation that does not identify the source, the builder and the flags
@@ -302,7 +302,7 @@ def test_deb_build_under_fakeroot() -> None:
         src = make_fake_source(d)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode == 0, f"deb build must succeed under fakeroot; rc={cp.returncode}\n{cp.stderr}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         check(deb.exists(), "the .deb artifact must be produced")
         if not deb.exists():
             return
@@ -320,7 +320,7 @@ def test_deb_build_under_fakeroot() -> None:
         # control metadata
         info = subprocess.run(["dpkg-deb", "--field", str(deb), "Package", "Version", "Architecture"],
                               capture_output=True, text=True).stdout
-        check("openbook" in info and "162.0-1" in info and "amd64" in info,
+        check("openbook" in info and "162.0.1-1" in info and "amd64" in info,
               f".deb control metadata wrong: {info!r}")
         # provenance manifest
         man = Path(str(deb)[:-4] + ".manifest.json")
@@ -347,7 +347,7 @@ def test_deb_depends_are_derived_from_the_payload() -> None:
         src = make_fake_source(d)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode == 0, f"deb build for the Depends check must succeed: {cp.stderr[-400:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         if not deb.exists():
             check(False, "the .deb must be produced for the Depends check"); return
         dep = _deb_field(deb, "Depends")
@@ -379,7 +379,7 @@ def test_deb_refuses_a_library_need_nobody_reviewed() -> None:
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode == 6, f"an unreviewed library need must exit 6, got rc={cp.returncode}\n{cp.stderr[-400:]}")
         check("libmystery.so.9" in cp.stderr and "deb_depends" in cp.stderr, "the refusal names the library and the table to extend")
-        check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(),
+        check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb").exists(),
               "no .deb is produced when Depends cannot be derived")
 
 
@@ -481,7 +481,7 @@ def _default_deb() -> Path | None:
         atexit.register(td.cleanup)
         src = make_fake_source(td.name)
         cp = run_pkg(src, use_fakeroot=True)
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         if cp.returncode != 0 or not deb.exists():
             check(False, f"the default fixture .deb must build for the maintainer-script checks: {cp.stderr[-300:]}")
             return None
@@ -729,11 +729,11 @@ def test_deb_release_build_refuses_without_a_rasterizer_and_dev_says_so() -> Non
             cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": p})
             check(cp.returncode == 4, f"a release build without a rasterizer exits 4, rc={cp.returncode}\n{cp.stderr[-300:]}")
             check("PNG icon set" in cp.stderr and "librsvg2-bin" in cp.stderr, "it says what to install")
-            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(), "no .deb is produced")
+            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb").exists(), "no .deb is produced")
         with tempfile.TemporaryDirectory() as d:
             src = make_fake_source(d)
             cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": p}, extra_args=("--dev",))
-            deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+            deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
             check(cp.returncode == 0 and deb.exists(), f"--dev still builds without a rasterizer: rc={cp.returncode}\n{cp.stderr[-300:]}")
             check("WARNING" in cp.stderr and "PNG sizes NOT RUN" in cp.stderr and "release build refuses" in cp.stderr, "and says so loudly")
             if deb.exists():
@@ -760,7 +760,7 @@ def test_deb_refuses_a_rasterizer_that_writes_bad_images() -> None:
             src = make_fake_source(d)
             cp = run_pkg(src, use_fakeroot=True, extra_env={"PATH": stubs + ":" + os.environ["PATH"]})
             check(cp.returncode == 6 and "verify_icons" in cp.stderr, f"a rasterizer writing {label} is refused (exit 6): rc={cp.returncode}\n{cp.stderr[-300:]}")
-            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb").exists(), f"no .deb for {label}")
+            check(not Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb").exists(), f"no .deb for {label}")
 
 
 
@@ -809,7 +809,7 @@ def test_deb_stages_the_packaged_tree_not_the_raw_dist() -> None:
         src = make_fake_source(d, real_shape_links=True)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode == 0, f"release .deb from a real-shaped build tree must succeed; rc={cp.returncode}\n{cp.stderr[-600:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         if not deb.exists():
             check(False, "the .deb must be produced from a real-shaped build tree"); return
         lines = _deb_contents(deb)
@@ -856,7 +856,7 @@ def test_deb_source_revision_comes_from_the_attestation() -> None:
         cp = run_pkg(src, use_fakeroot=True, extra_env={"OPENBOOK_SOURCE_REVISION": "7471e027deadbeef"})
         check(cp.returncode != 0 and "source_revision" in cp.stderr,
               f"a release .deb refuses an explicit revision that differs from the attested one\n{cp.stderr[-300:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         check(not deb.exists(), "no .deb is produced for a revision mismatch")
     with tempfile.TemporaryDirectory() as d:
         src = make_fake_source(d)
@@ -867,7 +867,7 @@ def test_deb_source_revision_comes_from_the_attestation() -> None:
         _emit_and_sign(src, env)
         cp = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, env=env)
         check(cp.returncode == 0, f"release .deb without an explicit revision succeeds from the attestation: {cp.stderr[-300:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         mpath = Path(str(deb)[:-4] + ".manifest.json")
         check(deb.exists() and mpath.exists(), "the .deb and its manifest are produced")
         if deb.exists() and mpath.exists():
@@ -902,7 +902,7 @@ def _deb_build_should_fail(label: str, **kw) -> None:
         src = make_fake_source(d, **kw)
         cp = run_pkg(src, use_fakeroot=True)
         check(cp.returncode != 0, f".deb build must FAIL for: {label}\n{cp.stderr[-400:]}")
-        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64", "dist", "openbook-162.0.1-1-linux-x64.deb")
         check(not deb.exists(), f"no .deb artifact should be produced for: {label}")
 
 
@@ -916,7 +916,7 @@ def test_deb_rejects_missing_libxul() -> None:
 
 def test_deb_rejects_wrong_product_identity() -> None:
     _deb_build_should_fail("wrong application Name",
-                           app_ini=b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=162.0\n")
+                           app_ini=b"[App]\nVendor=OpenBook\nName=Firefox\nVersion=162.0.1\n")
 
 
 def test_deb_rejects_missing_included_extension() -> None:

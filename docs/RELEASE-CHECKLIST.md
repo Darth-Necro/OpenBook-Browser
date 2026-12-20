@@ -7,7 +7,7 @@ The human gate for cutting a release. Pipeline detail lives in
 through. Every box is a blocker — there is no "ship anyway."
 
 Versioning (ADR-0017): `<upstream-firefox-version>-<openbook-build>`, e.g.
-`162.0-1`; tag `v162.0-1`. The single source of truth is the `VERSION`
+`162.0.1-1`; tag `v162.0.1-1`. The single source of truth is the `VERSION`
 file; the release workflow refuses a tag that does not match it.
 
 Scope: the **Linux x64 developer preview** (`release/scope-manifest.json`). No
@@ -103,7 +103,7 @@ other platform is built, signed, packaged or advertised.
       no other format or platform is produced.
 - [ ] **Every `package.sh` run replaces the archive.** Each run re-runs `mach package`,
       deletes the previous archive and its seal, and seals what it just made; `mach package`
-      does not reproduce its own bytes (one 162.0 build: 86,895,904 bytes with SHA-256
+      does not reproduce its own bytes (the 162.0 candidate: 86,895,904 bytes with SHA-256
       `9a0daca2…` after the `.deb` run, `cd53b629…` after the `--format tar.xz` run before
       it). The `.deb` run computes the `tar.xz` descriptor of the archive it stages from and
       throws it away, so the descriptor an earlier `--format tar.xz` run wrote names an

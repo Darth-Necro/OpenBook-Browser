@@ -2556,3 +2556,87 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
   it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
   read PASS for an artifact.
+
+## ADR-0070 — Re-pin upstream to Firefox 162.0.1 (point release carrying MFSA 2026-142); source-verified, no build (2026-12-20)
+
+- **Context.** On 2026-12-20 `https://product-details.mozilla.org/1.0/firefox_versions.json` reported
+  `LATEST_FIREFOX_VERSION` 162.0.1, and `firefox.json` lists it as released 2026-12-15 (`category: stability`,
+  `is_security_driven: false`). The repository pinned 162.0, so the blocking CI job "Upstream pin is the CURRENT Firefox
+  stable (network)" (`ci/mfsa-track.sh --check-pin`) exited 1 on `main` and on every open pull request. Despite the
+  "stability" label in product-details, Mozilla's advisory index
+  (`https://www.mozilla.org/en-US/security/advisories/`, read 2026-12-20) lists **MFSA 2026-142**, "Security
+  Vulnerabilities fixed in Firefox 162.0.1", announced 2026-12-15, impact **high**
+  (`https://www.mozilla.org/en-US/security/advisories/mfsa2026-142/`): one entry, CVE-2026-151049, "Invalid pointer in
+  the Layout: Generated Content, Lists, and Counters component" (Bug 2100554). The known-vulnerabilities page
+  (`https://www.mozilla.org/en-US/security/known-vulnerabilities/firefox/`) lists the same advisory under "Fixed in
+  Firefox 162.0.1". The 162.0.1 release-notes URL on `www.mozilla.org` redirects to `www.firefox.com`, which this
+  session's network policy refuses, so the release notes were not read.
+- **Decision.** Re-pin to 162.0.1 through the existing mechanism, at source level only. `FIREFOX_VERSION` in
+  `build/scripts/fetch-verify-upstream.sh` is the single definition; `VERSION` becomes `162.0.1-1` (ADR-0017:
+  `<upstream>-<build>`, and a re-pin resets the build number to 1; `test_release_layer.py` requires the prefix to equal
+  the pin); `release/scope-manifest.json` follows, and because promotion pins that file by digest,
+  `release/policy-pins.json` `scope_manifest_sha256` is re-pinned in the same change (the only difference in the scope
+  manifest is the two version strings). No preference, policy, patch hunk content, signer pin or toolchain version
+  changes.
+- **Source verification.** `build/scripts/fetch-verify-upstream.sh --dest <scratch>` with a keyring made from Mozilla's
+  `KEY` file for 162.0.1 (byte-identical to the 162.0 `KEY`, SHA-256 `b0c538f0…b798`): good signature on `SHA256SUMS`
+  (made 2026-12-14 21:35:47 UTC) from signing subkey `827E658608679618CD349F93678E455D76767AA3`, pinned on primary
+  `14F26682D0916CDD81E37B6D61B7B526D98F0353`, then `firefox-162.0.1.source.tar.xz: OK`. 827,675,080 bytes, SHA-256
+  `7fd0dd43adb05edd1bb2b323d5779739fda959b65031ce55d5ddb388a108c76f`; extracted tree hash (`source_chain.py`)
+  `1a818a3af155fa4aed0180256fdce1671426f57c9054b1d69292613cb740ca32`, 533,301 members. No `--allow-key-rotation`.
+- **What upstream changed.** Every regular file and symlink of the 162.0 tarball (the one the candidate was built from,
+  SHA-256 `a153aa09…d635`) and the 162.0.1 tarball was hashed and compared: 528 paths differ, 389 of them under
+  `mobile/android`. Outside Android: the layout fix (`layout/generic/nsIFrame.cpp`), WebRTC and media
+  (`dom/media/**`, `modules/libpref/init/all.js`), the WebAuthn authenticator crate, the AI window, urlbar recent
+  searches, Marionette screenshots, the startup cache, `ContextualIdentityService.sys.mjs`, Remote Settings dumps
+  (add-on blocklist, OneCRL, intermediates, `search-config-v3`), test certificates and version files. Byte-identical
+  to 162.0: `StaticPrefList.yaml`, `browser/app/profile/firefox.js`, `PdfJsDefaultPrefs.js`,
+  `browser/components/enterprisepolicies/**` (including `policies-schema.json`), everything under `browser/branding/`,
+  `browser/moz.configure`, `browser/installer/package-manifest.in`, `browser/base/content/default-bookmarks.html` and
+  `python/mozboot/mozboot/util.py` (`MINIMUM_RUST_VERSION` stays 1.95.0).
+- **Patch series.** `build/scripts/apply-patches.sh --source <verified tree>` exits 0 and records four patches. Three
+  target files are byte-identical, so `branding/0002`, `branding/0003` and `features/0002` are unchanged apart from a
+  dated note in their commit messages. `privacy/0001` (blank the compiled-in telemetry and Normandy endpoints, turn the
+  health-report and usage upload defaults off): 162.0.1 rewrote two WebRTC blocks near the top of `all.js`
+  (`media.peerconnection.sdp.*` and `media.peerconnection.allow_old_setParameters*` are no longer split by
+  `NIGHTLY_BUILD`), a net four lines fewer above both hunks. With the 162.0 patch the series still applied with
+  `--fuzz=0`, both `all.js` hunks at an offset of -4. Following the 162.0 refresh's rule that the series applies
+  without offsets, the two hunk headers move (517 to 513, 3749/3751 to 3745/3747); no context or changed line differs.
+  Checked after re-extracting a fresh verified tree and re-applying: no offset reported, and the patched tree has
+  `toolkit.telemetry.server` and `app.normandy.api_url` set to `""`, both upload defaults `false`,
+  `MOZ_APP_VENDOR` "OpenBook", and the hardening-layer lines in `package-manifest.in`; `stage-branding.sh` staged
+  and verified 28 files.
+- **Settings layer.** `openbook.cfg` and `policies.json` are not changed. The allowlist procedure in
+  `tests/privacy-regression/known_prefs_162.txt` was repeated against the 162.0.1 tree: of 195 names, 172 are declared
+  in an oracle file, 21 are referenced by product code, and the two documented exceptions
+  (`network.trr.bootstrapAddr` through `TRR_PREF`, `…activity-stream.feeds.telemetry` through `feeds.${config.name}`)
+  are still present. The `all.js` changes touch no name the cfg sets. All 36 top-level keys of `policies.json` are
+  properties of the 162.0.1 `policies-schema.json` (key names only; values were not schema-validated). The allowlist
+  keeps its per-major file name.
+- **Guards added.** (1) `test_doc_consistency.py`: 162.0 cannot join the substring list of superseded pins, because it
+  is a prefix of the current pin and because the documents must keep saying which upstream the recorded candidate was
+  built from. A line in an owned document may name 162.0 only if the same line says "candidate" or "previous pin".
+  With the new pin and `main`'s `docs/BUILD.md` and `tests/repro/README.md`, `main`'s gate passed (632 checks) and the
+  new one fails on nine lines. (2) `test_release_layer.py`: `build/docker/repro.Dockerfile` `ARG FIREFOX_PIN` and
+  `tests/acceptance/expect-preview.json` `appinfo.version` must equal the pin; both were silently stale after the
+  three authoritative inputs moved, and nothing failed. Each fails with `main`'s file and passes with the updated one.
+- **Candidate and evidence.** No OpenBook 162.0.1 build exists. The recorded candidate
+  (`release/evidence/2026-12-12-linux-x64-local-candidate/`, ADR-0068) was built from 162.0 and therefore lacks the
+  MFSA 2026-142 fix; nothing under `release/evidence/` is edited. `release/evidence-manifest.json` keeps every status;
+  its prose now names 162.0.1 as the current pin and says the offline rows were last re-run under 162.0, and the
+  stored count of the release-layer row is refreshed (26 to 28) for the two new checks. Documents that described the
+  pin now name 162.0.1; sentences that describe what was observed on the 162.0 candidate keep saying 162.0.
+  `docs/remediation/ledger.json`, `docs/remediation/STATUS.md`, `docs/adr-pending/*` and the comments in
+  `openbook.cfg` are snapshots or observation records dated under the 162.0 pin and are left as written.
+- **Alternatives rejected.** (1) Wait for the next major: the pin gate is blocking and the advisory is rated high.
+  (2) Keep the 162.0 patch and accept the offset: it applies, but the 162.0 refresh set "no offsets" as the state a
+  re-pin leaves behind, and an offset that grows unnoticed is how a hunk ends up in the wrong block. (3) Forbid the
+  string 162.0 in the owned documents outright, as was done for 156.0: the documents would lose the upstream of the
+  only build they cite. (4) Rename the allowlist to `known_prefs_162_0_1.txt`: the name set is unchanged and the file
+  is named for the major.
+- **Scope and limits.** Not built, not packaged, not launched: nothing here is evidence about a running 162.0.1
+  OpenBook. The build and reproducibility images were not rebuilt. `ci/mfsa-track.sh` in report mode could not list
+  the advisory repository from this session (`api.github.com` answered HTTP 403), so "advisories fixed after the pin"
+  was not machine-checked here; the advisory index above was read by hand. The `patch-apply-smoke` CI job needs the
+  keyring secret and was not run; the same two scripts were run locally. The first 162.0.1 build must repeat
+  candidate acceptance from the start; no result of the 162.0 candidate carries over.

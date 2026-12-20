@@ -51,12 +51,13 @@ npm/Jest suite and from real-browser behavior.
 
 Overall: **NO-GO for production** (stated here in prose; the manifest has no
 `overall` key, only `production_ready: false`). No accepted installed browser exists
-for the current pin (Firefox 162.0). One local candidate, built with a disposable
+for the current pin (Firefox 162.0.1), and no build of it exists at all. One local
+candidate of the previous pin (the 162.0 candidate), built with a disposable
 signing key and never promotable, was built and driven on 2026-12-12; its record is
 `release/evidence/2026-12-12-linux-x64-local-candidate/` and this manifest is not
 updated from it. `candidate` records a HISTORICAL candidate hash from the previous upstream pin
 (`stale_for_current_pin: true`), and every installed-candidate row is `NOT_RUN`
-for 162.0. Offline rows were last re-run against the commit in `source_revision`.
+for the current pin. Offline rows were last re-run against the commit in `source_revision`.
 
 ## `mandatory-gates.json` — what promotion requires
 

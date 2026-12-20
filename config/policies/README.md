@@ -90,7 +90,7 @@ pref. Otherwise the pref (`.cfg`) is the only mechanism.
   only, in `Policies.sys.mjs`), so a failed DoH lookup is never retried in
   plaintext through the OS resolver. The user can still change the resolver and
   the mode in Settings (`Locked: false`). This replaced mode 2 + `Fallback: true`
-  after the real 162.0 browser was seen sending plaintext UDP/53 queries to the OS
+  after the real 162.0 candidate browser was seen sending plaintext UDP/53 queries to the OS
   resolvers when the resolver was unreachable. Trade-off: no name resolution while
   the DoH resolver is unreachable (captive portals, DoH-blocking networks); `.local`
   and `localhost` still use the native resolver. Product decision awaiting owner
@@ -182,6 +182,9 @@ The authoritative, dependency-free check is
 `tests/privacy-regression/test_policies_json.py` (`python3` to run).
 
 The file should also be validated against the upstream `policies-schema.json`
-of the pinned Firefox 162.0 on a real checkout, since the schema can shift
+of the pinned Firefox 162.0.1 on a real checkout, since the schema can shift
 between Firefox versions. **No CI step performs this validation today**; it is a
-manual maintainer step until one is added.
+manual maintainer step until one is added. Last done by hand on 2026-12-20 for the
+re-pin (ADR-0070): every top-level policy key in `policies.json` is a property of the
+schema in the verified 162.0.1 source, and that schema file is byte-identical to the
+previous pin's. Key names only; the values were not validated against the schema.

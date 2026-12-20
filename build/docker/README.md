@@ -28,8 +28,8 @@ builds (§8) and for the destructive-test isolation invariant (CLAUDE.md #7).
 - **Toolchain versions are the contract.** `RUST_VERSION`, `NODE_MAJOR`, and the
   apt package set are pinned. `RUST_VERSION` must satisfy both the crates'
   `rust-version` and the pinned upstream Firefox's `MINIMUM_RUST_VERSION`
-  (`python/mozboot/mozboot/util.py`; 1.95.0 for Firefox 162.0).
-- **Firefox pin.** `repro.Dockerfile`'s `FIREFOX_PIN` (162.0) is kept in lockstep
+  (`python/mozboot/mozboot/util.py`; 1.95.0 for Firefox 162.0.1).
+- **Firefox pin.** `repro.Dockerfile`'s `FIREFOX_PIN` (162.0.1) is kept in lockstep
   with `build/scripts/fetch-verify-upstream.sh` and `ci/mfsa-track.sh`.
 - **Record every bump in `docs/DECISIONS.md`.**
 

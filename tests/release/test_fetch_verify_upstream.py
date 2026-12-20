@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "build" / "scripts" / "fetch-verify-upstream.sh"
-VER = "162.0"
+VER = "162.0.1"
 checks = 0
 failures: list[str] = []
 
