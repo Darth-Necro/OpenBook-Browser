@@ -3,9 +3,47 @@
 # OpenBook Browser changelog
 
 OpenBook releases are versioned `<upstream-firefox-version>-<openbook-build>`
-(ADR-0017), e.g. `162.0-1` is the first OpenBook build over Firefox 162.0.
+(ADR-0017), e.g. `162.0.1-1` is the first OpenBook build over Firefox 162.0.1.
 Release tags are `v<version>`. Bundled components (extensions, native hosts)
 carry their own semantic versions, listed per release.
+
+## 162.0.1-1 (unreleased)
+
+Upstream pin: **Firefox 162.0.1** (re-pinned 2026-12-20 from 162.0; ADR-0070). Firefox
+162.0.1 was released 2026-12-15 and was the current stable on the day of the re-pin
+(`LATEST_FIREFOX_VERSION` from product-details.mozilla.org). It carries one Mozilla
+advisory, MFSA 2026-142 (impact **high**): CVE-2026-151049, an invalid pointer in Layout:
+Generated Content, Lists, and Counters. `ci/mfsa-track.sh --check-pin` was failing on `main`
+and on every open pull request, and passes with this pin.
+
+**This is a source-level re-pin. No OpenBook 162.0.1 build exists, accepted or otherwise.**
+Nothing in this entry was observed on a running 162.0.1 browser. The only candidate this
+repository has built and recorded (`release/evidence/2026-12-12-linux-x64-local-candidate/`)
+was built from Firefox 162.0, so it does not contain the MFSA 2026-142 fix; its evidence is
+unchanged and is not evidence about a 162.0.1 build. Everything listed under 162.0-1 below
+is unreleased too and ships with the first build of this pin.
+
+- **Source verification.** `firefox-162.0.1.source.tar.xz` (827,675,080 bytes, SHA-256
+  `7fd0dd43adb05edd1bb2b323d5779739fda959b65031ce55d5ddb388a108c76f`) was fetched and
+  verified by `build/scripts/fetch-verify-upstream.sh`: good signature on `SHA256SUMS`
+  from signing subkey `827E658608679618CD349F93678E455D76767AA3` of the pinned primary
+  `14F26682D0916CDD81E37B6D61B7B526D98F0353`, then the manifest checksum. Mozilla's `KEY`
+  file for 162.0.1 is byte-identical to the one for 162.0; the trust mechanism is unchanged
+  and no key-rotation override was used.
+- **Patch series.** All four patches apply to the verified 162.0.1 tree with `--fuzz=0`.
+  Three target files are byte-identical to 162.0's. `modules/libpref/init/all.js` lost four
+  lines above the telemetry hunks (two WebRTC pref blocks were rewritten upstream), so the
+  privacy patch applied at an offset of -4; its two `all.js` hunk headers are refreshed and
+  the series applies without offsets again. No hunk content changed.
+- **Settings layer.** `openbook.cfg` and `policies.json` are unchanged. The pref-name sweep
+  was re-run against the 162.0.1 source tree (195 names, none dead; recorded in
+  `tests/privacy-regression/known_prefs_162.txt`), and every top-level policy key is in
+  the 162.0.1 `policies-schema.json`, which is byte-identical to 162.0's.
+- **Build toolchain.** Unchanged: `python/mozboot/mozboot/util.py` is byte-identical to
+  162.0's, so `MINIMUM_RUST_VERSION` is still 1.95.0. Neither image has been rebuilt.
+- **Stale-pin doc gate.** `tests/release/test_doc_consistency.py` now also rejects a bare
+  162.0 in the owned documents. A line may still name 162.0 when the same line says it is
+  the candidate or the previous pin, because the recorded candidate was built from it.
 
 ## 162.0-1 (unreleased)
 

@@ -2,7 +2,7 @@
 #
 # OpenBook Browser — Linux build image (Build Plan §8/§9).
 #
-# Pinned-toolchain image for building OpenBook (a Firefox 162.0 fork) on Linux
+# Pinned-toolchain image for building OpenBook (a Firefox 162.0.1 fork) on Linux
 # x86_64. This is the *build* image used by build/scripts/build.sh; for a
 # bit-for-bit reproducible release image see repro.Dockerfile, which is stricter
 # (digest-pinned base + exact toolchain versions + SOURCE_DATE_EPOCH discipline).
@@ -44,11 +44,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # --- pinned toolchain versions + installer checksums ------------------------
 # Bump deliberately; these are the contract. RUST_VERSION must satisfy the
 # crates' rust-version (>= 1.89, vault-host uses std::fs::File::lock()) AND
-# upstream Firefox 162.0's minimum (python/mozboot/mozboot/util.py:
-# MINIMUM_RUST_VERSION = "1.95.0" — read from the verified 162.0 source on
-# 2026-12-10; build/moz.configure/rust.configure rejects anything older, as it
+# upstream Firefox 162.0.1's minimum (python/mozboot/mozboot/util.py:
+# MINIMUM_RUST_VERSION = "1.95.0" — read from the verified 162.0.1 source on
+# 2026-12-20, where that file is byte-identical to 162.0's;
+# build/moz.configure/rust.configure rejects anything older, as it
 # rejected 1.89.0 when the 156.0 minimum was 1.90.0). NOTE: this image has NOT
-# been rebuilt with 1.95.0 yet — the bump is from source, not from a build. Every
+# been rebuilt for the 162.0.1 pin — the value is read from source. Every
 # toolchain is fetched by EXACT version and sha256-verified before it runs — no
 # `curl | bash` of an unpinned installer. Node major (22) matches the release
 # workflow that builds the extension XPIs.
