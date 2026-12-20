@@ -2664,8 +2664,9 @@ Debian mirror were reachable, so nothing below claims a graphical result.
      inputs by file name. Comment only; the exported constants are computed as before.
      The patched upstream file is byte-identical in the verified 162.0 and 162.0.1
      source tarballs, and the patch applies to both without fuzz or offset. This is the
-     owner decision named above, made on the owner's instruction and subject to the
-     review of this change: the series has five patches and
+     owner decision named above. The owner has not yet decided it: the patch is
+     proposed here and is accepted only by the owner merging this change. The series
+     has five patches and
      `patch_set_sha256` changes, so a build from here does not share a patch-set
      identity with any earlier candidate.
   6. `build/scripts/normalize_archive.py`, run by `package.sh` on the fresh archive in
