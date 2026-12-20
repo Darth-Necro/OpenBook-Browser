@@ -1,0 +1,4 @@
+# desktop_entry: desktop-file-validate; exactly one menu entry
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin obverify-053306-12776-session bash -c 'desktop-file-validate /usr/share/applications/openbook.desktop; echo rc=$?'
+rc=0
+[rc=0]

@@ -1,0 +1,53 @@
+browser: name=OpenBook vendor=OpenBook version=162.0 buildID=20261212041826 remoting=openbook
+autoconfig: general.config.filename='openbook.cfg'
+add-ons present: 13
+  ok   locked-bool toolkit.telemetry.enabled = False (locked)
+  ok   locked-bool toolkit.telemetry.unified = False (locked)
+  ok   locked-bool datareporting.healthreport.uploadEnabled = False (locked)
+  ok   locked-bool datareporting.policy.dataSubmissionEnabled = False (locked)
+  ok   locked-bool app.normandy.enabled = False (locked)
+  ok   locked-bool app.shield.optoutstudies.enabled = False (locked)
+  ok   locked-bool network.captive-portal-service.enabled = False (locked)
+  ok   locked-bool network.connectivity-service.enabled = False (locked)
+  ok   locked-bool network.proxy.failover_direct = False (locked)
+  ok   locked-bool network.proxy.socks_remote_dns = True (locked)
+  ok   locked-bool browser.search.suggest.enabled = False (locked)
+  ok   locked-bool browser.urlbar.quicksuggest.enabled = False (locked)
+  ok   locked-bool browser.ml.enable = False (locked)
+  ok   locked-bool media.eme.enabled = False (locked)
+  ok   locked-bool browser.send_pings = False (locked)
+  ok   locked-bool beacon.enabled = False (locked)
+  ok   locked-bool extensions.systemAddon.update.enabled = False (locked)
+  ok   locked-bool app.update.auto = False (locked)
+  ok   locked-bool browser.uitour.enabled = False (locked)
+  ok   locked-bool identity.fxaccounts.enabled = False (locked)
+  ok   locked-bool services.sync.engine.passwords = False (locked)
+  ok   locked-bool services.sync.engine.history = False (locked)
+  ok   locked-bool browser.ml.chat.enabled = False (locked)
+  ok   locked-bool browser.newtabpage.activity-stream.feeds.telemetry = False (locked)
+  ok   locked-bool browser.search.serpEventTelemetryCategorization.enabled = False (locked)
+  ok   locked-bool browser.contentblocking.report.lockwise.enabled = False (locked)
+  ok   locked-bool browser.contentblocking.report.monitor.enabled = False (locked)
+  ok   locked-bool extensions.update.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.malware.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.phishing.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.blockedURIs.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.downloads.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.downloads.remote.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.realTime.enabled = False (locked)
+  ok   locked-bool browser.safebrowsing.globalCache.enabled = False (locked)
+  ok   locked-string toolkit.telemetry.server = '' (locked)
+  ok   locked-string app.normandy.api_url = '' (locked)
+  ok   locked-string geo.provider.network.url = '' (locked)
+  ok   locked-string services.settings.server = 'https://firefox.settings.services.mozilla.com/v2' (locked)
+  ok   default-bool privacy.resistFingerprinting = True
+  ok   default-bool geo.enabled = False
+  ok   default-bool dom.push.enabled = False
+  ok   default-int network.trr.mode = 3
+  ok   default-int network.cookie.cookieBehavior = 5
+  ok   addon proxy-manager@openbook.browser active (scope=4 signedState=None)
+  ok   addon ai-sidebar@openbook.browser active (scope=4 signedState=None)
+  ok   appinfo version = '162.0'
+  ok   policy DisableTelemetry active
+  ok   policy DisableAppUpdate active
+49 ok, 0 failed

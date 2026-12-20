@@ -12,7 +12,8 @@ observer.judge_scenario / observe / launch_record, result_contract.validate):
       carry a payload the policy can read (non-TLS bytes, an unnamed hello, a split
       hello with a gap, UDP junk, a TCP header that hides payload are all refused)
   V3  loopback is recorded, never silently dropped
-  V4  received > captured is loss (BLOCKED)
+  V4  received > captured is loss (BLOCKED), where "captured" includes the outgoing loopback
+      copies libpcap discards by design (counters taken from real gate runs)
   plus the reversed-canary check, observe() exit codes, scenario-id completion
   matching, and the decoder/lifecycle details the review's mutation run left alive.
 
@@ -310,6 +311,109 @@ def test_completeness_and_canary() -> None:
 
 
 # ================================================================== observer completion + observe() exits
+def _sll2(arphrd: int, pkttype: int, *, ifindex: int = 1, dst: str = "127.0.0.1", ts: float = 0.0):
+    """One LINUX_SLL2 record: 20-byte cooked header + an IPv4/UDP packet."""
+    hdr = struct.pack("!HHIHBB", 0x0800, 0, ifindex, arphrd, pkttype, 6) + b"\x00" * 8
+    body = tp.ipv4(tp.udp(b"x", sport=40000, dport=9), 17, src="10.0.0.2", dst=dst)
+    return (T0 + ts, hdr + body)
+
+
+def _sll1(arphrd: int, pkttype: int, *, dst: str = "127.0.0.1", ts: float = 0.0):
+    """One LINUX_SLL (v1) record: 16-byte cooked header + an IPv4/UDP packet."""
+    hdr = struct.pack("!HHH", pkttype, arphrd, 6) + b"\x00" * 8 + struct.pack("!H", 0x0800)
+    body = tp.ipv4(tp.udp(b"x", sport=40000, dport=9), 17, src="10.0.0.2", dst=dst)
+    return (T0 + ts, hdr + body)
+
+
+def test_loopback_accounting() -> None:
+    """libpcap discards the OUTGOING copy of each loopback frame after the kernel has counted it, so
+    "received by filter" exceeds "captured" by exactly the loopback frames in the file. The counters
+    below are the real ones tcpdump 4.99.4 / libpcap 1.10.4 printed in the first installed-candidate
+    runs; with the unmodified V4 rule every one of them was a false soft BLOCKED."""
+    LO, ETH, OUT = 772, 1, 4
+    cc = lambda st, lo=0: [c for c, _m, _s in harness.collector_completeness(st, 0, "", lo)]  # noqa: E731
+
+    # --- the counter -------------------------------------------------------------------
+    mixed = pcap_bytes([_sll2(LO, 0), _sll2(LO, 0), _sll2(LO, 0), _sll2(ETH, 0), _sll2(ETH, 0),
+                        _sll2(ETH, OUT), _sll2(ETH, OUT), _sll2(LO, OUT)], link=pcap.LINKTYPE_LINUX_SLL2)
+    check(pcap.count_loopback_records(mixed) == 3,
+          f"SLL2: counts the 3 incoming loopback frames, not the ethernet ones nor an outgoing loopback one ({pcap.count_loopback_records(mixed)})")
+    v1 = pcap_bytes([_sll1(LO, 0), _sll1(LO, 0), _sll1(LO, OUT), _sll1(ETH, 0), _sll1(ETH, OUT)], link=pcap.LINKTYPE_LINUX_SLL)
+    check(pcap.count_loopback_records(v1) == 2, f"SLL v1: counts the 2 incoming loopback frames ({pcap.count_loopback_records(v1)})")
+    for lay, mk in (("SLL2", _sll2), ("SLL v1", _sll1)):
+        check(pcap.count_loopback_records(pcap_bytes([mk(LO, 0), mk(LO, 0)], link=pcap.LINKTYPE_ETHERNET)) == 0,
+              f"an ethernet capture whose frames merely look like {lay} loopback frames yields 0 (no excuse is invented)")
+    for label, raw in (("empty file", b""), ("short header", b"\xd4\xc3\xb2\xa1" + b"\x00" * 8),
+                       ("pcapng magic", b"\x0a\x0d\x0d\x0a" + b"\x00" * 40), ("random bytes", bytes(range(200)))):
+        check(pcap.count_loopback_records(raw) == 0, f"{label} yields 0 (as strict as before)")
+    cut = mixed[:-7]
+    check(pcap.count_loopback_records(cut) == 3, "a capture cut inside its last record still counts the readable loopback frames")
+    short = struct.pack("!HHIHB", 0x0800, 0, 1, LO, 0)      # 11 bytes: reads as loopback/incoming, but is not a whole header
+    check(pcap.count_loopback_records(pcap_bytes([(T0, short)], link=pcap.LINKTYPE_LINUX_SLL2)) == 0,
+          "an SLL2 record shorter than its header is not counted (and does not crash)")
+    short1 = struct.pack("!HHH", 0, LO, 6)                  # 6 bytes: reads as loopback/incoming, but is not a whole header
+    check(pcap.count_loopback_records(pcap_bytes([(T0, short1)], link=pcap.LINKTYPE_LINUX_SLL)) == 0,
+          "an SLL v1 record shorter than its header is not counted (and does not crash)")
+
+    # --- the production reader of the file ------------------------------------------------
+    path = td / "lo-allow.pcap"
+    path.write_bytes(mixed)
+    check(harness.loopback_allowance(path) == 3, "loopback_allowance reads the written capture (3)")
+    check(harness.loopback_allowance(td / "does-not-exist.pcap") == 0, "a missing capture yields 0")
+    check(harness.loopback_allowance(td) == 0, "a directory yields 0")
+    junk = td / "junk.pcap"
+    junk.write_bytes(b"not a pcap at all")
+    check(harness.loopback_allowance(junk) == 0, "an unreadable capture yields 0")
+
+    # --- the rule, on real counters ---------------------------------------------------
+    real = (("AI gate, loopback only", {"captured": 930, "received": 1860, "dropped": 0}, 930),
+            ("AI gate (first run)", {"captured": 926, "received": 1852, "dropped": 0}, 926),
+            ("proxy gate, control", {"captured": 292, "received": 476, "dropped": 0}, 184),
+            ("proxy gate, protected", {"captured": 830, "received": 1317, "dropped": 0}, 487),
+            ("egress negative control", {"captured": 23, "received": 25, "dropped": 0}, 2))
+    for label, st, lo in real:
+        check(cc(st) == ["received-exceeds-captured"], f"{label}: without the loopback count the old rule flags it ({cc(st)})")
+        check(cc(st, lo) == [], f"{label}: {lo} loopback frame(s) in the file explain the surplus exactly ({cc(st, lo)})")
+        check(cc(dict(st, received=st["received"] + 1), lo) == ["received-exceeds-captured"],
+              f"{label}: ONE unexplained packet beyond the loopback duplicates is still loss")
+        check(cc(st, lo - 1) == ["received-exceeds-captured"], f"{label}: an allowance one short of the real count still flags it")
+        check(cc(dict(st, captured=st["captured"] - 1), lo) == ["received-exceeds-captured"],
+              f"{label}: a packet the collector matched but did not write is still loss")
+
+    # --- the allowance only ever raises the threshold, by the loopback count ------------------
+    check(cc({"captured": 9, "received": 12, "dropped": 3}, 5) == ["kernel-drops"], "kernel drops are still reported with an allowance")
+    check(cc({"captured": 10, "received": 30, "dropped": 0}, 8) == ["received-exceeds-captured"],
+          "8 loopback duplicates do not excuse 20 missing packets")
+    check(cc({"captured": 7, "received": 7, "dropped": 0}, 7) == [], "received == captured with an allowance that is not needed: complete")
+    check(cc({}, 4) == ["collector-stats-missing"], "no statistics is still unknown, whatever the allowance")
+    check([c for c, _m, _s in harness.collector_completeness({"captured": 1, "received": 1, "dropped": 0}, 2, "", 9)]
+          == ["collector-unclean-exit"], "a collector that did not exit cleanly is still a hard problem")
+    for bad_allowance in (-5, None, "3", "1", 2.5, 1.0, True, [3]):
+        check(cc({"captured": 3, "received": 4, "dropped": 0}, bad_allowance) == ["received-exceeds-captured"],
+              f"an unusable allowance ({bad_allowance!r}) is treated as zero: a surplus of one packet is still loss")
+    msg = harness.collector_completeness({"captured": 9, "received": 30, "dropped": 0}, 0, "", 4)
+    check(bool(msg) and "4 loopback duplicate" in msg[0][1] and msg[0][2] is True,
+          f"the message says how many loopback duplicates were already excused, and stays soft ({msg and msg[0][1]})")
+
+    # --- both production callers pass the file's loopback count ---------------------------------
+    root = HERE.parents[1]
+    for rel in ("tests/leak/capture/harness.py", "tests/acceptance/observed_browser.py"):
+        src = (root / rel).read_text(encoding="utf-8")
+        calls = [m.start() for m in __import__("re").finditer(r"collector_completeness\(", src)
+                 if not src[max(0, m.start() - 4):m.start()] == "def "]
+        wired = 0
+        for at in calls:
+            depth, i = 0, src.index("(", at)
+            while i < len(src):
+                depth += (src[i] == "(") - (src[i] == ")")
+                if depth == 0:
+                    break
+                i += 1
+            wired += "loopback_allowance(" in src[at:i + 1]
+        check(len(calls) == 1 and wired == 1,
+              f"{rel}: its collector_completeness call passes loopback_allowance(<capture>) ({len(calls)} call(s), {wired} wired)")
+
+
 def test_observer_exits() -> None:
     scen = {"id": "first-launch-idle", "launches": 1}
     other = "profile-dir=/tmp/p\nSCENARIO-OK some-other-scenario launches=1 profile=/tmp/p\n"
@@ -725,7 +829,7 @@ def test_new_code_pins() -> None:
 
 
 def main() -> int:
-    for t in (test_direction, test_allow_binding, test_loopback, test_completeness_and_canary,
+    for t in (test_direction, test_allow_binding, test_loopback, test_completeness_and_canary, test_loopback_accounting,
               test_observer_exits, test_contract, test_decoders, test_decoder_residuals, test_new_code_pins):
         print(f"-- {t.__name__}")
         try:

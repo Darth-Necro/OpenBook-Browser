@@ -668,10 +668,40 @@ def test_observe_exit_codes() -> None:
               udp_f("127.0.0.1", 9, b"leak", ts=1.35, sport=40004)]
     v6 = (T0 + 1.4, tp.eth(tp.ipv6(tp.tcp(b"", sport=40003, dport=80), 6), 0x86DD))
     real = (harness.negative_control, harness.subject_image, harness.capture)
+    # The driven scenarios (ADR-0069) operate a real browser in a watched namespace; here the driver and its
+    # judge are replaced by stubs that return a sound capture, so what is under test is observe()'s own
+    # handling: which scenarios it runs, what it records as not run, and how a result becomes an exit code.
+    sys.path.insert(0, str(ROOT / "tests" / "acceptance"))
+    import driven_scenarios as _ds
+    import observed_browser as _ob
+    from scenarios import DRIVEN_SCENARIOS
+    real_driven = (_ob.prerequisites, _ds.run_scenario, observer.judge_driven_scenario)
 
-    def run(per_scenario: dict, control_frames=None, control_extra=None) -> tuple:
+    def run(per_scenario: dict, control_frames=None, control_extra=None, driven_cfg=None) -> tuple:
+        dcfg = driven_cfg or {}
         with tempfile.TemporaryDirectory(prefix="ob-d2-") as t:
             out = Path(t) / "out"
+
+            def fake_run(sid, root, out_dir):
+                sp = (dcfg.get("per") or {}).get(sid, {})
+                if sp.get("raise"):
+                    raise sp["raise"]
+                out_dir.mkdir(parents=True, exist_ok=True)
+                return ({"scenario": sid, "completed": True},
+                        mk_info(out_dir, [], stdout=f"profile-dir=/tmp/p\nSCENARIO-OK {sid} launches=1 profile=/tmp/p\n"))
+
+            def fake_judge(info, scen, run_, policy_):
+                sp = (dcfg.get("per") or {}).get(scen["id"], {})
+                res = observer.judge_scenario(info, {"id": scen["id"], "launches": 1}, policy_)
+                res.update(driven=True, phases=[], checks=[{"id": "stub", "status": sp.get("verdict", "PASS"), "detail": "stub"}])
+                if sp.get("verdict"):
+                    res["verdict"] = sp["verdict"]
+                if sp.get("verdict") == "FAIL":
+                    res["prohibited_or_unattributed"] = [{"flow": {"proto": "tcp", "addr": "1.2.3.4", "port": 5, "host": ""},
+                                                          "verdict": "prohibited", "phase": "stub"}]
+                return res
+            _ob.prerequisites = lambda *a, **k: list(dcfg.get("missing", []))
+            _ds.run_scenario, observer.judge_driven_scenario = fake_run, fake_judge
 
             def ctl(out_dir, **kw):
                 out_dir.mkdir(parents=True, exist_ok=True)
@@ -690,6 +720,7 @@ def test_observe_exit_codes() -> None:
                 rc_ = observer.observe(out, browser_root="/opt/ob", seconds=1)
             finally:
                 harness.negative_control, harness.subject_image, harness.capture = real
+                _ob.prerequisites, _ds.run_scenario, observer.judge_driven_scenario = real_driven
             doc = json.loads((out / "result-contract.json").read_text())
             v = json.loads((out / "verdicts.json").read_text())
             return rc_, doc, v
@@ -702,10 +733,33 @@ def test_observe_exit_codes() -> None:
                                     "first-launch-idle": {"frames": [udp_f("8.8.8.8", 53, tp.dns_query("t.example.net"), ts=1.0)]}})
         rc_blind, doc_blind, v_blind = run({}, control_frames=probes[:2])
         rc_cblk, doc_cblk, _ = run({}, control_extra=dict(harness_inconclusive=["dropped 2"], harness_codes=["kernel-drops"]))
+        rc_dm, doc_dm, v_dm = run({}, driven_cfg={"missing": ["root on the host (to enter the subject's network namespace)"]})
+        rc_df, doc_df, _ = run({}, driven_cfg={"per": {"webrtc-leak": {"verdict": "FAIL"}}})
+        rc_db, doc_db, v_db = run({}, driven_cfg={"per": {"resolver-fallback": {"verdict": "BLOCKED"}}})
+        rc_dx, doc_dx, v_dx = run({}, driven_cfg={"per": {"proxy-reconfiguration": {"raise": _ob.HarnessError("the browser exited")}}})
+        rc_dk, doc_dk, v_dk = run({}, driven_cfg={"per": {"startup-window-with-url": {"raise": _ob.HarnessBlocked("docker went away")}}})
     check(rc_ok == 0 and v_ok["verdict"] == "PASS" and doc_ok["status"] == "PASS" and doc_ok["exit_code"] == 0,
           f"all scenarios sound: exit 0 and a PASS contract ({rc_ok} {doc_ok['status']})")
-    check(any(c["status"] == "SKIP" and not c["required"] for c in doc_ok["controls"]) and v_ok["not_run"],
-          "...and the automation-gated scenarios are listed as SKIP in the contract, never absent")
+    byid = {c["id"]: c for c in doc_ok["controls"]}
+    check(all(byid.get(s["id"], {}).get("status") == "PASS" and byid[s["id"]]["required"] for s in DRIVEN_SCENARIOS)
+          and v_ok["not_run"] == [] and not any(c["status"] == "SKIP" for c in doc_ok["controls"]),
+          "...with every driven scenario a required PASS row, nothing left in not_run and no SKIP row")
+    check(rc_dm == 77 and v_dm["verdict"] == "BLOCKED" and doc_dm["status"] == "BLOCKED"
+          and sorted(n["id"] for n in v_dm["not_run"]) == sorted(s["id"] for s in DRIVEN_SCENARIOS)
+          and all(n.get("required") and "root on the host" in n["needs"] for n in v_dm["not_run"]),
+          f"a host that cannot run the driven scenarios: exit 77, BLOCKED, every one listed as required and not run, with the reason "
+          f"({rc_dm} {v_dm['verdict']})")
+    bm = {c["id"]: c for c in doc_dm["controls"]}
+    check(all(bm[s["id"]]["status"] == "BLOCKED" and bm[s["id"]]["required"] for s in DRIVEN_SCENARIOS),
+          "...and each is a required BLOCKED row in the result contract, never a SKIP and never absent")
+    check(rc_df == 1 and doc_df["status"] == "FAIL", f"a driven scenario that finds a leak fails the observation ({rc_df})")
+    check(rc_db == 77 and v_db["verdict"] == "BLOCKED" and v_db["scenarios"]["resolver-fallback"]["verdict"] == "BLOCKED",
+          f"a driven scenario that could not reach what it is about blocks the observation ({rc_db})")
+    check(rc_dx == 1 and v_dx["scenarios"]["proxy-reconfiguration"]["verdict"] == "FAIL"
+          and "the browser exited" in v_dx["scenarios"]["proxy-reconfiguration"]["capture_problems"][0],
+          f"a driver that dies is a FAIL that says why, never a skip ({rc_dx})")
+    check(rc_dk == 77 and v_dk["scenarios"]["startup-window-with-url"]["verdict"] == "BLOCKED",
+          f"a harness prerequisite that vanishes mid-run is BLOCKED ({rc_dk})")
     check(rc_blk == 77 and v_blk["verdict"] == "BLOCKED" and doc_blk["status"] == "BLOCKED"
           and {c["id"]: c["status"] for c in doc_blk["controls"]}["returning-profile"] == "BLOCKED",
           f"one undecidable scenario: exit 77, verdict BLOCKED, never PASS ({rc_blk} {v_blk['verdict']})")

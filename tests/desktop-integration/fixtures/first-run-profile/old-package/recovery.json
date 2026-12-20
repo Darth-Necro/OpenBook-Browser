@@ -1,0 +1,34 @@
+{
+ "version": ["sessionrestore", 1],
+ "windows": [
+  {
+   "tabs": [
+    {
+     "entries": [{"url": "about:home", "title": "New Tab"}],
+     "hidden": false, "userContextId": 0, "attributes": {}, "index": 1, "requestedIndex": 0,
+     "image": "chrome://branding/content/icon32.png"
+    },
+    {
+     "entries": [{"url": "moz-extension://00000000-0000-4000-8000-000000000000/welcome.html", "title": "Welcome to OpenBook"}],
+     "hidden": false, "userContextId": 0, "attributes": {}, "index": 1, "requestedIndex": 0, "image": null
+    }
+   ],
+   "selected": 2,
+   "busy": false,
+   "width": 1202, "height": 738, "screenX": 39, "screenY": 31, "sizemode": "normal",
+   "sidebar": {
+    "command": "ai-sidebar_openbook_browser-sidebar-action",
+    "panelOpen": true,
+    "bookmarksExpandedFolders": [],
+    "launcherWidth": 0,
+    "launcherExpanded": false,
+    "userLauncherVisible": false
+   },
+   "isAIWindow": false
+  }
+ ],
+ "selectedWindow": 1,
+ "session": {"lastUpdate": 0, "startTime": 0, "recentCrashes": 0},
+ "global": {},
+ "cookies": []
+}

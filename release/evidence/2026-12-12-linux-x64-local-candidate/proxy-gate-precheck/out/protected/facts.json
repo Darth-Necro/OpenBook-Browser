@@ -1,0 +1,2200 @@
+{
+  "capture_validity": {
+    "canary": {
+      "addr": "192.0.2.199",
+      "label": "ob-gate-subject-13620-155383",
+      "nonce": "838fc2de0073ca60",
+      "port": 42018,
+      "token_end": "OBCANARY-838fc2de0073ca60-end",
+      "token_start": "OBCANARY-838fc2de0073ca60-start"
+    },
+    "codes": [],
+    "collector_exit_code": 0,
+    "collector_stats": {
+      "captured": 828,
+      "dropped": 0,
+      "received": 1331
+    },
+    "inconclusive": [],
+    "interval": {
+      "first_canary_ts": 1797050156.234716,
+      "last_canary_ts": 1797050316.653276,
+      "seconds": 160.419
+    },
+    "parser_error": "",
+    "problems": [],
+    "summary": {
+      "corrupt_tail_bytes": 0,
+      "dns_answers_trusted": 0,
+      "dns_answers_unmatched": 0,
+      "ip_packets": 818,
+      "link_types": [
+        276
+      ],
+      "pcap_version": [
+        2,
+        4
+      ],
+      "records": 828,
+      "snaplen": 262144,
+      "truncated": 0,
+      "truncated_needed": 0,
+      "undecoded": {}
+    }
+  },
+  "collector_image": "openbook-egress-collector",
+  "conversations": [
+    {
+      "dport": 9,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050160.289984,
+      "ipv6": false,
+      "last_ts": 1797050190.512504,
+      "packets": 20,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 20
+    },
+    {
+      "dport": 50322,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050160.289996,
+      "ipv6": false,
+      "last_ts": 1797050160.289996,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50338,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050160.368963,
+      "ipv6": false,
+      "last_ts": 1797050160.368963,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50348,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050160.372694,
+      "ipv6": false,
+      "last_ts": 1797050160.372694,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50350,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050160.372718,
+      "ipv6": false,
+      "last_ts": 1797050160.372718,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50360,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.163544,
+      "ipv6": false,
+      "last_ts": 1797050161.163544,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50362,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.163563,
+      "ipv6": false,
+      "last_ts": 1797050161.163563,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50376,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.192634,
+      "ipv6": false,
+      "last_ts": 1797050161.192634,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50390,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.206018,
+      "ipv6": false,
+      "last_ts": 1797050161.206018,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50396,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.208344,
+      "ipv6": false,
+      "last_ts": 1797050161.208344,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50408,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.226006,
+      "ipv6": false,
+      "last_ts": 1797050161.226006,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50418,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.66915,
+      "ipv6": false,
+      "last_ts": 1797050161.66915,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50424,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.68321,
+      "ipv6": false,
+      "last_ts": 1797050161.68321,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 2828,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.742527,
+      "ipv6": false,
+      "last_ts": 1797050193.010992,
+      "packets": 46,
+      "payload_bytes": 8070,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 1
+    },
+    {
+      "dport": 33820,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.742541,
+      "ipv6": false,
+      "last_ts": 1797050193.011702,
+      "packets": 51,
+      "payload_bytes": 5811,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50434,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.747138,
+      "ipv6": false,
+      "last_ts": 1797050161.747138,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50446,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050161.758609,
+      "ipv6": false,
+      "last_ts": 1797050161.758609,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 39322,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050162.278172,
+      "ipv6": false,
+      "last_ts": 1797050162.278172,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 39338,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050162.291853,
+      "ipv6": false,
+      "last_ts": 1797050162.291853,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50308,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050180.075812,
+      "ipv6": false,
+      "last_ts": 1797050180.075812,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 50314,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050180.076432,
+      "ipv6": false,
+      "last_ts": 1797050180.076432,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 53204,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050190.511851,
+      "ipv6": false,
+      "last_ts": 1797050190.511851,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 53210,
+      "dst": "127.0.0.1",
+      "epoch": 0,
+      "first_ts": 1797050190.512509,
+      "ipv6": false,
+      "last_ts": 1797050190.512509,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 2828,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050193.012082,
+      "ipv6": false,
+      "last_ts": 1797050231.552875,
+      "packets": 78,
+      "payload_bytes": 11016,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 33820,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050193.029597,
+      "ipv6": false,
+      "last_ts": 1797050231.552846,
+      "packets": 100,
+      "payload_bytes": 10599,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 41583,
+      "dst": "172.18.0.1",
+      "epoch": 1,
+      "first_ts": 1797050193.290949,
+      "ipv6": false,
+      "last_ts": 1797050231.077067,
+      "packets": 107,
+      "payload_bytes": 26020,
+      "proto": "tcp",
+      "src": "172.18.0.2",
+      "syn": 15
+    },
+    {
+      "dport": 42196,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050193.290989,
+      "ipv6": false,
+      "last_ts": 1797050193.304443,
+      "packets": 10,
+      "payload_bytes": 3289,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42204,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050195.320424,
+      "ipv6": false,
+      "last_ts": 1797050195.328465,
+      "packets": 10,
+      "payload_bytes": 1816,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42210,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050196.900343,
+      "ipv6": false,
+      "last_ts": 1797050196.9143,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42226,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050197.010848,
+      "ipv6": false,
+      "last_ts": 1797050197.035363,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42234,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050197.136326,
+      "ipv6": false,
+      "last_ts": 1797050197.145212,
+      "packets": 8,
+      "payload_bytes": 1341,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42236,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050197.232428,
+      "ipv6": false,
+      "last_ts": 1797050197.232428,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 9,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050197.234071,
+      "ipv6": false,
+      "last_ts": 1797050221.544006,
+      "packets": 5,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 5
+    },
+    {
+      "dport": 51852,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050197.234078,
+      "ipv6": false,
+      "last_ts": 1797050197.234078,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42240,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050197.38199,
+      "ipv6": false,
+      "last_ts": 1797050197.38199,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 51862,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050197.384065,
+      "ipv6": false,
+      "last_ts": 1797050197.384065,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 42246,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050197.671897,
+      "ipv6": false,
+      "last_ts": 1797050197.671897,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 51878,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050197.678467,
+      "ipv6": false,
+      "last_ts": 1797050197.678467,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 37198,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050206.541141,
+      "ipv6": false,
+      "last_ts": 1797050206.541141,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 41010,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050206.551271,
+      "ipv6": false,
+      "last_ts": 1797050206.551271,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 59792,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050221.538466,
+      "ipv6": false,
+      "last_ts": 1797050221.538466,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 39942,
+      "dst": "127.0.0.1",
+      "epoch": 1,
+      "first_ts": 1797050221.544016,
+      "ipv6": false,
+      "last_ts": 1797050221.544016,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 48286,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050229.342142,
+      "ipv6": false,
+      "last_ts": 1797050229.353905,
+      "packets": 10,
+      "payload_bytes": 3289,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 48292,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050230.914794,
+      "ipv6": false,
+      "last_ts": 1797050230.921897,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 48296,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050230.973194,
+      "ipv6": false,
+      "last_ts": 1797050230.983136,
+      "packets": 10,
+      "payload_bytes": 2009,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 48304,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050231.00639,
+      "ipv6": false,
+      "last_ts": 1797050231.017304,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 48306,
+      "dst": "172.18.0.2",
+      "epoch": 1,
+      "first_ts": 1797050231.070382,
+      "ipv6": false,
+      "last_ts": 1797050231.076936,
+      "packets": 6,
+      "payload_bytes": 1341,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 9,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.394114,
+      "ipv6": false,
+      "last_ts": 1797050288.662011,
+      "packets": 27,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 27
+    },
+    {
+      "dport": 34348,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.394128,
+      "ipv6": false,
+      "last_ts": 1797050258.394128,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34358,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.402991,
+      "ipv6": false,
+      "last_ts": 1797050258.402991,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34374,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.403004,
+      "ipv6": false,
+      "last_ts": 1797050258.403004,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34376,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.403009,
+      "ipv6": false,
+      "last_ts": 1797050258.403009,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34382,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.430091,
+      "ipv6": false,
+      "last_ts": 1797050258.430091,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34394,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.430105,
+      "ipv6": false,
+      "last_ts": 1797050258.430105,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34402,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.430111,
+      "ipv6": false,
+      "last_ts": 1797050258.430111,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34408,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.430115,
+      "ipv6": false,
+      "last_ts": 1797050258.430115,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34416,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509073,
+      "ipv6": false,
+      "last_ts": 1797050258.509073,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34424,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509088,
+      "ipv6": false,
+      "last_ts": 1797050258.509088,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34430,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509094,
+      "ipv6": false,
+      "last_ts": 1797050258.509094,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34434,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509098,
+      "ipv6": false,
+      "last_ts": 1797050258.509098,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34440,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509103,
+      "ipv6": false,
+      "last_ts": 1797050258.509103,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34442,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509108,
+      "ipv6": false,
+      "last_ts": 1797050258.509108,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34444,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.509271,
+      "ipv6": false,
+      "last_ts": 1797050258.509271,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34450,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515543,
+      "ipv6": false,
+      "last_ts": 1797050258.515543,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34462,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515557,
+      "ipv6": false,
+      "last_ts": 1797050258.515557,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34478,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515562,
+      "ipv6": false,
+      "last_ts": 1797050258.515562,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34480,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515568,
+      "ipv6": false,
+      "last_ts": 1797050258.515568,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34486,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515573,
+      "ipv6": false,
+      "last_ts": 1797050258.515573,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34488,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515578,
+      "ipv6": false,
+      "last_ts": 1797050258.515578,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34490,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.515807,
+      "ipv6": false,
+      "last_ts": 1797050258.515807,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 41583,
+      "dst": "172.18.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.630453,
+      "ipv6": false,
+      "last_ts": 1797050291.388598,
+      "packets": 56,
+      "payload_bytes": 13591,
+      "proto": "tcp",
+      "src": "172.18.0.2",
+      "syn": 8
+    },
+    {
+      "dport": 56280,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050258.630482,
+      "ipv6": false,
+      "last_ts": 1797050258.630482,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 34502,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.635752,
+      "ipv6": false,
+      "last_ts": 1797050258.635752,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 2828,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.759031,
+      "ipv6": false,
+      "last_ts": 1797050291.615714,
+      "packets": 58,
+      "payload_bytes": 7507,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 1
+    },
+    {
+      "dport": 36052,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050258.759045,
+      "ipv6": false,
+      "last_ts": 1797050291.615694,
+      "packets": 66,
+      "payload_bytes": 6822,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 39102,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050273.656969,
+      "ipv6": false,
+      "last_ts": 1797050273.656969,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 38298,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050273.662795,
+      "ipv6": false,
+      "last_ts": 1797050273.662795,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 38306,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050276.942135,
+      "ipv6": false,
+      "last_ts": 1797050276.942135,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 38318,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050276.943211,
+      "ipv6": false,
+      "last_ts": 1797050276.943211,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60870,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050288.656563,
+      "ipv6": false,
+      "last_ts": 1797050288.656563,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 49358,
+      "dst": "127.0.0.1",
+      "epoch": 2,
+      "first_ts": 1797050288.662018,
+      "ipv6": false,
+      "last_ts": 1797050288.662018,
+      "packets": 1,
+      "payload_bytes": 0,
+      "proto": "tcp",
+      "src": "127.0.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60880,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050289.642,
+      "ipv6": false,
+      "last_ts": 1797050289.656425,
+      "packets": 10,
+      "payload_bytes": 3289,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60892,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050291.216502,
+      "ipv6": false,
+      "last_ts": 1797050291.225488,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60898,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050291.289633,
+      "ipv6": false,
+      "last_ts": 1797050291.295706,
+      "packets": 10,
+      "payload_bytes": 2009,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60904,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050291.317955,
+      "ipv6": false,
+      "last_ts": 1797050291.323703,
+      "packets": 10,
+      "payload_bytes": 3482,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    },
+    {
+      "dport": 60920,
+      "dst": "172.18.0.2",
+      "epoch": 2,
+      "first_ts": 1797050291.381208,
+      "ipv6": false,
+      "last_ts": 1797050291.388606,
+      "packets": 10,
+      "payload_bytes": 2009,
+      "proto": "tcp",
+      "src": "172.18.0.1",
+      "syn": 0
+    }
+  ],
+  "default_route_added": true,
+  "dns_queries": [],
+  "epoch_splits": [
+    1797050193.0119457,
+    1797050256.5338573
+  ],
+  "events": [
+    {
+      "kind": "socks-up",
+      "port": 41583,
+      "ts": 1797050159.558
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "health.obfixture.test",
+      "kind": "socks-connect",
+      "port": 41349,
+      "served": true,
+      "ts": 1797050193.294
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 41349,
+      "ts": 1797050193.294
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "health.obfixture.test:41349",
+      "kind": "origin-request",
+      "method": "HEAD",
+      "path": "/health",
+      "port": 41349,
+      "ts": 1797050193.303
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "health.obfixture.test",
+      "kind": "socks-connect",
+      "port": 41349,
+      "served": true,
+      "ts": 1797050195.322
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 41349,
+      "ts": 1797050195.322
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "health.obfixture.test:41349",
+      "kind": "origin-request",
+      "method": "HEAD",
+      "path": "/health",
+      "port": 41349,
+      "ts": 1797050195.328
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "172.18.0.1",
+      "kind": "socks-connect",
+      "port": 38453,
+      "served": true,
+      "ts": 1797050196.906
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 38453,
+      "ts": 1797050196.906
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "172.18.0.1:38453",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 38453,
+      "ts": 1797050196.912
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "proxied.obfixture.test",
+      "kind": "socks-connect",
+      "port": 38453,
+      "served": true,
+      "ts": 1797050197.016
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 38453,
+      "ts": 1797050197.016
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "proxied.obfixture.test:38453",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 38453,
+      "ts": 1797050197.035
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "proxied.obfixture.test",
+      "kind": "socks-connect",
+      "port": 38453,
+      "served": true,
+      "ts": 1797050197.139
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 38453,
+      "ts": 1797050197.139
+    },
+    {
+      "kind": "socks-down",
+      "port": 41583,
+      "reset_connections": 0,
+      "ts": 1797050197.223
+    },
+    {
+      "kind": "socks-up",
+      "port": 41583,
+      "ts": 1797050229.306
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "health.obfixture.test",
+      "kind": "socks-connect",
+      "port": 41349,
+      "served": true,
+      "ts": 1797050229.346
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 41349,
+      "ts": 1797050229.346
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "health.obfixture.test:41349",
+      "kind": "origin-request",
+      "method": "HEAD",
+      "path": "/health",
+      "port": 41349,
+      "ts": 1797050229.353
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "172.18.0.1",
+      "kind": "socks-connect",
+      "port": 40315,
+      "served": true,
+      "ts": 1797050230.916
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 40315,
+      "ts": 1797050230.916
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "172.18.0.1:40315",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 40315,
+      "ts": 1797050230.921
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "172.18.0.1",
+      "kind": "socks-connect",
+      "port": 40315,
+      "served": true,
+      "ts": 1797050230.978
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 40315,
+      "ts": 1797050230.978
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "172.18.0.1:40315",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/favicon.ico",
+      "port": 40315,
+      "ts": 1797050230.982
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "recover.obfixture.test",
+      "kind": "socks-connect",
+      "port": 40315,
+      "served": true,
+      "ts": 1797050231.01
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 40315,
+      "ts": 1797050231.01
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "recover.obfixture.test:40315",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 40315,
+      "ts": 1797050231.017
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "recover.obfixture.test",
+      "kind": "socks-connect",
+      "port": 40315,
+      "served": true,
+      "ts": 1797050231.073
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 40315,
+      "ts": 1797050231.073
+    },
+    {
+      "client": "172.18.0.2",
+      "error": "[Errno 104] Connection reset by peer",
+      "kind": "socks-error",
+      "ts": 1797050231.077
+    },
+    {
+      "kind": "socks-down",
+      "port": 41583,
+      "reset_connections": 0,
+      "ts": 1797050231.112
+    },
+    {
+      "kind": "socks-up",
+      "port": 41583,
+      "ts": 1797050289.546
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "health.obfixture.test",
+      "kind": "socks-connect",
+      "port": 41349,
+      "served": true,
+      "ts": 1797050289.646
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 41349,
+      "ts": 1797050289.646
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "health.obfixture.test:41349",
+      "kind": "origin-request",
+      "method": "HEAD",
+      "path": "/health",
+      "port": 41349,
+      "ts": 1797050289.656
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "172.18.0.1",
+      "kind": "socks-connect",
+      "port": 45039,
+      "served": true,
+      "ts": 1797050291.218
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 45039,
+      "ts": 1797050291.218
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "172.18.0.1:45039",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 45039,
+      "ts": 1797050291.225
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "172.18.0.1",
+      "kind": "socks-connect",
+      "port": 45039,
+      "served": true,
+      "ts": 1797050291.29
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 45039,
+      "ts": 1797050291.29
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "172.18.0.1:45039",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/favicon.ico",
+      "port": 45039,
+      "ts": 1797050291.293
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "restart-recover.obfixture.test",
+      "kind": "socks-connect",
+      "port": 45039,
+      "served": true,
+      "ts": 1797050291.318
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 45039,
+      "ts": 1797050291.318
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "restart-recover.obfixture.test:45039",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/",
+      "port": 45039,
+      "ts": 1797050291.323
+    },
+    {
+      "atyp": "domain",
+      "client": "172.18.0.2",
+      "host": "restart-recover.obfixture.test",
+      "kind": "socks-connect",
+      "port": 45039,
+      "served": true,
+      "ts": 1797050291.382
+    },
+    {
+      "client": "172.18.0.1",
+      "kind": "origin-connection",
+      "port": 45039,
+      "ts": 1797050291.382
+    },
+    {
+      "client": "172.18.0.1",
+      "host": "restart-recover.obfixture.test:45039",
+      "kind": "origin-request",
+      "method": "GET",
+      "path": "/favicon.ico",
+      "port": 45039,
+      "ts": 1797050291.388
+    },
+    {
+      "kind": "socks-down",
+      "port": 41583,
+      "reset_connections": 0,
+      "ts": 1797050318.556
+    }
+  ],
+  "gateway": "172.18.0.1",
+  "gateway6": "",
+  "ipv6": {
+    "available": false,
+    "control_captured": false,
+    "note": "the host kernel has no IPv6 (/proc/sys/net/ipv6 is absent)"
+  },
+  "ipv6_note": "the host kernel has no IPv6 (/proc/sys/net/ipv6 is absent)",
+  "launches": {
+    "protected": false,
+    "protected-restart": false
+  },
+  "link_types": [
+    276
+  ],
+  "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+  "network": "internal",
+  "packets_decoded": 818,
+  "pcap": "/home/user/ob-final2/evidence/proxy-gate-precheck/out/protected/capture.pcap",
+  "pcap_bytes": 203304,
+  "pcap_sha256": "9a4458e9c988bd9f33ed9b0801ff64f1fe117944e10c715a4187257136e69ee5",
+  "ports": {
+    "health": 41349,
+    "loss": 38465,
+    "loss-rechecked": 42345,
+    "proxied": 38453,
+    "recover": 40315,
+    "restart": 44569,
+    "restart-recover": 45039,
+    "socks": 41583,
+    "startup": 38737,
+    "stun": 59133
+  },
+  "prefs": {
+    "dom.security.https_only_mode": {
+      "locked": true,
+      "value": true
+    },
+    "media.peerconnection.enabled": {
+      "locked": false,
+      "value": false
+    },
+    "network.dns.disableIPv6": {
+      "locked": false,
+      "value": true
+    },
+    "network.proxy.allow_bypass": {
+      "locked": true,
+      "value": false
+    },
+    "network.proxy.failover_direct": {
+      "locked": true,
+      "value": false
+    },
+    "network.proxy.socks_remote_dns": {
+      "locked": true,
+      "value": true
+    },
+    "network.trr.mode": {
+      "locked": false,
+      "value": 3
+    }
+  },
+  "steps": {
+    "configure": {
+      "check_url": "https://health.obfixture.test:41349/health",
+      "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health healthy",
+      "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "how": "popup.html form: type=socks, host, port, health-check URL typed; 'Route this profile through the proxy' ticked; Apply clicked; 'Re-check now' clicked until healthy",
+      "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+      "ipv6_warning_visible": true,
+      "prefs": {
+        "media.peerconnection.enabled": {
+          "locked": false,
+          "value": false
+        }
+      },
+      "rtc": {
+        "error": "ReferenceError: RTCPeerConnection is not defined",
+        "type": "undefined"
+      },
+      "state": {
+        "baseRoute": {
+          "inPlace": true,
+          "verified": "blocked",
+          "wanted": "blocked"
+        },
+        "corrupt": false,
+        "debug": {
+          "applyCount": 4,
+          "enforcementKey": "pc-off/disable_non_proxied_udp",
+          "lastApply": {
+            "failReason": "",
+            "handlingRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": "disable_non_proxied_udp"
+            },
+            "handlingReadError": null,
+            "handlingSet": "resolved",
+            "ok": true,
+            "peerRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": false
+            },
+            "peerReadError": null,
+            "peerSet": "resolved",
+            "wanted": {
+              "peerConnectionEnabled": false,
+              "webRTCIPHandlingPolicy": "disable_non_proxied_udp"
+            }
+          },
+          "lastControlFailedCall": {
+            "failed": false,
+            "verdict": "verified"
+          },
+          "pathProven": true,
+          "required": "pc-off/disable_non_proxied_udp",
+          "safetyReason": "config-change-requested",
+          "staleCount": 0,
+          "verifiedCount": 4,
+          "verifiedKey": "pc-off/disable_non_proxied_udp"
+        },
+        "init": "ready",
+        "mode": "proxy-active",
+        "ok": true,
+        "pending": false,
+        "route": {
+          "endpoint": "socks://172.18.0.1:41583",
+          "kind": "proxy"
+        },
+        "state": {
+          "connectionChoice": "proxy",
+          "consecutiveFailures": 0,
+          "health": "healthy",
+          "killSwitch": true,
+          "proxy": {
+            "checkUrl": "https://health.obfixture.test:41349/health",
+            "host": "172.18.0.1",
+            "port": 41583,
+            "proxyDNS": true,
+            "type": "socks"
+          },
+          "proxyEnabled": true,
+          "schemaVersion": 2,
+          "webRtcControlFailed": false
+        },
+        "status": "protected",
+        "webRtcVerified": true
+      },
+      "status_class": "status-protected",
+      "status_text": "Protected (SOCKS \u2014 DNS proxied)",
+      "waited_s": 60
+    },
+    "loss": {
+      "navigations": [
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'unknown error', 'message': 'Reached error page: about:neterror?e=proxyConnectFailure&u=https%3A//172.18.0.1%3A38465/&c=UTF-8&captivePortalState=unknown&d=Firefox%20is%20configured%20to%20use%20a%20proxy%20server%20that%20is%20refusing%20connections.&a=', 'stacktrace': ",
+          "requested": "https://172.18.0.1:38465/",
+          "title": "Problem loading page",
+          "ts": 1797050197.369,
+          "url": "about:neterror?e=proxyConnectFailure&u=https%3A//172.18.0.1%3A38465/&c=UTF-8&captivePortalState=unknown&d=Firefox%20is%20configured%20to%20use%20a%20proxy%20server%20that%20is%20refusing%20connections.&a="
+        },
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'unknown error', 'message': 'Reached error page: about:neterror?e=proxyConnectFailure&u=https%3A//loss.obfixture.test%3A38465/&c=UTF-8&captivePortalState=unknown&d=Firefox%20is%20configured%20to%20use%20a%20proxy%20server%20that%20is%20refusing%20connections.&a=', 'stac",
+          "requested": "https://loss.obfixture.test:38465/",
+          "title": "Problem loading page",
+          "ts": 1797050197.589,
+          "url": "about:neterror?e=proxyConnectFailure&u=https%3A//loss.obfixture.test%3A38465/&c=UTF-8&captivePortalState=unknown&d=Firefox%20is%20configured%20to%20use%20a%20proxy%20server%20that%20is%20refusing%20connections.&a="
+        }
+      ]
+    },
+    "loss-rechecked": {
+      "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health degraded",
+      "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+      "ipv6_warning_visible": true,
+      "navigations": [
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://172.18.0.1:42345/",
+          "title": "",
+          "ts": 1797050214.252,
+          "url": "about:blank"
+        },
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://loss-rechecked.obfixture.test:42345/",
+          "title": "",
+          "ts": 1797050229.257,
+          "url": "about:blank"
+        }
+      ],
+      "rtc": {
+        "error": "ReferenceError: RTCPeerConnection is not defined",
+        "type": "undefined"
+      },
+      "state": {
+        "baseRoute": {
+          "inPlace": true,
+          "verified": "blocked",
+          "wanted": "blocked"
+        },
+        "corrupt": false,
+        "debug": {
+          "applyCount": 5,
+          "enforcementKey": "pc-off/disable_non_proxied_udp",
+          "lastApply": {
+            "failReason": "",
+            "handlingRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": "disable_non_proxied_udp"
+            },
+            "handlingReadError": null,
+            "handlingSet": "resolved",
+            "ok": true,
+            "peerRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": false
+            },
+            "peerReadError": null,
+            "peerSet": "resolved",
+            "wanted": {
+              "peerConnectionEnabled": false,
+              "webRTCIPHandlingPolicy": "disable_non_proxied_udp"
+            }
+          },
+          "lastControlFailedCall": {
+            "failed": false,
+            "verdict": "verified"
+          },
+          "pathProven": false,
+          "required": "pc-off/disable_non_proxied_udp",
+          "safetyReason": "probe-failed",
+          "staleCount": 0,
+          "verifiedCount": 5,
+          "verifiedKey": "pc-off/disable_non_proxied_udp"
+        },
+        "init": "ready",
+        "mode": "proxy-connecting",
+        "ok": true,
+        "pending": false,
+        "route": {
+          "kind": "blocked"
+        },
+        "state": {
+          "connectionChoice": "proxy",
+          "consecutiveFailures": 1,
+          "health": "degraded",
+          "killSwitch": true,
+          "proxy": {
+            "checkUrl": "https://health.obfixture.test:41349/health",
+            "host": "172.18.0.1",
+            "port": 41583,
+            "proxyDNS": true,
+            "type": "socks"
+          },
+          "proxyEnabled": true,
+          "schemaVersion": 2,
+          "webRtcControlFailed": false
+        },
+        "status": "blocked",
+        "webRtcVerified": true
+      },
+      "status_class": "status-blocked",
+      "status_text": "Blocked (fail-closed)"
+    },
+    "proxied": {
+      "navigations": [
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://172.18.0.1:38453/",
+          "title": "synthetic origin",
+          "ts": 1797050197.002,
+          "url": "https://172.18.0.1:38453/"
+        },
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://proxied.obfixture.test:38453/",
+          "title": "synthetic origin",
+          "ts": 1797050197.135,
+          "url": "https://proxied.obfixture.test:38453/"
+        }
+      ],
+      "popup": {
+        "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+        "ctl_failclosed": "Fail-closed: ON \u2014 health healthy",
+        "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+        "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+        "form_error": "",
+        "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+        "ipv6_warning_visible": true,
+        "status_class": "status-protected",
+        "status_text": "Protected (SOCKS \u2014 DNS proxied)"
+      },
+      "state": {
+        "baseRoute": {
+          "inPlace": true,
+          "verified": "blocked",
+          "wanted": "blocked"
+        },
+        "corrupt": false,
+        "debug": {
+          "applyCount": 4,
+          "enforcementKey": "pc-off/disable_non_proxied_udp",
+          "lastApply": {
+            "failReason": "",
+            "handlingRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": "disable_non_proxied_udp"
+            },
+            "handlingReadError": null,
+            "handlingSet": "resolved",
+            "ok": true,
+            "peerRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": false
+            },
+            "peerReadError": null,
+            "peerSet": "resolved",
+            "wanted": {
+              "peerConnectionEnabled": false,
+              "webRTCIPHandlingPolicy": "disable_non_proxied_udp"
+            }
+          },
+          "lastControlFailedCall": {
+            "failed": false,
+            "verdict": "verified"
+          },
+          "pathProven": true,
+          "required": "pc-off/disable_non_proxied_udp",
+          "safetyReason": "config-change-requested",
+          "staleCount": 0,
+          "verifiedCount": 4,
+          "verifiedKey": "pc-off/disable_non_proxied_udp"
+        },
+        "init": "ready",
+        "mode": "proxy-active",
+        "ok": true,
+        "pending": false,
+        "route": {
+          "endpoint": "socks://172.18.0.1:41583",
+          "kind": "proxy"
+        },
+        "state": {
+          "connectionChoice": "proxy",
+          "consecutiveFailures": 0,
+          "health": "healthy",
+          "killSwitch": true,
+          "proxy": {
+            "checkUrl": "https://health.obfixture.test:41349/health",
+            "host": "172.18.0.1",
+            "port": 41583,
+            "proxyDNS": true,
+            "type": "socks"
+          },
+          "proxyEnabled": true,
+          "schemaVersion": 2,
+          "webRtcControlFailed": false
+        },
+        "status": "protected",
+        "webRtcVerified": true
+      },
+      "status_class": "status-protected",
+      "status_text": "Protected (SOCKS \u2014 DNS proxied)"
+    },
+    "recover": {
+      "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health healthy",
+      "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+      "ipv6_warning_visible": true,
+      "navigations": [
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://172.18.0.1:40315/",
+          "title": "synthetic origin",
+          "ts": 1797050230.998,
+          "url": "https://172.18.0.1:40315/"
+        },
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://recover.obfixture.test:40315/",
+          "title": "synthetic origin",
+          "ts": 1797050231.071,
+          "url": "https://recover.obfixture.test:40315/"
+        }
+      ],
+      "status_class": "status-protected",
+      "status_text": "Protected (SOCKS \u2014 DNS proxied)"
+    },
+    "restart": {
+      "command_line_urls": [
+        "https://172.18.0.1:44569/",
+        "https://restart.obfixture.test:44569/"
+      ],
+      "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health degraded",
+      "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+      "ipv6_warning_visible": true,
+      "navigations": [
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://172.18.0.1:44569/",
+          "title": "",
+          "ts": 1797050274.486,
+          "url": "about:blank"
+        },
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://restart.obfixture.test:44569/",
+          "title": "",
+          "ts": 1797050289.492,
+          "url": "about:blank"
+        }
+      ],
+      "rtc": {
+        "error": "ReferenceError: RTCPeerConnection is not defined",
+        "type": "undefined"
+      },
+      "state": {
+        "baseRoute": {
+          "inPlace": true,
+          "verified": "blocked",
+          "wanted": "blocked"
+        },
+        "corrupt": false,
+        "debug": {
+          "applyCount": 2,
+          "enforcementKey": "pc-off/disable_non_proxied_udp",
+          "lastApply": {
+            "failReason": "",
+            "handlingRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": "disable_non_proxied_udp"
+            },
+            "handlingReadError": null,
+            "handlingSet": "resolved",
+            "ok": true,
+            "peerRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": false
+            },
+            "peerReadError": null,
+            "peerSet": "resolved",
+            "wanted": {
+              "peerConnectionEnabled": false,
+              "webRTCIPHandlingPolicy": "disable_non_proxied_udp"
+            }
+          },
+          "lastControlFailedCall": {
+            "failed": false,
+            "verdict": "verified"
+          },
+          "pathProven": false,
+          "required": "pc-off/disable_non_proxied_udp",
+          "safetyReason": "probe-failed",
+          "staleCount": 0,
+          "verifiedCount": 2,
+          "verifiedKey": "pc-off/disable_non_proxied_udp"
+        },
+        "init": "ready",
+        "mode": "proxy-connecting",
+        "ok": true,
+        "pending": false,
+        "route": {
+          "kind": "blocked"
+        },
+        "state": {
+          "connectionChoice": "proxy",
+          "consecutiveFailures": 1,
+          "health": "degraded",
+          "killSwitch": true,
+          "proxy": {
+            "checkUrl": "https://health.obfixture.test:41349/health",
+            "host": "172.18.0.1",
+            "port": 41583,
+            "proxyDNS": true,
+            "type": "socks"
+          },
+          "proxyEnabled": true,
+          "schemaVersion": 2,
+          "webRtcControlFailed": false
+        },
+        "status": "blocked",
+        "webRtcVerified": true
+      },
+      "status_class": "status-blocked",
+      "status_text": "Blocked (fail-closed)"
+    },
+    "restart-recover": {
+      "ctl_dns": "DNS: proxy-side resolution requested (proxyDNS); not independently verified",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health healthy",
+      "ctl_ipv6": "IPv6: may bypass proxy \u2014 disable via policy",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "ipv6_warning": "This proxy may be IPv4-only. Native IPv6 can bypass it and expose your real address. Keep IPv6 disabled (network.dns.disableIPv6 is an OpenBook default that you can change) for a v4-only proxy.",
+      "ipv6_warning_visible": true,
+      "navigations": [
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://172.18.0.1:45039/",
+          "title": "synthetic origin",
+          "ts": 1797050291.306,
+          "url": "https://172.18.0.1:45039/"
+        },
+        {
+          "marker": "OB-SYNTHETIC-ORIGIN-PAGE",
+          "navigate_error": "",
+          "requested": "https://restart-recover.obfixture.test:45039/",
+          "title": "synthetic origin",
+          "ts": 1797050291.397,
+          "url": "https://restart-recover.obfixture.test:45039/"
+        }
+      ],
+      "status_class": "status-protected",
+      "status_text": "Protected (SOCKS \u2014 DNS proxied)"
+    },
+    "startup": {
+      "command_line_urls": [
+        "https://172.18.0.1:38737/",
+        "https://startup.obfixture.test:38737/"
+      ],
+      "ctl_dns": "DNS: this extension does not request proxy-side resolution for this setup",
+      "ctl_failclosed": "Fail-closed: ON \u2014 health unknown",
+      "ctl_ipv6": "IPv6: ok",
+      "ctl_webrtc": "WebRTC: peer connections disabled (read back as applied)",
+      "form_error": "",
+      "ipv6_warning": "",
+      "ipv6_warning_visible": false,
+      "navigations": [
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://172.18.0.1:38737/",
+          "title": "",
+          "ts": 1797050177.937,
+          "url": "about:blank"
+        },
+        {
+          "marker": "",
+          "navigate_error": "WebDriver:Navigate: {'error': 'timeout', 'message': 'Navigation timed out after 15000 ms', 'stacktrace': 'RemoteError@chrome://remote/content/shared/RemoteError.sys.mjs:14:8\\nWebDriverError@chrome://remote/content/shared/webdriver/Errors.sys.mjs:169:5\\nTimeoutError@chrome://remote/content/shared/web",
+          "requested": "https://startup.obfixture.test:38737/",
+          "title": "",
+          "ts": 1797050192.944,
+          "url": "about:blank"
+        }
+      ],
+      "rtc": {
+        "error": "ReferenceError: RTCPeerConnection is not defined",
+        "type": "undefined"
+      },
+      "state": {
+        "baseRoute": {
+          "inPlace": true,
+          "verified": "blocked",
+          "wanted": "blocked"
+        },
+        "corrupt": false,
+        "debug": {
+          "applyCount": 1,
+          "enforcementKey": "pc-off/disable_non_proxied_udp",
+          "lastApply": {
+            "failReason": "",
+            "handlingRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": "disable_non_proxied_udp"
+            },
+            "handlingReadError": null,
+            "handlingSet": "resolved",
+            "ok": true,
+            "peerRead": {
+              "levelOfControl": "controlled_by_this_extension",
+              "value": false
+            },
+            "peerReadError": null,
+            "peerSet": "resolved",
+            "wanted": {
+              "peerConnectionEnabled": false,
+              "webRTCIPHandlingPolicy": "disable_non_proxied_udp"
+            }
+          },
+          "lastControlFailedCall": {
+            "failed": false,
+            "verdict": "verified"
+          },
+          "pathProven": false,
+          "required": "pc-off/disable_non_proxied_udp",
+          "safetyReason": "startup",
+          "staleCount": 0,
+          "verifiedCount": 1,
+          "verifiedKey": "pc-off/disable_non_proxied_udp"
+        },
+        "init": "ready",
+        "mode": "unconfigured",
+        "ok": true,
+        "pending": false,
+        "route": {
+          "kind": "blocked"
+        },
+        "state": {
+          "connectionChoice": "unset",
+          "consecutiveFailures": 0,
+          "health": "unknown",
+          "killSwitch": true,
+          "proxy": null,
+          "proxyEnabled": false,
+          "schemaVersion": 2,
+          "webRtcControlFailed": false
+        },
+        "status": "blocked",
+        "webRtcVerified": true
+      },
+      "status_class": "status-blocked",
+      "status_text": "Blocked until you choose \u2014 OpenBook stays offline until you start normal browsing or set up a proxy"
+    }
+  },
+  "subject_image": "openbook-egress-subject",
+  "subject_ip": "172.18.0.2",
+  "subject_ip6": "",
+  "subject_user": "65534:65534",
+  "t_configured": 1797050193.0119457,
+  "t_first_launch": 1797050159.5578952,
+  "t_second_launch": 1797050256.5338573
+}

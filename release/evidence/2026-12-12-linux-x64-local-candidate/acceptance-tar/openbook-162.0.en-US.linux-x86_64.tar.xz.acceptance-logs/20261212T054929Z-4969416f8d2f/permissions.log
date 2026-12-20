@@ -1,0 +1,1 @@
+verify-release-permissions: OK — archive /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz: privileged entries are root-owned, correctly typed, and not user-writable (root='openbook')

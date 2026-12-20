@@ -1,0 +1,5 @@
+promote: REFUSED — this candidate may not be promoted to the consumer channel:
+  - evidence document component-gates.json names source revision <none>, the descriptor names b73937cb46c3: evidence must be produced from the candidate's source
+  - mandatory gate 'independent-egress-capture' status is 'FAIL', not PASS
+  - mandatory gate 'proxy-live-leak-capture' status is 'BLOCKED', not PASS
+  - mandatory gate 'signed-update-n-to-n1' status is 'BLOCKED', not PASS

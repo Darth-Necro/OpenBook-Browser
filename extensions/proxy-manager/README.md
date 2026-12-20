@@ -96,8 +96,25 @@ invoked, so both were removed. The corroborating, dependency-free runner is:
 
 ## Scope and limits
 
-**Extension-lifetime boundary.** No claim is made before this extension has loaded, after it is
-disabled or removed, in private windows until proven (below), or for non-browser / system traffic.
+**Extension-lifetime boundary.** No claim is made in private windows until proven (below), or for
+non-browser / system traffic. Before this extension has loaded, and after it is disabled or removed,
+the only cover is the start-up block below.
+
+**Start-up block ("block until chosen", ADR-0058).** `openbook.cfg` starts every launch with all
+traffic pointed at a dead loopback SOCKS5 proxy (`127.0.0.1:9`, names resolved at the proxy).
+`src/baseroute.ts` changes it through `browser.proxy.settings`, to "no proxy", only while the
+routing decision in `background.ts` authorizes the direct route (saved state read, not corrupt, an
+acknowledged explicit normal-browsing choice, nothing expecting protection), reads every change
+back, and `routingDecision()` denies everything while the value read is not the one wanted. In
+proxy mode the block stays and `proxy.onRequest` routes to the configured proxy on top of it, so
+the DNS-over-HTTPS channel has no direct route. Consequences: the browser is offline until a mode
+is chosen (the welcome page is shown on every start with no choice made); pages opened at
+start-up show a proxy error and are loaded again after the lift; Firefox's own proxy settings are
+reset each start; with this extension disabled or removed the browser stays offline; a proxy given
+by host name cannot be looked up and stays blocked (use an IP address); loopback is not blocked.
+It is a default, not a lock: `about:config` or another extension with the proxy permission can
+change it within a session (re-checked every 15 seconds, reset at the next start). Component-tested
+(`nodetests/baseroute*.nodetest.ts`); not yet observed in an installed browser.
 
 **Private windows.** The manifest declares `"incognito": "spanning"` and the enterprise policy sets
 `private_browsing: true` for this add-on. Neither proves protection by itself, and an omitted key
@@ -111,7 +128,7 @@ not been run on a current-pin build.
 
 The fail-closed gate in this extension is **not** a browser-level boundary: it
 is inactive before the background module runs, and it disappears entirely if the
-extension is disabled or removed. Read `docs/PROTECTED-MODE.md` before making
+extension is disabled or removed (the pref-level start-up block is what remains). Read `docs/PROTECTED-MODE.md` before making
 any claim about what "protected" means, and
 `tests/acceptance/installed-extension-boundary.md` for the runtime acceptance
 plan that has to pass before OB6-14 can be called accepted.

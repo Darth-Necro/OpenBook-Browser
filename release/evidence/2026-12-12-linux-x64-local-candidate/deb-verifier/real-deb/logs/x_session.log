@@ -1,0 +1,13 @@
+# x_session: Xvfb + openbox + D-Bus session as an unprivileged user
+$ docker exec -d -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester -e LOGNAME=tester -e DISPLAY=:99 -e XDG_RUNTIME_DIR=/run/user/2001 -e XDG_SESSION_TYPE=x11 -e GDK_BACKEND=x11 -e MOZ_ENABLE_WAYLAND=0 -e NO_AT_BRIDGE=1 -e LIBGL_ALWAYS_SOFTWARE=1 -e SHELL=/bin/bash obverify-053306-12776-session bash -c 'exec Xvfb :99 -screen 0 1280x800x24 -nolisten tcp >/shared/xvfb.log 2>&1'
+
+[rc=0]
+$ docker exec -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester -e LOGNAME=tester -e DISPLAY=:99 -e XDG_RUNTIME_DIR=/run/user/2001 -e XDG_SESSION_TYPE=x11 -e GDK_BACKEND=x11 -e MOZ_ENABLE_WAYLAND=0 -e NO_AT_BRIDGE=1 -e LIBGL_ALWAYS_SOFTWARE=1 -e SHELL=/bin/bash obverify-053306-12776-session bash -c 'dbus-launch --sh-syntax'
+DBUS_SESSION_BUS_ADDRESS='unix:path=/tmp/dbus-TAlNug4jVw,guid=df54eb16dc01270ab0c44cf86b1cdcdf';
+export DBUS_SESSION_BUS_ADDRESS;
+DBUS_SESSION_BUS_PID=6000;
+DBUS_SESSION_BUS_WINDOWID=2097153;
+[rc=0]
+$ docker exec -d -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester -e LOGNAME=tester -e DISPLAY=:99 -e XDG_RUNTIME_DIR=/run/user/2001 -e XDG_SESSION_TYPE=x11 -e GDK_BACKEND=x11 -e MOZ_ENABLE_WAYLAND=0 -e NO_AT_BRIDGE=1 -e LIBGL_ALWAYS_SOFTWARE=1 -e SHELL=/bin/bash -e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-TAlNug4jVw,guid=df54eb16dc01270ab0c44cf86b1cdcdf obverify-053306-12776-session bash -c 'exec openbox --sm-disable >/shared/openbox.log 2>&1'
+
+[rc=0]

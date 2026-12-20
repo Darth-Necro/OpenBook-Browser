@@ -7,7 +7,11 @@ Phase 4 opt-in AI assistant. A bundled, first-party WebExtension that is
 - Manifest: V2, id `ai-sidebar@openbook.browser`, Firefox 145+.
 - Default permissions: **`storage` only.** Host access is `optional_permissions`,
   requested **only** when the user opts in and picks a provider.
-- `sidebar_action` with `sidebar.html`; settings via `options_ui`.
+- `sidebar_action` with `sidebar.html`; settings via `options_ui`. The panel is
+  declared with `open_at_install: false`: Firefox opens a sidebar at install by
+  default, so without it the assistant panel would be showing on a user's first
+  start even though the assistant is off (`tests/acceptance/ai_provider_gate.py`
+  `starts-off` observes this on the installed candidate).
 
 ## Off-by-default proof (§7, security invariant 5)
 

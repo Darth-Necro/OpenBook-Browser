@@ -101,6 +101,30 @@ other platform is built, signed, packaged or advertised.
 - [ ] `build/scripts/package.sh --target linux-x64 --format tar.xz` and
       `--format deb`. These two are the whole delivery surface for the preview;
       no other format or platform is produced.
+- [ ] **Every `package.sh` run replaces the archive.** Each run re-runs `mach package`,
+      deletes the previous archive and its seal, and seals what it just made; `mach package`
+      does not reproduce its own bytes (one 162.0 build: 86,895,904 bytes with SHA-256
+      `9a0daca2…` after the `.deb` run, `cd53b629…` after the `--format tar.xz` run before
+      it). The `.deb` run computes the `tar.xz` descriptor of the archive it stages from and
+      throws it away, so the descriptor an earlier `--format tar.xz` run wrote names an
+      archive that is gone, and promotion refuses it. After the LAST run, write the
+      descriptor again for the archive that is there, with the arguments `certify_archive`
+      in `package.sh` uses (`--version` and `--upstream-version` from `VERSION`,
+      `--source-revision` and `--build-provenance` from the attestation, `--release`):
+
+      ```bash
+      python3 build/scripts/package_manifest.py --archive <archive> --target linux-x64 \
+        --format tar.xz --version <version> --upstream-version <upstream> \
+        --build-root <objdir>/dist/bin --scope-manifest release/scope-manifest.json \
+        --source-revision <revision> --build-provenance <objdir>/dist/bin/openbook-build-provenance.json \
+        --package-inventory <archive>.packageseal.json --approved-key <fingerprint> \
+        --approved-keyring <keyring> --release --out <archive without .tar.xz>.manifest.json
+      ```
+
+      Then confirm `sha256sum <archive>` equals `content_sha256` in that descriptor, and
+      that the `.deb` was staged after the last archive was made (its signed inventory
+      names the seal that is now on disk). Do this before anything is signed or accepted
+      (ADR-0068).
 - [ ] **Tar release binds the final archive through ONE signed seal.** `package.sh`
       writes `<archive>.packageseal.json` (the signed package inventory: every member
       of the final archive with type, size, sha256, mode, owner and link target, pinned

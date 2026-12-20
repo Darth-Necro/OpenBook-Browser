@@ -25,12 +25,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SUITES = ("test_capture_validity.py", "test_capture_parser.py")
+SUITES = ("test_capture_validity.py", "test_capture_parser.py", "test_driven_scenarios_logic.py")
 
 PCAP = "capture/pcap.py"
 HARN = "capture/harness.py"
 OBS = "netns_egress_observer.py"
 LIB = "../lib/result_contract.py"
+DRIV = "capture/driven.py"
 
 # (detector, file, exact old text, replacement)
 MUTATIONS = [
@@ -66,24 +67,40 @@ MUTATIONS = [
     ("parser crash is a recorded result", HARN, "    except Exception as exc:  # noqa: BLE001 - the parser must never take the run down unrecorded", "    except KeyError as exc:  # mutated"),
     ("BLOCKED verdict for incomplete capture", OBS, "    elif inconclusive:\n        verdict = \"BLOCKED\"", "    elif inconclusive:\n        verdict = \"PASS\""),
     ("FAIL dominates BLOCKED", OBS, "    if bad or problems or not subject_ok or not completed:\n        verdict = \"FAIL\"", "    if (problems or not subject_ok or not completed) and not inconclusive:\n        verdict = \"FAIL\""),
-    ("exit 77 for a BLOCKED observation", OBS, "        return finish(\"BLOCKED\", SKIP_EXIT, \"a scenario's capture was incomplete: no verdict\")", "        return finish(\"BLOCKED\", 0, \"a scenario's capture was incomplete: no verdict\")"),
+    ("exit 77 for a BLOCKED observation", OBS, "        return finish(\"BLOCKED\", SKIP_EXIT,\n                      (\"scenarios that cannot run on this host: \"", "        return finish(\"BLOCKED\", 0,\n                      (\"scenarios that cannot run on this host: \""),
     ("browser must report completion", OBS, "    completed = launch[\"status\"] == \"completed\"", "    completed = True"),
     ("negative control exact destination", HARN, "            if f.get(\"addr\") != probe[\"addr\"] or f.get(\"port\") != probe[\"port\"]:\n                continue", "            pass"),
     ("result contract: PASS needs an assertion", LIB, "            if not a.get(\"executed\"):", "            if False:"),
     ("result contract: required control cannot SKIP", LIB, "        if st == SKIP and c.get(\"required\"):", "        if False:"),
     ("result contract: empty set is not a pass", LIB, "    if PASS not in statuses:\n        return EXIT_BLOCKED", "    if False:\n        return EXIT_BLOCKED"),
+    # the driven scenarios (ADR-0069)
+    ("driven: a flow the classifier refuses does not fail the scenario", OBS, "    bad = [v for v in verdicts if v[\"verdict\"] not in (\"allowed\", \"control\")]", "    bad = []"),
+    ("driven: a failing check does not fail the scenario", OBS, "    if bad or problems or summary == driven.FAIL:", "    if bad or problems:"),
+    ("driven: a blocked check does not block the scenario", OBS, "    elif inconclusive or summary == driven.BLOCKED:", "    elif inconclusive:"),
+    ("driven: missing prerequisites do not block the run", OBS, "        blocked = True\n        for scen in DRIVEN_SCENARIOS:\n            results[\"not_run\"].append(", "        for scen in DRIVEN_SCENARIOS:\n            results[\"not_run\"].append("),
+    ("driven: a driver that dies is not a failure", OBS, "                failed = True\n                results[\"scenarios\"][scen[\"id\"]] = {\"verdict\": \"FAIL\"", "                results[\"scenarios\"][scen[\"id\"]] = {\"verdict\": \"FAIL\""),
+    ("driven: a flow outside every phase is judged as normal browsing", DRIV, "modes = [UNCONFIGURED]                      # outside every phase", "modes = [NORMAL]                      # outside every phase"),
+    ("driven: proxy mode stamps every flow as proxied", DRIV, "f[\"via_proxy\"] = hit", "f[\"via_proxy\"] = True"),
+    ("driven: a control datagram nobody saw passes", DRIV, "ok = bool(seen) and (fixture is None or bool(fixture))", "ok = True"),
+    ("driven: no attempt at the start-up block passes", DRIV, "    out.append(chk(\"block-in-force-at-start\", BLOCKED,\n", "    out.append(chk(\"block-in-force-at-start\", PASS,\n"),
+    ("driven: the extension crash window is not sampled", DRIV, "for n in (\"disabled\", \"enabled\", \"crashed\", \"recovered\")", "for n in (\"disabled\", \"enabled\", \"recovered\")"),
+    ("driven: contact before the consent prompt is not counted", DRIV, "before = [e for e in contact if e[\"ts\"] < horizon]", "before = []"),
 ]
 
 
 def stage(dst: Path) -> None:
     (dst / "tests" / "leak").mkdir(parents=True)
     (dst / "tests" / "lib").mkdir(parents=True)
+    (dst / "tests" / "acceptance").mkdir()
     (dst / "release").mkdir()
     for f in (HERE / "capture").glob("*.py"):
         (dst / "tests" / "leak" / "capture").mkdir(exist_ok=True)
         shutil.copy(f, dst / "tests" / "leak" / "capture" / f.name)
     for f in HERE.glob("*.py"):
         shutil.copy(f, dst / "tests" / "leak" / f.name)
+    # The observer imports the driven-scenario layer (ADR-0069), and that imports the acceptance fixtures.
+    for f in (ROOT / "tests" / "acceptance").glob("*.py"):
+        shutil.copy(f, dst / "tests" / "acceptance" / f.name)
     shutil.copy(ROOT / "tests" / "lib" / "result_contract.py", dst / "tests" / "lib" / "result_contract.py")
     shutil.copy(ROOT / "release" / "egress-policy.json", dst / "release" / "egress-policy.json")
 

@@ -69,6 +69,16 @@ else
 fi
 [[ -f "$SRC_SVG" ]] || { echo "$PROG: master glyph missing: $SRC_SVG" >&2; exit 3; }
 
+have_rasterizer() {
+  command -v rsvg-convert >/dev/null 2>&1 || command -v inkscape >/dev/null 2>&1 || command -v convert >/dev/null 2>&1
+}
+
+no_rasterizer() {
+  echo "$PROG: NOT RUN — no SVG rasterizer found (install one of: librsvg2-bin/rsvg-convert, inkscape, imagemagick/convert)." >&2
+  echo "$PROG: this is a BLOCKED asset step, not a success; re-run on a host with a rasterizer." >&2
+  exit 4
+}
+
 # Pick an available SVG->PNG rasterizer, or fail closed.
 raster() {
   # raster SIZE OUTPNG
@@ -80,9 +90,7 @@ raster() {
   elif command -v convert >/dev/null 2>&1; then
     convert -background none -density 384 -resize "${size}x${size}" "$SRC_SVG" "$out"
   else
-    echo "$PROG: NOT RUN — no SVG rasterizer found (install one of: librsvg2-bin/rsvg-convert, inkscape, imagemagick/convert)." >&2
-    echo "$PROG: this is a BLOCKED asset step, not a success; re-run on a host with a rasterizer." >&2
-    exit 4
+    no_rasterizer
   fi
   # Normalize mtime for reproducibility.
   touch -d "@$SOURCE_DATE_EPOCH" "$out" 2>/dev/null || true
@@ -108,7 +116,9 @@ if [[ -n "$BRAND_DIR" ]]; then
 fi
 
 if [[ "$DO_LINUX" -eq 1 ]]; then
-  # scalable SVG (no rasterizer needed) is always produced.
+  # Fail closed BEFORE writing anything: a missing rasterizer must not leave a hicolor tree that
+  # holds the scalable SVG and no PNG, which a caller could mistake for a finished icon set.
+  have_rasterizer || no_rasterizer
   install -Dm0644 "$SRC_SVG" "$OUT/hicolor/scalable/apps/openbook.svg"
   touch -d "@$SOURCE_DATE_EPOCH" "$OUT/hicolor/scalable/apps/openbook.svg" 2>/dev/null || true
   for s in "${LINUX_SIZES[@]}"; do

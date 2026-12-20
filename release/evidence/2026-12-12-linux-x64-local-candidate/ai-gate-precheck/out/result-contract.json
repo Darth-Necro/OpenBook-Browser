@@ -1,0 +1,671 @@
+{
+  "contract": "openbook-result-contract/1",
+  "controls": [
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "observer-control",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "namespace-is-loopback-only",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "starts-off",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "off-means-no-contact",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "unlisted-host-refused-without-prompt",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "acknowledgement-required-before-prompt",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "permission-prompt-deny",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "permission-prompt-allow",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "no-provider-contact-before-opt-in",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "provider-round-trip",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "page-content-is-untrusted-data",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "confirmation-boundary",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "turning-off-revokes",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "shipped-configuration",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    },
+    {
+      "assertions": {
+        "executed": 1,
+        "failed": 0,
+        "passed": 1
+      },
+      "command": "tests/acceptance/ai_provider_gate.py --binary <install>/openbook --out <dir> --candidate-sha256 <hex>",
+      "evidence_kind": "installed-candidate",
+      "id": "capture-validity",
+      "identity": {
+        "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d"
+      },
+      "log_refs": [
+        {
+          "path": "browser.log",
+          "sha256": "8db83997f22c7ad12b16756b4f8c9896663d31dac41fdc5425eb07a2c6481908"
+        },
+        {
+          "path": "capture.pcap",
+          "sha256": "415492621142580e05e75b4d7bd0db48d01d4bfaf7ffe1e0ae0c931949603f6a"
+        },
+        {
+          "path": "collector.log",
+          "sha256": "db61f5e00cb6fc6cd056ebe9495e5af731925e1c1c1ebc50a8da676cf1a2bfb5"
+        },
+        {
+          "path": "facts.json",
+          "sha256": "140cbb975879e111d69c08f39c46ac0e1d4b8b0ce832abb06df2c175ce40988e"
+        },
+        {
+          "path": "fixture-events.jsonl",
+          "sha256": "2325d26eeb0442d6fd2bfde0274a2191565cae5d0227df56bb657d339ec3acd9"
+        }
+      ],
+      "prerequisite": {
+        "missing": [],
+        "reason": ""
+      },
+      "reason": "",
+      "required": true,
+      "status": "PASS"
+    }
+  ],
+  "counts": {
+    "blocked": 0,
+    "controls": 15,
+    "executed": 15,
+    "failed": 0,
+    "passed": 15,
+    "skipped": 0
+  },
+  "environment": {
+    "machine": "x86_64",
+    "platform": "Linux-6.18.44-fc-v1607-x86_64-with-glibc2.39",
+    "python": "3.13.18"
+  },
+  "exit_code": 0,
+  "expected_required": [
+    "capture-validity",
+    "shipped-configuration",
+    "observer-control",
+    "namespace-is-loopback-only",
+    "starts-off",
+    "off-means-no-contact",
+    "unlisted-host-refused-without-prompt",
+    "acknowledgement-required-before-prompt",
+    "permission-prompt-deny",
+    "permission-prompt-allow",
+    "no-provider-contact-before-opt-in",
+    "provider-round-trip",
+    "page-content-is-untrusted-data",
+    "confirmation-boundary",
+    "turning-off-revokes"
+  ],
+  "identity": {
+    "candidate_sha256": "9a0daca247b4915c95b559cc9fac049ac7a3bed53a04d37d254e0e410e5ce65d",
+    "gate": "ai-provider-integration"
+  },
+  "status": "PASS"
+}
