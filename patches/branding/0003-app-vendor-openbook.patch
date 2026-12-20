@@ -18,7 +18,9 @@ private ID would silently disable those security services (ADR-0025).
 
 Verified against the Firefox 156.0 source on 2026-09-16 and re-verified against
 the verified 162.0 source on 2026-12-10 — hunk unchanged, applies at the same
-line (3 lines of context, applies with --fuzz=0).
+line (3 lines of context, applies with --fuzz=0). 162.0.1 (2026-12-20):
+browser/moz.configure is byte-identical to 162.0's, so nothing in the hunk
+changed.
 ---
  browser/moz.configure | 6 +++++-
  1 file changed, 5 insertions(+), 1 deletion(-)

@@ -13,10 +13,11 @@ the *compiled-in default endpoint URLs* and flips the compiled-in upload
 defaults so that even a code path that ignored the runtime prefs has no Mozilla
 ingestion host baked in to contact. Empty string = nowhere to phone home.
 
-Neutralized at their actual Firefox 162.0 locations (rebased 2026-09-15 against
-the verified 155.0.1 source, re-verified against 156.0 on 2026-09-16, and
-REFRESHED against the verified 162.0 source on 2026-12-10; hunks carry 3 lines
-of context and apply with --fuzz=0 and no offset):
+Neutralized at their actual Firefox 162.0.1 locations (rebased 2026-09-15 against
+the verified 155.0.1 source, re-verified against 156.0 on 2026-09-16, REFRESHED
+against the verified 162.0 source on 2026-12-10, and line numbers refreshed
+against the verified 162.0.1 source on 2026-12-20; hunks carry 3 lines of
+context and apply with --fuzz=0 and no offset):
   - toolkit.telemetry.server                (modules/libpref/init/all.js)
   - datareporting.healthreport.uploadEnabled
     datareporting.usage.uploadEnabled       (modules/libpref/init/all.js,
@@ -35,6 +36,17 @@ in modules/libpref/init/StaticPrefList.yaml; the all.js line patched here is
 what overrides it to `true` in a MOZ_SERVICES_HEALTHREPORT build, so the hunk
 is still load-bearing.
 
+162.0.1 refresh (line numbers only): 162.0.1 rewrote two WebRTC blocks near the
+top of all.js (media.peerconnection.sdp.* and
+media.peerconnection.allow_old_setParameters are no longer split by
+NIGHTLY_BUILD), a net -4 lines above both all.js hunks. Every context line and
+every changed line of both hunks is byte-identical to 162.0's, so the 162.0
+patch still applied with --fuzz=0, at an offset of -4 lines. The two hunk
+headers move from 517 and 3749/3751 to 513 and 3745/3747 so the series applies
+without offsets again. browser/app/profile/firefox.js and
+modules/libpref/init/StaticPrefList.yaml are byte-identical to 162.0's, so the
+firefox.js hunk and the StaticPrefList note above are unchanged.
+
 Every OpenBook comment is an ADDITION — a patch must never list its own output
 as pre-existing context.
 ---
@@ -45,7 +57,7 @@ as pre-existing context.
 diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
 --- a/modules/libpref/init/all.js
 +++ b/modules/libpref/init/all.js
-@@ -517,7 +517,9 @@
+@@ -513,7 +513,9 @@
  
  // Telemetry settings.
  // Server to submit telemetry pings to.
@@ -56,7 +68,7 @@ diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
  // Telemetry server owner. Please change if you set toolkit.telemetry.server to a different server
  pref("toolkit.telemetry.server_owner", "Mozilla");
  // Whether to use the unified telemetry behavior, requires a restart.
-@@ -3749,8 +3751,10 @@
+@@ -3745,8 +3747,10 @@
  
      // Health Report is enabled by default on all channels.
      // Do note that the toggle on Fenix and Focus does NOT reflect to this pref.
