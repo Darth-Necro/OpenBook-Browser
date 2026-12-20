@@ -2,6 +2,8 @@
 # authoritative: it MUST list every patch, in apply order (branding, then
 # privacy, then features). Entries are paths relative to patches/; blank lines
 # and '#' comments are ignored. Keep in sync when adding/removing a patch.
+# features/0003 is a build-reproducibility fix (ADR-0056); it lives in the
+# features phase because the runner knows three phases and it must apply last.
 #
 # The OpenBook brand DIRECTORY (browser/branding/openbook/) is not a patch: it
 # is staged from branding/openbook/ by build/scripts/stage-branding.sh (called
@@ -11,3 +13,4 @@ branding/0002-neutral-default-bookmarks-and-start.patch
 branding/0003-app-vendor-openbook.patch
 privacy/0001-remove-default-telemetry-endpoints.patch
 features/0002-package-openbook-hardening-layer.patch
+features/0003-rfp-target-constants-path-independent-comment.patch

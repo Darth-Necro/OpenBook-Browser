@@ -170,6 +170,8 @@ jobs:
         run: python3 tests/repro/test_docker_base_pinned.py
       - name: Release mozconfig remaps build paths (ADR-0056)
         run: python3 tests/repro/test_path_remapping_config.py
+      - name: RFP-target generator patch keeps the build directory out of omni.ja (ADR-0056)
+        run: python3 tests/repro/test_rfp_targets_patch.py
       - name: First-run egress scaffold parses and SKIPs cleanly (folded from phase1.yml)
         run: |
           # This is a SPECIFICATION scaffold, not a gate: a real first-run egress

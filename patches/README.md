@@ -18,6 +18,7 @@ patches/branding/0002-neutral-default-bookmarks-and-start.patch
 patches/branding/0003-app-vendor-openbook.patch
 patches/privacy/0001-remove-default-telemetry-endpoints.patch
 patches/features/0002-package-openbook-hardening-layer.patch
+patches/features/0003-rfp-target-constants-path-independent-comment.patch
 ```
 
 When the extracted source is a git worktree the runner uses `git am --3way`;
@@ -84,6 +85,7 @@ fails the run on purpose. See also `docs/RELEASE-CHECKLIST.md` §3.
 | `branding/0003-app-vendor-openbook.patch` | `MOZ_APP_VENDOR=OpenBook` (the app ID stays Firefox's so Remote Settings / blocklist / GMP / search keep filtering on it). |
 | `privacy/0001-remove-default-telemetry-endpoints.patch` | Belt-and-suspenders: neutralize compiled-in telemetry/Normandy endpoint defaults at their real locations (complements the locked AutoConfig). |
 | `features/0002-package-openbook-hardening-layer.patch` | Package the hardening layer (autoconfig.js, openbook.cfg, policies.json) and the scope-included application-scope XPIs (`browser/extensions/proxy-manager@openbook.browser.xpi`, `browser/extensions/ai-sidebar@openbook.browser.xpi`, as in the patch's `@RESPATH@/browser/extensions/` entries) — all as additions, anchored on `[Browser Chrome Files]` (§11 root-owned at install time). No excluded extension and no native host is listed. |
+| `features/0003-rfp-target-constants-path-independent-comment.patch` | Reproducible builds (ADR-0056): `toolkit/components/resistfingerprinting/extract_rfp_targets.py` names its three inputs by file name in the header comment of the generated `modules/RFPTargetConstants.sys.mjs` (shipped inside `omni.ja`) instead of printing their absolute build paths. Comment only; the exported constants are unchanged. `tests/repro/test_rfp_targets_patch.py` applies it to the unmodified upstream file and runs the generator before and after. |
 
 ## Relationship to the settings layer
 
