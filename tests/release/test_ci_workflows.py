@@ -94,6 +94,11 @@ def code(text: str) -> str:
 CI = read(".github/workflows/ci.yml")
 REL = read(".github/workflows/release.yml")
 EXP = read(".github/workflows/experimental.yml")
+# The manual hosted build-and-accept workflow (ADR-0059). Its own rules, each with
+# a mutation, are in tests/release/test_hosted_acceptance.py; listing it here puts
+# it under the workflow-wide pin rules (AUDIT-e) as well.
+WF_HOSTED = ".github/workflows/hosted-candidate-acceptance.yml"
+HOSTED = read(WF_HOSTED)
 GATE = read("build/scripts/release-gate.sh")
 MFSA = read("ci/mfsa-track.sh")
 BUILDDOC = read("docs/BUILD.md")
@@ -104,6 +109,7 @@ WORKFLOWS = {
     ".github/workflows/ci.yml": CI,
     ".github/workflows/release.yml": REL,
     ".github/workflows/experimental.yml": EXP,
+    WF_HOSTED: HOSTED,
 }
 
 CI_CODE, REL_CODE, EXP_CODE = code(CI), code(REL), code(EXP)
@@ -246,6 +252,10 @@ def main() -> int:
             check("AUDIT-e", "49fda20b3f489226feadfba7767be1db54e2cee1" in text,
                   f"{name}: use the dtolnay/rust-toolchain 1.90.0 branch SHA "
                   "(49fda20b…), not the floating-stable branch SHA")
+
+    check("AUDIT-e", HOSTED != "", f"{WF_HOSTED} must exist (or be removed from WORKFLOWS together with ADR-0059)")
+    check("AUDIT-e", len(re.findall(r"uses:\s*[^\s@]+@[0-9a-f]{40}", HOSTED)) == len(re.findall(r"^\s*(?:- )?uses:", code(HOSTED), re.MULTILINE)),
+          f"{WF_HOSTED}: every `uses:` must be pinned to a full commit SHA")
 
     # ---------------- (g) token separation, release provenance, no silent skips ----
     # Review angle 7 (CI-01..CI-06). Parse the jobs rather than grep the file, so a

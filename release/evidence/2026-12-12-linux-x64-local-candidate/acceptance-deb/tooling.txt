@@ -1,0 +1,16 @@
+tooling_commit=96ffc9c458a4077df9ed928fd12d66f359f08704
+artifact_source_revision=b73937cb46c3463f404b9d395f42f03163eec26d
+tooling_tree_clean=true
+--- paths that differ between the artifact's source revision and the tooling commit:
+M	docs/DECISIONS.md
+M	tests/desktop-integration/README.md
+A	tests/desktop-integration/fixtures/first-run-profile/README.txt
+A	tests/desktop-integration/fixtures/first-run-profile/manifest-edits/prefs.js
+A	tests/desktop-integration/fixtures/first-run-profile/manifest-edits/recovery.json
+A	tests/desktop-integration/fixtures/first-run-profile/old-package/prefs.js
+A	tests/desktop-integration/fixtures/first-run-profile/old-package/recovery.json
+M	tests/desktop-integration/verify_installed_deb.py
+M	tests/leak/README.md
+M	tests/leak/capture/scenarios.py
+M	tests/leak/test_egress_observer_logic.py
+M	tests/release/test_installed_deb_verifier.py

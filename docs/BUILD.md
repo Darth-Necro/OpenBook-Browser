@@ -26,6 +26,12 @@ build/scripts/release-gate.sh --clean
 build/scripts/candidate-acceptance.sh --candidate <path-to-installed-root>
 ```
 
+Run command 1 as an ordinary user with passwordless sudo (a CI runner, a developer machine): one
+of its Python gates, `test_rehearse_update.py`, needs real root, and the script runs that one gate
+through `sudo -n`, as CI does (ADR-0062). Without passwordless sudo that gate exits 77, which is a
+FAIL. Started as root, the gate fails two suites that depend on the invoking uid (see the root
+caveat in `tests/README.md`).
+
 Command 1 exits `COMPONENT GATES: PASS | FAIL | INCOMPLETE`. `INCOMPLETE` and every `BLOCKED`
 line are **non-green**: the script exits nonzero, because a gate that could not run has told you
 nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, never a pass.
@@ -39,7 +45,7 @@ nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, n
 | **installed browser** | Observed on a browser that was built, packaged, installed and launched: effective/locked pref values read out of the running process, add-on state, active policies, first-run egress capture, proxy leak capture, launcher and desktop entry. | Command 2 ONLY. Command 1 **never** produces this and must not be read as if it had. |
 | **native** | `cargo test` / `cargo clippy` over the Rust hosts. | **Neither command.** `native/vault-host` and `native/vpn-helper` are EXCLUDED from the preview scope (`release/scope-manifest.json`), so nothing ships them; their CI is `.github/workflows/experimental.yml`. Command 1 says `NOT RUN` rather than implying coverage. |
 | **reproducibility** | Two independent builds of the same input compared byte-for-byte. Command 1 only self-tests the *diff harness*; reproducibility of the **browser** needs the pinned container. | Component artifacts: the release workflow's determinism self-check. Browser: `ci/repro-diff.sh` in `build/docker/`. |
-| **signing** | Detached OpenPGP signatures over the published artifacts. | **Neither command, and never CI.** Keys live in HSM / hardware tokens only; `build/scripts/sign.sh` runs on maintainer hardware (`docs/SECURITY.md`, §11). |
+| **signing** | Detached OpenPGP signatures over the published artifacts. | **Neither command, and never CI.** Keys live in HSM / hardware tokens only; `build/scripts/sign.sh` runs on maintainer hardware (`docs/SECURITY.md`, §11). The one exception signs nothing that is published: the manual evidence workflow `.github/workflows/hosted-candidate-acceptance.yml` signs its own candidate with a one-day key it generates in the job, and that candidate is not promotable (`docs/ACCEPTANCE.md`, ADR-0059). |
 
 Command 1 is a subset — it covers the component layer, and that is all it claims. The CI workflow
 that runs it (`.github/workflows/ci.yml`) carries the same caveat.

@@ -84,8 +84,9 @@ or publishing anything.
    `dpkg-deb`) and cross-checked against `dpkg-deb --ctrl-tarfile/--fsys-tarfile`, so
    there is no first-wins/last-wins difference between this reader and dpkg. Outside
    `usr/lib/openbook` only a narrow allowlist is accepted: `usr/bin/openbook`, the
-   desktop file and hicolor icons; the only maintainer scripts are `postinst` and
-   `prerm`; `conffiles` and anything such as `etc/cron.d/*` are refused. A swapped
+   desktop file and hicolor icons; the only maintainer scripts are `postinst`,
+   `prerm` and `postrm`; `preinst`, `conffiles`, `triggers` and anything such as
+   `etc/cron.d/*` are refused. A swapped
    `libxul.so`, an extra `libevil.so`, a `DEBIAN/postinst` that was not signed, or an
    `etc/cron.d/evil` fails both `package-identity-and-seal` and
    `release-permissions-invariant` at acceptance and again at promotion.
@@ -153,6 +154,11 @@ Rules this encodes:
   (`component-gates`) must carry the candidate's own `source_revision` and
   `source_tree_dirty: false`. A candidate hash alone is a label anyone can re-stamp.
   Without the evidence key, re-stamping is also refused by the signature.
+- **Every evidence document names its source.** Each `--evidence` document must state
+  `source_revision` at its own top level, equal to the descriptor's (`release-gate.sh` and
+  `candidate-acceptance.sh` both write it there); the revision inside a row does not stand
+  in for it. A document produced before ADR-0067 lacks the field and is refused, so the
+  build to be promoted must be made at a commit that includes that change.
 - **Schema.** Evidence documents must have a known `manifest_kind`, string gate ids,
   known statuses, well-formed hashes, no duplicate row for one gate and no
   disagreement between documents. A row for a gate that is not required is ignored.

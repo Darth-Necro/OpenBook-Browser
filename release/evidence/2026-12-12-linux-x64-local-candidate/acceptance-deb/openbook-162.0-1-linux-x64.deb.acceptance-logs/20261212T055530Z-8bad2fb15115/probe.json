@@ -1,0 +1,801 @@
+{
+  "addons": [
+    {
+      "appDisabled": false,
+      "id": "formautofill@mozilla.org",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "1.0.1"
+    },
+    {
+      "appDisabled": false,
+      "id": "ipp-activator@mozilla.com",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "0.4"
+    },
+    {
+      "appDisabled": false,
+      "id": "newtab@mozilla.org",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "162.2.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "pictureinpicture@mozilla.org",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "1.0.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "addons-search-detection@mozilla.com",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "3.0.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "webcompat@mozilla.org",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin-addons",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "162.4.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "proxy-manager@openbook.browser",
+      "isActive": true,
+      "isBuiltin": false,
+      "isPrivileged": false,
+      "locationName": "app-global",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "0.1.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "ai-sidebar@openbook.browser",
+      "isActive": true,
+      "isBuiltin": false,
+      "isPrivileged": false,
+      "locationName": "app-global",
+      "scope": 4,
+      "signedState": null,
+      "type": "extension",
+      "userDisabled": false,
+      "version": "0.1.0"
+    },
+    {
+      "appDisabled": false,
+      "id": "default-theme@mozilla.org",
+      "isActive": true,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin",
+      "scope": 4,
+      "signedState": null,
+      "type": "theme",
+      "userDisabled": false,
+      "version": "1.4.2"
+    },
+    {
+      "appDisabled": false,
+      "id": "firefox-compact-light@mozilla.org",
+      "isActive": false,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin",
+      "scope": 4,
+      "signedState": null,
+      "type": "theme",
+      "userDisabled": true,
+      "version": "1.3.4"
+    },
+    {
+      "appDisabled": false,
+      "id": "firefox-compact-dark@mozilla.org",
+      "isActive": false,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin",
+      "scope": 4,
+      "signedState": null,
+      "type": "theme",
+      "userDisabled": true,
+      "version": "1.3.4"
+    },
+    {
+      "appDisabled": false,
+      "id": "firefox-alpenglow@mozilla.org",
+      "isActive": false,
+      "isBuiltin": true,
+      "isPrivileged": true,
+      "locationName": "app-builtin",
+      "scope": 4,
+      "signedState": null,
+      "type": "theme",
+      "userDisabled": true,
+      "version": "1.5.3"
+    },
+    {
+      "appDisabled": false,
+      "id": "gmp-gmpopenh264",
+      "isActive": true,
+      "isBuiltin": null,
+      "isPrivileged": null,
+      "locationName": null,
+      "scope": 4,
+      "signedState": null,
+      "type": "plugin",
+      "userDisabled": false,
+      "version": null
+    }
+  ],
+  "appinfo": {
+    "ID": "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}",
+    "appBuildID": "20261212041826",
+    "name": "OpenBook",
+    "remotingName": "openbook",
+    "vendor": "OpenBook",
+    "version": "162.0"
+  },
+  "autoconfig": {
+    "configFilename": "openbook.cfg",
+    "sandboxEnabled": true
+  },
+  "dirs": {
+    "addonAppDir": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook/browser",
+    "appDir": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook/browser",
+    "appDist": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook/distribution",
+    "appFeatures": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook/browser/features",
+    "greDir": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook",
+    "profile": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-probe-g57n3u_j",
+    "scanDir": "/home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook/browser/extensions",
+    "scanDirEntries": [
+      "proxy-manager@openbook.browser.xpi",
+      "ai-sidebar@openbook.browser.xpi"
+    ],
+    "scanDirExists": true
+  },
+  "policies": {
+    "active": [
+      "DisableTelemetry",
+      "DisableFirefoxStudies",
+      "DisableFirefoxAccounts",
+      "DisableFormHistory",
+      "DisableFirefoxScreenshots",
+      "DisableDefaultBrowserAgent",
+      "DontCheckDefaultBrowser",
+      "DisableAppUpdate",
+      "ExtensionUpdate",
+      "DisableSetDesktopBackground",
+      "DisableProfileImport",
+      "DisableMasterPasswordCreation",
+      "NoDefaultBookmarks",
+      "OverrideFirstRunPage",
+      "OverridePostUpdatePage",
+      "PromptForDownloadLocation",
+      "NetworkPrediction",
+      "CaptivePortal",
+      "DisablePasswordReveal",
+      "Cookies",
+      "EnableTrackingProtection",
+      "FirefoxHome",
+      "UserMessaging",
+      "FirefoxSuggest",
+      "SearchSuggestEnabled",
+      "SearchEngines",
+      "DNSOverHTTPS",
+      "ExtensionSettings",
+      "Permissions",
+      "PopupBlocking",
+      "EncryptedMediaExtensions",
+      "PasswordManagerEnabled",
+      "OfferToSaveLogins",
+      "SanitizeOnShutdown",
+      "AIControls",
+      "DisableRemoteImprovements"
+    ],
+    "status": 1
+  },
+  "prefs": {
+    "app.normandy.api_url": {
+      "defaultValue": "",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "string",
+      "value": ""
+    },
+    "app.normandy.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "app.shield.optoutstudies.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "app.update.auto": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "beacon.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.contentblocking.category": {
+      "defaultValue": "<none>",
+      "exists": true,
+      "hasUserValue": true,
+      "locked": false,
+      "type": "string",
+      "value": "custom"
+    },
+    "browser.contentblocking.report.lockwise.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.contentblocking.report.monitor.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.ml.chat.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.ml.enable": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.newtabpage.activity-stream.feeds.telemetry": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.blockedURIs.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.downloads.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.downloads.remote.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.globalCache.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.malware.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.phishing.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.safebrowsing.provider.google4.updateURL": {
+      "defaultValue": "https://safebrowsing.googleapis.com/v4/threatListUpdates:fetch?$ct=application/x-protobuf&key=%GOOGLE_SAFEBROWSING_API_KEY%&$httpMethod=POST",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "https://safebrowsing.googleapis.com/v4/threatListUpdates:fetch?$ct=application/x-protobuf&key=%GOOGLE_SAFEBROWSING_API_KEY%&$httpMethod=POST"
+    },
+    "browser.safebrowsing.provider.google5.updateURL": {
+      "defaultValue": "https://safebrowsing.googleapis.com/v5/hashLists:batchGet?key=%GOOGLE_SAFEBROWSING_API_KEY%",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "https://safebrowsing.googleapis.com/v5/hashLists:batchGet?key=%GOOGLE_SAFEBROWSING_API_KEY%"
+    },
+    "browser.safebrowsing.provider.mozilla.updateURL": {
+      "defaultValue": "moz-sbrs:://antitracking",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "moz-sbrs:://antitracking"
+    },
+    "browser.safebrowsing.realTime.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.search.serpEventTelemetryCategorization.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.search.suggest.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.send_pings": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.startup.homepage": {
+      "defaultValue": "about:home",
+      "exists": true,
+      "hasUserValue": true,
+      "locked": false,
+      "type": "string",
+      "value": "moz-extension://1457bed9-7958-4d03-866e-c63762061201/home.html"
+    },
+    "browser.uitour.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "browser.urlbar.quicksuggest.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "datareporting.healthreport.uploadEnabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "datareporting.policy.dataSubmissionEnabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "dom.push.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": false
+    },
+    "extensions.autoDisableScopes": {
+      "defaultValue": 11,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "int",
+      "value": 11
+    },
+    "extensions.blocklist.enabled": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "extensions.enabledScopes": {
+      "defaultValue": 5,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "int",
+      "value": 5
+    },
+    "extensions.experiments.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": false
+    },
+    "extensions.langpacks.signatures.required": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "extensions.quarantinedDomains.enabled": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "extensions.systemAddon.update.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "extensions.update.background.url": {
+      "defaultValue": "https://versioncheck-bg.addons.mozilla.org/update/VersionCheck.php?reqVersion=%REQ_VERSION%&id=%ITEM_ID%&version=%ITEM_VERSION%&maxAppVersion=%ITEM_MAXAPPVERSION%&status=%ITEM_STATUS%&appID=%APP_ID%&appVersion=%APP_VERSION%&appOS=%APP_OS%&appABI=%APP_ABI%&locale=%APP_LOCALE%&currentAppVersion=%CURRENT_APP_VERSION%&updateType=%UPDATE_TYPE%&compatMode=%COMPATIBILITY_MODE%",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "https://versioncheck-bg.addons.mozilla.org/update/VersionCheck.php?reqVersion=%REQ_VERSION%&id=%ITEM_ID%&version=%ITEM_VERSION%&maxAppVersion=%ITEM_MAXAPPVERSION%&status=%ITEM_STATUS%&appID=%APP_ID%&appVersion=%APP_VERSION%&appOS=%APP_OS%&appABI=%APP_ABI%&locale=%APP_LOCALE%&currentAppVersion=%CURRENT_APP_VERSION%&updateType=%UPDATE_TYPE%&compatMode=%COMPATIBILITY_MODE%"
+    },
+    "extensions.update.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "extensions.update.url": {
+      "defaultValue": "https://versioncheck.addons.mozilla.org/update/VersionCheck.php?reqVersion=%REQ_VERSION%&id=%ITEM_ID%&version=%ITEM_VERSION%&maxAppVersion=%ITEM_MAXAPPVERSION%&status=%ITEM_STATUS%&appID=%APP_ID%&appVersion=%APP_VERSION%&appOS=%APP_OS%&appABI=%APP_ABI%&locale=%APP_LOCALE%&currentAppVersion=%CURRENT_APP_VERSION%&updateType=%UPDATE_TYPE%&compatMode=%COMPATIBILITY_MODE%",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "https://versioncheck.addons.mozilla.org/update/VersionCheck.php?reqVersion=%REQ_VERSION%&id=%ITEM_ID%&version=%ITEM_VERSION%&maxAppVersion=%ITEM_MAXAPPVERSION%&status=%ITEM_STATUS%&appID=%APP_ID%&appVersion=%APP_VERSION%&appOS=%APP_OS%&appABI=%APP_ABI%&locale=%APP_LOCALE%&currentAppVersion=%CURRENT_APP_VERSION%&updateType=%UPDATE_TYPE%&compatMode=%COMPATIBILITY_MODE%"
+    },
+    "general.config.filename": {
+      "defaultValue": "openbook.cfg",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "openbook.cfg"
+    },
+    "geo.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": false
+    },
+    "geo.provider.network.url": {
+      "defaultValue": "",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "string",
+      "value": ""
+    },
+    "identity.fxaccounts.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "media.eme.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "network.captive-portal-service.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "network.connectivity-service.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "network.cookie.cookieBehavior": {
+      "defaultValue": 5,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "int",
+      "value": 5
+    },
+    "network.proxy.failover_direct": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "network.proxy.no_proxies_on": {
+      "defaultValue": "",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": ""
+    },
+    "network.proxy.socks": {
+      "defaultValue": "127.0.0.1",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "127.0.0.1"
+    },
+    "network.proxy.socks5_remote_dns": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "network.proxy.socks_port": {
+      "defaultValue": 9,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "int",
+      "value": 9
+    },
+    "network.proxy.socks_remote_dns": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": true
+    },
+    "network.proxy.type": {
+      "defaultValue": 1,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "int",
+      "value": 1
+    },
+    "network.trr.bootstrapAddr": {
+      "defaultValue": "9.9.9.9",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "9.9.9.9"
+    },
+    "network.trr.mode": {
+      "defaultValue": 3,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "int",
+      "value": 3
+    },
+    "network.trr.uri": {
+      "defaultValue": "https://dns.quad9.net/dns-query",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "string",
+      "value": "https://dns.quad9.net/dns-query"
+    },
+    "privacy.resistFingerprinting": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "remote.prefs.recommended.applied": {
+      "exists": false,
+      "hasUserValue": null,
+      "locked": false,
+      "type": null,
+      "value": null
+    },
+    "security.remote_settings.crlite_filters.enabled": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "security.remote_settings.intermediates.enabled": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "services.settings.server": {
+      "defaultValue": "https://firefox.settings.services.mozilla.com/v2",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "string",
+      "value": "https://firefox.settings.services.mozilla.com/v2"
+    },
+    "services.sync.engine.history": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "services.sync.engine.passwords": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "toolkit.telemetry.enabled": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "toolkit.telemetry.server": {
+      "defaultValue": "",
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "string",
+      "value": ""
+    },
+    "toolkit.telemetry.unified": {
+      "defaultValue": false,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": true,
+      "type": "bool",
+      "value": false
+    },
+    "xpinstall.signatures.required": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    },
+    "xpinstall.whitelist.required": {
+      "defaultValue": true,
+      "exists": true,
+      "hasUserValue": false,
+      "locked": false,
+      "type": "bool",
+      "value": true
+    }
+  }
+}

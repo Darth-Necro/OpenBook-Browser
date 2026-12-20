@@ -1,0 +1,20 @@
+{
+ "binary": "/home/user/ob-final/sidebar-fix/x/openbook/openbook",
+ "note": "default signal dispositions (python subprocess, new session), empty netns, uid 65534, headless",
+ "results": [
+  {
+   "signal": "TERM",
+   "started_ok": true,
+   "outcome": "terminated by signal 15 (SIGTERM)",
+   "seconds_to_exit": 0.1,
+   "lock_symlink_present_before": true,
+   "lock_symlink_present_after": false,
+   "prefs_js_has_marker": true,
+   "sessionstore_backups": [
+    "recovery.jsonlz4"
+   ],
+   "profile_entries": 46,
+   "log_tail": "groups in about:config.\"\nconsole.error: \"Could not parse ASRouter preference. Try resetting browser.newtabpage.activity-stream.asrouter.providers.messaging-experiments in about:config.\"\nconsole.error: services.settings: \n  Message: TypeError: NetworkError: Network request failed\n  Stack:\n    fetch/</request.onerror@resource://services-settings/Utils.sys.mjs:270:26\n\nconsole.error: AboutHomeStartupCache: \"requestCache called with no _procManager!\"\nExiting due to channel error.\nExiting due to channel error.\nExiting due to channel error.\nExiting due to channel error.\nExiting due to channel error.\n"
+  }
+ ]
+}

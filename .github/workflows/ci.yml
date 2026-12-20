@@ -155,6 +155,7 @@ jobs:
           python3 tests/leak/test_capture_parser.py
           python3 tests/leak/test_egress_observer_logic.py
           python3 tests/leak/test_capture_validity.py
+          python3 tests/leak/test_driven_scenarios_logic.py
           python3 tests/leak/test_detector_mutations.py
           python3 tests/leak/test_first_run_scaffold.py
           python3 tests/leak/test_capture_hardening.py

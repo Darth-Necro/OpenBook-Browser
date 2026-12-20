@@ -39,6 +39,12 @@
           </div>
         </div>
 
+        <p class="muted">
+          Enter the proxy as an IP address. While a proxy is expected OpenBook makes no direct
+          DNS or DNS-over-HTTPS connection, so a proxy given by host name cannot be looked up
+          and traffic stays blocked.
+        </p>
+
         <label for="checkurl">Health-check URL (HTTPS, fetched through the proxy)</label>
         <input id="checkurl" type="url" placeholder="https://example.org/ — required to prove the proxy is healthy" />
         <p class="muted">

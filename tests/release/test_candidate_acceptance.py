@@ -134,7 +134,7 @@ def deb_acceptance(base: Path, repo: Path) -> None:
         d["build_provenance"]["attestation_sha256"] = att["sha"]
         d["build_provenance"]["package_inventory_sha256"] = chain["inventory_sha"]
         d["build_provenance"]["deb_inventory_sha256"] = chain["deb_inventory_sha"]
-        d["version"] = (ROOT / "VERSION").read_text().strip()
+        d["version"] = (repo / "VERSION").read_text().strip()
         d["archive"] = deb.name
         (db / f"{label}.desc.json").write_text(json.dumps(d))
         extra = ["--descriptor", str(db / f"{label}.desc.json"), "--provenance", str(att["path"]),
@@ -143,7 +143,10 @@ def deb_acceptance(base: Path, repo: Path) -> None:
             extra += ["--package-inventory", str(chain["inventory"]), "--deb-inventory", str(chain["deb_inventory"])]
         return run(repo, deb, db / f"{label}.ev.json", *extra)
 
-    # the fixture's package version is fixed (156.0-1); the repo VERSION only matters to verify_payload (stubbed)
+    # The fixture's attestation certifies 156.0-1. The acceptance checks that the attestation is OF the
+    # checkout's version (ADR-0057: that check no longer rides on verify_payload, which is stubbed), so
+    # the mini repository is put at the version the fixture was built for.
+    (repo / "VERSION").write_text("156.0-1\n")
     honest = accept(chain["deb"], label="honest")
     check(honest.get("package-identity-and-seal", {}).get("status") == "PASS",
           f"positive control: the honest .deb with its signed inventories passes package-identity-and-seal "
@@ -262,8 +265,9 @@ def main() -> int:
               f"the scenarios that were NOT run are recorded on the row ({eg.get('scenarios_not_run')})")
         check(len(eg.get("evidence_tree_sha256", "")) == 64 and eg.get("evidence_files", 0) >= 2,
               "the capture's tree hash and file count are recorded on the row")
-        kept = base / "ev3.json"
-        kept_dir = base / f"{cand.name}.acceptance-logs" / "egress-evidence"
+        # each run keeps its evidence in its own directory, named in the report (ADR-0057)
+        run_dir = json.loads((base / "ev3.json").read_text())["evidence_retention"]["run_dir"]
+        kept_dir = base / run_dir / "egress-evidence"
         check((kept_dir / "first-launch-idle" / "capture.pcap").is_file(),
               "the capture itself survives the run (it used to be deleted with the work directory)")
 

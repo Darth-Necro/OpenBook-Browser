@@ -413,6 +413,13 @@ def test_no_duplicate_pref_assignments() -> None:
     seen: dict[str, str] = {}
     dupes = []
     for func, name, value in CALLS:
+        # ONE exception (ADR-0058): `clearPref(name)` following that pref's own
+        # `defaultPref(name, v)` is not a second assignment - it drops the user
+        # value so the default just set is the effective one. Anything after
+        # that, or a clearPref after any other kind of call, is still a duplicate.
+        if func == "clearPref" and seen.get(name, "").startswith("defaultPref("):
+            seen[name] = f"cleared-after-{seen[name]}"
+            continue
         if name in seen:
             dupes.append(f"{name} (first {seen[name]}, again {func}({value}))")
         seen[name] = f"{func}({value})"
@@ -420,6 +427,82 @@ def test_no_duplicate_pref_assignments() -> None:
         "preference assigned more than once in openbook.cfg — the last call "
         "silently wins, so reviewing the first is meaningless: " + "; ".join(dupes)
     )
+
+
+# ===========================================================================
+# ADR-0058: "block until chosen". The browser starts every launch with all
+# traffic pointed at a dead loopback SOCKS endpoint; only proxy-manager lifts
+# it, and only when its routing decision authorizes direct browsing.
+# ===========================================================================
+_BLOCK_DEFAULTS = {
+    "network.proxy.type": "1",                  # manual
+    "network.proxy.socks": '"127.0.0.1"',       # loopback
+    "network.proxy.socks_port": "9",            # discard: nothing listens
+    "network.proxy.socks_version": "5",
+    "network.proxy.socks5_remote_dns": "true",  # names "resolved" at the dead proxy: no DNS query
+    "network.proxy.no_proxies_on": '""',        # no host may go around it
+}
+# Every pref a proxy configuration is made of (ext-proxy.js proxy.settings).
+_BLOCK_CLEARED = set(_BLOCK_DEFAULTS) | {
+    "network.proxy.http", "network.proxy.http_port", "network.proxy.ssl", "network.proxy.ssl_port",
+    "network.proxy.share_proxy_settings", "network.proxy.autoconfig_url",
+}
+
+
+def _calls_for(name: str) -> list[tuple[str, str]]:
+    return [(f, v) for f, n, v in CALLS if n == name]
+
+
+def test_startup_block_is_the_default_route() -> None:
+    for name, want in _BLOCK_DEFAULTS.items():
+        calls = _calls_for(name)
+        assert calls and calls[0] == ("defaultPref", want), (
+            f"{name} must be defaultPref({want}) - the start-up block (ADR-0058) - got {calls!r}"
+        )
+
+
+def test_startup_block_is_reapplied_on_every_start() -> None:
+    """Firefox persists the extension's "no proxy" (and anything typed into
+    Settings) as user values in prefs.js. Without the clearPref, the NEXT launch
+    would start direct - the leak window this block exists to close."""
+    for name in sorted(_BLOCK_CLEARED):
+        calls = _calls_for(name)
+        assert calls and calls[-1][0] == "clearPref", (
+            f"{name} must end with clearPref() so a stored user value cannot open "
+            f"the route before the extension has verified its state; got {calls!r}"
+        )
+
+
+def test_startup_block_is_not_locked() -> None:
+    """A locked proxy pref cannot be changed by browser.proxy.settings, and
+    proxy.onRequest cannot turn a pref-level proxy into "direct": locking would
+    make the user's explicit normal-browsing choice impossible."""
+    for name in sorted(_BLOCK_CLEARED):
+        assert all(f != "lockPref" for f, _ in _calls_for(name)), (
+            f"{name} must not be lockPref: normal browsing could never be chosen"
+        )
+    # The fail-closed proxy locks stay locked.
+    assert _func("network.proxy.failover_direct") == "lockPref"
+    assert _val("network.proxy.failover_direct") == "false"
+    assert _func("network.proxy.allow_bypass") == "lockPref"
+    assert _val("network.proxy.allow_bypass") == "false"
+
+
+def test_startup_block_leaves_loopback_reachable() -> None:
+    """Loopback is deliberately not sent to the dead proxy (local AI provider,
+    automation). Setting allow_hijacking_localhost would change that silently."""
+    assert not _calls_for("network.proxy.allow_hijacking_localhost"), (
+        "network.proxy.allow_hijacking_localhost must stay at Firefox's default"
+    )
+
+
+def test_duplicate_rule_still_rejects_real_duplicates() -> None:
+    """The defaultPref+clearPref exception must not hide a second assignment."""
+    for name in sorted(_BLOCK_CLEARED):
+        assert len(_calls_for(name)) <= 2, f"{name} is set more than default+clear"
+    twice = [n for n in {n for _, n, _ in CALLS}
+             if sum(1 for f, m, _ in CALLS if m == n and f != "clearPref") > 1]
+    assert not twice, f"assigned a value more than once: {twice}"
 
 
 def test_generated_widgets_endpoint_blank() -> None:

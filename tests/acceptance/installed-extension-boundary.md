@@ -148,7 +148,9 @@ python3 "$PROBE" --binary "$WORK/openbook-missing/openbook" --profile "$(mktemp 
 **PASS:** the browser starts, and `proxy-manager@openbook.browser` is absent
 from `addons`. **This is the honest, and bad, result** — see
 `docs/PROTECTED-MODE.md`: with the extension gone there is no fail-closed gate
-at all, and the browser routes normally. Record it. Do not report it as a pass
+at all. Since ADR-0058 the expected observation is a browser that is offline
+(the pref-level start-up block is never lifted), not one that routes normally;
+if it routes normally the start-up block is not working. Record it. Do not report it as a pass
 of *protection*; it is a pass of *"the browser still launches"*.
 
 Then confirm what the user is told:
@@ -199,8 +201,10 @@ Disable through `about:addons` (or a chrome-privileged
 python3 "$PROBE" --binary "$INSTALL/openbook" --profile "$PROF" --json "$OUT/05b-after.json"
 ```
 
-**Record:** `userDisabled: true`, `isActive: false`, and that routing is then
-unprotected. **This is a user-visible failure state that OpenBook currently does
+**Record:** `userDisabled: true`, `isActive: false`, and what routing then does.
+Since ADR-0058 the expected observation is: unchanged for the rest of that
+session, and offline (start-up block never lifted) after a restart. Either way
+the kill switch, health probe and WebRTC control are gone. **This is a user-visible failure state that OpenBook currently does
 not surface** (see `docs/PROTECTED-MODE.md` §"User-visible failure states" and §"Extension-lifetime boundary"). The gate here
 is honesty: the transcript must show it, and the README must not claim
 protection that a single toggle removes.

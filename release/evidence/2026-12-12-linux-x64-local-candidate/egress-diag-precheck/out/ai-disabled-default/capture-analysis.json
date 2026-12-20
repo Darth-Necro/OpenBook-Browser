@@ -1,0 +1,39 @@
+{
+  "codes": [],
+  "inconclusive": [],
+  "launch": {
+    "exit_code": 22,
+    "exited_after_seconds": null,
+    "launches_expected": 1,
+    "launches_reported": null,
+    "profile_dir": "/tmp/tmp.Xnzqpx9TcQ",
+    "status": "unclean-shutdown",
+    "window_ended": 1797050675.8582964,
+    "window_seconds": 48.9,
+    "window_started": 1797050626.950467
+  },
+  "observation_interval": {
+    "first_canary_ts": 1797050627.618956,
+    "last_canary_ts": 1797050674.026434,
+    "seconds": 46.407
+  },
+  "problems": [],
+  "summary": {
+    "corrupt_tail_bytes": 0,
+    "dns_answers_trusted": 0,
+    "dns_answers_unmatched": 0,
+    "ip_packets": 36,
+    "link_types": [
+      276
+    ],
+    "pcap_version": [
+      2,
+      4
+    ],
+    "records": 44,
+    "snaplen": 262144,
+    "truncated": 0,
+    "truncated_needed": 0,
+    "undecoded": {}
+  }
+}

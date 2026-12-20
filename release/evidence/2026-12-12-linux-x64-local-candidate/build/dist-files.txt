@@ -1,0 +1,10 @@
+-rw-r--r-- 1 root root 87243416 Dec 12 05:30 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb
+-rw-r--r-- 1 root root    23649 Dec 12 05:30 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb-inventory.json
+-rw-r--r-- 1 root root      228 Dec 12 05:30 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb-inventory.json.asc
+-rw-r--r-- 1 root root      112 Dec 12 05:30 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb-inventory.json.sha256
+-rw-r--r-- 1 root root      887 Dec 12 05:30 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.manifest.json
+-rw------- 1 root root     6821 Dec 12 05:31 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.manifest.json
+-rw-r--r-- 1 root root 86909216 Dec 12 05:29 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz
+-rw-r--r-- 1 root root    18004 Dec 12 05:29 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json
+-rw-r--r-- 1 root root      228 Dec 12 05:29 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json.asc
+-rw-r--r-- 1 root root      124 Dec 12 05:29 /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json.sha256
