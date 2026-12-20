@@ -877,6 +877,17 @@ def test_g1_source_revision_is_the_attested_one() -> None:
         _expect(pm_main(base) == 0, "a release manifest needs no explicit revision when the attestation has one")
         _expect(json.load(open(out))["source_revision"] == "testrev0000", "the attested revision is what the manifest records")
         _expect(pm_main(base + ["--source-revision", "testrev0000"]) == 0, "an agreeing explicit revision is accepted")
+        # The descriptor's upstream digest: null only while the attestation names none; otherwise
+        # the attested one (package.sh passes no --upstream-digest), and a disagreeing one is refused.
+        _expect(json.load(open(out))["upstream"]["source_digest"] is None, "no attested upstream digest: the descriptor records none")
+        att = json.load(open(prov))
+        att["upstream"]["source_sha256"] = "ab" * 32
+        Path(prov).write_text(json.dumps(att))
+        _expect(pm_main(base) == 0 and json.load(open(out))["upstream"]["source_digest"] == "ab" * 32,
+                "the descriptor records the attested upstream archive digest")
+        os.unlink(out)
+        _expect(pm_main(base + ["--upstream-digest", "cd" * 32]) == pm.EXIT_VIOLATION and not os.path.exists(out),
+                "an upstream digest that differs from the attestation's must be REFUSED")
 
 
 def test_t3_et_rel_object_rejected() -> None:

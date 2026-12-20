@@ -7,7 +7,8 @@
 #
 # What this produces — the COMPONENT artifacts a hosted runner can honestly
 # build: the XPIs for the extensions release/scope-manifest.json marks as
-# INCLUDED, the settings overlay tarball, CycloneDX SBOMs for those components,
+# INCLUDED, the settings overlay tarball, CycloneDX SBOMs for those components
+# (plus openbook-browser.cdx.json, which states what the SBOM covers and omits),
 # and SHA256SUMS — attached to a DRAFT GitHub release. It is a draft on purpose:
 #
 #   * SIGNING NEVER HAPPENS HERE. Keys live in HSM / hardware tokens only (§11);

@@ -13,18 +13,41 @@
 #   * npm    -> `npm sbom --sbom-format cyclonedx` per extension (falls back to
 #               `npm ls --json` if the npm version predates `npm sbom`).
 #
+# It then writes the product-level document `openbook-browser.cdx.json`
+# (ci/sbom_coverage.py): upstream Firefox as ONE component taken from the pin
+# definition in build/scripts/fetch-verify-upstream.sh, each shipping extension,
+# and a machine-readable COVERAGE STATEMENT (`openbook:sbom:coverage:<class>` and
+# `openbook:sbom:omissions` in metadata.properties). What this SBOM does NOT list
+# by default: anything inside the Firefox archive (Gecko, the vendored Rust crates,
+# NSS, ICU, codecs), the build toolchain, packaging tools, system libraries. The
+# npm documents list development-only packages; the XPIs bundle none of them.
+#
+# On a build host, after fetch-verify-upstream.sh:
+#   --upstream-record FILE  its .openbook-verified.json: adds the verified SHA-256
+#                           of the Firefox archive to the Firefox component.
+#   --upstream-source DIR   the extracted tree (needs --upstream-record; add
+#                           --patch-record FILE once apply-patches.sh has run). The
+#                           tree is hashed and must match the record; then the
+#                           third-party crates of its Cargo.lock and the origin block
+#                           of each moz.yaml are listed under the Firefox component.
+#                           That is what the source declares (a superset for crates,
+#                           partial for C/C++), not what was linked.
+#
 # Output goes to sbom/ (created if absent). The script DEGRADES GRACEFULLY: a
 # missing tool or a missing component directory is WARNED and skipped, never
 # fatal — so it runs in partial dev environments. (A *release* build should run
 # it where all tools are present and treat any warning as a gap to close.)
 #
 # Usage:
-#   ci/sbom.sh [--out DIR]
+#   ci/sbom.sh [--out DIR] [--upstream-record FILE [--upstream-source DIR [--patch-record FILE]]]
+#              [--source-revision REV]
 #   ci/sbom.sh -h
 #
 # Exit code: 0 on a normal run (missing-tool/missing-component warnings are
 # non-fatal by design); 2 on a usage error; 6 when the scope manifest is present
-# but MALFORMED — a corrupt scope must not silently yield an empty SBOM (OBT4-15).
+# but MALFORMED — a corrupt scope must not silently yield an empty SBOM (OBT4-15),
+# or when the product document cannot be written truthfully (an upstream record
+# for another version or signer, a source tree that does not match its record).
 
 set -euo pipefail
 
@@ -35,17 +58,28 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd)"
 
 OUT_DIR="$REPO_ROOT/sbom"
+COVERAGE_ARGS=()
 
 usage() {
   cat <<USAGE
 $PROG — generate a CycloneDX SBOM for OpenBook (Rust + npm).
 
 Usage:
-  $PROG [--out DIR]
+  $PROG [--out DIR] [--upstream-record FILE [--upstream-source DIR [--patch-record FILE]]]
+       [--source-revision REV]
   $PROG -h | --help
 
 Options:
-  --out DIR   Output directory for SBOM files (default: <repo>/sbom).
+  --out DIR               Output directory for SBOM files (default: <repo>/sbom).
+  --upstream-record FILE  .openbook-verified.json from fetch-verify-upstream.sh:
+                          records the verified Firefox archive SHA-256.
+  --upstream-source DIR   Extracted Firefox tree, verified against the record, to
+                          list its Cargo.lock crates and moz.yaml origins from.
+  --patch-record FILE     apply-patches.sh record, when DIR is the patched tree.
+  --source-revision REV   Commit this SBOM describes (default: git HEAD).
+
+openbook-browser.cdx.json states what is and is not covered. By default nothing
+inside the Firefox archive is listed: Firefox is one component.
 
 Degrades gracefully: missing tools/components are warned and skipped, not fatal.
 A release SBOM is required (Build Plan §11); run this where all tools are present.
@@ -60,6 +94,11 @@ while [[ $# -gt 0 ]]; do
     --out)
       [[ $# -ge 2 ]] || { echo "$PROG: --out requires a directory" >&2; exit 2; }
       OUT_DIR="$2"
+      shift 2
+      ;;
+    --upstream-record|--upstream-source|--patch-record|--source-revision)
+      [[ $# -ge 2 && -n "$2" ]] || { echo "$PROG: $1 requires a value" >&2; exit 2; }
+      COVERAGE_ARGS+=("$1" "$2")
       shift 2
       ;;
     -h|--help)
@@ -216,11 +255,32 @@ for _e in "${SBOM_EXTS[@]}"; do
   [[ -n "$_e" ]] && npm_sbom "$_e" "extensions/$_e"
 done
 
+# --- product document + coverage statement -----------------------------------
+# Written last so it can reference the npm documents above by SHA-256. A missing
+# python3 is the same dev degradation as elsewhere (WARN, which the strict release
+# path turns into a failure); a refusal by the generator is a HARD error: a
+# statement about coverage that cannot be made truthfully is not made at all.
+if ! command -v python3 >/dev/null 2>&1; then
+  warn "python3 not found — no product document (openbook-browser.cdx.json) and no coverage statement"
+else
+  _cov=()
+  for _e in "${SBOM_EXTS[@]}"; do [[ -n "$_e" ]] && _cov+=(--extension "$_e"); done
+  for _n in "${SBOM_NATIVE[@]}"; do [[ -n "$_n" ]] && _cov+=(--native "$_n"); done
+  rm -f -- "$OUT_DIR/openbook-browser.cdx.json"
+  if ! python3 -I "$SCRIPT_DIR/sbom_coverage.py" --repo-root "$REPO_ROOT" --out-dir "$OUT_DIR" \
+        "${_cov[@]}" "${COVERAGE_ARGS[@]}"; then
+    echo "$PROG: error: could not write the product document and coverage statement" >&2
+    exit 6
+  fi
+fi
+
 # --- summary ----------------------------------------------------------------
 
 info "SBOM generation finished. Files in $OUT_DIR:"
 if command -v find >/dev/null 2>&1; then
   find "$OUT_DIR" -maxdepth 1 -type f -name '*.json' -printf '  %f\n' 2>/dev/null || true
 fi
-info "REMINDER: a release MUST publish a complete SBOM (§11). Re-run where cargo, npm,"
+info "REMINDER: a release MUST publish this SBOM (§11). Re-run where cargo, npm,"
 info "cargo-cyclonedx, and installed node_modules are all present, and treat warnings as gaps."
+info "It is NOT a complete inventory of the shipped browser: read openbook:sbom:omissions in"
+info "openbook-browser.cdx.json."

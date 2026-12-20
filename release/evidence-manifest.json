@@ -257,7 +257,7 @@
       "command": "python3 tests/release/test_package_identity.py",
       "exit_code": 0,
       "why_it_matters": "real tar/xz/gpg fixtures: product identity, the seal, and the release path's refusal of an unauthenticated attestation",
-      "result": "OK: package identity — 126 checks across 73 tests passed.",
+      "result": "OK: package identity — 129 checks across 73 tests passed.",
       "seconds": 1.2
     },
     {

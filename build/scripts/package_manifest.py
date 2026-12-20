@@ -1003,6 +1003,16 @@ def build_manifest(args) -> dict:
                                     provenance_path=getattr(args, "build_provenance", "") or "",
                                     build_root=getattr(args, "build_root", "") or "")
     authenticated = bool(att_authenticated and inventory is not None and inventory_sig)
+    # The upstream archive digest is the attestation's (it embeds the record the fetch
+    # step verified). package.sh never passed --upstream-digest, so every descriptor
+    # said `"source_digest": null` next to an attestation that named the archive. An
+    # explicit value that disagrees with the attestation is refused, like a revision.
+    att_digest = str(((build_prov or {}).get("upstream") or {}).get("source_sha256") or "").lower()
+    upstream_digest = (args.upstream_digest or "").lower()
+    if upstream_digest and att_digest and upstream_digest != att_digest:
+        raise IdentityError(f"--upstream-digest {upstream_digest[:12]}… differs from the build attestation's "
+                            f"upstream.source_sha256 {att_digest[:12]}…")
+    upstream_digest = upstream_digest or att_digest
     # 4. content hash (downstream/signing binds to THIS)
     digest = sha256_file(path)
     scope = scope_identity(args.scope_manifest)
@@ -1017,7 +1027,7 @@ def build_manifest(args) -> dict:
         "upstream": {
             "product": "firefox",
             "version": args.upstream_version,
-            "source_digest": args.upstream_digest or None,
+            "source_digest": upstream_digest or None,
         },
         "source_revision": source_revision or None,
         "binary_target": {

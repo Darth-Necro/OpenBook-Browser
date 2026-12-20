@@ -1204,6 +1204,52 @@ def verify_signature(path: str, *, approved_key: str, sig_path: str = "",
             pass
 
 
+def describe(prov: dict) -> list[str]:
+    """The identity an attestation states, one `field: value` line each (read-only).
+
+    For a reviewer who starts from an artifact: everything here is a CLAIM of the
+    attestation. It is worth what the attestation's signature is worth, and it says
+    nothing about the archive until --verify-package has bound the two."""
+    chain = prov.get("source_chain") or {}
+    up = chain.get("upstream_record") or {}
+    pt = chain.get("patch_record") or {}
+    signer = up.get("signer") or {}
+    tool = prov.get("toolchain") or {}
+    lines = [
+        f"openbook_build: {prov.get('openbook_build')}",
+        f"source_revision: {prov.get('source_revision')}",
+        f"source_dirty: {json.dumps(prov.get('source_dirty'))}",
+        f"upstream: {(prov.get('upstream') or {}).get('product')} {(prov.get('upstream') or {}).get('version')}",
+        f"upstream_archive: {up.get('archive')}",
+        f"upstream_archive_sha256: {(prov.get('upstream') or {}).get('source_sha256')}",
+        f"upstream_sha256sums_sha256: {up.get('sha256sums_sha256')}",
+        f"upstream_signer_primary_fpr: {signer.get('primary_fpr')}",
+        f"upstream_signer_signing_fpr: {signer.get('signing_fpr')}",
+        f"upstream_signer_pin_overridden: {json.dumps(up.get('pin_overridden'))}",
+        f"upstream_tree_sha256: {(up.get('extraction') or {}).get('tree_sha256')}",
+        f"upstream_record_sha256: {chain.get('upstream_record_sha256')}",
+        f"patch_set_sha256: {prov.get('patch_set_sha256')}",
+    ]
+    lines += [f"patch[{e.get('index')}]: {e.get('sha256')}  {e.get('path')}" for e in prov.get("applied_patches") or []]
+    lines += [
+        f"patch_method: {pt.get('method')}",
+        f"patched_tree_sha256: {chain.get('source_tree_sha256')}",
+        f"mozconfig_sha256: {prov.get('mozconfig_sha256')}",
+        f"build_flags: {' ; '.join(prov.get('build_flags') or [])}",
+        f"build_id: {prov.get('build_id')}",
+        f"source_date_epoch: {prov.get('source_date_epoch')}",
+        f"builder: {prov.get('builder')}",
+    ]
+    # Version strings of whatever cc/rustc/node were first on the build host's PATH
+    # (_toolchain()). mach may compile with a toolchain it bootstrapped instead, so
+    # this is NOT an inventory of the compilers that produced the binaries.
+    lines += [f"host_path_tool[{k}]: {tool[k]}" for k in sorted(tool)]
+    lines.append(f"sealed_build_tree_members: {prov.get('sealed_member_count')}")
+    lines += [f"artifact[{rel}]: {a.get('sha256')}" + (f"  build-id {a['gnu_build_id']}" if a.get("gnu_build_id") else "")
+              for rel, a in sorted((prov.get("artifacts") or {}).items())]
+    return lines
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="build_provenance",
                                 description="Emit (build-time) or verify (package-time) an OpenBook build-provenance attestation.")
@@ -1219,6 +1265,9 @@ def main(argv=None) -> int:
                      help="extract --archive into --stage-into (regular files only; hash-checked while written)")
     sub.add_argument("--verify-package", action="store_true",
                      help="verify an archive against a signed package inventory + the attestation")
+    sub.add_argument("--describe", action="store_true",
+                     help="print what --provenance says about source, upstream, patches and build inputs, and "
+                          "whether it is release-grade; checks the signature only when --approved-key is given")
     p.add_argument("--archive", help="packaged archive (with --emit-package-inventory/--verify-package)")
     p.add_argument("--package-inventory", help="signed package inventory (with --verify-package)")
     p.add_argument("--stage-into", help="empty destination directory (with --stage-archive)")
@@ -1265,6 +1314,27 @@ def main(argv=None) -> int:
                 fh.write(json.dumps(inv, indent=2, sort_keys=True) + "\n")
             print(f"build_provenance: wrote {args.out} ({inv['member_count']} members; SIGN IT before use)")
             return EXIT_OK
+        if args.describe:
+            if not args.provenance:
+                print("--describe requires --provenance", file=sys.stderr)
+                return EXIT_USAGE
+            prov = load(args.provenance)
+            print(f"attestation_sha256: {sha256_file(args.provenance)}")
+            problems = [f"attestation is not release-grade: {g}" for g in release_grade_errors(prov)]
+            if args.approved_key:
+                ok, reason = verify_signature(args.provenance, approved_key=args.approved_key,
+                                              keyring=args.approved_keyring)
+                print(f"signature: {reason if ok else 'NOT AUTHENTICATED'}")
+                if not ok:
+                    problems.append(f"attestation not authenticated: {reason}")
+            else:
+                print("signature: NOT CHECKED (no --approved-key): every line below is an unauthenticated claim")
+            for line in describe(prov):
+                print(line)
+            for e in problems:
+                print(f"build_provenance: {e}", file=sys.stderr)
+            print("release_grade: " + ("no" if problems else "yes (identity and source chain are complete and consistent)"))
+            return EXIT_VIOLATION if problems else EXIT_OK
         if args.stage_archive:
             if not (args.archive and args.stage_into):
                 print("--stage-archive requires --archive --stage-into", file=sys.stderr)
