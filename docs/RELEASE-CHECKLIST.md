@@ -151,9 +151,17 @@ other platform is built, signed, packaged or advertised.
       PUBLISHED` reports MATCH (a MISMATCH is investigated before anything is
       published).
 - [ ] SBOM generated with **no warnings**: `ci/sbom.sh` — a **scoped**
-      CycloneDX inventory covering only the components the preview ships
-      (excluded components are deliberately absent). It is **not** a full
-      shipped-runtime (Gecko) inventory; that remains outstanding.
+      CycloneDX inventory (excluded components are deliberately absent). It
+      is **not** a full shipped-runtime (Gecko) inventory; that remains
+      outstanding. `openbook-browser.cdx.json` is present and its
+      `openbook:sbom:omissions` has been read: Firefox is one component and
+      its vendored code, the toolchain and system libraries are not listed.
+- [ ] On the build host, an SBOM that carries the verified upstream digest:
+      `ci/sbom.sh --upstream-record <dest>/.openbook-verified.json`, then
+      `python3 -I ci/sbom_coverage.py --verify <sbom>/openbook-browser.cdx.json
+      --attestation <openbook-build-provenance.json>` reports OK (same source
+      revision and upstream archive). The release workflow's SBOM has no
+      upstream SHA-256 and does not pass this comparison.
 - [ ] Sign on maintainer hardware — keys only in HSM / hardware tokens, never
       in CI (§11): `build/scripts/sign.sh --target linux-x64 --artifact <path>`
       per artifact (GPG detached signature + sha256). Windows Authenticode and

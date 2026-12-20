@@ -2556,3 +2556,78 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
   it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
   read PASS for an artifact.
+
+## ADR-0073 — The SBOM names upstream Firefox and states what it covers and omits; a reviewer procedure from artifact to source (2026-12-20)
+
+- **Context.** The backlog item: connect each release artifact to its source and build, check what the inventory
+  actually covers, and have the SBOM state its coverage and omissions. `ci/sbom.sh` was run the documented way
+  (`npm ci --ignore-scripts` in each shipping extension, then the script) on main. It wrote two files,
+  `npm-proxy-manager.cdx.json` (314 components) and `npm-ai-sidebar.cdx.json` (306), CycloneDX 1.5 from `npm sbom`.
+  Every component in both carries `cdx:npm:package:development = true`: the TypeScript compiler, jest and type
+  definitions. Neither extension has a runtime dependency, and the XPIs of the local candidate contain no
+  `node_modules` entry. Upstream Firefox was not a component, nothing inside it was, and nothing machine-readable
+  said so. The documents (`docs/SECURITY.md`, the checklist, `ci/README.md`) said the SBOM "inventories the components
+  the preview ships"; what it inventoried ships in no artifact. Without `npm ci` the same command wrote no file and
+  exited 0 (the strict `--with-sbom` path turns that into a failure).
+- **Decision.**
+  1. `ci/sbom.sh` writes a product document, `openbook-browser.cdx.json`, through a new `ci/sbom_coverage.py`. Same
+     format as the npm documents (CycloneDX 1.5). It holds upstream Firefox as one component, each shipping extension
+     as a first-party component that points at its npm document by name and SHA-256, the source revision, and the
+     coverage statement: `openbook:sbom:coverage:<class>` (status), `:detail`, `:evidence` and
+     `openbook:sbom:omissions` in `metadata.properties`, plus CycloneDX `compositions` marking the product and
+     Firefox `incomplete`. Statuses: `enumerated`, `enumerated-superset`, `partially-enumerated`, `single-component`,
+     `upstream-archive-only`, `first-party`, `not-shipped`, `not-covered`.
+  2. The Firefox component's version, download URL and signer pin are read from the assignments in
+     `build/scripts/fetch-verify-upstream.sh` and expanded; nothing is copied. **The pin definition holds no digest**
+     (the digest comes from Mozilla's signed `SHA256SUMS` at fetch time), so the SHA-256 is present only when the
+     record the fetch step wrote is passed (`--upstream-record`), and is refused if that record is for another
+     version, another signer or an overridden pin. Without the record the component has no hash and the statement
+     says so. The release workflow runs on a hosted runner with no verified archive, so its SBOM has no upstream hash.
+  3. `--upstream-source DIR` (requires the record; `--patch-record` for a patched tree) hashes the tree with
+     `source_chain.tree_hash`, requires it to match, and nests under Firefox what the tree declares: the registry and
+     git packages of `Cargo.lock` (labelled a superset: every platform and feature) and the `origin` block of every
+     `moz.yaml` (labelled partial: ICU, the ffmpeg subset and Skia have none). Nothing derived from a tarball is
+     committed. Vendored dependencies are not enumerated by hand, and linkage is declared not established.
+  4. `package-components.sh --with-sbom` requires the product document, so a release SBOM cannot ship without its
+     coverage statement.
+  5. `ci/sbom_coverage.py --verify BOM --attestation FILE` compares an SBOM with a build attestation (source
+     revision, upstream version, digest, upstream record). The SBOM is not signed and not named by the seal; this
+     comparison is the link.
+  6. `build_provenance.py --describe` prints what an attestation states (source revision, upstream archive, digest
+     and signer, patches, mozconfig, flags, build id, builder) and whether it is release-grade. Read-only.
+  7. `package_manifest.py` writes the attested upstream digest into the descriptor and refuses an explicit one that
+     disagrees. `package.sh` never passed `--upstream-digest`, so every descriptor said `"source_digest": null`.
+  8. `docs/ARTIFACT-TRACE.md` is the reviewer procedure.
+- **Executed.** The procedure was run against the local candidate `openbook-162.0.1.en-US.linux-x86_64.tar.xz`
+  (SHA-256 `f6e78d76…28f5`, built from `f3cb04d`, signed with a disposable test key, not promotable; main pins
+  162.0, the candidate's branch 162.0.1). Results: both `gpgv` checks good (key `2CA9FA98…97A0`);
+  `--verify-package` OK; `--describe` release-grade, source revision `f3cb04d…`, upstream archive `7fd0dd43…c76f`
+  signed by Mozilla primary `14F26682…0353` through subkey `827E6586…7AA3`; the patch-set hash and mozconfig hash
+  recomputed from an export of `f3cb04d` equal the attested ones; `fetch-verify-upstream.sh --no-extract
+  --reuse-existing` over a local copy of the archive and Mozilla's `SHA256SUMS` reproduced the attested digest, sums
+  hash and signer; `BuildID` and the `libxul.so` build-id match. An SBOM generated at that revision (this change's
+  two SBOM scripts laid over the export) with the candidate's upstream record and a fresh extraction of the archive
+  verified the tree (`1a818a3a…`), listed 621 `Cargo.lock` packages and 119 `moz.yaml` origins, passed the
+  CycloneDX 1.5 JSON schema, and `--verify` against the attestation reported OK. The acceptance report names the
+  same digest and revision: 6 PASS, `independent-egress-capture` FAIL, two BLOCKED; promotion refused. The `.deb`
+  in that set wraps a second packaging of the same build (archive `c8043be4…`) under a second disposable key and
+  verifies with `deb_binding.py --verify`.
+- **What a reviewer cannot determine, and is documented as such.** The compilers: the attestation's `toolchain`
+  records `cc`, `rustc` and `node` from the build host's `PATH` (gcc 13.3 for this candidate) while the build log
+  shows `clang++`, the build uses `--enable-bootstrap`, and the shipped `libxul.so` has no `.comment` section.
+  Build-host packages and packaging tools. Which vendored code is linked. The OpenBook revision from the archive
+  alone. Whether the source builds to these bytes.
+- **Alternatives rejected.** (1) Commit a list of Firefox's vendored dependencies: stale at the next re-pin and
+  unverifiable. (2) Put a SHA-256 next to the pin: a second definition of the pin that can drift, and a digest
+  nobody verified against a signature at that point. (3) Claim the lockfile as the runtime inventory: it lists
+  crates for other platforms and says nothing of C/C++ code. (4) Sign the SBOM or name it in the seal: a change
+  to the packaging trust chain, left for a separate decision. (5) Record the bootstrapped toolchain in the
+  attestation: needs the objdir's configure output and a build to test against.
+- **Test.** `tests/release/test_sbom_coverage.py` (76 checks; in the `tests/release/test_*.py` glob of
+  `tests/gate-manifest.json`): the pin comes from the one definition and follows a re-pin; the default document has
+  the Firefox component, no hash, and the omissions; a record adds the digest and a wrong record is refused; a
+  fixture tree is enumerated only when it matches its record or patch record; the comparison with an attestation;
+  `sbom.sh` end to end; `--describe`. `test_package_identity.py` gains three checks (129) for the descriptor digest.
+- **Scope and limits.** The SBOM is still not an inventory of the shipped runtime. The build-host SBOM step is in
+  the checklist, not in any workflow or in `package.sh`. `npm sbom` output (npm 10.9.9) fails strict CycloneDX
+  schema validation on duplicate `dependencies` entries; that is npm's document and is left as it is.
