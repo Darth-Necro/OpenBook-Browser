@@ -123,6 +123,16 @@ Behaviour changes since the re-pin, all source and component-test level unless s
   browser is still **not** byte-reproducible across build directories: `omni.ja` differs
   in the packaged tree because an upstream generator writes absolute paths into
   `RFPTargetConstants.sys.mjs`.
+- **Reproducibility, continued (ADR-0056, extended 2026-12-20).** A fifth patch,
+  `features/0003-rfp-target-constants-path-independent-comment.patch`, makes the upstream
+  generator name its inputs by file name, and `package.sh` now rewrites the `tar.xz` that
+  `mach package` produced (member mtime = the attested `SOURCE_DATE_EPOCH`, members
+  ordered by name, one fixed xz invocation) before the archive is checked, sealed or
+  staged into the `.deb`. A release with no `SOURCE_DATE_EPOCH`, or with one that
+  contradicts the attestation, stops. Measured on one host with the 162.0.1 point
+  release: two builds in two directories shipped byte-identical archives (SHA-256
+  `63dc9f08…8d9c`, 44 of 44 files). Not shown: a second host or builder, the container
+  image, the `.deb`. The patch changes `patch_set_sha256`.
 - **Build toolchain.** Firefox 162.0 requires Rust 1.95.0 (156.0 required 1.90.0); the
   build and reproducibility images are bumped. Neither image has been rebuilt.
 

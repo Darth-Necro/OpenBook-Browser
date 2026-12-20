@@ -44,7 +44,7 @@ nothing. Exit code `77` (the project's SKIP convention) is likewise a failure, n
 | **fixture integration** | A REAL tool is run over a REAL fixture — `dpkg-deb`, `xz`, `zip`/`unzip`, a real `es-module-lexer` parse, an assembled XPI, a locked `tsc` + `jest` run. | Command 1 — `tests/install-upgrade/*`, `tests/desktop-integration/*`, `tests/repro/test_repro_diff.py`, the extension build/test step |
 | **installed browser** | Observed on a browser that was built, packaged, installed and launched: effective/locked pref values read out of the running process, add-on state, active policies, first-run egress capture, proxy leak capture, launcher and desktop entry. | Command 2 ONLY. Command 1 **never** produces this and must not be read as if it had. |
 | **native** | `cargo test` / `cargo clippy` over the Rust hosts. | **Neither command.** `native/vault-host` and `native/vpn-helper` are EXCLUDED from the preview scope (`release/scope-manifest.json`), so nothing ships them; their CI is `.github/workflows/experimental.yml`. Command 1 says `NOT RUN` rather than implying coverage. |
-| **reproducibility** | Two independent builds of the same input compared byte-for-byte. Command 1 only self-tests the *diff harness*; reproducibility of the **browser** needs the pinned container, and as measured on 2026-12-11 the browser is **not** yet byte-reproducible across build directories (8,159 of 8,162 `dist/bin` files, 43 of 44 packaged files; `docs/SECURITY.md`, ADR-0056). | Component artifacts: the release workflow's determinism self-check. Browser: `ci/repro-diff.sh` in `build/docker/`. |
+| **reproducibility** | Two independent builds of the same input compared byte-for-byte. Command 1 only self-tests the *diff harness*; reproducibility of the **browser** needs the pinned container. Measured on 2026-12-20 on one host: two builds in two directories shipped byte-identical `tar.xz` archives (44 of 44 files); no independent rebuild has been made (`docs/SECURITY.md`, `tests/repro/README.md`, ADR-0056). | Component artifacts: the release workflow's determinism self-check. Browser: `ci/repro-diff.sh` in `build/docker/`. |
 | **signing** | Detached OpenPGP signatures over the published artifacts. | **Neither command, and never CI.** Keys live in HSM / hardware tokens only; `build/scripts/sign.sh` runs on maintainer hardware (`docs/SECURITY.md`, §11). The one exception signs nothing that is published: the manual evidence workflow `.github/workflows/hosted-candidate-acceptance.yml` signs its own candidate with a one-day key it generates in the job, and that candidate is not promotable (`docs/ACCEPTANCE.md`, ADR-0059). |
 
 Command 1 is a subset — it covers the component layer, and that is all it claims. The CI workflow
@@ -227,6 +227,14 @@ attestation records, never the packaging checkout's HEAD. The seal records what 
 resolves to, so a link `mach package` dereferences is bound by content; `browser/.purgecaches` (deleted by
 Firefox on first launch) is the one path the seal does not cover. See `docs/adr-pending/G1.md`.
 
+The `.tar.xz` that `mach package` wrote is rewritten before it is checked, sealed or staged into the
+`.deb` (`build/scripts/normalize_archive.py`, ADR-0056): every member's mtime is the build's
+`SOURCE_DATE_EPOCH`, members are in byte order of their names, and the compressor is one fixed
+`xz -6 --threads=1` invocation. Owners, modes, link targets and file bytes are copied as they are. The
+timestamp is the attestation's `source_date_epoch`; a `SOURCE_DATE_EPOCH` in the packaging environment
+that contradicts it stops a release, and so does a release with no epoch at all. The descriptor's
+`content_sha256` and the seal's `archive_sha256` are the hash of the rewritten file.
+
 `package.sh` and `sign.sh` **fail closed** when a required packager or signing-key handle is missing —
 they never emit a half-signed or partial artifact. Signing keys live only in HSM/hardware tokens or
 platform signing services, never in the repo or CI plaintext (see `docs/SECURITY.md`).
@@ -251,9 +259,11 @@ are recorded, not pinned** (no snapshot mirror is configured); two rebuilds are 
 two records agree. `--plan` validates and records the environment and builds nothing.
 `--compare-with` runs `tests/repro/repro_diff.py`; "MATCH" is printed only after a comparison of two
 archives actually succeeded. Three different claims, never to be conflated: component-assembly
-determinism (`package-components.sh`, tested), one-host repeatability (two runs here, not yet done) and
+determinism (`package-components.sh`, tested), one-host repeatability (two runs on one host; measured
+once with `build.sh`/`package.sh`, not with this script, `tests/repro/README.md`) and
 independent full-browser reproducibility (two builders, not demonstrated). The archive compared is the
-raw `mach package` output, before OpenBook packaging/signing. **NOT RUN:** the build itself; only the
+`mach package` output after the same rewrite `package.sh` applies (`normalize_archive.py`), before
+OpenBook sealing/signing. **NOT RUN:** the build itself through this entry point; only the
 argument handling and failure modes are tested (`tests/repro/test_repro_build.py`).
 
 ## Component release artifacts (no Firefox build host required)

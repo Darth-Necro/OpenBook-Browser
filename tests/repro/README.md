@@ -44,10 +44,13 @@ A build is reproducible when the **same source** + the **same toolchain** + the
 3. **`SOURCE_DATE_EPOCH`.** Export a fixed `SOURCE_DATE_EPOCH` (e.g. the upstream
    release commit time) so every timestamp baked into the build and the packaging
    step is deterministic rather than "now."
-4. **Deterministic packaging.** Archive/package steps sort entries and normalize
-   timestamps, uid/gid, and permissions so the *container* of the bytes is
-   reproducible too (not just the payload). `build/scripts/package.sh` performs the
-   per-OS packaging on the proper build hosts.
+4. **Deterministic packaging.** `build/scripts/package.sh` rewrites the `.tar.xz`
+   that `mach package` produced before anything certifies it
+   (`build/scripts/normalize_archive.py`): member mtimes become the build's
+   `SOURCE_DATE_EPOCH`, members are ordered by name, and one fixed `xz` invocation
+   compresses it. Owners and modes are copied, never repaired (the release-permissions
+   check judges them). `repro-build.sh` applies the same rewrite. The xz version is
+   part of the build environment.
 5. **Publish hashes + signatures + SBOM.** Each release publishes SHA-256 sums,
    detached signatures (`build/scripts/sign.sh`, keys in HSM only), and a
    CycloneDX SBOM (`ci/sbom.sh`).
@@ -57,12 +60,13 @@ A build is reproducible when the **same source** + the **same toolchain** + the
 > **Status: runnable entry point exists, the build is NOT RUN.** The image's
 > `ENTRYPOINT` is `build/scripts/repro-build.sh` (verified source, patches, build,
 > `mach package`, `repro-environment.json`, optional `--compare-with`). Its argument handling
-> and failure modes are tested (`test_repro_build.py`); no full Firefox build has been run, so
-> **no match between two builds has been observed**. The apt build packages are recorded, not
+> and failure modes are tested (`test_repro_build.py`); no full Firefox build has been run
+> **through this entry point or in the image**. The apt build packages are recorded, not
 > pinned. Independent full-browser reproducibility is not demonstrated (`docs/SECURITY.md`).
 > Distinguish: (a) component-assembly determinism (tested), (b) one-host repeatability (two
-> runs on one host; not done), (c) independent reproducibility (two builders with agreeing
-> `repro-environment.json`; not done). Compare only archives whose environment records agree.
+> runs on one host; measured once outside the image, see "Measured status" below), (c)
+> independent reproducibility (two builders with agreeing `repro-environment.json`; not
+> done). Compare only archives whose environment records agree.
 
 ```sh
 # 1. Build the published image from the pinned Dockerfile.
@@ -96,26 +100,50 @@ rebuilders.
 build deterministic. Determinism comes from the pinned toolchain +
 `SOURCE_DATE_EPOCH` + deterministic packaging above. This tool is the **verifier**.
 
-## Measured status (2026-12-11, Firefox 162.0, ADR-0056)
+## Measured status (ADR-0056)
 
 `repro_diff.py` records a symlink by its target, and `dist/bin` of a Firefox
 objdir is mostly absolute symlinks into the source tree, so compare a
-dereferenced copy (`cp -aL obj-*/dist/bin snap`) or the packaged tree
-(`obj-*/dist/openbook` after `mach package`), not the objdir path itself.
+dereferenced copy (`cp -aL obj-*/dist/bin snap`), the packaged tree
+(`obj-*/dist/openbook` after `mach package`) or the archive `package.sh`
+ships, not the objdir path itself.
 
-Two builds of the same verified source, patches, toolchain and
-`SOURCE_DATE_EPOCH` in two different directories, with
-`build/mozconfig/mozconfig.linux-x64` as committed:
+**2026-12-20, the 162.0.1 point release, shipped archive: MATCH.** Two builds of
+the same verified source, five patches, toolchain and `SOURCE_DATE_EPOCH`
+(1797801193), each from a freshly extracted tree through the whole chain
+(fetch-verify, `apply-patches.sh`, `build.sh` and `package.sh` in release mode),
+in two directories of different length on one host, one after the other:
 
-| Tree compared | Identical | Differing | Result |
-|---|---|---|---|
-| `dist/bin` (dereferenced) | 8,159 of 8,162 | `.lldbinit`, `modules/RFPTargetConstants.sys.mjs`, `openbook-build-provenance.json` | MISMATCH |
-| packaged tree (`dist/openbook`) | 43 of 44 | `omni.ja` (its `modules/RFPTargetConstants.sys.mjs` member only) | MISMATCH |
+| Compared | Identical | Result |
+|---|---|---|
+| `openbook-162.0.1.en-US.linux-x86_64.tar.xz` (86,749,100 bytes) | SHA-256 `63dc9f08d9f1e200ad6854af9b2615c34071ced23698ad3270855a403e338d9c` in both | MATCH |
+| extracted tree | 44 of 44 files, same modes | MATCH |
+| both `omni.ja` files, unpacked | every member | MATCH |
 
-Every compiled file matched, including `libxul.so`. All three remaining
-differences are text that contains the build directory; none is excluded from
-the comparison. Building both trees at the same absolute path is the only
-currently available way to make them match.
+Neither build directory occurs in the shipped trees or in the unpacked `omni.ja`
+files. A second `package.sh --format tar.xz` run and a following `--format deb`
+run in one of the trees left an archive with the same hash.
 
-`tests/repro/test_path_remapping_config.py` checks that the configuration this
-result depends on is still present. It does not rebuild anything.
+What that result depends on, and does not show:
+
+- Declared inputs that reach the shipped bytes: `SOURCE_DATE_EPOCH`;
+  `MOZBUILD_STATE_PATH` (`/root/.mozbuild` is printed in `buildconfig.html`
+  inside `omni.ja`; both builds used the same value); the xz program (5.4.5).
+- One host, one user, one day. No second machine, container image or independent
+  party has rebuilt it, and `repro-build.sh` was not the entry point.
+- `openbook-build-provenance.json` (not in the archive) still differs between
+  the two builds: it records absolute `dist/bin` symlink targets. `.lldbinit`
+  is not packaged. The `.deb` was built once and not compared.
+
+**2026-12-11, the 162.0 candidate source, before the generator patch and the
+archive rewrite:** `dist/bin` (dereferenced) 8,159 of 8,162 identical
+(`.lldbinit`, `modules/RFPTargetConstants.sys.mjs`,
+`openbook-build-provenance.json` differed); packaged tree 43 of 44 (`omni.ja`,
+through its `RFPTargetConstants.sys.mjs` member). The same 43 of 44 was measured
+again on 2026-12-20 immediately before the two fixes.
+
+Checks that do not rebuild anything: `tests/repro/test_path_remapping_config.py`
+(the mozconfig and `build.sh` settings), `tests/repro/test_rfp_targets_patch.py`
+(the generator patch applies and removes the directory) and
+`tests/release/test_archive_normalization.py` (two stagings with different
+mtimes and order become one archive; `package.sh` seals the rewritten file).

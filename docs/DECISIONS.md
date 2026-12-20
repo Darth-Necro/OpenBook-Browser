@@ -2646,3 +2646,105 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   The full-browser status is therefore **MISMATCH**, reported as such in
   `docs/SECURITY.md`.
 
+
+### ADR-0056, extended 2026-12-20 — the generated comment is patched and the shipped archive is normalised; one-host, two-directory archive MATCH measured
+
+- **Origin.** The decisions above were measured again on 2026-12-20 on the 162.0.1
+  point release (this branch merged locally onto the re-pin of ADR-0070; not pushed):
+  two builds in two directories, 43 of 44 shipped files identical. Two causes were left.
+  (a) `omni.ja`: its member `modules/RFPTargetConstants.sys.mjs` carried three absolute
+  input paths in a generated comment, the item this ADR had left as an owner decision.
+  (b) The archive itself: `mach package` stamps every tar member with the wall-clock
+  time of the packaging run and writes members in directory-listing order, and
+  `package.sh` shipped that archive unchanged, so even two packaging runs over one
+  build gave two hashes (ADR-0068, "Packaging order").
+- **Decision.**
+  5. `patches/features/0003-rfp-target-constants-path-independent-comment.patch`:
+     `toolkit/components/resistfingerprinting/extract_rfp_targets.py` names its three
+     inputs by file name. Comment only; the exported constants are computed as before.
+     The patched upstream file is byte-identical in the verified 162.0 and 162.0.1
+     source tarballs, and the patch applies to both without fuzz or offset. This is the
+     owner decision named above, made on the owner's instruction and subject to the
+     review of this change: the series has five patches and
+     `patch_set_sha256` changes, so a build from here does not share a patch-set
+     identity with any earlier candidate.
+  6. `build/scripts/normalize_archive.py`, run by `package.sh` on the fresh archive in
+     both the `tar.xz` and the `deb` path, before the §11 permissions check, the package
+     seal and the descriptor read it: member mtime = `SOURCE_DATE_EPOCH`, members in
+     byte order of their names, GNU tar container without pax headers, and one fixed
+     compressor invocation (`xz --format=xz --check=crc64 -6 --threads=1`, with
+     `XZ_OPT` and `XZ_DEFAULTS` removed). Names, types, link targets, modes, numeric
+     owners, `uname`/`gname` and file bytes are copied verbatim and compared with the
+     original before it is replaced. Nothing is repaired: a setuid, group-writable,
+     non-root or duplicate member still reaches the check that refuses it. A file that
+     is not an xz stream, or a member with an extended attribute, stops the run.
+     `repro-build.sh` applies the same rewrite to the archive it compares.
+  7. Which timestamp: the one the bytes were built under. The attestation's
+     `source_date_epoch` wins; a `SOURCE_DATE_EPOCH` in the packaging environment that
+     contradicts it is refused in release mode (exit 6; a warning under `--dev`), as an
+     explicit source revision already is. An attestation without the field leaves the
+     environment's value. A release with neither stops; only `--dev` falls back to the
+     HEAD commit time, the fallback `build.sh` uses.
+  8. Tests: `tests/repro/test_rfp_targets_patch.py` (the patch applied to the unmodified
+     upstream file with the runner's flags; the generator run before and after in two
+     directories) and `tests/release/test_archive_normalization.py` (the tool on
+     synthetic archives, and the real `package.sh` with a fake `mach`: two release runs
+     in two directories ship identical archives; the descriptor and the signed seal bind
+     the normalised file; the epoch rules of 7).
+- **Alternatives rejected.** (1) Re-create the archive with `tar --sort=name --mtime`
+  from an extracted tree: extraction as root or not changes owners and modes, and the
+  result would depend on the GNU tar version as well as on xz. Rewriting the tar stream
+  member by member never touches a filesystem. (2) Patch upstream's packaging makefiles
+  to pass the timestamp: a larger patch in a file that moves between releases, and it
+  would still leave member order and the compressor to the host. (3) Take the timestamp
+  from the packaging environment only: `package.sh` runs in its own process, after
+  `build.sh`, where the variable is normally unset; the attested value is the one the
+  shipped `application.ini` BuildID was derived from. (4) Force owners to 0/0 while
+  rewriting: it would turn a §11 failure into a pass. (5) Exclude the generated comment
+  from the comparison instead of patching it: the comparison excludes nothing, and that
+  stays so.
+- **Measurement (2026-12-20).** Host: 4 cores, 15 GB, kernel 6.18.44, root,
+  `OPENBOOK_BUILD_JOBS=4`, `MOZBUILD_STATE_PATH=/root/.mozbuild` (the default), xz 5.4.5,
+  toolchain from `--enable-bootstrap` as above. Source: the verified 162.0.1 tarball
+  (SHA-256 `7fd0dd43…c76f`), local merge of this branch at 324f12c onto the ADR-0070
+  re-pin (f3cb04d), five patches, `patch_set_sha256` `346babf6…b831`,
+  `SOURCE_DATE_EPOCH` 1797801193 (unset in the environment, so the HEAD commit time,
+  the same commit for both). Each build ran the whole chain from a freshly extracted
+  tree: fetch-verify, `apply-patches.sh`, `build.sh` and `package.sh` in release mode,
+  signed with a disposable key. Tree C in `<scratch>/rC`, tree D in
+  `<scratch>/rD-second-tree-longer-path`, one after the other; 51 and 50 minutes of
+  `build.sh`.
+  - **Archive: MATCH.** Both `openbook-162.0.1.en-US.linux-x86_64.tar.xz` files are
+    86,749,100 bytes with SHA-256
+    `63dc9f08d9f1e200ad6854af9b2615c34071ced23698ad3270855a403e338d9c` (`cmp` equal;
+    `ci/repro-diff.sh` MATCH on the archives and on the extracted trees).
+    44 of 44 shipped files identical, modes and listings identical, every member
+    owned 0/0 with mtime 1797801193. `omni.ja`
+    `e0e6b1c1091c72cb607de7f45d35c62a66ff877cf645da55521553479e441bd1`, `libxul.so`
+    `ed05ba7231b4f4603057a35f727b278f6ff9cd832dd84739085996b9096a8dda` (packaged).
+  - **Paths.** Neither build directory, nor `/tmp/claude-0`, occurs in either shipped
+    tree or in either unpacked `omni.ja`. The header of `RFPTargetConstants.sys.mjs`
+    names three file names.
+  - **Re-pack.** In tree D, a second `package.sh --format tar.xz` run and then a
+    `--format deb` run each re-ran `mach package` and each left an archive with the
+    same SHA-256 `63dc9f08…8d9c`. The `.deb` built (`dd1c27c8…0a4e`); it was built once,
+    so nothing is known about the reproducibility of the `.deb` file itself.
+- **Declared inputs that are in the shipped bytes.** `MOZBUILD_STATE_PATH`: the string
+  `/root/.mozbuild` is in `chrome/toolkit/content/global/buildconfig.html` inside
+  `omni.ja` (decision 3: identical in both builds because both used the same value; a
+  builder with another state path gets another `omni.ja`). `SOURCE_DATE_EPOCH` (BuildID
+  and member mtimes). The xz program (5.4.5 here): another version may compress to
+  other bytes; the uncompressed tar (`9e197ad3…329b` here) does not depend on it. The
+  remapped prefixes `/topsrcdir/`, `/topobjdir/` are constants.
+- **Still different, and left.** `openbook-build-provenance.json` (not shipped in the
+  archive) differs between the two builds, as recorded above: it seals absolute
+  `dist/bin` symlink targets. So the package seal, which names the attestation's hash,
+  and both signatures differ too. `.lldbinit` is not packaged.
+- **Not verified.** A second host, another user or `MOZBUILD_STATE_PATH`, another xz
+  version, the container images, `repro-build.sh` end to end, an independent party,
+  Windows and macOS, whether the built browser launches (no acceptance run on these
+  two builds), and a build of this branch on the 162.0 pin (the patch was applied to
+  the 162.0 tarball's file; no 162.0 build was made with it). `ci/repro-diff.sh` in
+  archive mode still reports only whole-archive hashes. The status is therefore:
+  **one-host, two-directory repeatability of the shipped `tar.xz`: MATCH; independent
+  reproducibility: not demonstrated.**
