@@ -1,6 +1,6 @@
 # Installing OpenBook (Linux x64 preview)
 
-> **Preview software.** This is a developer preview based on Firefox 162.0. It
+> **Preview software.** This is a developer preview based on Firefox 162.0.1. It
 > ships hardened Firefox, a fail-closed proxy, and an opt-in (off-by-default) AI
 > assistant. It does **not** include profile encryption, hardware lockout,
 > cryptographic erasure, or a VPN — see the README "Preview scope". Normal
@@ -145,8 +145,8 @@ list (`gnome-mimeapps.list`, from `gnome-session-common`) ranks Firefox and GNOM
 for web links, so a desktop that has either keeps it. Both points were checked in a clean
 Ubuntu 24.04 container with `xdg-settings`, `xdg-mime` and `gio` by
 `tests/desktop-integration/verify_installed_deb.py` (the Ubuntu list is emulated from its
-file, not a GNOME session). The last full run was against the `.deb` of a local 162.0
-candidate made with a disposable signing key, which cannot be promoted: not on a real
+file, not a GNOME session). The last full run was against the `.deb` of a local
+162.0 candidate (previous pin) made with a disposable signing key, which cannot be promoted: not on a real
 desktop, and not on a release `.deb`.
 
 ## Updating

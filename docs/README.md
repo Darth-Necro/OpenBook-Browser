@@ -51,7 +51,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | [DECISIONS.md](DECISIONS.md) | Decision log | Records non-trivial decisions. Check it before changing a guarantee. |
 | [BUILD.md](BUILD.md) | Guide | Build host requirements and build commands. Frontend-only iteration uses artifact builds. |
 | [INSTALL.md](INSTALL.md) | Guide | Installation of the Linux x64 developer preview. |
-| [CLICK-TO-LAUNCH.md](CLICK-TO-LAUNCH.md) | Partly blocked | Click-to-install and click-to-launch. Implemented. Its status line records runtime acceptance as partly BLOCKED, and no Firefox 162.0 build exists yet. |
+| [CLICK-TO-LAUNCH.md](CLICK-TO-LAUNCH.md) | Partly blocked | Click-to-install and click-to-launch. Implemented. Its status line records runtime acceptance as partly BLOCKED, and no Firefox 162.0.1 build exists yet. |
 | [ACCEPTANCE.md](ACCEPTANCE.md) | Procedure | The two-command acceptance model: source gates and installed-browser acceptance are separate checks. |
 | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | Procedure | Ordered release checklist for a release manager. Every box is a blocker. |
 | [PROMOTION.md](PROMOTION.md) | Procedure | Promotion of a candidate to the consumer channel. |

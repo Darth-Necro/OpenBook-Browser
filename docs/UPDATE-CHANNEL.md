@@ -274,7 +274,7 @@ exists:
 The Packages index is built by **selecting on parsed `.deb` control fields**
 (`Package`/`Version`/`Architecture` via `dpkg-deb -f`), **not** by the `.deb`
 filename. The packager (`build/scripts/package.sh`) emits a non-Debian-standard
-name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-162.0-1-linux-x64.deb`)
+name — `openbook-<version>-linux-x64.deb` (e.g. `openbook-162.0.1-1-linux-x64.deb`)
 — and `dpkg-scanpackages --arch amd64` filters by filename (`*_amd64.deb` /
 `*_all.deb`), so it silently dropped every such artifact ("Wrote 0 entries",
 which then failed the candidate as incomplete). Producer naming and consumer
@@ -349,7 +349,7 @@ The publisher retains every pool object it has ever published but **counts and
 indexes them by Debian's ordinary rules**. Previously it counted *every* `.deb`
 in the candidate pool and then ran `dpkg-scanpackages` **without
 `--multiversion`**, which emits one stanza per `(Package, Architecture)`; two
-validated packages (`162.0-1` and `162.0-2`) therefore produced one index entry
+validated packages (`162.0.1-1` and `162.0.1-2`) therefore produced one index entry
 and publication stopped with `Packages index has 1 entries for 2 validated
 .deb(s)` (exit 5) — a self-inflicted outage on the completely ordinary
 N→N+1 case.
@@ -541,7 +541,7 @@ mid-maintainer-script kills are BLOCKED until a real browser build exists.
 ## Maintainer checklist — BLOCKED here (requires infra)
 
 Each step lists the exact command / input / expected output. No build of the
-current pin (Firefox 162.0) exists yet, so none of the below has been executed
+current pin (Firefox 162.0.1) exists yet, so none of the below has been executed
 for it.
 
 1. **Build N and N+1** on the pinned build host (`docs/BUILD.md`), package with

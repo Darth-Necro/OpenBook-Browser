@@ -17,7 +17,7 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 [`release/evidence-manifest.json`](release/evidence-manifest.json) — there is **no blanket
 "production ready" flag**, and none is inferred from compilation or offline test success.
 
-**Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
+**Shipped in the preview:** hardened Firefox 162.0.1 (AutoConfig + enterprise policy + branding),
 the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
 package/update path.
 
@@ -32,11 +32,12 @@ gate passes only when every scenario ran, the launch scenarios and the eight tha
 (ADR-0069), on a host that can capture IPv6; otherwise it is BLOCKED or FAILED and says what is missing
 (ADR-0047).
 
-**No accepted OpenBook build of the current pin exists.** The pin moved to Firefox 162.0 on
-2026-12-10 (source verified, patch series refreshed, settings layer re-swept against the 162.0
-source tree). One 162.0 linux-x64 candidate was compiled and driven in a real browser during
-remediation (a pre-wave candidate: its extension XPIs and some preferences predate the current
-sources, and it is being rebuilt). Those observations are listed in `docs/remediation/ledger.json`
+**No OpenBook build of the current pin exists, accepted or otherwise.** The pin moved to
+Firefox 162.0.1 on 2026-12-20 (source verified, patch series applied to it, settings layer
+re-swept against its source tree; ADR-0070). Nothing has been compiled from it. The one linux-x64
+candidate that was compiled and driven in a real browser during remediation was built from the
+previous pin, 162.0 (a pre-wave candidate: its extension XPIs and some preferences predate the
+current sources, and it is being rebuilt). Those observations are listed in `docs/remediation/ledger.json`
 and `docs/remediation/STATUS.md` with their evidence paths; they are not a release and not
 acceptance evidence for the rebuilt candidate. Older runtime observations in this repository
 (the historical first-run egress capture, the dead-pref sweep, the Safe Browsing probe) were made
@@ -74,7 +75,7 @@ a recommended product decision (`docs/adr-pending/G2a.md`); reverting means chan
 been exercised through a reachable resolver in a built browser.
 
 > **Safe Browsing is UNAVAILABLE in this preview.** Google Safe Browsing needs a build-time API key;
-> OpenBook ships none, so the Google providers have no update or lookup URLs (observed on the 162.0 build).
+> OpenBook ships none, so the Google providers have no update or lookup URLs (observed on the 162.0 candidate, built from the previous pin).
 > The Firefox defaults are ON, so `openbook.cfg` locks the malware, phishing, blocked-URI, download,
 > real-time and global-cache prefs off explicitly. A maintainer build that carries a key would need
 > those locks reviewed. This preview does **not** provide Safe Browsing protection.
@@ -85,8 +86,8 @@ play. IPv6 is off by default (a user-changeable default, not a lock). Geolocatio
 The updater is compiled out and background add-on update checks are off: updates arrive only through
 the package channel. Safe Browsing and the DoH-only DNS behaviour are described above. The default
 search engine is set by the `SearchEngines` policy; ADR-0019 says that policy is honoured only on
-ESR, but the 162.0 candidate reported DuckDuckGo as the effective default
-(`docs/remediation/STATUS.md`), so treat the ADR as unconfirmed for this pin.
+ESR, but the 162.0 candidate (previous pin) reported DuckDuckGo as the effective default
+(`docs/remediation/STATUS.md`), so treat the ADR as unconfirmed for the current pin.
 
 ## Where the protection stops
 
@@ -226,13 +227,13 @@ Fetching, verifying, patching, and building actual Firefox happens on a suitable
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release.gpg \
   build/scripts/fetch-verify-upstream.sh --dest /tmp/openbook-upstream
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0
-build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0.1
+build/scripts/build.sh   --source /tmp/openbook-upstream/firefox-162.0.1 --target linux-x64
 ```
 
 ## Releases
 
-Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `162.0-1`; ADR-0017), with the
+Versioning is `<upstream-firefox>-<openbook-build>` (e.g. `162.0.1-1`; ADR-0017), with the
 `VERSION` file as the source of truth. Pushing tag `v<VERSION>` runs the release workflow:
 all gates re-run, and the component artifacts (extension XPIs, the settings overlay tarball, a
 scoped CycloneDX SBOM, `SHA256SUMS`) are assembled deterministically into a **draft** GitHub

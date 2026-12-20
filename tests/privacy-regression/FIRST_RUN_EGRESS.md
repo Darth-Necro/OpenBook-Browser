@@ -80,7 +80,7 @@ observation on a built candidate, and was removed.
 - **DoH, no fallback:** `DNSOverHTTPS.Fallback` is `false` and `network.trr.mode` is 3
   (DoH only), so there is NO plaintext fallback to the system resolver: a first run
   must show no DNS packet at all except DoH to the pinned resolver (in the real
-  162.0 capture with no route, only a TCP SYN to `9.9.9.9:443`). Any plaintext DNS
+  162.0 candidate capture with no route, only a TCP SYN to `9.9.9.9:443`). Any plaintext DNS
   to any resolver is prohibited; the capture pipeline never declares a DoH-down
   event. (With the previous mode 2 the same capture showed plaintext queries for
   `firefox.settings.services.mozilla.com` to the OS resolvers.)

@@ -146,7 +146,7 @@ instead of quietly reading as a pass; the capture itself is part of command 2 ab
 
 ## Fetch and verify upstream Firefox source
 
-The pinned version (162.0) lives in `build/scripts/fetch-verify-upstream.sh` — the single source of truth every script and gate reads.
+The pinned version (162.0.1) lives in `build/scripts/fetch-verify-upstream.sh` — the single source of truth every script and gate reads.
 
 ```bash
 OPENBOOK_UPSTREAM_GPG_KEYRING=/path/to/mozilla-release-signing.gpg \
@@ -165,7 +165,7 @@ the downloaded files afterwards.
 ## Apply patches
 
 ```bash
-build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0
+build/scripts/apply-patches.sh --source /tmp/openbook-upstream/firefox-162.0.1
 ```
 
 Ordered series under `patches/{branding,privacy,features}` applied sorted by path; **fails on the
@@ -174,7 +174,7 @@ first conflict**. It reads the upstream record (autodetected beside the source, 
 `OPENBOOK_BUILD_MODE=release`, also refuses a missing record) and writes `<source>.patch-record.json`
 (`--record-out`): the patches **actually applied**, in order, each hashed from the private copy that was
 applied, plus the resulting tree hash. A patch file that is empty or has no hunks is refused (it would
-exit 0 and be recorded as applied). The patches target firefox-162.0 and are rebased in CI on each upstream stable.
+exit 0 and be recorded as applied). The patches target firefox-162.0.1 and are rebased in CI on each upstream stable.
 
 **What the tree hash covers** (`source_chain.tree_hash`): every path, its type, the owner/group/other
 execute bit, and the content digest or link target. **What it does not:** a TOP-LEVEL entry named `.git`
@@ -187,11 +187,11 @@ authenticated only by the attestation signature.
 ## Build Firefox (on a suitable build host)
 
 ```bash
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target win-x64
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target macos-universal
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0.1 --target linux-x64
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0.1 --target win-x64
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0.1 --target macos-universal
 # Frontend-only iteration (downloads prebuilt internals, skips the C++ compile):
-build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64 --artifact
+build/scripts/build.sh --source /tmp/openbook-upstream/firefox-162.0.1 --target linux-x64 --artifact
 ```
 
 `build.sh` stages `branding/openbook/` into `browser/branding/openbook/` before the build and, after
@@ -212,7 +212,7 @@ build/scripts/install-config.sh --dist <objdir>/dist/*.app/Contents/Resources   
 ## Package, sign, SBOM, reproducibility (Phase 5)
 
 ```bash
-build/scripts/package.sh --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64 --format deb
+build/scripts/package.sh --source /tmp/openbook-upstream/firefox-162.0.1 --target linux-x64 --format deb
 build/scripts/verify-release-permissions.sh --root <staged-package-root>     # §11 root-owned check
 build/scripts/sign.sh    --target linux-x64 --artifact dist/openbook_*.deb   # keys from HSM/env only
 ci/sbom.sh                                                                   # CycloneDX SBOM

@@ -5,11 +5,12 @@ OpenBook build has been produced, packaged and observed, so several rows below
 that were once "needs a build" are now narrower: what remains is graphical
 acceptance on a desktop session. That build was made from the previous upstream
 pin, and the runtime observations in the rows below are from it unless a row says
-it was repeated on 162.0. The pin is now Firefox 162.0. One local 162.0 candidate
+it was repeated on the 162.0 candidate. The pin is now Firefox 162.0.1 (ADR-0070).
+One local candidate of the pin before it (162.0 candidate, 2026-12-12)
 has been built, packaged, installed from its `.deb` in a container and driven (a
 disposable-key build that cannot be promoted; record:
-`release/evidence/2026-12-12-linux-x64-local-candidate/`). No accepted 162.0 build
-exists, and no graphical session has been used.
+`release/evidence/2026-12-12-linux-x64-local-candidate/`). No build of the current
+pin exists, accepted or otherwise, and no graphical session has been used.
 The user contract is: download → graphical install → click the OpenBook icon →
 browse, with no terminal, no dev tools, and one explicit first-run connection
 choice. This document records what is implemented and unit/gate-tested here, and
@@ -25,7 +26,7 @@ desktop, for Debian, for Windows or for macOS.
 | Piece | Where | Evidence |
 |---|---|---|
 | FHS `.deb` recipe (payload → `/usr/lib/openbook/`, `/usr/bin/openbook`, desktop entry, icon), §11 perms on the install root, `dpkg-deb --root-owner-group` | `build/scripts/package.sh` (deb branch) | `tests/install-upgrade/test_deb_build.py` (249 checks as an ordinary user; real dpkg-deb under fakeroot; privileged files root-owned; `Depends` derived from the payload; control scripts; icon set) |
-| `Depends` derived from the staged payload's own ELF files (every `DT_NEEDED` mapped to a reviewed Ubuntu/Debian package with a `t64` alternative; `libc6`/`libstdc++6` floors from the symbol versions actually used; an unreviewed library fails the build) | `build/scripts/deb_depends.py`, `package.sh` (deb branch) | `test_deb_build.py`; run over the payload of Mozilla's own Firefox 162.0 `.deb` it reproduces Mozilla's `Depends` plus the `t64` alternatives. Not yet run over an OpenBook build |
+| `Depends` derived from the staged payload's own ELF files (every `DT_NEEDED` mapped to a reviewed Ubuntu/Debian package with a `t64` alternative; `libc6`/`libstdc++6` floors from the symbol versions actually used; an unreviewed library fails the build) | `build/scripts/deb_depends.py`, `package.sh` (deb branch) | `test_deb_build.py`; run over the payload of Mozilla's own `.deb` of the previous pin (162.0, the candidate's upstream) it reproduces Mozilla's `Depends` plus the `t64` alternatives. Not yet run over an OpenBook build |
 | Maintainer scripts: `postinst` and `postrm` only refresh the desktop-entry database and the hicolor icon cache; they never set or register a default browser, never touch a home directory, never launch anything; `prerm` is a no-op | `package.sh` (deb branch); `postrm` added to the allowlist in `build/scripts/deb_binding.py` | `test_deb_build.py` (scripts run against recording stubs), `tests/release/test_deb_control_scripts.py` |
 | Desktop entry: `Terminal=false`, launches installed binary, `StartupWMClass=openbook`, http/https/html handlers only (no mailto), New/Private-Window actions | `packaging/linux/openbook.desktop.in` | `tests/desktop-integration/test_desktop_and_launcher.py` |
 | `/usr/bin/openbook` launcher: verbatim arg passing (`exec "$@"`, no eval/shell interpolation), refuses root, fails closed if binary missing, exports `MOZ_APP_LAUNCHER=/usr/bin/openbook` so Firefox's "make default" finds `openbook.desktop` as its own entry (unverified in a built browser) | `packaging/linux/openbook-launcher.sh` | same test — spaces/Unicode/query-strings/local-HTML/injection args pass through with no side effects |
@@ -148,9 +149,9 @@ a built browser is BLOCKED).
 
 1. **Build** on a linux-x64 build host: `OPENBOOK_UPSTREAM_GPG_KEYRING=<keyring>
    build/scripts/fetch-verify-upstream.sh --dest <dir>` (verifies Firefox
-   162.0 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
-   `build/scripts/apply-patches.sh --source <dir>/firefox-162.0` →
-   `build/scripts/build.sh --source <dir>/firefox-162.0 --target linux-x64`.
+   162.0.1 against key `14F26682D0916CDD81E37B6D61B7B526D98F0353`) →
+   `build/scripts/apply-patches.sh --source <dir>/firefox-162.0.1` →
+   `build/scripts/build.sh --source <dir>/firefox-162.0.1 --target linux-x64`.
    Expected: a `dist/bin` tree with the OpenBook `openbook` binary + hardening.
 2. **Icons**: `build/scripts/generate-icons.sh --out <dir> --linux` on a host
    with `librsvg2-bin`. Expected: full hicolor PNG set + scalable SVG.

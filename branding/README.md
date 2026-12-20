@@ -27,7 +27,7 @@ Consequences enforced here:
 
 ## Layout
 
-This mirrors what the pinned Firefox's (162.0) branding build glue expects, so the directory can
+This mirrors what the pinned Firefox's (162.0.1) branding build glue expects, so the directory can
 be staged into the source tree as-is.
 
 ```
@@ -121,12 +121,12 @@ partial icon set. The required names come from `content/jar.mn` and from
 - **Done:** the asset list was reconciled against what upstream expects during
   a real build (on the previous upstream pin); `stage-branding.sh` now enforces
   it, so a drift in the upstream branding glue fails staging instead of failing
-  `mach build` late. Re-checked against the Firefox **162.0** source on
-  2026-12-10: `browser/branding/unofficial/` (file list, `moz.build`,
-  `configure.sh`, both `jar.mn`, brand strings) and
-  `browser/branding/branding-common.mozbuild` are byte-identical to the tree
-  the list was reconciled against, and `stage-branding.sh` stages into the
-  162.0 tree cleanly. A 162.0 `mach build` has not consumed it yet.
+  `mach build` late. Re-checked against the Firefox **162.0.1** source on
+  2026-12-20: no file under `browser/branding/` differs between the previous
+  pin's verified tarball and this one (every member of both archives was
+  hashed and compared), and `stage-branding.sh` stages into the 162.0.1 tree
+  cleanly (28 files, staged and verified). A `mach build` of the current pin
+  has not consumed it yet; the build of the 162.0 candidate (previous pin) did.
 - **TODO-maintainer:** confirm current Mozilla trademark/redistribution terms
   before any public release (§13). This is a legal review, not a code change.
 - **TODO-maintainer:** installed visual QA (icon rendering across scales, the

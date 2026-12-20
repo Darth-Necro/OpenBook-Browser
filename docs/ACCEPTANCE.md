@@ -241,7 +241,7 @@ an unlisted scenario reads as one that passed.
 
 The installed-browser results recorded before remediation (the first-run capture, the dead-pref
 sweep, the extension-scope observation) were produced on a Firefox 156 candidate; none applies to
-the current pin. Observations on the first Firefox 162.0 candidate (compiled once from repository
+the current pin either. Observations on the first 162.0 candidate (previous pin; compiled once from repository
 704446c; its extension XPIs predate the current sources and it is being rebuilt) are listed in
 `docs/remediation/ledger.json` and `docs/remediation/STATUS.md` with their evidence paths. They are
 observations of that pre-wave candidate: not a release, not a PASS of any gate, and to be repeated on
