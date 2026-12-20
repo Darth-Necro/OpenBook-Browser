@@ -15,6 +15,9 @@
 #
 # Signing is a SEPARATE step (build/scripts/sign.sh) and is never done here.
 #
+# The base .tar.xz is made deterministic before it is checked, sealed or staged
+# into a .deb (ADR-0056): see normalize_fresh_archive below.
+#
 # Usage:
 #   package.sh --source DIR --target TARGET --format FORMAT
 #   package.sh -h
@@ -53,6 +56,11 @@ Notes:
   * This script fails closed: if a required packaging tool is missing it exits
     nonzero with a clear message rather than producing a partial package.
   * Signing is performed separately by build/scripts/sign.sh.
+  * The .tar.xz 'mach package' writes is rewritten before anything certifies it:
+    member mtimes become the build's SOURCE_DATE_EPOCH (the attested value),
+    members are ordered by name, and one fixed xz invocation compresses it
+    (build/scripts/normalize_archive.py). A release with no SOURCE_DATE_EPOCH,
+    or with one that contradicts the attestation, stops.
 USAGE
 }
 
@@ -291,6 +299,44 @@ if [[ -f "$OB_PROV" ]]; then
   fi
 fi
 
+# ARCHIVE TIMESTAMP (ADR-0056): `mach package` stamps every tar member with the
+# wall-clock time of this run, so the archive, and with it the candidate hash, the
+# package seal and the descriptor, would differ between two packaging runs over the
+# same files. normalize_fresh_archive below rewrites the archive with one timestamp:
+# the SOURCE_DATE_EPOCH the bytes were BUILT under, which is what the attestation
+# records (build.sh always has one). So, like the source revision above, the attested
+# value wins, and a SOURCE_DATE_EPOCH in this environment that disagrees is refused
+# in release mode (a warning under --dev). An attestation without the field (not one
+# build.sh wrote) leaves the environment's value. A release never invents a
+# timestamp: with neither, it stops. Only a --dev run with neither falls back to the
+# checkout's HEAD commit time, the same fallback build.sh uses.
+OB_EPOCH=""
+if [[ -f "$OB_PROV" ]]; then
+  _ATT_EPOCH="$(python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])).get("source_date_epoch"); print("" if v is None else v)' "$OB_PROV" 2>/dev/null || true)"
+  if [[ -n "$_ATT_EPOCH" ]]; then
+    if [[ -n "${SOURCE_DATE_EPOCH:-}" && "$SOURCE_DATE_EPOCH" != "$_ATT_EPOCH" ]]; then
+      if [[ "$RELEASE_MODE" -eq 1 ]]; then
+        die 6 "SOURCE_DATE_EPOCH ($SOURCE_DATE_EPOCH) != the build attestation's source_date_epoch ($_ATT_EPOCH): refusing to stamp the archive with a time the bytes were not built under"
+      fi
+      echo "$PROG: WARNING: SOURCE_DATE_EPOCH ($SOURCE_DATE_EPOCH) != attested source_date_epoch ($_ATT_EPOCH); using the attested one (--dev)." >&2
+    fi
+    OB_EPOCH="$_ATT_EPOCH"
+  fi
+fi
+if [[ -z "$OB_EPOCH" && -n "${SOURCE_DATE_EPOCH:-}" ]]; then
+  OB_EPOCH="$SOURCE_DATE_EPOCH"
+fi
+if [[ -z "$OB_EPOCH" ]]; then
+  if [[ "$RELEASE_MODE" -eq 1 ]]; then
+    die 6 "no SOURCE_DATE_EPOCH: the build attestation records none and none is set in the environment. A release archive is stamped with the build's SOURCE_DATE_EPOCH and nothing else (ADR-0056); refusing to fall back to a clock or to the checkout."
+  fi
+  OB_EPOCH="$(git -C "$REPO_ROOT" log -1 --format=%ct 2>/dev/null || true)"
+  [[ -n "$OB_EPOCH" ]] || die 6 "no SOURCE_DATE_EPOCH and no git history to derive one from: set SOURCE_DATE_EPOCH (--dev)"
+  echo "$PROG: WARNING: no SOURCE_DATE_EPOCH attested or set; using the checkout's HEAD commit time $OB_EPOCH (--dev)." >&2
+fi
+[[ "$OB_EPOCH" =~ ^[0-9]{1,12}$ ]] \
+  || die 6 "SOURCE_DATE_EPOCH '$OB_EPOCH' is not a non-negative integer of seconds"
+
 # Pick the ONE fresh archive `mach package` just produced (shared by the tar.xz and
 # deb paths: both ship this archive's tree).
 select_fresh_archive() {
@@ -306,6 +352,21 @@ select_fresh_archive() {
     die 6 "'mach package' produced ${#_FRESH_ARCHIVES[@]} fresh .tar.xz archives — expected exactly one. Ambiguous output; aborting to avoid publishing the wrong artifact: ${_FRESH_ARCHIVES[*]}"
   fi
   OB_ARCHIVE="${_FRESH_ARCHIVES[0]}"
+}
+
+# ADR-0056: make the archive a function of its content. Runs on the archive
+# select_fresh_archive chose and BEFORE anything reads it, so the §11 permissions
+# check, the package seal, the descriptor and the candidate hash all describe the
+# bytes that ship. normalize_archive.py changes member mtimes, member order and the
+# xz stream only; owners, modes, types, link targets and file bytes are copied
+# exactly and compared before the original is replaced, so no later check sees a
+# repaired archive. It refuses a file that is not an xz stream.
+normalize_fresh_archive() {
+  command -v python3 >/dev/null 2>&1 || die 4 "python3 is required to normalise the packaged archive"
+  require_tool xz "Install xz-utils for .tar.xz compression."
+  echo "$PROG: normalising the packaged archive (member mtime=$OB_EPOCH, order by name, fixed xz invocation): $OB_ARCHIVE"
+  python3 -I "$REPO_ROOT/build/scripts/normalize_archive.py" --archive "$OB_ARCHIVE" --mtime "$OB_EPOCH" \
+    || die 6 "could not normalise the packaged archive (ADR-0056) — refusing to ship an archive whose bytes depend on when it was packed"
 }
 
 # R4-03 + F1: inventory every member of $OB_ARCHIVE AFTER `mach package`'s
@@ -366,7 +427,7 @@ case "$FORMAT" in
     require_tool tar "Install GNU tar (coreutils/tar package)."
     require_tool xz "Install xz-utils for .tar.xz compression."
     require_tool sha256sum "Install coreutils (provides sha256sum) for manifest generation."
-    echo "$PROG: 'mach package' already emits the .tar.xz base artifact for this target."
+    echo "$PROG: 'mach package' already emits the .tar.xz base artifact for this target; it is normalised below."
     # §11 (RELEASE BLOCKER): the privileged files that SHIP must be root-owned
     # and not user-writable. Verify what actually ships — the produced archive's
     # recorded ownership (uid/gid 0), not the live ownership of the build tree,
@@ -378,6 +439,7 @@ case "$FORMAT" in
     # archive is rejected, and only the requested compression is accepted, so there
     # is no silent substitution of an old or different artifact.
     select_fresh_archive
+    normalize_fresh_archive
     OB_ARCHIVE_NAME="$(basename "$OB_ARCHIVE")"
 
     # §11 (RELEASE BLOCKER): verify the WHOLE shipped payload (executable,
@@ -442,6 +504,9 @@ case "$FORMAT" in
     # owners and modes are asserted by verify_deb_listing.py.
     umask 022
     select_fresh_archive
+    # The same rewrite as the tar.xz path, so the archive this run leaves behind is
+    # byte-identical to the one a --format tar.xz run over the same build produced.
+    normalize_fresh_archive
     echo "$PROG: certifying the mach-packaged archive the .deb is staged from: $OB_ARCHIVE"
     certify_archive "$BUILDROOT/payload-archive.manifest.json"
     rm -f "$BUILDROOT/payload-archive.manifest.json"

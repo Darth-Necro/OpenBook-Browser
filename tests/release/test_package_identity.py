@@ -532,7 +532,10 @@ def _make_fake_source(d: str, produce_archives: list[tuple[str, str]]) -> str:
 HAVE_GPG = shutil.which("gpg") is not None
 
 
-def _emit_and_sign(src: str):
+ATTESTED_EPOCH = "1789562946"
+
+
+def _emit_and_sign(src: str, source_date_epoch: str = ATTESTED_EPOCH):
     """Model build.sh + sign.sh: emit the build attestation into dist/bin and,
     with a DISPOSABLE gpg key, detach-sign it. Returns (gnupghome, keyid) or
     (None, None) when gpg is unavailable. This is what lets package.sh reach a
@@ -543,6 +546,9 @@ def _emit_and_sign(src: str):
                     source_revision="testrev0000",
                     **chain_fixture.generate_kwargs(),
                     builder="test-builder",
+                    # build.sh always attests the epoch it built under; package.sh stamps
+                    # the archive with it (ADR-0056).
+                    **({"source_date_epoch": source_date_epoch} if source_date_epoch else {}),
                     build_flags=["ac_add_options --disable-telemetry"])
     Path(prov).write_text(json.dumps(p))
     if not HAVE_GPG:
