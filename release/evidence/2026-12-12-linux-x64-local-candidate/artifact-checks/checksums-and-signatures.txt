@@ -1,0 +1,27 @@
+# artifact checks, 2026-12-12T05:31:50Z; candidate commit b73937cb46c3463f404b9d395f42f03163eec26d
+## sha256 of the artifacts (recomputed now)
+4969416f8d2ff0ad9416f86b76b41c7f8c19bf9baa8d21f4dde290b4b8da0534  /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0.en-US.linux-x86_64.tar.xz
+8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1  /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb
+## sidecar files
+-- openbook-162.0-1-linux-x64.deb-inventory.json.sha256: d726622537c83f552537687e900f90b67845b63d6d6bda41cdeb5cc39e051e49  openbook-162.0-1-linux-x64.deb-inventory.json
+-- openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json.sha256: d71430663cfdd8e33d132921c8b7d6653e8f136ecb4ea28e6e35cf18c2314bb9  openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json
+## sidecar comparison
+openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json: OK
+openbook-162.0-1-linux-x64.deb-inventory.json: OK
+## detached signatures against the build's disposable public key (C0911FB9A2F526C23874C8E9C6465627D5176166)
+-- openbook-build-provenance.json
+[GNUPG:] GOODSIG C6465627D5176166 OpenBook DISPOSABLE CI key (local run 2026-12-12 build 2) - NOT a release key
+[GNUPG:] VALIDSIG C0911FB9A2F526C23874C8E9C6465627D5176166 2026-12-12 1797053213 0 4 0 22 10 00 C0911FB9A2F526C23874C8E9C6465627D5176166
+[GNUPG:] TRUST_UNDEFINED 0 pgp
+-- openbook-162.0.en-US.linux-x86_64.tar.xz.packageseal.json
+[GNUPG:] GOODSIG C6465627D5176166 OpenBook DISPOSABLE CI key (local run 2026-12-12 build 2) - NOT a release key
+[GNUPG:] VALIDSIG C0911FB9A2F526C23874C8E9C6465627D5176166 2026-12-12 1797053378 0 4 0 22 10 00 C0911FB9A2F526C23874C8E9C6465627D5176166
+[GNUPG:] TRUST_UNDEFINED 0 pgp
+-- openbook-162.0-1-linux-x64.deb-inventory.json
+[GNUPG:] GOODSIG C6465627D5176166 OpenBook DISPOSABLE CI key (local run 2026-12-12 build 2) - NOT a release key
+[GNUPG:] VALIDSIG C0911FB9A2F526C23874C8E9C6465627D5176166 2026-12-12 1797053449 0 4 0 22 10 00 C0911FB9A2F526C23874C8E9C6465627D5176166
+[GNUPG:] TRUST_UNDEFINED 0 pgp
+## key ring content
+pub:-:255:22:C6465627D5176166:1797053213:1797139613::-:::scSC:::::ed25519:::0:
+fpr:::::::::C0911FB9A2F526C23874C8E9C6465627D5176166:
+uid:-::::1797053213::A42FFA01379A5436260400142D5F442C228704FE::OpenBook DISPOSABLE CI key (local run 2026-12-12 build 2) - NOT a release key::::::::::0:

@@ -77,7 +77,39 @@ export interface MockCtl {
   gatedFetches: Array<{ url: string; resolve: () => void }>;
   /** Every URL the probe fetched, in order. */
   fetched: string[];
+
+  // --- Browser-level proxy setting (ADR-0058) -------------------------------
+  /**
+   * The EFFECTIVE browser.proxy.settings value. Starts as the start-up block
+   * AutoConfig ships (manual SOCKS5 127.0.0.1:9, remote DNS): what the browser
+   * reports on every launch.
+   */
+  proxySettings: Record<string, unknown>;
+  /** When set, proxy.settings.set throws it (e.g. no private-windows permission). */
+  proxySettingsSetError: Error | null;
+  /** When true, proxy.settings.set resolves but changes nothing. */
+  proxySettingsSetIgnored: boolean;
+  /** When set, proxy.settings.get throws it. */
+  proxySettingsGetError: Error | null;
+  /** Every value proxy.settings.set was asked for, in order. */
+  proxySettingsSets: Array<Record<string, unknown>>;
+
+  // --- Tabs (welcome page, start-up replay) ---------------------------------
+  /** Tabs browser.tabs.query reports. */
+  tabs: Array<{ id: number; url?: string; discarded?: boolean }>;
+  /** Every browser.tabs.create url, in order. */
+  tabCreates: string[];
+  /** Every browser.tabs.update(tabId, {url}), in order. */
+  tabUpdates: Array<{ tabId: number; url: string }>;
+  /** Every browser.tabs.reload(tabId), in order. */
+  tabReloads: number[];
 }
+
+/** What browser.proxy.settings.get() reports on a fresh OpenBook launch. */
+export const STARTUP_BLOCK = {
+  proxyType: "manual", socks: "127.0.0.1:9", socksVersion: 5, proxyDNS: true,
+  http: "", ssl: "", passthrough: "", autoConfigUrl: "", httpProxyAll: false, autoLogin: false
+};
 
 export function installMock(): MockCtl {
   const ctl: MockCtl = {
@@ -100,12 +132,31 @@ export function installMock(): MockCtl {
     fetchError: null,
     gateFetch: false,
     gatedFetches: [],
-    fetched: []
+    fetched: [],
+    proxySettings: { ...STARTUP_BLOCK },
+    proxySettingsSetError: null,
+    proxySettingsSetIgnored: false,
+    proxySettingsGetError: null,
+    proxySettingsSets: [],
+    tabs: [],
+    tabCreates: [],
+    tabUpdates: [],
+    tabReloads: []
   };
   const noop = (): undefined => undefined;
   let firstGet = true;
   (globalThis as unknown as { browser: unknown }).browser = {
-    runtime: { id: "proxy-manager@openbook.browser", onMessage: { addListener: noop } },
+    runtime: {
+      id: "proxy-manager@openbook.browser",
+      onMessage: { addListener: noop },
+      getURL: (path: string) => `moz-extension://test/${path}`
+    },
+    tabs: {
+      create: async (d: { url: string }) => { ctl.tabCreates.push(d.url); return {}; },
+      update: async (tabId: number, d: { url: string }) => { ctl.tabUpdates.push({ tabId, url: d.url }); return {}; },
+      reload: async (tabId: number) => { ctl.tabReloads.push(tabId); },
+      query: async () => ctl.tabs.map((t) => ({ ...t }))
+    },
     storage: {
       local: {
         async get(key: string) {
@@ -179,6 +230,23 @@ export function installMock(): MockCtl {
       onRequest: {
         addListener(cb: (d: ReqDetails) => ProxyInfoLike) {
           ctl.onProxyRequest = cb;
+        }
+      },
+      // Models Firefox: "none" keeps the other prefs at their (start-up block)
+      // defaults and only changes the type; a manual value replaces them.
+      settings: {
+        async set(details: { value: Record<string, unknown> }): Promise<boolean> {
+          ctl.proxySettingsSets.push({ ...details.value });
+          if (ctl.proxySettingsSetError) throw ctl.proxySettingsSetError;
+          if (ctl.proxySettingsSetIgnored) return false;
+          ctl.proxySettings = { ...STARTUP_BLOCK, ...details.value };
+          return true;
+        },
+        async get(): Promise<{ value: Record<string, unknown>; levelOfControl: string }> {
+          if (ctl.proxySettingsGetError) throw ctl.proxySettingsGetError;
+          // Observed in the real browser: not_controllable for the whole
+          // setting because socks_remote_dns is locked; the value is what counts.
+          return { value: { ...ctl.proxySettings }, levelOfControl: "not_controllable" };
         }
       }
     }

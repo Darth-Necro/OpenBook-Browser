@@ -1,0 +1,4 @@
+# payload_library_closure: Every DT_NEEDED of every shipped ELF resolves from the payload or an installed package
+$ dpkg-deb -x /home/user/ob-final2/upstream/firefox-162.0/obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb /tmp/ob-payload-pjzhm5kd
+
+[rc=0]

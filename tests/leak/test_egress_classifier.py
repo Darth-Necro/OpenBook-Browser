@@ -123,6 +123,42 @@ def main() -> int:
                   mode="normal", doh_down=True) == "prohibited",
           "fallback resolver on a non-declared port must be prohibited (port boundary)")
 
+    # ADR-0058 strict DoH + proxy DNS: DoH direct to the resolver is a normal-mode
+    # flow only. With a proxy expected it is a bypass (names resolve at the proxy).
+    check(verdict(proto="https", host="dns.quad9.net", addr="9.9.9.9", port=443,
+                  mode="proxy-active", via_proxy=False) == "prohibited",
+          "ADR-0058: a direct DoH connection to Quad9 while a proxy is active is prohibited")
+    check(verdict(proto="https", host="", addr="9.9.9.9", port=443,
+                  mode="proxy-blocked", via_proxy=False) == "prohibited",
+          "ADR-0058: a direct DoH connection to Quad9 while the proxy is down/blocked is prohibited")
+    check(POLICY["resolver_fallback"]["shipped_default"]["plaintext_fallback"] is False,
+          "ADR-0058: the shipped default declares no plaintext DNS fallback")
+    for addr in ("9.9.9.9", "149.112.112.112", "192.0.2.53"):
+        check(verdict(proto="dns", host="", addr=addr, port=53, mode="normal") == "prohibited",
+              f"ADR-0058: plaintext DNS to {addr} with no declared outage is prohibited")
+
+    # ADR-0058 block until chosen: before a mode is chosen NOTHING is allowed -
+    # not DoH, not a security service, not a user navigation.
+    check(POLICY["blocked_until_chosen"]["modes"] == ["unconfigured", "config-error"]
+          and POLICY["blocked_until_chosen"]["allowed_flows"] == [],
+          "ADR-0058: the policy names the no-egress modes and allows no flow in them")
+    for mode in ("unconfigured", "config-error"):
+        check(verdict(proto="https", host="dns.quad9.net", addr="9.9.9.9", port=443, mode=mode) == "prohibited",
+              f"ADR-0058: DoH before a mode is chosen is prohibited (mode={mode})")
+        check(verdict(proto="https", host="firefox.settings.services.mozilla.com", port=443,
+                      mode=mode) == "prohibited",
+              f"ADR-0058: Remote Settings before a mode is chosen is prohibited (mode={mode})")
+        check(verdict(proto="https", host="example.com", port=443, mode=mode,
+                      user_initiated=True) == "prohibited",
+              f"ADR-0058: a page load before a mode is chosen is prohibited (mode={mode})")
+        check(verdict(proto="dns", host="", addr="9.9.9.9", port=53, mode=mode, doh_down=True) == "prohibited",
+              f"ADR-0058: even a declared-outage DNS fallback is prohibited before a mode is chosen (mode={mode})")
+    check(verdict(proto="https", host="firefox.settings.services.mozilla.com", port=443,
+                  mode="normal") == "allowed",
+          "the same security service is allowed once normal browsing is chosen (boundary)")
+    check(verdict(proto="https", host="dns.quad9.net", addr="9.9.9.9", port=443, mode="normal") == "allowed",
+          "DoH to the pinned resolver is allowed once normal browsing is chosen (boundary)")
+
     # Background security service: allowed on declared proto/port; denied on wrong port.
     check(verdict(proto="https", host="safebrowsing.googleapis.com", port=443, mode="normal") == "allowed",
           "Safe Browsing updates over HTTPS/443 must be allowed")

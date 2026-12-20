@@ -51,6 +51,17 @@ if [[ "$euid" == "0" && -z "${OPENBOOK_ALLOW_ROOT:-}" ]]; then
   exit 1
 fi
 
+# Tell Gecko which path the DESKTOP knows it by. Gecko decides "is OpenBook the default
+# browser?" (Settings, and the user's own "Make default" button) by comparing the program it
+# thinks it is - the real binary, /usr/lib/openbook/openbook - with the executable of the
+# desktop entries, and the entry runs THIS wrapper (Exec=/usr/bin/openbook). Without
+# MOZ_APP_LAUNCHER (toolkit/xre/nsNativeAppSupportUnix.cpp, browser/components/shell/
+# nsGNOMEShellService.cpp) the two never match: Settings says "not your default browser" even
+# after the user picked OpenBook in the desktop's own chooser, and "Make default" does not find
+# openbook.desktop and has GLib write a second, hidden entry into ~/.local/share/applications.
+# It also names the wrapper as the session-restore command. A value already in the environment wins.
+export MOZ_APP_LAUNCHER="${MOZ_APP_LAUNCHER:-/usr/bin/openbook}"
+
 # Hand off verbatim. exec replaces this process so remoting/profile-lock behavior
 # (single-instance, external-link routing) is Gecko's, unaltered.
 exec "$OPENBOOK_BIN" "$@"

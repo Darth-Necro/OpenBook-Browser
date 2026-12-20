@@ -88,6 +88,23 @@ test("D4: DNS line states the request, never a preference the extension cannot r
   }
 });
 
+test("ADR-0058: a profile that has not chosen is told it is blocked until it chooses", async () => {
+  const unset = st({ connectionChoice: "unset", proxy: null, proxyEnabled: false, health: "unknown" });
+  const d = await openPopup({ ok: true, state: unset, status: "blocked", baseRoute: { wanted: "blocked", verified: "blocked", inPlace: true } });
+  assert.match(d.el("status-text").textContent, /^Blocked until you choose/);
+  assert.match(d.el("status").className, /status-blocked/);
+});
+
+test("ADR-0058: normal browsing whose start-up block could not be lifted is shown blocked, with that reason", async () => {
+  const normal = st({ connectionChoice: "normal", proxy: null, proxyEnabled: false, killSwitch: false, health: "unknown" });
+  const d = await openPopup({ ok: true, state: normal, status: "blocked", baseRoute: { wanted: "direct", verified: "blocked", inPlace: false } });
+  assert.match(d.el("status-text").textContent, /start-up block could not be confirmed or lifted/);
+  assert.doesNotMatch(d.el("status").className, /status-direct/);
+  // The same state with the route in place is plain direct browsing.
+  const ok = await openPopup({ ok: true, state: normal, status: "direct", baseRoute: { wanted: "direct", verified: "direct", inPlace: true } });
+  assert.match(ok.el("status").className, /status-direct/);
+});
+
 test("D4: the shipped catalogs (en and es) carry no unverified 'no IP leak' claim and no pref claim in the leak-control lines", () => {
   for (const loc of ["en", "es"]) {
     const cat = loadCatalog(loc);

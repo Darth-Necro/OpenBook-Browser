@@ -1,0 +1,18 @@
+# menu_and_mime_cache: mimeinfo.cache registers the browser handlers
+$ docker exec -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin obverify-053306-12776-session bash -c 'grep -E '"'"'^(x-scheme-handler/https?|text/html|application/xhtml\+xml)='"'"' /usr/share/applications/mimeinfo.cache'
+application/xhtml+xml=openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;
+text/html=openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;
+x-scheme-handler/http=openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;
+x-scheme-handler/https=openbook.desktop;org.gnome.Epiphany.desktop;otherbrowser.desktop;
+[rc=0]
+$ docker exec -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester obverify-053306-12776-session bash -c 'gio mime x-scheme-handler/http 2>&1; true'
+Default application for “x-scheme-handler/http”: otherbrowser.desktop
+Registered applications:
+	openbook.desktop
+	org.gnome.Epiphany.desktop
+	otherbrowser.desktop
+Recommended applications:
+	openbook.desktop
+	org.gnome.Epiphany.desktop
+	otherbrowser.desktop
+[rc=0]

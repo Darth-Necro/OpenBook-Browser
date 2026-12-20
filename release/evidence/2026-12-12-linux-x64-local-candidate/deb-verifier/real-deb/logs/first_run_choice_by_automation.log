@@ -1,0 +1,7 @@
+# first_run_choice_by_automation: The first-run choice sent by keyboard/click automation lifts the block: the same address now reaches the server
+$ docker exec -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester -e LOGNAME=tester -e DISPLAY=:99 -e XDG_RUNTIME_DIR=/run/user/2001 -e XDG_SESSION_TYPE=x11 -e GDK_BACKEND=x11 -e MOZ_ENABLE_WAYLAND=0 -e NO_AT_BRIDGE=1 -e LIBGL_ALWAYS_SOFTWARE=1 -e SHELL=/bin/bash -e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-TAlNug4jVw,guid=df54eb16dc01270ab0c44cf86b1cdcdf obverify-053306-12776-session bash -c 'timeout 20 xdotool windowactivate 0x400003 key --clearmodifiers Tab Return'
+
+[rc=0]
+$ docker exec -u tester -e DEBIAN_FRONTEND=noninteractive -e LANG=C.UTF-8 -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -e HOME=/home/tester -e USER=tester -e LOGNAME=tester -e DISPLAY=:99 -e XDG_RUNTIME_DIR=/run/user/2001 -e XDG_SESSION_TYPE=x11 -e GDK_BACKEND=x11 -e MOZ_ENABLE_WAYLAND=0 -e NO_AT_BRIDGE=1 -e LIBGL_ALWAYS_SOFTWARE=1 -e SHELL=/bin/bash -e DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus-TAlNug4jVw,guid=df54eb16dc01270ab0c44cf86b1cdcdf obverify-053306-12776-session bash -c 'xdg-open http://172.17.0.2:8766/after-choice'
+[7592] Sandbox: CanCreateUserNamespace() clone() failure: EPERM
+[rc=0]

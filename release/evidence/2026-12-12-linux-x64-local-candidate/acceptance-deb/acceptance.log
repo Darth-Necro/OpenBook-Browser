@@ -1,0 +1,19 @@
+candidate-acceptance.sh: candidate openbook-162.0-1-linux-x64.deb
+candidate-acceptance.sh: sha256    8bad2fb151152b77604db54f981335ffffc48e5a541954404eee404e3738d5b1
+candidate-acceptance.sh: install root /home/user/ob-final2/evidence/acceptance-deb/tmp/openbook-acceptance.KUTioS/unpack/usr/lib/openbook
+  release-permissions-invariant      PASS
+  package-identity-and-seal          PASS
+  installed-candidate-launch         PASS
+  runtime-hardening-effective        PASS
+  installed-extension-activation     PASS
+  independent-egress-capture         FAIL
+  signed-update-n-to-n1              BLOCKED
+  proxy-live-leak-capture            BLOCKED
+  ai-provider-integration            PASS
+
+acceptance: 9 gates — 6 PASS, 1 FAIL, 2 BLOCKED
+  FAILED:  independent-egress-capture
+  BLOCKED: signed-update-n-to-n1, proxy-live-leak-capture
+acceptance evidence: /home/user/ob-final2/evidence/acceptance-deb/acceptance.json
+acceptance logs:     /home/user/ob-final2/evidence/acceptance-deb/openbook-162.0-1-linux-x64.deb.acceptance-logs/20261212T055530Z-8bad2fb15115
+candidate-acceptance.sh: candidate is NOT acceptable
