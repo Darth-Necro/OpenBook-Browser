@@ -71,7 +71,7 @@ BUILD = {
     "openbook": (elf(b"\x01" * 20, b"SYMBOLS" * 50), 0o755),
     "libxul.so": (elf(b"\x02" * 20, b"SYMBOLS" * 50), 0o644),
     "libmozsqlite3.so": (elf(b"\x03" * 20, b"SYMBOLS" * 50), 0o644),
-    "application.ini": (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0\nBuildID=20260916172247\n", 0o644),
+    "application.ini": (b"[App]\nVendor=OpenBook\nName=OpenBook\nVersion=162.0.1\nBuildID=20260916172247\n", 0o644),
     "openbook.cfg": (b"// cfg\n", 0o644),
     "defaults/pref/autoconfig.js": (b'pref("general.config.filename", "openbook.cfg");\n', 0o644),
     "distribution/policies.json": (b'{"policies":{}}', 0o644),
@@ -136,7 +136,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ob-binding-") as td:
         tmp = Path(td)
         dist = tmp / "dist"; write_build(dist)
-        prov = bp.generate(str(dist), ob_version="162.0-1", upstream_version="162.0", source_revision="b" * 40,
+        prov = bp.generate(str(dist), ob_version="162.0.1-1", upstream_version="162.0.1", source_revision="b" * 40,
                            builder="b", build_flags=["x"], build_id="20260916172247", **chain_fixture.generate_kwargs())
         ppath = tmp / "openbook-build-provenance.json"; ppath.write_text(json.dumps(prov))
         check(bp.release_grade_errors(prov) == [], "fixture attestation is release-grade")

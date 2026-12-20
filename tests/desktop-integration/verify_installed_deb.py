@@ -2119,11 +2119,11 @@ def build_standin_deb(dest: Path) -> Path:
         src = tdb.make_fake_source(d, binary=standin_elf(), extra_files={"openbook-standin": (HERE / "standin/openbook-standin.py").read_bytes()})
         os.chmod(Path(src, "obj-openbook-linux-x64/dist/bin/openbook-standin"), 0o755)
         cp = tdb.run_pkg(src, use_fakeroot=True)
-        deb = Path(src, "obj-openbook-linux-x64/dist/openbook-162.0-1-linux-x64.deb")
+        deb = Path(src, "obj-openbook-linux-x64/dist/openbook-162.0.1-1-linux-x64.deb")
         if cp.returncode != 0 or not deb.exists():
             raise SystemExit(f"package.sh could not build the stand-in .deb (rc={cp.returncode}):\n{cp.stderr[-800:]}")
         dest.mkdir(parents=True, exist_ok=True)
-        out = dest / "openbook-standin-162.0-1-linux-x64.deb"
+        out = dest / "openbook-standin-162.0.1-1-linux-x64.deb"
         shutil.copy(deb, out)
     return out
 

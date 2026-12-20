@@ -30,7 +30,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "build" / "scripts" / "fetch-verify-upstream.sh"
-VER = "162.0"
+VER = "162.0.1"
 NAME = f"firefox-{VER}.source.tar.xz"
 FAILS: list[str] = []
 N = 0

@@ -24,7 +24,7 @@ TREE_UP = "1" * 64
 TREE_PATCHED = "2" * 64
 
 
-def make_records(upstream_version: str = "162.0", archive_sha: str = "a" * 64, repo_root: str = str(ROOT)) -> tuple[dict, dict]:
+def make_records(upstream_version: str = "162.0.1", archive_sha: str = "a" * 64, repo_root: str = str(ROOT)) -> tuple[dict, dict]:
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         arch, sums, asc, st = td / "a.tar.xz", td / "SHA256SUMS", td / "SHA256SUMS.asc", td / "status"

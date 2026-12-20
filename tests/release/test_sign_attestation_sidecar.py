@@ -42,7 +42,7 @@ PROV = ROOT / "build/scripts/build_provenance.py"
 KEYGEN = ROOT / "ci/disposable-signing-key.sh"
 REQUIRE_TOOLS = os.environ.get("OPENBOOK_REQUIRE_TOOLS") == "1"
 ATT = "openbook-build-provenance.json"
-VERSION, UPSTREAM = "162.0-1", "162.0"
+VERSION, UPSTREAM = "162.0.1-1", "162.0.1"
 checks = 0
 failures: list[str] = []
 
@@ -138,7 +138,7 @@ def main() -> int:
               "... and the verifier refuses that tree, which is where package.sh would have stopped")
 
         # --- CONTROL: a downloadable archive keeps its checksum sidecar -----------------------
-        arch = work / "openbook-162.0-1.linux-x86_64.tar.xz"
+        arch = work / "openbook-162.0.1-1.linux-x86_64.tar.xz"
         arch.write_bytes(b"archive bytes")
         s3 = run(["bash", SIGN, "--target", "linux-x64", "--artifact", arch], env=env)
         side = Path(str(arch) + ".sha256")
