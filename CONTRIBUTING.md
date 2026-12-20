@@ -53,9 +53,10 @@ npm --prefix extensions/vault-ui run build
 npm --prefix extensions/vault-ui test
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of the above plus `clippy -D warnings`
-and shell syntax checks on every push and pull request. Green CI is required to
-merge.
+CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests.
+`.github/workflows/experimental.yml` runs the vault-ui and native Rust jobs when those paths
+change, and `cargo audit` on a weekly schedule. The owner sets which checks are required before
+merge in branch protection; confirm that setting before merging.
 
 ## Making changes
 
