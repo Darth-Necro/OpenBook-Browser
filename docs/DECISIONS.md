@@ -2556,3 +2556,30 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
   it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
   read PASS for an artifact.
+
+## ADR-0071 — The provenance regression test carries its pre-fix input as a hash-pinned fixture (2026-12-20)
+
+**Context.** `tests/release/test_build_provenance.py` reproduces OB6-01 and OB6-02 against the
+implementation as it was at `4dd1e17ef80d32e7eb28786476c4d92610556e31`, and it read that file out
+of git history. A source export has no history (`git archive`, a downloaded ZIP,
+`build/scripts/release-gate.sh --clean`), so there the test failed 1 of 40 checks and, more
+quietly, did not run the five checks that compare old behaviour with new. `tests/README.md`
+recorded this as an open decision.
+
+**Decision.** The file at that revision is kept in the tree as
+`tests/release/fixtures/build_provenance.pre-fix.4dd1e17.py.txt` (a `.txt` so nothing imports,
+lints or collects it). The test loads it only if its bytes match two pinned values: a SHA-256 and
+the git blob id of `4dd1e17:build/scripts/build_provenance.py`. Where the history is present the
+test also asks git for that blob id and fails on a mismatch. A missing or altered fixture is a
+failure, never a skip; one check proves an altered copy is refused. The test no longer fetches
+from a remote.
+
+**What it does not change.** Every OB6-01/OB6-02 assertion is as before. The fixture is test
+input and is not shipped. The other `--clean` failures listed in `tests/README.md` are untouched.
+
+**Verified.** From a ZIP of `main` extracted outside any git checkout: 40 checks, 1 failure. From
+a ZIP of this change, same place: 46 checks, 0 failures; with one byte appended to the fixture:
+FAIL "does not match the pinned SHA-256"; with the fixture removed: FAIL "fixture unreadable". In
+a clone: 46 checks, 0 failures. Anyone with the history can confirm the pin with
+`git rev-parse 4dd1e17:build/scripts/build_provenance.py` (`ca75aa7fa6c189ba7df88c6f8cfb7cbf6d5060b0`).
+

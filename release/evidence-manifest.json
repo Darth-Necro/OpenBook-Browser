@@ -237,7 +237,7 @@
       "command": "python3 tests/release/test_build_provenance.py",
       "exit_code": 0,
       "why_it_matters": "real gpg: the attestation is authenticated against an isolated keyring, and the whole-tree seal detects every mutation",
-      "result": "45 checks, 0 failures",
+      "result": "46 checks, 0 failures",
       "seconds": 0.8
     },
     {

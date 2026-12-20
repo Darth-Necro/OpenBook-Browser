@@ -67,10 +67,10 @@ These files under `tests/` are not listed in `tests/gate-manifest.json`:
 
 Measured on the head of this branch, as root, with the CI packages installed (`fakeroot desktop-file-utils librsvg2-bin`):
 
-- `--clean` FAILs five suites.
-  - `test_build_provenance.py`: 1 of 40 checks. `pre-fix implementation loadable from git` needs commit `4dd1e17`, which an export without history does not contain.
+- `--clean` FAILs four suites (five before ADR-0071).
+  - `test_build_provenance.py`: fixed (ADR-0071). It used to fail 1 of 40 checks in an export, because the pre-fix file came from git history, and the five checks that compare against it did not run. The file at `4dd1e17` is now kept as `tests/release/fixtures/build_provenance.pre-fix.4dd1e17.py.txt`, accepted only if it matches a pinned SHA-256 and git blob id; an export runs all 46 checks.
   - `test_release_gate_evidence.py`: 1 of 19 checks. `an all-PASS run whose revision/dirtiness cannot be determined is BLOCKED, not PASS` gets PASS. On an export of `origin/main`, the same test fails a different check (`all-pass with exit 0 is PASS`), so its result depends on where it runs.
-  - `test_evidence_manifest_guard.py`: 1 of 16 checks. In the export, the two gates above exit 1, so the committed PASS rows for `build-provenance-trust` and `desktop-and-launcher` are stale.
+  - `test_evidence_manifest_guard.py`: 1 of 16 checks. In the export, `test_desktop_and_launcher.py` (below) exits 1, so the committed PASS row for `desktop-and-launcher` is stale. (Before ADR-0071 the `build-provenance-trust` row was stale there too.)
   - `test_desktop_and_launcher.py`: 2 of 34 checks. As root, the test runs the launcher as `nobody` through `setpriv`. The export directory is 0700, so `nobody` cannot reach the launcher, and it exits 126 (`Permission denied`).
   - `test_deb_build.py`: exit 77 as root (247 checks ran, 1 skipped). CI runs it without `sudo` (`ci.yml:143`), as a non-root user. Run that way, it passes (249 checks). (Re-measured after the Depends-derivation, `postrm`, icon and launcher changes of the desktop-integration branch; the earlier figures were 39 + 1 skipped as root and 41 as a user. The suite also needs `librsvg2-bin` — or inkscape or ImageMagick — because a release `.deb` build now fails closed without a rasterizer; without one the suite runs only its pure checks and exits 77.)
 - The working-tree run as root has two FAILs, both caused by running as root:
