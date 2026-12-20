@@ -74,6 +74,11 @@ OWNED_DOCS = [
     "extensions/ai-sidebar/README.md",
     "tests/privacy-regression/FIRST_RUN_EGRESS.md",
     "tests/acceptance/installed-extension-boundary.md",
+    # Maintenance port: contributor-facing material makes claims too.
+    "docs/SUPPORT-MATRIX.md",
+    "docs/README.md",
+    ".github/PULL_REQUEST_TEMPLATE.md",
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
 ]
 
 # Repo-relative path prefixes that unambiguously name a file in THIS repo when
@@ -432,6 +437,55 @@ def main() -> int:
     # Excluded experiments must not be advertised as shipped features.
     for m in re.finditer(r"(?i)\bprofile encryption\b[^.\n]{0,40}\b(is|are) (available|shipped|enabled)\b", readme):
         check("OB-E-CLAIMS", False, f"README: profile encryption is UNAVAILABLE ({m.group(0)!r})")
+
+    # ------------------------------------------------------------ INTAKE ---
+    # Contributor intake (bug form, pull-request template, contributor guide).
+    # The form must collect what triage needs, must tell the reporter what to
+    # redact, and must not promise a private vulnerability channel: none exists
+    # until the owner acts (docs/remediation/owner-actions.md A1-A3).
+    form_rel = ".github/ISSUE_TEMPLATE/bug_report.yml"
+    form = read(form_rel) if (ROOT / form_rel).is_file() else ""
+    check("MAINT-INTAKE", form != "", f"{form_rel} must exist")
+    # No PyYAML on a hosted runner: split the form into its `- type:` items.
+    items = re.split(r"(?m)^  - type:", form)[1:]
+    by_id = {}
+    for it in items:
+        m = re.search(r"(?m)^    id:\s*(\S+)", it)
+        if m:
+            by_id[m.group(1)] = it
+    for fid_ in ("version", "install_method", "platform", "expected", "observed", "reproduction"):
+        it = by_id.get(fid_, "")
+        check("MAINT-INTAKE", it != "", f"{form_rel}: field `{fid_}` is missing")
+        check("MAINT-INTAKE", re.search(r"(?m)^      required:\s*true\s*$", it) is not None,
+              f"{form_rel}: field `{fid_}` must be required")
+    check("MAINT-INTAKE", "redact" in form.lower(),
+          f"{form_rel} must tell the reporter how to redact before pasting")
+    check("MAINT-INTAKE", "docs/SECURITY.md" in form,
+          f"{form_rel} must send security reports to the policy in docs/SECURITY.md")
+    intake_files = [form_rel, ".github/PULL_REQUEST_TEMPLATE.md",
+                    ".github/ISSUE_TEMPLATE/config.yml", "CONTRIBUTING.md"]
+    for rel in intake_files:
+        text = read(rel) if (ROOT / rel).is_file() else ""
+        check("MAINT-INTAKE", text != "", f"{rel} must exist")
+        for needle in ("private channel", "privately via", "security@"):
+            check("MAINT-INTAKE", needle not in text,
+                  f"{rel}: contains {needle!r}; no monitored private reporting channel exists, "
+                  f"so intake text may only point at docs/SECURITY.md")
+    contributing = read("CONTRIBUTING.md")
+    check("MAINT-INTAKE", "build/scripts/release-gate.sh" in contributing,
+          "CONTRIBUTING.md must name the local pre-pull-request command")
+    for stale in ("No network is required for any offline gate",
+                  "on every push and pull request"):
+        check("MAINT-INTAKE", stale not in contributing,
+              f"CONTRIBUTING.md: {stale!r} is false (three npm ci installs need the registry; "
+              f"clippy runs only in the path-filtered experimental workflow)")
+    # Every document in docs/ is registered in the documentation index.
+    index = read("docs/README.md")
+    for doc in sorted((ROOT / "docs").glob("*.md")):
+        if doc.name == "README.md":
+            continue
+        check("MAINT-INDEX", f"]({doc.name})" in index,
+              f"docs/README.md does not list docs/{doc.name}")
 
     if FAILURES:
         print(f"\nFAILED: {len(FAILURES)} of {CHECKS} documentation-consistency checks",

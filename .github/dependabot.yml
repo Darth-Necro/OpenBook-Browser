@@ -3,6 +3,20 @@
 # Dependabot for a supply-chain-critical fork. Lockfiles and toolchains are
 # pinned; Dependabot PROPOSES updates for review and never auto-merges.
 #
+# WHAT THIS FILE DOES NOT TRACK (moved by hand; see CONTRIBUTING.md,
+# "Dependency updates"):
+#   * the Firefox pin (VERSION and FIREFOX_VERSION in
+#     build/scripts/fetch-verify-upstream.sh). It moves by a manual re-pin of
+#     the patch series; `ci/mfsa-track.sh --check-pin` in ci.yml fails when the
+#     pin is no longer the current stable.
+#   * the Rust and rustup versions and the base-image digests in build/docker/,
+#     and the Rust toolchain named in .github/workflows/experimental.yml.
+#   * the three EXCLUDED components at the end of this file: version updates
+#     are off. The weekly cargo-audit job in experimental.yml reads the two
+#     Cargo.lock files; nothing scheduled reads extensions/vault-ui's lockfile.
+# The schedule and the pull-request limits below are an open owner decision
+# (docs/remediation/owner-actions.md B7) and are not changed here.
+#
 # Three rules shape this file (tester6 audit item j):
 #
 #  1. GROUPED per root. Every root gets one `groups:` entry matching "*", so a

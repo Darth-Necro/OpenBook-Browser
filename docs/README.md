@@ -18,6 +18,9 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | Contributing code or documentation | [../CONTRIBUTING.md](../CONTRIBUTING.md), [BUILD.md](BUILD.md), [../tests/README.md](../tests/README.md), [../tools/README.md](../tools/README.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md). It states that no monitored security contact exists yet |
 | Cutting or accepting a release | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md), [ACCEPTANCE.md](ACCEPTANCE.md), [PROMOTION.md](PROMOTION.md), [../ci/release-pipeline.md](../ci/release-pipeline.md) |
+| Checking what is tested on which platform, toolchain and package format | [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md) |
+| Finding what is next and what is blocked | [remediation/CHECKPOINT.md](remediation/CHECKPOINT.md) ("Next"), [remediation/open-claims.md](remediation/open-claims.md), [remediation/owner-actions.md](remediation/owner-actions.md) |
+| Reporting a bug | The bug-report form, [`.github/ISSUE_TEMPLATE/bug_report.yml`](../.github/ISSUE_TEMPLATE/bug_report.yml); [../CONTRIBUTING.md](../CONTRIBUTING.md) says what to redact |
 | Reviewing design decisions and their history | [DECISIONS.md](DECISIONS.md), [OpenBook-Browser-Build-Plan.md](OpenBook-Browser-Build-Plan.md), [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) |
 
 ## Authoritative source by subject
@@ -38,6 +41,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | What counts as an accepted candidate | [ACCEPTANCE.md](ACCEPTANCE.md) | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) |
 | Promotion to the consumer channel | [PROMOTION.md](PROMOTION.md) | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) |
 | Authenticated update channel | [UPDATE-CHANNEL.md](UPDATE-CHANNEL.md) | Its own maintainer checklist |
+| Tested platforms, toolchains and package formats, with the proof for each | [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md) | [`release/scope-manifest.json`](../release/scope-manifest.json); [`release/evidence-manifest.json`](../release/evidence-manifest.json) |
 | Test suites and their tiers | [`tests/README.md`](../tests/README.md) | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) |
 | Release-by-release changes | [CHANGELOG.md](../CHANGELOG.md) | [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) |
 | Audit remediation history (rounds before tester6) | [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) | [DECISIONS.md](DECISIONS.md) |
@@ -58,6 +62,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | [UPDATE-CHANNEL.md](UPDATE-CHANNEL.md) | Design | Authenticated update channel design and maintainer checklist. Records the N→N+1 upgrade gate as BLOCKED. |
 | [PROTECTED-MODE.md](PROTECTED-MODE.md) | Scope statement | What protected mode enforces, where that enforcement runs, and where it stops. |
 | [THREAT-MODEL.md](THREAT-MODEL.md) | Threat model | Assets, invariants, and threats from source integrity through release and supply chain, with an out-of-scope section. States that it is a design target, not implemented in the Linux x64 preview. |
+| [SUPPORT-MATRIX.md](SUPPORT-MATRIX.md) | Reference | Operating systems, toolchains, package formats and features, each tied to a CI job, a repository test or a recorded observation, otherwise marked unverified. States that no accepted build of the current pin exists. |
 | [SECURITY.md](SECURITY.md) | Policy | Private vulnerability reporting and handling. States that no monitored security contact exists yet. |
 | [SECURITY-AUDIT-PROCESS.md](SECURITY-AUDIT-PROCESS.md) | Procedure | Checklist for the recurring security audit. Its own status line says the audit is not demonstrated to be running. |
 | [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) | Historical | Register of hostile-audit remediation rounds before tester6. Dispositions are preserved under their original identifiers. |
