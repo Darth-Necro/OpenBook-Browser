@@ -3,7 +3,8 @@
 """OB6-01 / OB6-02 regressions for the build-provenance trust boundary.
 
 Both defects were reported by tester6 against the shipped implementation and are
-reproduced here against the PRE-FIX module (read straight out of git history) so
+reproduced here against the PRE-FIX module (a hash-pinned copy of the file at
+PRE_FIX_REV, kept in tests/release/fixtures so an export without history runs too) so
 the "fails before / passes after" claim is executed, not asserted:
 
   OB6-01  The approved-signing-key check accepted a DIFFERENT key. The old
@@ -23,6 +24,7 @@ is touched. The fixture tree is inert (no browser is executed).
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -39,9 +41,17 @@ import chain_fixture  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = ROOT / "build" / "scripts" / "build_provenance.py"
 # Last commit before the OB6-01/OB6-02 rewrite; used to reproduce both defects.
-# Full object id, not an abbreviation: `git fetch origin <rev>` only accepts a
-# complete SHA, and the shallow-clone fallback below depends on it.
 PRE_FIX_REV = "4dd1e17ef80d32e7eb28786476c4d92610556e31"
+PRE_FIX_PATH = "build/scripts/build_provenance.py"
+# The file as it was at PRE_FIX_REV, kept in the tree so that a source export
+# with no git history (a ZIP, `git archive`, `release-gate.sh --clean`) runs the
+# same assertions as a clone. It is identified two ways: by SHA-256, and by the
+# git blob id of PRE_FIX_REV:PRE_FIX_PATH, which anyone with the history can
+# confirm with `git rev-parse 4dd1e17:build/scripts/build_provenance.py`.
+PRE_FIX_FIXTURE = (Path(__file__).resolve().parent / "fixtures"
+                   / "build_provenance.pre-fix.4dd1e17.py.txt")
+PRE_FIX_SHA256 = "3fbba1851dd9c746d2f6fb1d776dfc19df571484e4e1664d5e489afaccde6ae4"
+PRE_FIX_BLOB = "ca75aa7fa6c189ba7df88c6f8cfb7cbf6d5060b0"
 
 checks = 0
 failures: list[str] = []
@@ -69,31 +79,46 @@ def _git(*args, timeout=120):
                           capture_output=True, text=True, timeout=timeout)
 
 
-def pre_fix_module(tmp: Path):
-    """The implementation as it shipped before this fix, or None if unavailable.
+def pre_fix_source():
+    """(bytes, problem). The pre-fix implementation, from the pinned fixture.
 
-    This gate reproduces the ORIGINAL defects against the ORIGINAL code, so it
-    needs that commit to exist locally. A CI checkout is shallow by default and
-    does not have it, which failed this gate for an environment reason rather
-    than a real one. The fix is to GET the history, never to skip the gate: the
-    workflow now checks out with fetch-depth 0, and if the object is still
-    missing we fetch it on demand before giving up.
+    Nothing here depends on git, a network, or the directory above the tree:
+    the bytes are accepted only if they hash to the pinned SHA-256 AND to the
+    pinned git blob id. Where the history IS present, it must agree as well, so
+    a fixture that drifted from the revision it claims to be cannot pass in a
+    clone either. A missing or altered fixture is a failure, never a skip.
     """
     try:
-        if _git("cat-file", "-e", f"{PRE_FIX_REV}^{{commit}}").returncode != 0:
-            # Shallow clone: ask the remote for just that commit.
-            _git("fetch", "--depth=1", "origin", PRE_FIX_REV, timeout=180)
-        src = _git("show", f"{PRE_FIX_REV}:build/scripts/build_provenance.py", timeout=60)
-        if src.returncode != 0 or not src.stdout:
-            return None
-    except (OSError, subprocess.SubprocessError):
-        return None
-    p = tmp / "build_provenance_prefix.py"
-    p.write_text(src.stdout)
+        data = PRE_FIX_FIXTURE.read_bytes()
+    except OSError as exc:
+        return None, f"fixture unreadable: {exc}"
+    if hashlib.sha256(data).hexdigest() != PRE_FIX_SHA256:
+        return None, "fixture does not match the pinned SHA-256"
+    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    if blob != PRE_FIX_BLOB:
+        return None, "fixture does not match the pinned git blob id"
     try:
-        return load_module(p, "bp_prefix")
-    except Exception:  # noqa: BLE001 - a historical module that no longer imports is simply unusable
-        return None
+        if _git("cat-file", "-e", f"{PRE_FIX_REV}^{{commit}}").returncode == 0:
+            got = _git("rev-parse", f"{PRE_FIX_REV}:{PRE_FIX_PATH}").stdout.strip()
+            if got != PRE_FIX_BLOB:
+                return None, (f"git history has {got or 'no such path'} at "
+                              f"{PRE_FIX_REV}:{PRE_FIX_PATH}, not the pinned blob")
+    except (OSError, subprocess.SubprocessError):
+        pass  # no usable git here: the two pinned hashes above are the proof
+    return data, None
+
+
+def pre_fix_module(tmp: Path):
+    """(module, problem). The implementation as it shipped before this fix."""
+    data, problem = pre_fix_source()
+    if data is None:
+        return None, problem
+    p = tmp / "build_provenance_prefix.py"
+    p.write_bytes(data)
+    try:
+        return load_module(p, "bp_prefix"), None
+    except Exception as exc:  # noqa: BLE001 - reported, not swallowed
+        return None, f"pre-fix module does not import: {exc}"
 
 
 def make_dist(root: Path, ext_dir: str) -> None:
@@ -144,8 +169,24 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="openbook-prov-") as td:
         tmp = Path(td)
-        old = pre_fix_module(tmp)
-        check(old is not None, f"pre-fix implementation loadable from git ({PRE_FIX_REV}) to reproduce the defects")
+        old, old_problem = pre_fix_module(tmp)
+        check(old is not None,
+              f"pre-fix implementation ({PRE_FIX_REV}) loaded from the hash-pinned fixture "
+              f"to reproduce the defects" + (f": {old_problem}" if old_problem else ""))
+
+        # The fixture is evidence only while it is the file it claims to be: one
+        # changed byte must be refused, not loaded.
+        global PRE_FIX_FIXTURE
+        real_fixture = PRE_FIX_FIXTURE
+        tampered = tmp / "tampered-prefix.txt"
+        tampered.write_bytes(real_fixture.read_bytes() + b"\n# changed\n")
+        PRE_FIX_FIXTURE = tampered
+        try:
+            _, why = pre_fix_source()
+        finally:
+            PRE_FIX_FIXTURE = real_fixture
+        check(why is not None and "SHA-256" in why,
+              "an altered copy of the pre-fix fixture is refused, not loaded")
 
         # ---------------- OB6-02: the seal must cover the whole tree ---------
         dist = tmp / "dist"
