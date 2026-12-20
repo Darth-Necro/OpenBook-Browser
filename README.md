@@ -18,8 +18,9 @@ machine-readably in [`release/scope-manifest.json`](release/scope-manifest.json)
 "production ready" flag**, and none is inferred from compilation or offline test success.
 
 **Shipped in the preview:** hardened Firefox 162.0 (AutoConfig + enterprise policy + branding),
-the fail-closed **proxy manager**, and the opt-in, **off-by-default AI assistant**, plus one
-package/update path.
+plus one package/update path. **In scope, acceptance BLOCKED:** the fail-closed **proxy manager**
+and the opt-in, **off-by-default AI assistant**. Each ships only after its live acceptance gate
+passes (`release/scope-manifest.json`).
 
 **Supported desktop: one, and not yet verified.** The `.deb` targets **Ubuntu 24.04 LTS (noble),
 amd64, stock GNOME** and nothing else. No graphical-installer walkthrough of a release `.deb` has
@@ -211,10 +212,10 @@ python3 tests/privacy-regression/test_autoconfig_hardening.py
 python3 tests/leak/failclosed_sim.py
 python3 tests/repro/test_repro_diff.py
 
-# Extensions (TypeScript) — proxy-manager is one of the two that actually ship
+# Extensions (TypeScript) — proxy-manager is one of the two bundled extensions (acceptance BLOCKED; see Preview scope)
 npm --prefix extensions/proxy-manager ci && npm --prefix extensions/proxy-manager test
 
-# Everything above at once, the way CI runs it
+# Everything above at once (local gate script; no workflow runs it)
 build/scripts/release-gate.sh
 ```
 
