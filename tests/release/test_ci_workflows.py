@@ -424,6 +424,7 @@ def main() -> int:
     # never answers, a test waiting on a socket) would then hold a runner for six
     # hours. Every job must set its own `timeout-minutes`, at job level (four
     # spaces), and the bound must be one a person would notice: 60 or less.
+    LONG_JOB_LIMITS = {("hosted-candidate-acceptance.yml", "candidate"): 300}
     for wf_name, wf_text in WORKFLOWS.items():
         wf_jobs = jobs_of(wf_text)
         check("AUDIT-l", bool(wf_jobs), f"{wf_name}: no jobs found (parser drift?)")
@@ -433,9 +434,13 @@ def main() -> int:
                   f"{wf_name} job `{job}` has no job-level timeout-minutes "
                   "(the default is 360 minutes)")
             if m:
-                check("AUDIT-l", 1 <= int(m.group(1)) <= 60,
+                # One job compiles the browser: the manual, evidence-only hosted
+                # acceptance run (ADR-0059). Its bound is still explicit and below
+                # the 360-minute default; every other job stays at 60 or less.
+                limit = LONG_JOB_LIMITS.get((Path(wf_name).name, job), 60)
+                check("AUDIT-l", 1 <= int(m.group(1)) <= limit,
                       f"{wf_name} job `{job}` timeout-minutes is {m.group(1)}; "
-                      "keep it between 1 and 60")
+                      f"keep it between 1 and {limit}")
 
     # ---------------- gate-list parity --------------------------------------
     for t in sorted((ROOT / "tests" / "release").glob("test_*.py")):
