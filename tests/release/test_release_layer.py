@@ -5,6 +5,7 @@ Statically validates the versioning + release-engineering layer so that drift
 between the VERSION file, the upstream pin, the changelog, and the release
 workflow is caught in CI long before a tag is cut.
 """
+import json
 import re
 import stat
 import subprocess
@@ -57,6 +58,22 @@ def main() -> None:
         'FIREFOX_PIN="' not in mfsa,
         "ci/mfsa-track.sh must not hardcode a duplicate FIREFOX_PIN",
     )
+
+    # --- derived copies of the pin follow it -----------------------------------
+    # Two files carry the upstream version because they have to (a Dockerfile ARG,
+    # and the application version the runtime probe expects the built browser to
+    # report). Neither is read by a script that would fail on drift, so a re-pin
+    # that forgot them left a reproducibility image built for the old source and
+    # an acceptance expectation the new build could never meet (ADR-0070).
+    repro = read("build/docker/repro.Dockerfile")
+    arg = re.search(r"^ARG FIREFOX_PIN=(\S+)\s*$", repro, re.MULTILINE)
+    check(arg is not None and arg.group(1) == pin.group(1),
+          f"build/docker/repro.Dockerfile ARG FIREFOX_PIN is {arg.group(1) if arg else None!r}, "
+          f"the pin is {pin.group(1)!r}")
+    expect = json.loads(read("tests/acceptance/expect-preview.json"))
+    check(expect.get("appinfo", {}).get("version") == pin.group(1),
+          f"tests/acceptance/expect-preview.json appinfo.version is "
+          f"{expect.get('appinfo', {}).get('version')!r}, the pin is {pin.group(1)!r}")
 
     # --- CHANGELOG covers the current version --------------------------------
     changelog = read("CHANGELOG.md")
