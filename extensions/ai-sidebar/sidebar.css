@@ -27,6 +27,16 @@
   }
 }
 * { box-sizing: border-box; }
+
+/* Keyboard focus indicator. The browser's default ring on a filled button is the
+   accent blue drawn flush against the button's own blue, which is not
+   distinguishable. This ring is the text colour, set off from the control by a
+   gap of page background, so it contrasts with both in the light and the dark
+   scheme. :focus-visible only: a pointer click does not draw it. */
+:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
 body {
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--bg);

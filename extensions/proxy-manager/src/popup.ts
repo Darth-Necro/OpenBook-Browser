@@ -141,7 +141,14 @@ function render(
   // The explicit way out of a blocked/proxy profile: hidden only when already
   // browsing normally.
   const normalBtn = byId<HTMLButtonElement>("normal");
-  if (normalBtn) normalBtn.hidden = state.connectionChoice === "normal" && !state.killSwitch;
+  if (normalBtn) {
+    const hide = state.connectionChoice === "normal" && !state.killSwitch;
+    // Hiding the focused control drops keyboard focus onto <body>: the user who
+    // just pressed it would be sent back to the top of the page with nothing
+    // focused. Hand focus to the neighbouring control first.
+    if (hide && !normalBtn.hidden && document.activeElement === normalBtn) byId("probe")?.focus();
+    normalBtn.hidden = hide;
+  }
   const enabled = byId<HTMLInputElement>("enabled");
   if (enabled) enabled.checked = state.proxyEnabled;
   const ks = byId<HTMLInputElement>("killswitch");

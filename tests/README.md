@@ -96,6 +96,8 @@ The script runs these directly (verified in its source):
 
 `tests/acceptance/installed-extension-boundary.md` is a manual procedure for the installed add-on boundary.
 
+`tests/acceptance/keyboard-a11y/` drives an unpacked candidate with the keyboard only (welcome page, proxy controls, assistant with a local mock provider) and records focus order, accessible names, focus visibility and status-region changes. It collects evidence for ADR-0072; it is not a gate and CI does not run it (it needs a built browser and root).
+
 ## Tier 3: manual and experimental
 
 - `install-upgrade/apt-enrollment-rehearsal.sh` rehearses the client-side APT steps from `docs/INSTALL.md`, using a throwaway key and a placeholder package served from `127.0.0.1`. It proves the command sequence and nothing about the real repository.
