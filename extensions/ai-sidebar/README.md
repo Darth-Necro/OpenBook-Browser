@@ -330,7 +330,7 @@ npm test        # jest
 tools/tsrun/run.sh extensions/ai-sidebar/nodetests/*.nodetest.ts
 ```
 
-## Accessibility (component-level only)
+## Accessibility
 
 What is implemented and regression-tested against the page controllers
 (`nodetests/sidebar-a11y.nodetest.ts`, `nodetests/stream-outcome.nodetest.ts`):
@@ -339,12 +339,21 @@ What is implemented and regression-tested against the page controllers
 - the confirmation dialog has an accessible name and description, takes focus
   when it opens (on Cancel), keeps Tab inside it, treats Escape as Cancel, and
   returns focus to the control that opened it;
-- hiding the Stop control never drops keyboard focus (it moves to Ask).
+- hiding the Stop control never drops keyboard focus (it moves to Ask);
+- when the assistant is turned on or off while focus is inside the section that
+  disappears, focus moves to the first control of the section that replaces it;
+- keyboard focus draws a solid ring in the text colour, set off from the
+  control (`sidebar.css`, `:focus-visible`);
+- streamed text is appended to the response box as new text nodes, so only the
+  new piece is new to that live region.
 
-None of this has been exercised in an installed OpenBook/Firefox build or with a
-screen reader; that belongs to the TODO below. Known and not changed: the
-response box is itself a live region that is appended to chunk by chunk, and how
-verbosely a screen reader announces that has not been measured.
+A keyboard-only run against a built candidate (ADR-0072) drove the settings page
+and this panel with a local mock provider: opt-in, a completed answer, a stream
+that ended early, Stop, a provider error and a retry all worked without a
+pointer, with every state change written to a live region. That run opened
+`sidebar.html` in a tab; in the docked sidebar only opening it and reaching its
+first control were driven. No screen reader was used: how verbosely the response
+box is announced while a long answer streams has still not been measured.
 
 ## TODO (needs a real Firefox build)
 

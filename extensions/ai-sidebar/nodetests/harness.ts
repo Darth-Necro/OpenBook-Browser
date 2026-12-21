@@ -22,7 +22,7 @@ export class FakeEl {
   private readonly listeners = new Map<string, Set<Listener>>();
   private readonly attrs = new Map<string, string>();
   /** Set by FakeDocument so focus() can move document.activeElement. */
-  owner: { activeElement: FakeEl | null } | null = null;
+  owner: { activeElement: FakeEl | null; ancestors?: (id: string) => string[] } | null = null;
   constructor(public readonly id: string) {}
   setAttribute(name: string, value: string): void {
     this.attrs.set(name, value);
@@ -32,6 +32,19 @@ export class FakeEl {
   }
   focus(): void {
     if (this.owner) this.owner.activeElement = this;
+  }
+  /** Element.append(string): adds a text node; existing text is left in place. */
+  append(text: string): void {
+    this.textContent += text;
+    this.appended.push(text);
+  }
+  /** Every piece passed to append(), in order (what a live region is told is new). */
+  readonly appended: string[] = [];
+  /** Node.contains(), from the nesting of the shipped HTML (ids only). */
+  contains(other: FakeEl | null): boolean {
+    if (!other) return false;
+    if (other === this) return true;
+    return this.owner?.ancestors?.(other.id).includes(this.id) ?? false;
   }
   /** Dispatch a keydown; returns true if a listener called preventDefault(). */
   keydown(key: string, shiftKey = false): boolean {
@@ -80,6 +93,11 @@ export class FakeDocument {
   getElementById(id: string): FakeEl | null {
     return this.els.get(id) ?? null;
   }
+  /** Ids of the elements that contain #id in the shipped page (set by the opener). */
+  nesting = new Map<string, string[]>();
+  ancestors(id: string): string[] {
+    return this.nesting.get(id) ?? [];
+  }
   addEventListener(type: string, cb: Listener): void {
     if (!this.listeners.has(type)) this.listeners.set(type, new Set());
     this.listeners.get(type)!.add(cb);
@@ -101,6 +119,28 @@ export class FakeDocument {
 
 export function readPkgFile(rel: string): string {
   return readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), "utf8");
+}
+
+/**
+ * For every id in a shipped page, the ids of the elements it is nested in
+ * (outermost first). A small tag scanner, enough for the extension's own pages.
+ */
+export function nestingFromHtml(rel: string): Map<string, string[]> {
+  const html = readPkgFile(rel).replace(/<!--[\s\S]*?-->/g, "");
+  const VOID = new Set(["meta", "link", "input", "br", "hr", "img"]);
+  const out = new Map<string, string[]>();
+  const stack: Array<string | null> = [];
+  for (const m of html.matchAll(/<(\/?)([a-zA-Z0-9]+)\b([^>]*)>/g)) {
+    const tag = m[2]!.toLowerCase();
+    if (m[1]) {
+      stack.pop();
+      continue;
+    }
+    const id = /\sid="([^"]+)"/.exec(m[3] ?? "")?.[1] ?? null;
+    if (id) out.set(id, stack.filter((x): x is string => x !== null));
+    if (!VOID.has(tag) && !(m[3] ?? "").endsWith("/")) stack.push(id);
+  }
+  return out;
 }
 
 /** Every id="..." in a shipped page, in document order. */
@@ -565,7 +605,10 @@ export async function openSidebarPage(
 ): Promise<{ doc: FakeDocument; fb: FakeBrowser }> {
   if (opts.fetch) (globalThis as unknown as { fetch: typeof fetch }).fetch = opts.fetch;
   installNavigator();
-  if (!sidebarDoc) sidebarDoc = new FakeDocument(idsFromHtml("sidebar.html"));
+  if (!sidebarDoc) {
+    sidebarDoc = new FakeDocument(idsFromHtml("sidebar.html"));
+    sidebarDoc.nesting = nestingFromHtml("sidebar.html");
+  }
   else sidebarDoc.reset();
   (globalThis as unknown as { document: unknown }).document = sidebarDoc;
   const fb = installFakeBrowser(opts);
@@ -612,6 +655,7 @@ export async function newSidebarContext(
   }
   const mod = await import("../src/sidebar.js");
   const doc = new FakeDocument(idsFromHtml("sidebar.html"));
+  doc.nesting = nestingFromHtml("sidebar.html");
   await mod.createSidebarPage(doc as unknown as Document).init();
   await flush();
   return { doc };

@@ -173,3 +173,85 @@ test("a11y: focus elsewhere is left alone when a request ends", async () => {
 
   assert.equal(doc.activeElement?.id, "context", "focus is only moved when it would otherwise be lost");
 });
+
+// --- Keyboard run against the built candidate (ADR-0072) ----------------------
+// The three behaviours below were OBSERVED in the installed browser driven by
+// keyboard only and are pinned here at component level.
+
+const css = readPkgFile("sidebar.css");
+
+/** The declarations of the first rule whose selector list is exactly `selector`. */
+function rule(sheet: string, selector: string): string {
+  const stripped = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+  const m = stripped.match(new RegExp(`(?:^|})\\s*${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`));
+  assert.ok(m, `the stylesheet has no \`${selector}\` rule`);
+  return m[1].replace(/\s+/g, " ").trim();
+}
+
+test("a11y: keyboard focus has its own visible ring, set off from the control", () => {
+  // Observed: the default ring on a filled button is accent blue drawn flush
+  // against the button's blue. The rule must draw a solid ring in the text
+  // colour with a gap, and nothing may switch outlines off.
+  const decl = rule(css, ":focus-visible");
+  assert.match(decl, /outline:\s*2px solid var\(--fg\)/);
+  assert.match(decl, /outline-offset:\s*2px/);
+  assert.doesNotMatch(css.replace(/\/\*[\s\S]*?\*\//g, ""), /outline(-style)?:\s*(none|0)\b/, "no rule may remove the focus outline");
+  for (const page of ["sidebar.html", "settings.html"]) {
+    assert.match(readPkgFile(page), /<link rel="stylesheet" href="sidebar\.css"/, `${page} must load the stylesheet with the ring`);
+  }
+});
+
+test("a11y: a streamed chunk is APPENDED, so only the new piece is new to the live region", async () => {
+  const sf = streamingFetch();
+  const { doc } = await openSidebarPage({ fetch: sf.fetch, stored: STORED });
+  doc.el("question").value = "q";
+  doc.el("ask").click();
+  await flush();
+  sf.push(JSON.stringify({ message: { content: "one " } }) + "\n");
+  await flush();
+  sf.push(JSON.stringify({ message: { content: "two" } }) + "\n");
+  await flush();
+  // `textContent += piece` would have replaced the whole text on every chunk
+  // (the output box is aria-live, so everything so far was presented as new).
+  assert.deepEqual(doc.el("output").appended, ["one ", "two"]);
+  assert.equal(doc.el("output").textContent, "one two");
+});
+
+test("a11y: turning the assistant OFF while focus is in the composer moves focus to the off notice", async () => {
+  const sf = streamingFetch();
+  const { doc, fb } = await openSidebarPage({ fetch: sf.fetch, stored: STORED });
+  doc.el("ask").focus();
+
+  fb.data[KEY] = activeStore(OLLAMA, { enabled: false, rev: 2 })[KEY];
+  await fb.fireChanged();
+  await flush();
+
+  assert.equal(doc.el("composer").hidden, true);
+  assert.equal(doc.el("disabled-notice").hidden, false);
+  assert.equal(doc.activeElement?.id, "open-settings", "focus must not be left on a control inside a hidden section");
+});
+
+test("a11y: turning the assistant ON while focus is on the off notice moves focus to the question", async () => {
+  const sf = streamingFetch();
+  const { doc, fb } = await openSidebarPage({ fetch: sf.fetch, stored: activeStore(OLLAMA, { enabled: false }) });
+  assert.equal(doc.el("disabled-notice").hidden, false);
+  doc.el("open-settings").focus();
+
+  fb.data[KEY] = activeStore(OLLAMA, { enabled: true, rev: 2 })[KEY];
+  await fb.fireChanged();
+  await flush();
+
+  assert.equal(doc.el("composer").hidden, false);
+  assert.equal(doc.activeElement?.id, "question");
+});
+
+test("a11y: a state change does not steal focus that is not in the section being hidden", async () => {
+  const sf = streamingFetch();
+  const { doc, fb } = await openSidebarPage({ fetch: sf.fetch, stored: STORED });
+  // Nothing focused (focus is in the browser's own UI, or on <body>).
+  fb.data[KEY] = activeStore(OLLAMA, { enabled: false, rev: 2 })[KEY];
+  await fb.fireChanged();
+  await flush();
+  assert.equal(doc.el("composer").hidden, true);
+  assert.equal(doc.activeElement, null, "focus is not pulled into the panel");
+});

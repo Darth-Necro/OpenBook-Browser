@@ -54,6 +54,14 @@ Behaviour changes since the re-pin, all source and component-test level unless s
 - **AI sidebar.** Settings schema v3, one owner for credential identity and ordering,
   every provider needs an explicit acknowledgement (provider location is not verified),
   fail-closed on unreadable storage, legacy consent is never carried over.
+- **Keyboard accessibility (ADR-0072).** A keyboard-only run of a local candidate found and fixed: a focus ring
+  that did not stand out on filled buttons (now a solid ring in the text colour, set off from the control); a
+  proxy settings page where Save produced no perceivable result and the health-check outcome appeared only after
+  a reload (now announced and followed); keyboard focus dropped when "Use normal browsing" in the popup, or the
+  assistant panel's on/off switch-over, hid the focused control; and assistant output that replaced its whole
+  text on every streamed chunk. Component-tested, and re-checked with the fixed source loaded into the same
+  candidate binary; not observed on a packaged build that contains the changes, and not tested with a screen
+  reader.
 - **Settings layer.** DoH-only (`network.trr.mode` 3, owner confirmation pending), background
   add-on update checks off (owner confirmation pending), Safe Browsing prefs locked off
   (Safe Browsing is UNAVAILABLE), further telemetry-adjacent prefs locked.

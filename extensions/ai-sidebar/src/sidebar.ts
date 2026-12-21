@@ -267,8 +267,11 @@ export function createSidebarPage(doc: Document): SidebarPage {
         // Check ownership on every chunk: a late chunk delivered after abort must
         // not append to whatever the newer request has already written.
         if (inFlight !== ctrl) return;
-        // textContent append => model output is never parsed as HTML/executed.
-        outputEl.textContent += piece;
+        // Appended as a text node => model output is never parsed as HTML or
+        // executed. APPENDED, not `textContent +=`: that replaces the whole text
+        // node on every chunk, so the live region would present everything
+        // received so far as new again each time instead of only the new piece.
+        outputEl.append(piece);
       }
     } else {
       const result = await (out as Promise<string>);
@@ -385,8 +388,16 @@ export function createSidebarPage(doc: Document): SidebarPage {
   function renderEnabledState(): void {
     const provider = activeProviderOf(settings, blocked);
     const enabled = provider !== null;
+    // The section being hidden may hold keyboard focus (the assistant was turned
+    // on or off from the settings page while this panel had it). Hiding it would
+    // drop focus onto <body>; move it to the first control of the section that
+    // replaces it. Focus that is elsewhere, or nowhere, is left alone.
+    const leaving = byId(enabled ? "disabled-notice" : "composer");
+    const active = doc.activeElement;
+    const strand = !!leaving && !leaving.hidden && !!active && active !== leaving && leaving.contains(active);
     show("composer", enabled);
     show("disabled-notice", !enabled);
+    if (strand) byId(enabled ? "question" : "open-settings")?.focus();
     if (enabled && provider) {
       setText(
         "provider-label",

@@ -2556,3 +2556,71 @@ Debian mirror were reachable, so nothing below claims a graphical result.
   this ADR change with it. No gate was weakened, no scenario skipped, and the built candidate's results are unchanged:
   it needs a rebuild at a commit containing this code and ADR-0067, run on an IPv6-capable host, before the gate can
   read PASS for an artifact.
+
+## ADR-0072 — Keyboard accessibility of the welcome flow, the proxy controls and the assistant: what a keyboard-only run of a built candidate showed, and what was changed (2026-12-21)
+
+- **Context.** The accessibility notes in the extension READMEs were component-level only; nothing had been
+  driven in a built browser. A local 162.0.1 linux-x64 candidate (test-key signed, not promotable) was driven
+  with the keyboard only by `tests/acceptance/keyboard-a11y/` in a loopback-only network namespace: the first-run
+  welcome tab, the proxy settings page it opens, the proxy popup (as a tab for the long flow, and as the real
+  toolbar panel for opening, focus order and Escape), and the assistant's settings page and panel with a local
+  mock provider (opt-in, a completed answer, a stream cut after one frame, Stop, an HTTP 500 and a retry).
+- **What worked as packaged.** Every focus stop had a role and a non-empty accessible name in the accessibility
+  tree and matched `:focus-visible`. Both welcome choices work with Tab and Enter. The settings page reports a
+  validation error in a `role="alert"` region and the form can be corrected with Shift+Tab. The popup's status
+  region changed to "Blocked (fail-closed)" when the SOCKS fixture was stopped and back to "Protected" when it
+  returned, with focus staying on "Re-check now". The toolbar button is reachable (Ctrl+L, Tab), Enter opens the
+  panel, Tab walks the same order inside it, Escape closes it and returns focus to the button. The docked sidebar
+  opens from the sidebar launcher (Ctrl+Alt+Z, Tab, Down to "OpenBook Assistant", Enter) and Tab reaches its first
+  control. The assistant's opt-in refusals ("Pick a provider.", the missing acknowledgement) are written to a
+  status region with focus left on the checkbox; Firefox's permission prompt was answered with its access key
+  (Alt+A). Completion, interruption, cancellation and a provider error each changed `#status` and its
+  `data-state`, kept the partial text, and left focus on Ask; Stop is one Tab after Ask; the confirmation dialog
+  takes focus on Cancel, keeps Tab inside, and Escape returns focus to the control that opened it.
+- **Problems found (all in first-party pages), and the decision for each.**
+  1. *Focus indicator on filled buttons.* The pages set no focus style, so the browser's default ring applied:
+     2 px of rgb(0,96,223) drawn flush against a button filled with rgb(29,111,209), a contrast of 1.12:1 between
+     ring and control; a focused primary button looks 2 px larger and nothing else. `popup.css` and `sidebar.css`
+     now have `:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px; }`: the text colour, separated
+     from the control by page background, in both colour schemes.
+  2. *Proxy settings page: Save gave no perceivable result.* With a proxy enabled the connection line reads
+     "blocked (fail-closed)" before and after Save, no other text changed, and the result of the health check the
+     background then runs ("failing" for an unreachable proxy, "protected" for a working one) appeared only after
+     a reload. The page now has a polite status region after the Save button ("Settings saved. Checking the proxy;
+     ..."), the health line is a status region, and after a successful save, and on `storage.onChanged`, the page
+     asks the background again at 1.5, 4, 9, 20 and 40 s and rewrites only the connection and health lines, only
+     when their text changed. It never touches the form.
+  3. *Popup: focus dropped by "Use normal browsing".* The button hides itself when the choice succeeds; pressed
+     from the keyboard, focus fell to `<body>`. Focus now moves to "Re-check now" before the button is hidden.
+  4. *Assistant panel: focus dropped when the assistant is switched on or off.* The panel swaps two sections; if
+     focus was inside the one that disappears it fell to `<body>`. It now moves to the first control of the
+     section that appears (the question field, or "Open settings to enable"). Focus elsewhere is not moved.
+  5. *Assistant panel: every streamed chunk replaced the response text node.* `textContent += piece` removes
+     the text node and inserts a new one holding everything received so far, inside an `aria-live` box. Chunks
+     are now appended as new text nodes (`Element.append(string)`, still never parsed as markup). This one is a
+     DOM-level observation; its effect on a screen reader was not measured.
+- **Alternatives rejected.** (1) Keep `outline: auto` and only add an offset: the ring keeps the accent colour,
+  which is the fill colour of the buttons. (2) An accent-coloured ring: fails against the filled buttons for the
+  same reason. (3) Let the settings page re-render fully on every state change: it would overwrite a form the
+  user is editing. (4) An unbounded poll on the settings page: five follow-ups cover the background's own check
+  and leave no timer running. (5) Move focus to the status region after "Use normal browsing": a non-interactive
+  target needs `tabindex="-1"` and takes the user out of the tab order they were in. (6) Remove `aria-live` from
+  the response box: the answer would no longer be announced at all.
+- **Test.** `extensions/proxy-manager/nodetests/a11y-keyboard.nodetest.ts` (11 tests: the ring rule and that every
+  page loads it, the settings page's regions, save announced / refused save not announced, the follow-up shows
+  healthy and failing without touching the form and without repeating an unchanged line, `storage.onChanged`,
+  the popup focus hand-over and that focus elsewhere is left alone) and five tests added to
+  `extensions/ai-sidebar/nodetests/sidebar-a11y.nodetest.ts`. Reverting the shipped changes fails seven of them
+  (the settings-page tests do not compile against the old controller). The fixed extensions were then loaded as
+  temporary add-ons into the same candidate binary and the run repeated; the record is described in the
+  scripts' README.
+- **Scope and limits.** No screen reader was used: "announced" means the text changed inside an element that is a
+  live region in the accessibility tree. The run was headless. The long proxy and assistant flows used the popup
+  and panel documents in tabs; in the real toolbar panel and docked sidebar only opening, focus order (popup),
+  the first control (sidebar) and Escape were driven. The welcome page's own error path (a refused
+  "Start Browsing") was not reachable in the built browser and stays component-tested. The re-check ran the fixed
+  source inside the existing binary; a packaged candidate containing these changes has not been driven. Not
+  changed and worth a follow-up: fields are not marked `aria-invalid` on a validation error; the settings page of
+  the proxy manager is English-only; Escape does not stop a running request (Stop does). Shipped files changed
+  (`popup.css`, `sidebar.css`, `options.html`, compiled `options.js`, `popup.js`, `sidebar.js`), so the next
+  candidate's package contents differ from the last one.

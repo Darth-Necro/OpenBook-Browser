@@ -73,6 +73,11 @@ export interface OptionsView {
   getChecked(id: string): boolean;
   setChecked(id: string, checked: boolean): void;
   setText(id: string, text: string): void;
+  /**
+   * Say that the last save was applied (a polite status region next to the
+   * Save button), or clear it with "". Optional so a minimal view still works.
+   */
+  setSaved?(message: string): void;
   /** Show/hide the error alert with a message. */
   setError(message: string): void;
   clearError(): void;
@@ -154,14 +159,54 @@ export function renderState(view: OptionsView, res: StateResponse): void {
   }
   view.setChecked("enabled", state.proxyEnabled);
   view.setChecked("killswitch", state.killSwitch);
-  view.setText(
-    "health",
-    `Health: ${state.health} — kill-switch ${state.killSwitch ? "ON (fail-closed)" : "off"}`
-  );
+  view.setText("health", healthLine(state));
 }
 
+/** The health line (also a status region: a probe result changes it later). */
+function healthLine(state: ProxyManagerState): string {
+  return `Health: ${state.health} — kill-switch ${state.killSwitch ? "ON (fail-closed)" : "off"}`;
+}
+
+/**
+ * Render ONLY what the background reports about the connection: the mode line
+ * and the health line. Used when the state changed without the user submitting
+ * anything (a health probe finished after a save). It never touches the form,
+ * so it cannot overwrite what the user is typing, and it writes a line only
+ * when its text really changed, so a status region is not re-announced for
+ * nothing. `shown` remembers what was last written.
+ */
+export function renderStatus(view: OptionsView, res: StateResponse, shown: Map<string, string>): void {
+  if (!res.ok || !res.state) return;
+  const lines: Array<[string, string]> = [["mode", describeConnection(res)], ["health", healthLine(res.state)]];
+  for (const [id, text] of lines) {
+    if (shown.get(id) === text) continue;
+    shown.set(id, text);
+    view.setText(id, text);
+  }
+}
+
+/** What the page needs in order to follow changes it did not make itself. */
+export interface OptionsWatch {
+  /** Call `cb` whenever the stored proxy state changes (storage.onChanged). */
+  subscribe?(cb: () => void): void;
+  /** Run `cb` once after `ms` (setTimeout in production). */
+  schedule?(cb: () => void, ms: number): void;
+}
+
+/**
+ * After a save the background probes the proxy on its own; the result arrives
+ * seconds later. These are the moments at which the page asks again, so the
+ * outcome is shown (and announced) without a reload. Bounded: no timer is left
+ * running once the last one fired.
+ */
+export const FOLLOW_UP_MS: readonly number[] = [1500, 4000, 9000, 20000, 40000];
+
 /** Wire the options page: load state, save on submit, toggle kill switch. */
-export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): Promise<void> } {
+export function wireOptions(
+  view: OptionsView,
+  port: OptionsPort,
+  watch: OptionsWatch = {}
+): { refresh(): Promise<void>; refreshStatus(): Promise<void> } {
   // Reply ordering: each command takes a number when SENT, and a reply paints
   // the view only if no reply to a LATER command has painted it already, so an
   // older reply can never overwrite a newer state.
@@ -171,11 +216,38 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
     const seq = ++sentSeq;
     return { seq, reply: port.send(msg) };
   };
+  /** The mode / health text last written, so a status-only refresh can tell a change from a repeat. */
+  const shown = new Map<string, string>();
   const paint = (seq: number, res: StateResponse): void => {
     if (seq <= renderedSeq) return;
     renderedSeq = seq;
     renderState(view, res);
+    if (res.ok && res.state) {
+      shown.set("mode", describeConnection(res));
+      shown.set("health", healthLine(res.state));
+    }
   };
+  /**
+   * Ask the background for the current state and show only the connection and
+   * health lines. Failures are ignored here: this is a background follow-up,
+   * and an error the user did not cause must not replace the page's own.
+   */
+  const refreshStatus = async (): Promise<void> => {
+    try {
+      const { seq, reply } = send({ cmd: "getState" });
+      const res = await reply;
+      if (seq <= renderedSeq) return;
+      if (!res.ok || !res.state) return;
+      renderedSeq = seq;
+      renderStatus(view, res, shown);
+    } catch {
+      /* see above */
+    }
+  };
+  const followUp = (): void => {
+    for (const ms of FOLLOW_UP_MS) watch.schedule?.(() => void refreshStatus(), ms);
+  };
+  watch.subscribe?.(() => void refreshStatus());
   const refresh = async (): Promise<void> => {
     try {
       const { seq, reply } = send({ cmd: "getState" });
@@ -192,6 +264,7 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
       return;
     }
     view.clearError();
+    view.setSaved?.("");
     const sent = send({ cmd: "setProxy", proxy: parsed.proxy, proxyEnabled: parsed.proxyEnabled });
     void sent.reply
       .then((res) => {
@@ -199,6 +272,15 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
           view.setError(res.error ? String(res.error) : "Could not save proxy settings.");
         } else {
           paint(sent.seq, res);
+          // Say so: the connection line often reads the same before and after a
+          // save ("blocked" until the first health check), which left a user
+          // with no sign that anything had happened.
+          view.setSaved?.(
+            parsed.proxyEnabled
+              ? "Settings saved. Checking the proxy; the connection status above updates when the check finishes."
+              : "Settings saved."
+          );
+          followUp();
         }
       })
       .catch((e: unknown) => {
@@ -237,7 +319,7 @@ export function wireOptions(view: OptionsView, port: OptionsPort): { refresh(): 
       });
   });
 
-  return { refresh };
+  return { refresh, refreshStatus };
 }
 
 /** Build a real DOM-backed view from a document. */
@@ -258,6 +340,10 @@ export function domView(doc: Document): OptionsView {
     setText: (id, t) => {
       const e = el(id);
       if (e) e.textContent = t;
+    },
+    setSaved: (m) => {
+      const e = el("save-status");
+      if (e) e.textContent = m;
     },
     setError: (m) => {
       const e = err();
@@ -290,19 +376,31 @@ export function domView(doc: Document): OptionsView {
 }
 
 /** Bootstrap in a real page: wire the DOM view to the runtime messaging port. */
-export function bootstrap(doc: Document, runtime: { sendMessage: (m: unknown) => Promise<unknown> }): void {
+export function bootstrap(
+  doc: Document,
+  runtime: { sendMessage: (m: unknown) => Promise<unknown> },
+  storage?: { onChanged?: { addListener(cb: (changes: unknown, area: string) => void): void } }
+): void {
   const view = domView(doc);
   const port: OptionsPort = { send: (m) => runtime.sendMessage(m) as Promise<StateResponse> };
-  const ctl = wireOptions(view, port);
+  const ctl = wireOptions(view, port, {
+    subscribe: (cb) => storage?.onChanged?.addListener((_changes, area) => {
+      if (area === "local") cb();
+    }),
+    schedule: (cb, ms) => void setTimeout(cb, ms)
+  });
   void ctl.refresh();
 }
 
 // Auto-bootstrap only inside a real browser page (node has no `document`).
-declare const browser: { runtime: { sendMessage: (m: unknown) => Promise<unknown> } };
+declare const browser: {
+  runtime: { sendMessage: (m: unknown) => Promise<unknown> };
+  storage?: { onChanged?: { addListener(cb: (changes: unknown, area: string) => void): void } };
+};
 if (
   typeof document !== "undefined" &&
   typeof (globalThis as { browser?: unknown }).browser !== "undefined" &&
   document.getElementById("proxy-form")
 ) {
-  bootstrap(document, browser.runtime);
+  bootstrap(document, browser.runtime, browser.storage);
 }

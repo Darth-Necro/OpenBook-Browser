@@ -94,6 +94,22 @@ invoked, so both were removed. The corroborating, dependency-free runner is:
 ../../tools/tsrun/run.sh nodetests/*.nodetest.ts   # node:test, no npm install
 ```
 
+## Accessibility
+
+Regression-tested against the page controllers (`nodetests/a11y-keyboard.nodetest.ts`,
+`nodetests/popup.nodetest.ts`) after a keyboard-only run of a built candidate (ADR-0072):
+
+- keyboard focus draws a solid ring in the text colour, set off from the control
+  (`popup.css`, `:focus-visible`), on the welcome page, the settings page and the popup;
+- the settings page says when a save was applied (a polite status region after the Save
+  button) and then follows the background's health check, so "failing" or "protected"
+  appears without a reload; that follow-up never rewrites the form;
+- the popup's status is a polite status region and refusals go to an alert region;
+- "Use normal browsing" hands keyboard focus to "Re-check now" before it hides itself.
+
+Not done: fields are not marked `aria-invalid` when validation fails, and no screen reader
+has been used on any of these pages.
+
 ## Scope and limits
 
 **Extension-lifetime boundary.** No claim is made in private windows until proven (below), or for

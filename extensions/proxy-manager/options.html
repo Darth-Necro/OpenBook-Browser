@@ -58,6 +58,7 @@
         </div>
 
         <button id="save" type="submit">Save settings</button>
+        <p id="save-status" class="muted" role="status" aria-live="polite"></p>
       </form>
 
       <hr />
@@ -66,7 +67,7 @@
         <input id="killswitch" type="checkbox" />
         <label for="killswitch">Fail-closed kill-switch (block all traffic unless the proxy is healthy)</label>
       </div>
-      <p id="health" class="muted">…</p>
+      <p id="health" class="muted" role="status" aria-live="polite">…</p>
 
       <hr />
       <button id="normal" type="button">Use normal browsing (no proxy)</button>
