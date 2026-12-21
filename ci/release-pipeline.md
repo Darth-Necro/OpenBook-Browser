@@ -112,9 +112,12 @@ fetch -> verify (FAIL HARD) -> apply patches (FAIL on conflict) -> matrix build
    `BLOCKED` or `PARTIAL` gate refuses exactly like a `FAIL` (see
    `docs/PROMOTION.md`). Only then are artifacts uploaded with their **SHA-256
    checksums**, **detached signatures** and a **CycloneDX SBOM** (`ci/sbom.sh`).
-   The SBOM is **required per release** (§11 supply chain) and is scoped to the
-   components the preview actually ships — it is not a full shipped-runtime
-   (Gecko) inventory.
+   The SBOM is **required per release** (§11 supply chain) and is scoped — it
+   is not a full shipped-runtime (Gecko) inventory. Its product document
+   (`openbook-browser.cdx.json`) names upstream Firefox as one component and
+   states what is covered and omitted; the SBOM this hosted workflow attaches
+   carries no upstream archive SHA-256, because no verified archive exists on
+   the runner (`docs/ARTIFACT-TRACE.md`).
 
 ## Patch maintenance & upstream security tracking (§9)
 

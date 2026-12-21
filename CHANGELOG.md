@@ -62,6 +62,15 @@ Behaviour changes since the re-pin, all source and component-test level unless s
   attestation, per-connection egress attribution, a partial egress run is BLOCKED, and
   `candidate-acceptance.sh` exits 0 only if every gate PASSED, 1 on FAIL, 77 when only
   BLOCKED.
+- **SBOM coverage and artifact trace (ADR-0073).** The SBOM used to be two npm documents
+  listing development-only packages, with no Firefox component and no statement of scope.
+  `ci/sbom.sh` now also writes `openbook-browser.cdx.json`: upstream Firefox as one component
+  taken from the pin definition, and a machine-readable statement of what is covered and
+  omitted (nothing inside the Firefox archive is listed by default; the toolchain, packaging
+  tools and system libraries are not covered). The package descriptor records the attested
+  upstream digest instead of `null`, `build_provenance.py --describe` prints an attestation's
+  source, upstream and build inputs, and `docs/ARTIFACT-TRACE.md` is the reviewer procedure,
+  run once against a test-key candidate. It is still not a runtime inventory.
 - **Install and launch (ADR-0061).** The `.deb` installs one application-menu entry with
   the OpenBook icon (window class `openbook`, so a running window groups under it), declares
   the http, https and HTML handlers so a desktop's browser chooser can offer OpenBook, and

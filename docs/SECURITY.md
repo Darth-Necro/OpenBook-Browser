@@ -89,8 +89,17 @@ preview makes no such claim. The profile is not encrypted at rest.
 ## Supply chain & key management
 
 - **Dependencies pinned**; lockfiles committed; a **scoped CycloneDX SBOM** is generated per
-  release (`ci/sbom.sh`). It inventories the components the preview ships, **not** the complete
-  shipped runtime (Gecko); the full-runtime inventory is outstanding.
+  release (`ci/sbom.sh`). It is **not** an inventory of the shipped runtime. Its product document,
+  `openbook-browser.cdx.json`, represents upstream Firefox as one component (version, download URL and
+  signer pin from the pin definition; the archive SHA-256 only when the fetch step's record is supplied)
+  and states its coverage in machine-readable form: `openbook:sbom:coverage:<class>` per component
+  class and `openbook:sbom:omissions`. By default nothing inside the Firefox archive is listed (Gecko,
+  the vendored Rust crates, NSS, ICU, codecs), nor the build toolchain, packaging tools or system
+  libraries. The per-extension npm documents list development-only packages; the shipped XPIs bundle no
+  npm package. On a build host `--upstream-source` adds what the verified tree declares (the
+  `Cargo.lock` packages, a superset; the `moz.yaml` origins, partial), still without showing what is
+  linked. A full-runtime inventory is outstanding. `docs/ARTIFACT-TRACE.md` walks from a downloaded
+  artifact to its digest, source revision, build inputs, SBOM and evidence.
 - **Reproducible builds — bounded claim.** The build is containerized with pinned toolchains and
   `SOURCE_DATE_EPOCH`, and hashes are published. What is *demonstrated* today is deterministic
   **component** repacking (`ci/repro-diff.sh`, `tests/repro/`). An independent full-browser rebuild

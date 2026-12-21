@@ -17,6 +17,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | Deciding what protection the preview does and does not give | [PROTECTED-MODE.md](PROTECTED-MODE.md), [THREAT-MODEL.md](THREAT-MODEL.md) |
 | Contributing code or documentation | [../CONTRIBUTING.md](../CONTRIBUTING.md), [BUILD.md](BUILD.md), [../tests/README.md](../tests/README.md), [../tools/README.md](../tools/README.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md). It states that no monitored security contact exists yet |
+| Checking what a downloaded artifact was built from | [ARTIFACT-TRACE.md](ARTIFACT-TRACE.md) |
 | Cutting or accepting a release | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md), [ACCEPTANCE.md](ACCEPTANCE.md), [PROMOTION.md](PROMOTION.md), [../ci/release-pipeline.md](../ci/release-pipeline.md) |
 | Reviewing design decisions and their history | [DECISIONS.md](DECISIONS.md), [OpenBook-Browser-Build-Plan.md](OpenBook-Browser-Build-Plan.md), [REMEDIATION-HISTORY.md](REMEDIATION-HISTORY.md) |
 
@@ -55,6 +56,7 @@ as partly BLOCKED, and `UPDATE-CHANNEL.md` is a design.
 | [ACCEPTANCE.md](ACCEPTANCE.md) | Procedure | The two-command acceptance model: source gates and installed-browser acceptance are separate checks. |
 | [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | Procedure | Ordered release checklist for a release manager. Every box is a blocker. |
 | [PROMOTION.md](PROMOTION.md) | Procedure | Promotion of a candidate to the consumer channel. |
+| [ARTIFACT-TRACE.md](ARTIFACT-TRACE.md) | Procedure | From a downloaded artifact to its digest, seal, attestation, source revision, build inputs, SBOM coverage and evidence, and what cannot be determined. Executed once against a test-key candidate. |
 | [UPDATE-CHANNEL.md](UPDATE-CHANNEL.md) | Design | Authenticated update channel design and maintainer checklist. Records the N→N+1 upgrade gate as BLOCKED. |
 | [PROTECTED-MODE.md](PROTECTED-MODE.md) | Scope statement | What protected mode enforces, where that enforcement runs, and where it stops. |
 | [THREAT-MODEL.md](THREAT-MODEL.md) | Threat model | Assets, invariants, and threats from source integrity through release and supply chain, with an out-of-scope section. States that it is a design target, not implemented in the Linux x64 preview. |

@@ -40,8 +40,9 @@
 #                   builds everything).
 #   --with-sbom     Run ci/sbom.sh into the output directory before
 #                   checksumming. STRICT: any SBOM warning (missing tool,
-#                   skipped component) fails the run — a release SBOM must be
-#                   complete (Build Plan §11).
+#                   skipped component) fails the run (Build Plan §11). The set
+#                   includes openbook-browser.cdx.json, which states what the
+#                   SBOM covers and omits; it is not a full runtime inventory.
 #
 #   --release       Release mode: for EVERY shipping extension run `npm ci
 #                   --ignore-scripts && npm run build && npm run verify-dist`
@@ -604,6 +605,10 @@ if [[ "$WITH_SBOM" -eq 1 ]]; then
   _req_sboms=()
   for e in "${INCLUDED_EXTS[@]}"; do _req_sboms+=("npm-$e"); done
   for n in "${INCLUDED_NATIVE[@]}"; do _req_sboms+=("rust-$n"); done
+  # The product document: Firefox as one pinned component, and the statement of
+  # what this SBOM covers and omits (ci/sbom_coverage.py). A release SBOM without
+  # its coverage statement reads as a complete inventory, which it is not.
+  _req_sboms+=("openbook-browser")
   for sbom in "${_req_sboms[@]}"; do
     [[ -f "$OUT_DIR/$sbom.cdx.json" ]] \
       || die 6 "missing CycloneDX SBOM '$sbom.cdx.json' (install cargo-cyclonedx / npm>=9 and re-run)"

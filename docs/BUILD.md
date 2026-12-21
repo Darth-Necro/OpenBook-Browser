@@ -215,7 +215,7 @@ build/scripts/install-config.sh --dist <objdir>/dist/*.app/Contents/Resources   
 build/scripts/package.sh --source /tmp/openbook-upstream/firefox-162.0 --target linux-x64 --format deb
 build/scripts/verify-release-permissions.sh --root <staged-package-root>     # §11 root-owned check
 build/scripts/sign.sh    --target linux-x64 --artifact dist/openbook_*.deb   # keys from HSM/env only
-ci/sbom.sh                                                                   # CycloneDX SBOM
+ci/sbom.sh --upstream-record /tmp/openbook-upstream/.openbook-verified.json  # CycloneDX SBOM + coverage statement
 ci/repro-diff.sh DIR_A DIR_B                                                 # rebuild-and-diff
 ci/mfsa-track.sh                                                             # CVE coverage vs the pin
 ```
@@ -226,6 +226,15 @@ The `.deb` is staged from the archive `mach package` produced (links dereference
 attestation records, never the packaging checkout's HEAD. The seal records what each build-output symlink
 resolves to, so a link `mach package` dereferences is bound by content; `browser/.purgecaches` (deleted by
 Firefox on first launch) is the one path the seal does not cover. See `docs/adr-pending/G1.md`.
+
+`ci/sbom.sh` writes one `npm-<extension>.cdx.json` per shipping extension and `openbook-browser.cdx.json`,
+which names upstream Firefox as one component and states what the SBOM covers and omits
+(`openbook:sbom:coverage:<class>`, `openbook:sbom:omissions`). `--upstream-record` adds the archive SHA-256 the
+fetch step verified; without it the Firefox component has no hash and says so. `--upstream-source <tree>` (with
+`--patch-record` once patches are applied) hashes the tree, requires it to match the record, and lists the
+`Cargo.lock` packages and `moz.yaml` origins the tree declares: a superset and a partial list, not what is
+linked. `ci/sbom_coverage.py --verify <bom> --attestation <file>` compares an SBOM with a build attestation.
+See `docs/ARTIFACT-TRACE.md`.
 
 `package.sh` and `sign.sh` **fail closed** when a required packager or signing-key handle is missing —
 they never emit a half-signed or partial artifact. Signing keys live only in HSM/hardware tokens or
@@ -266,7 +275,7 @@ workflow attaches to a draft release:
 # Prereq: the INCLUDED extensions built (npm run build). No Rust toolchain: the
 # preview scope contains zero native hosts, so no crate is built or inventoried.
 build/scripts/package-components.sh --out dist/release              # XPIs, settings overlay, SHA256SUMS
-build/scripts/package-components.sh --out dist/release --with-sbom  # + strict CycloneDX SBOM (release mode)
+build/scripts/package-components.sh --out dist/release --with-sbom  # + strict CycloneDX SBOM and its coverage statement
 ```
 
 With `--release` (the release workflow and `build.sh` in release mode pass it) every shipping
