@@ -46,7 +46,10 @@ def region(s, sel):
     return {"text": s.text(sel), "role": s.attr(sel, "role"), "aria_live": s.attr(sel, "aria-live"), "visible": s.visible(sel)}
 
 log = fx.EventLog(str(OUT / "proxy-fixture-events.jsonl"))
-ca = fx.make_throwaway_ca(Path(tempfile.mkdtemp(prefix="a11y-ca-")), [f"*.{SUFFIX}"], ["127.0.0.1"])
+# The throwaway CA's private key lives on the namespace's tmpfs (run.sh mounts it at /mnt) and
+# disappears with it; it is never written to the evidence directory or the host's /tmp.
+CA_PARENT = "/mnt/home" if os.path.isdir("/mnt/home") else None
+ca = fx.make_throwaway_ca(Path(tempfile.mkdtemp(prefix="a11y-ca-", dir=CA_PARENT)), [f"*.{SUFFIX}"], ["127.0.0.1"])
 origin = fx.OriginFixture("127.0.0.1", log, ["health"], ca["cert"], ca["key"])
 socks = fx.SocksFixture("127.0.0.1", log, name_suffix=SUFFIX, target_ip="127.0.0.1",
                         allowed_ports=set(origin.ports.values())).start()
